@@ -249,14 +249,16 @@ impl Buffer {
     }
 
     /// Types `text`: it replaces the selection, and the caret goes to the
-    /// end of the inserted text.
+    /// end of the inserted text. If that leaves the text as it was, only the
+    /// caret moves: no new revision and no history.
     pub fn insert(&mut self, text: &str) {
         let range = self.selection.range();
         self.apply(range, text);
     }
 
     /// Replaces the text in `range` with `text`. The caret goes to the end of
-    /// the inserted text.
+    /// the inserted text. If that leaves the text as it was, only the caret
+    /// moves: no new revision and no history.
     ///
     /// # Errors
     ///
@@ -270,11 +272,18 @@ impl Buffer {
     }
 
     /// Backspace: deletes the selection, or the grapheme cluster before the
-    /// caret if the selection is empty.
+    /// caret if the selection is empty. A caret inside a cluster deletes that
+    /// whole cluster, so no part of a cluster is left behind.
     pub fn delete_backward(&mut self) {
         let range = if self.selection.is_empty() {
             let head = self.selection.head;
-            grapheme::previous_boundary(&self.rope, head)..head
+            if head == 0 {
+                return;
+            }
+            // The next boundary after the previous one is the caret itself,
+            // or the end of the cluster that contains the caret.
+            let start = grapheme::previous_boundary(&self.rope, head);
+            start..grapheme::next_boundary(&self.rope, start)
         } else {
             self.selection.range()
         };
@@ -282,11 +291,18 @@ impl Buffer {
     }
 
     /// Delete: deletes the selection, or the grapheme cluster after the
-    /// caret if the selection is empty.
+    /// caret if the selection is empty. A caret inside a cluster deletes that
+    /// whole cluster, so no part of a cluster is left behind.
     pub fn delete_forward(&mut self) {
         let range = if self.selection.is_empty() {
             let head = self.selection.head;
-            head..grapheme::next_boundary(&self.rope, head)
+            if head == self.len() {
+                return;
+            }
+            // The previous boundary before the next one is the caret itself,
+            // or the start of the cluster that contains the caret.
+            let end = grapheme::next_boundary(&self.rope, head);
+            grapheme::previous_boundary(&self.rope, end)..end
         } else {
             self.selection.range()
         };
@@ -352,15 +368,17 @@ impl Buffer {
         true
     }
 
-    /// Replaces a checked range, records the change and clears the redo
-    /// history. An edit that changes no text does nothing at all.
+    /// Replaces a checked range, puts the caret after the new text, records
+    /// the change and clears the redo history. An edit that leaves the text
+    /// as it was only moves the caret: it keeps the revision and the history.
     fn apply(&mut self, range: Range<usize>, text: &str) {
-        if range.is_empty() && text.is_empty() {
+        let after = Selection::caret(range.start + text.len());
+        let removed = self.rope.byte_slice(range.clone()).to_string();
+        if removed == text {
+            self.selection = after;
             return;
         }
-        let removed = self.rope.byte_slice(range.clone()).to_string();
         let before = self.selection;
-        let after = Selection::caret(range.start + text.len());
         self.splice(range.clone(), text);
         self.selection = after;
         self.undo.push(Change {

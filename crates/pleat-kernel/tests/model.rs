@@ -114,11 +114,20 @@ impl Model {
             .unwrap_or(0)
     }
 
+    /// The byte range of the cluster that `contains` accepts, if any.
+    fn cluster(&self, contains: impl Fn(usize, usize) -> bool) -> Option<(usize, usize)> {
+        self.text
+            .grapheme_indices(true)
+            .map(|(offset, cluster)| (offset, offset + cluster.len()))
+            .find(|&(start, end)| contains(start, end))
+    }
+
     fn edit(&mut self, start: usize, end: usize, inserted: &str) {
-        if start == end && inserted.is_empty() {
+        let removed = self.text[start..end].to_owned();
+        if removed == inserted {
+            self.selection = Selection::caret(end);
             return;
         }
-        let removed = self.text[start..end].to_owned();
         let before = self.selection;
         self.text.replace_range(start..end, inserted);
         self.selection = Selection::caret(start + inserted.len());
@@ -187,12 +196,14 @@ fn operation(random: &mut Random, text: &str) -> Operation {
         5 => {
             let first = random.char_boundary(text);
             let second = random.char_boundary(text);
-            let text = if random.below(3) == 0 {
-                String::new()
-            } else {
-                random.text()
+            let (start, end) = (first.min(second), first.max(second));
+            let text = match random.below(4) {
+                0 => String::new(),
+                // The same text again: the text stays as it was.
+                1 => text[start..end].to_owned(),
+                _ => random.text(),
             };
-            Operation::Replace(first.min(second), first.max(second), text)
+            Operation::Replace(start, end, text)
         }
         6 | 7 => Operation::DeleteBackward,
         8 => Operation::DeleteForward,
@@ -221,8 +232,12 @@ fn run(operation: &Operation, buffer: &mut Buffer, model: &mut Model) {
             buffer.delete_backward();
             let selection = model.selection;
             if selection.is_empty() {
-                let start = model.previous_boundary(selection.head());
-                model.edit(start, selection.head(), "");
+                // The cluster that ends at the caret or contains it.
+                let head = selection.head();
+                if let Some((start, end)) = model.cluster(|start, end| start < head && head <= end)
+                {
+                    model.edit(start, end, "");
+                }
             } else {
                 model.edit(selection.start(), selection.end(), "");
             }
@@ -231,8 +246,12 @@ fn run(operation: &Operation, buffer: &mut Buffer, model: &mut Model) {
             buffer.delete_forward();
             let selection = model.selection;
             if selection.is_empty() {
-                let end = model.next_boundary(selection.head());
-                model.edit(selection.head(), end, "");
+                // The cluster that starts at the caret or contains it.
+                let head = selection.head();
+                if let Some((start, end)) = model.cluster(|start, end| start <= head && head < end)
+                {
+                    model.edit(start, end, "");
+                }
             } else {
                 model.edit(selection.start(), selection.end(), "");
             }

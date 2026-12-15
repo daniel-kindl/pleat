@@ -325,3 +325,49 @@ fn line_endings_are_stored_unchanged() {
         "backspace removes CRLF as one cluster"
     );
 }
+
+#[test]
+fn deletion_from_inside_a_cluster_removes_the_whole_cluster() {
+    // The caret sits between e and its combining accent.
+    let mut buffer = Buffer::from_text("ae\u{301}b");
+    ok(buffer.set_selection(Selection::caret(2)));
+    buffer.delete_backward();
+    assert_eq!(buffer.text(), "ab");
+    assert_eq!(buffer.selection(), Selection::caret(1));
+
+    let mut buffer = Buffer::from_text("ae\u{301}b");
+    ok(buffer.set_selection(Selection::caret(2)));
+    buffer.delete_forward();
+    assert_eq!(buffer.text(), "ab");
+    assert_eq!(buffer.selection(), Selection::caret(1));
+}
+
+#[test]
+fn deletion_at_the_ends_of_a_single_cluster_text_changes_nothing() {
+    let mut buffer = Buffer::from_text("e\u{301}");
+    buffer.delete_backward();
+    ok(buffer.set_selection(Selection::caret(3)));
+    buffer.delete_forward();
+    assert_eq!(buffer.text(), "e\u{301}");
+    assert_eq!(buffer.revision(), 0);
+}
+
+#[test]
+fn an_edit_that_keeps_the_text_records_nothing_but_moves_the_caret() {
+    let mut buffer = Buffer::from_text("abc");
+    buffer.insert("x");
+    assert!(buffer.undo());
+    let revision = buffer.revision();
+    ok(buffer.replace(0..1, "a"));
+    assert_eq!(buffer.text(), "abc");
+    assert_eq!(buffer.revision(), revision);
+    assert!(buffer.can_redo(), "the redo history stays");
+    assert!(!buffer.can_undo());
+    assert_eq!(buffer.selection(), Selection::caret(1));
+
+    ok(buffer.set_selection(Selection::new(1, 3)));
+    buffer.insert("bc");
+    assert_eq!(buffer.revision(), revision);
+    assert_eq!(buffer.selection(), Selection::caret(3));
+    assert!(buffer.can_redo());
+}
