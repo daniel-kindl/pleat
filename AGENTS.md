@@ -34,6 +34,12 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `scripts/check-abi.sh`. Needs gcc or clang, and clang for wasm32. The ABI
   contract is [docs/abi/v1.md](docs/abi/v1.md); a change to a layout there
   needs the header, the golden payloads and the checker changed with it.
+- Headless display check: `scripts/display-check.sh xvfb|weston` checks that
+  Xvfb or headless Weston and Mesa lavapipe present Vulkan frames. CI runs it
+  in `.github/workflows/display.yml` (Ubuntu 22.04 and 24.04, Fedora 45 and
+  Bazzite 45 containers). Locally, run it in a container, for example
+  `podman run --rm -v "$PWD/scripts:/scripts:ro" registry.fedoraproject.org/fedora:45`
+  after `dnf install weston mesa-vulkan-drivers vulkan-tools`.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with

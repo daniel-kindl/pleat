@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Checks that a headless display server and the Mesa lavapipe Vulkan driver
+# can present frames, the environment the GPUI smoke suite needs (R-003,
+# AC-003). Usage: display-check.sh xvfb|weston
+# Needs: Xvfb or weston, vulkaninfo and vkcube (vulkan-tools), lavapipe.
+set -euo pipefail
+
+mode=${1:?usage: display-check.sh xvfb|weston}
+runtime=$(mktemp -d)
+chmod 700 "$runtime"
+server_pid=
+
+stop_server() {
+  if [[ -n $server_pid ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
+  rm -rf "$runtime"
+}
+trap stop_server EXIT
+
+# Waits up to 10 s for a path to exist.
+wait_for() {
+  for _ in $(seq 100); do
+    [[ -e $1 ]] && return 0
+    sleep 0.1
+  done
+  echo "timed out waiting for $1" >&2
+  return 1
+}
+
+case $mode in
+  xvfb)
+    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$runtime/server.log" 2>&1 &
+    server_pid=$!
+    wait_for /tmp/.X11-unix/X99
+    export DISPLAY=:99
+    unset WAYLAND_DISPLAY
+    wsi=xcb
+    ;;
+  weston)
+    export XDG_RUNTIME_DIR=$runtime
+    # Weston 9 (Ubuntu 22.04) names the backend by its module and takes
+    # --use-pixman; Weston 12 and later take short names and --renderer.
+    weston_major=$(weston --version | awk '{split($2, v, "."); print v[1]}')
+    if ((weston_major >= 12)); then
+      backend=(--backend=headless --renderer=pixman)
+    else
+      backend=(--backend=headless-backend.so --use-pixman)
+    fi
+    weston "${backend[@]}" --socket=wayland-99 \
+      --width=1280 --height=800 >"$runtime/server.log" 2>&1 &
+    server_pid=$!
+    wait_for "$runtime/wayland-99"
+    export WAYLAND_DISPLAY=wayland-99
+    unset DISPLAY
+    wsi=wayland
+    ;;
+  *)
+    echo "unknown mode $mode" >&2
+    exit 2
+    ;;
+esac
+
+# lavapipe is the only device CI has; the GPUI renderer needs Vulkan 1.3.
+summary=$(vulkaninfo --summary 2>&1) || true
+if ! grep -q 'deviceName *= *llvmpipe' <<<"$summary"; then
+  echo "no lavapipe device" >&2
+  echo "$summary" >&2
+  exit 1
+fi
+# vulkaninfo lists apiVersion before deviceName within each GPU block.
+# Older versions print it as "4206847 (1.3.255)".
+api=$(awk '/^GPU[0-9]+:/{api=""} /apiVersion/{api=$NF; gsub(/[()]/, "", api)} /deviceName *= *llvmpipe/{print api; exit}' <<<"$summary")
+echo "lavapipe Vulkan $api"
+case $api in
+  1.[3-9]* | [2-9].*) ;;
+  *)
+    echo "lavapipe Vulkan $api is below 1.3" >&2
+    exit 1
+    ;;
+esac
+
+# Present 120 frames through the window system. Older vulkan-tools (Ubuntu)
+# have no --wsi option and ship vkcube-wayland for Wayland instead.
+if grep -q -- --wsi <<<"$(vkcube --help 2>&1 || true)"; then
+  cube=(vkcube --wsi "$wsi")
+elif [[ $wsi == xcb ]]; then
+  cube=(vkcube)
+elif command -v vkcube-wayland >/dev/null; then
+  cube=(vkcube-wayland)
+else
+  # Ubuntu 22.04 has no Wayland cube. Check that lavapipe offers a
+  # presentable Wayland surface; the GPUI smoke suite presents frames.
+  surfaces=$(vulkaninfo 2>/dev/null | sed -n '/Presentable Surfaces/,/^Device Properties/p')
+  if ! grep -q 'Surface type = VK_KHR_wayland_surface' <<<"$surfaces" ||
+    ! grep -q 'PRESENT_MODE_FIFO_KHR' <<<"$surfaces"; then
+    echo "lavapipe offers no presentable Wayland surface under $mode" >&2
+    cat "$runtime/server.log" >&2
+    exit 1
+  fi
+  echo "$mode: lavapipe offers a presentable Wayland surface (no Wayland cube to present frames)"
+  exit 0
+fi
+if ! timeout 60 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
+  echo "vkcube failed under $mode" >&2
+  cat "$runtime/vkcube.log" "$runtime/server.log" >&2
+  exit 1
+fi
+echo "$mode: presented 120 frames with lavapipe"

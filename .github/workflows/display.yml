@@ -1,0 +1,110 @@
+name: display
+
+# Readiness of the headless display environments for the GPUI smoke suite
+# (plan increment 4a, R-003, AC-003): Xvfb and headless Weston with Mesa
+# lavapipe on Ubuntu 22.04 and 24.04, and headless Weston in Fedora 45 and
+# Bazzite 45 containers. No pleat binary runs here yet; increment 4a adds the
+# smoke suite to these jobs. Not a required check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: display-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  ubuntu:
+    name: display (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Runtime: display servers, lavapipe and the Vulkan tools. Build: the
+      # system libraries GPUI links (R-003), checked through pkg-config.
+      - name: Install the display and GPUI packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            xvfb weston mesa-vulkan-drivers vulkan-tools \
+            pkg-config libvulkan-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev \
+            libfreetype-dev
+          pkg-config --modversion vulkan wayland-client xkbcommon xkbcommon-x11 \
+            xcb x11-xcb fontconfig freetype2
+
+      - name: Check Xvfb with lavapipe
+        run: scripts/display-check.sh xvfb
+
+      - name: Check headless Weston with lavapipe
+        run: scripts/display-check.sh weston
+
+  container:
+    name: display (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The tags follow updates within the release, as users' systems do.
+          - name: fedora-45
+            image: registry.fedoraproject.org/fedora:45
+            packages: weston mesa-vulkan-drivers vulkan-tools
+          # Bazzite is a multi-GB desktop image without Weston; Weston comes
+          # from the Fedora repositories, which the image keeps enabled.
+          - name: bazzite-45
+            image: ghcr.io/ublue-os/bazzite:stable-45
+            packages: weston
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Bazzite image needs about 11 GB unpacked. Remove preinstalled
+      # toolchains that these jobs do not use, and record the space.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Pull the image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker pull -q "$IMAGE"
+          docker image ls "$IMAGE"
+          df -h /
+
+      - name: Check headless Weston with lavapipe
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          docker run --rm -v "$PWD/scripts:/scripts:ro" -e PACKAGES "$IMAGE" bash -c '
+            set -euo pipefail
+            grep -E "^(NAME|VERSION)=" /etc/os-release
+            # PACKAGES is a space-separated list.
+            # shellcheck disable=SC2086
+            dnf -y -q install $PACKAGES
+            rpm -q weston mesa-vulkan-drivers
+            /scripts/display-check.sh weston
+          '
