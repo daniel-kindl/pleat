@@ -22,69 +22,107 @@ The 45 [Initial] and [Foundation] ACs of the spec, mapped to increments in "AC m
 ## Risks and open questions
 
 - GPUI feasibility (AR-002): idle memory ≤ 60 MB, binary ≤ 20 MB, startup ≤ 300 ms, bidi caret and IME may fail. Increment 5 measures; a miss stops Phase B work until the owner records a disposition in the spec.
-- Dependency age: Renovate requires 14 days since release. Pin the newest version of each dependency that is at least 14 days old when the increment starts (as of 2026-12-15: gpui 0.3.0 and wasmi 2.0.6 are newer than that). Wasmi 2.x and GPUI licenses are re-verified by `cargo deny`.
-- Size gate: the first GPUI dependency grows the binary far beyond 5%. That pull request needs a `docs/perf-exceptions.md` row and the owner's approval comment (R-042). Expect this on most Phase A pull requests.
-- Linux CI needs GPUI's system packages (Vulkan, Wayland, X11, xkbcommon, fontconfig, freetype headers) and a headless display (Xvfb, headless Weston, Mesa lavapipe). Windows CI uses WARP.
-- Manual measurements need the owner: the Windows install on the reference machine is a dual boot that agents cannot reach, and the Windows 10 22H2 VM does not exist yet.
+- Presentation timestamps: the spec measures keystroke-to-display with Wayland presentation-time and DXGI frame statistics. GPUI 0.3.0 does not expose either (no `wp_presentation` binding; the D3D11 swap chain is private). Increment 4d needs an owner decision before it starts: (a) a small GPUI patch carried as a pinned git dependency (needs an allow-git entry in `deny.toml`, an owner OK because it widens a gate, and upstreaming), or (b) a spec revision that names another measurement method. Recommendation: (a), with the patch offered upstream.
+- Dependency versions: initial selection takes the newest release that is at least 14 days old (the Renovate delay), unless the owner approves an exception. Target gpui 0.3.0 with gpui_platform 0.3.0 (released 2026-12-09, eligible 2026-12-23); do not fall back to 0.2.2, whose renderer and API differ. Increments 1, 2, 3 and 6 come first, so 4 starts no earlier than 2026-12-23. Wasmi: newest 2.0.x eligible at the start of 4c. `cargo deny` re-verifies licenses.
+- Size gate: increment 4a adds GPUI and grows the binary far beyond 5%; that pull request needs a `docs/perf-exceptions.md` row and the owner's approval (an approving review of the head commit, or the `perf-exception approved <head-sha>` comment when the owner is the author). Above 20 MB the gate fails without waiver: the pull request stays unmerged, increment 5 measures the candidate branch and records the failure, and the owner decides.
+- Unsafe code: the workspace forbids `unsafe`. Phase A avoids it: Windows private working set is read through performance counters (`Get-Counter`) from the harness, not Win32 calls. The native plugin adapter (increment 9) will need a crate-level exception, recorded in that increment.
+- Windows CI runners are Windows Server images: they give automated smoke coverage only. Windows 11 24H2 and Windows 10 22H2 coverage comes from the reference machine and a VM.
+- Linux CI needs GPUI's system packages (Vulkan, Wayland, X11, xkbcommon, fontconfig, freetype) and headless displays (Xvfb, headless Weston, Mesa lavapipe). Headless Weston has no virtual keyboard by default, so CI drives input through an in-process test driver; real OS input paths (IME, OS key events) are checked manually.
+- Owner-provided environments: the reference machine's Windows dual boot (build recorded; it must be Windows 11 24H2 or later, or the owner updates it), a Windows 10 22H2 VM, and desktop sessions (VMs) for Ubuntu 22.04 and 24.04 on X11 and Wayland and Fedora 45 on Wayland. Agents cannot create VMs without the owner's OK.
 - No open questions on the spec.
 
 ## Phase A: feasibility and contracts
 
-Increments 1, 2 and 6 touch disjoint files and can run in parallel. 3 and 4 can run in parallel after 1.
+Logical dependencies: 1, 2, 3 and 6 have none; 4a depends on 3; 4b, 4c and 4d depend on 4a, and 4d also on 2; 5 depends on 1, 2 and all of 4. Shared files: 1, 2, 3 and 4 edit `Cargo.lock` and `docs/dependencies.md`, and 4 and 6 edit `.github/workflows/ci.yml`, so their pull requests merge one at a time and rebase on each other. 4b, 4c and 4d can be developed in parallel but merge in order.
 
 ### 1. Deterministic fixture generator (`fixtures-v1`)
 Depends on: none
 Tests first: same seed and version give byte-identical output (SHA-256 asserted for small fixtures); line count and line length match the request; generated text is valid UTF-8 LF.
-Work: crate `crates/pleat-fixtures` (binary, `publish = false`) that generates the protocol fixtures: 100,000,000-byte UTF-8 LF file with 100-byte lines; 10,000-line and 100,000-line text files. Output under `target/fixtures/`; never committed. Record fixture hashes in a manifest file.
+Work: crate `crates/pleat-fixtures` (binary; `publish.workspace = true`, `[lints] workspace = true`) that generates the protocol fixtures: 100,000,000-byte UTF-8 LF file with 100-byte lines; 10,000-line and 100,000-line text files. Output under `target/fixtures/`; never committed. Writes a manifest of fixture hashes.
 Verification: `cargo test -p pleat-fixtures`; generate twice and compare hashes.
 Needs OK: none
 Done when: one command regenerates every protocol fixture with stable hashes.
 
 ### 2. Benchmark harness and environment manifest
 Depends on: none
-Tests first: unit tests for the statistics (median, p95, frame-time p95, CPU percent of one core) on fixed samples; manifest serialization round trip; Linux PSS parsing from a sample `smaps_rollup`.
-Work: crate `crates/pleat-bench` (binary) that launches a target binary and measures, per the spec's benchmark protocol: cold startup (file-cache eviction via `vmtouch -e` on Linux; documented RAMMap step on Windows), idle memory (Linux PSS of the process tree, Windows private working set, RSS reported), idle CPU (30 s settle, 60 s window), binary and distribution size. Startup end and in-app latency come from instrumentation events that the app writes to a file named by an environment variable (format defined here, implemented in 4). Writes a report with the environment manifest (OS build, kernel, GPU, driver, compositor, power profile, display mode, toolchain, candidate and baseline commits, fixture hashes).
-Verification: tests pass; run against the placeholder binary on Linux and get a report.
+Tests first: statistics on fixed samples (median, p95, frame-time p95, CPU percent of one logical core, maximum of idle memory samples); manifest serialization round trip; Linux PSS parsing from a sample `smaps_rollup`; Windows counter output parsing from a sample; runs against the test target below: missing events, premature exit and timeout each produce a failed run, not a number.
+Work: crate `crates/pleat-bench` with a launcher binary and a test-target binary (`pleat-bench-target`) that writes deterministic instrumentation events and stays alive for a requested time. The launcher measures, per the spec's benchmark protocol: cold startup from process creation in the launcher to the "input-ready frame" event, 20 runs, p95 gated, file-cache eviction via `vmtouch -e` on Linux and a documented RAMMap step on Windows; warm startup reported; idle memory 10 s after ready, sampled for 30 s, maximum gated (Linux PSS of the process tree, Windows private working set via performance counters, RSS reported); idle CPU after 30 s settling over 60 s; binary and distribution size; runner modes that drive the app's benchmark hooks (increment 4d) for 1,000 keystrokes into the 10,000-line fixture, 30 s of scrolling through the 100,000-line fixture and 20 cold opens of the 100 MB fixture with full-load time reported. Defines the instrumentation event file format (named by an environment variable). Writes a report with the environment manifest (OS build, kernel, GPU, driver, compositor, power profile, display mode, toolchain, candidate and baseline commits, fixture hashes).
+Verification: tests pass in CI on Linux and Windows; the launcher produces a report against the test target on both.
 Needs OK: none
-Done when: one command produces a report in the protocol's format on Linux.
+Done when: one command produces a protocol report against the test target on Linux and on Windows.
 
 ### 3. Kernel slice
 Depends on: none
-Tests first: headless tests for insert, delete, replace, caret movement by grapheme, single selection, undo/redo of one transaction kind; property test against a `String` model (small seed count here; full R-006 suite in increment 7).
-Work: crate `crates/pleat-kernel`: a rope-backed (Ropey) buffer with revision numbers, single caret and selection, grapheme navigation (unicode-segmentation), simple undo. No GPUI dependency. This is the real kernel's start, kept minimal.
+Tests first: headless tests for insert, delete, replace, caret movement by grapheme, single selection, undo/redo; property test against a `String` model (small seed count here; full R-006 suite in increment 7).
+Work: crate `crates/pleat-kernel`: a Ropey buffer with revision numbers, single caret and selection, grapheme navigation, simple undo. No GPUI dependency. This is the real kernel's start, kept minimal.
 Verification: `cargo test -p pleat-kernel`; `cargo tree -p pleat-kernel` shows no `gpui`.
 Needs OK: none
 Done when: the tests pass and the crate has no UI dependency.
 
-### 4. Shell prototype
-Depends on: 3 (kernel slice); 2 for the instrumentation event format
-Tests first: an automated smoke test (launch, type a fixed string, save, close, compare file) runnable under Xvfb, headless Weston and WARP.
-Work: in `crates/pleat`, a GPUI window with a text view over the kernel slice: typing, IME composition, bidi display and caret, clipboard, resize, open/save via the file dialog, clean shutdown, scrolling through the 100,000-line fixture. Instrumentation events: process start, first presented input-ready frame, per-keystroke input timestamp (monotonic, QPC on Windows) and presentation time (Wayland presentation-time, DXGI frame statistics), per-frame times. Wasmi: load one sample WASM module that exports a command (for example, uppercase the selection) through a throwaway prototype interface, marked unstable; increment 9 replaces it with ABI v1. CI: install GPUI system packages, run the smoke test on Linux X11 and Wayland and on Windows.
-Verification: smoke test green in CI on all three; `scripts/check-linkage.sh` still passes; size gate passes with an exception entry.
-Needs OK: perf exception approval for the size jump (owner comment).
-Done when: the prototype runs, is instrumented, and the CI smoke test passes on Linux X11, Linux Wayland and Windows.
+### 4a. Window over the kernel
+Depends on: 3
+Tests first: automated smoke test through an in-process test driver: launch with a file argument, type a fixed string, scroll, save, close, compare the file bytes; runs under Xvfb, headless Weston and WARP.
+Work: in `crates/pleat`, add gpui and gpui_platform (see Risks); a window with a text view over the kernel slice; open by command-line path; typing, caret, selection, scrolling, save. CI: install GPUI system packages; run the smoke test on ubuntu-22.04 (Xvfb and headless Weston), ubuntu-24.04 and a Fedora 45 container (headless Weston) running the ubuntu-22.04-built binary, and on the Windows runner.
+Verification: smoke test green on every CI environment; `scripts/check-linkage.sh` passes; size gate passes with an exception entry, or fails above 20 MB as described in Risks.
+Needs OK: owner approval of the size exception.
+Done when: the smoke test passes in CI on all listed environments.
+
+### 4b. Platform text input and integration
+Depends on: 4a
+Tests first: automated where headless CI allows: clipboard copy/paste round trip, window resize keeps caret and text, bidi fixtures (Arabic/Latin, Hebrew/Latin) give the expected visual caret positions through the test driver.
+Work: IME composition, bidi display and caret, clipboard, resize, open/save via the native file dialog, clean shutdown. Manual checklist document for the checks CI cannot run: Japanese IME commit and cancel, visual bidi, native file dialog.
+Verification: automated tests green in CI; manual checklist run once on Bazzite by the owner or an agent at the desktop.
+Needs OK: none
+Done when: automated tests pass and the manual checklist exists and has one recorded run.
+
+### 4c. Wasmi sample plugin execution
+Depends on: 4a
+Tests first: a failing test that loads the sample module, invokes its command on the text "abc" with the selection covering it, and asserts the buffer becomes "ABC"; a test that a module with a trap leaves the buffer unchanged.
+Work: Wasmi behind a minimal internal trait, engine created lazily; a sample module written in WAT and compiled with Wasmi's `wat` support (no extra Rust target); a throwaway prototype interface, marked unstable, replaced by ABI v1 in increment 9; a command in the prototype that runs the plugin on the selection.
+Verification: `cargo test` green; the smoke test also runs the plugin command.
+Needs OK: none
+Done when: the prototype runs the sample plugin and the result is asserted.
+
+### 4d. Instrumentation and benchmark hooks
+Depends on: 4a, 2
+Tests first: with the harness's event format, the app writes process-start, input-ready-frame, per-keystroke input and presentation timestamps, and frame times; a test run through the harness on Linux CI produces a complete event file.
+Work: the presentation-timestamp mechanism chosen by the owner (see Risks); input timestamps from a monotonic high-resolution clock (QPC on Windows); benchmark hooks for scripted keystrokes (OS-level injection on the reference machine: uinput on Linux, SendInput on Windows), programmatic scrolling and timed file open.
+Verification: harness reports from the prototype on Linux CI (functional, not gated) and one local run on Bazzite.
+Needs OK: owner decision on the presentation-timestamp mechanism before this increment starts.
+Done when: the harness produces a full protocol report from the prototype on Bazzite.
 
 ### 5. Feasibility run and report (R-048 gate)
-Depends on: 1, 2, 4
+Depends on: 1, 2, 4a–4d
 Tests first: none (measurement increment).
-Work: functional checklist (window, text rendering, keyboard, IME with Japanese commit/cancel, bidi Arabic/Latin and Hebrew/Latin caret, clipboard, resize, file dialog, clean shutdown) on every R-003 environment: CI for Ubuntu 22.04/24.04 X11 and Wayland and Windows 11; manual on Bazzite and the Windows dual boot of the reference machine; manual on a Windows 10 22H2 VM. Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. Write `docs/feasibility-report.md` with results and manifests.
-Verification: the report lists every check with PASS or FAIL and its environment manifest; no check is marked PASS without a recorded run.
-Needs OK: owner runs or hosts the Windows dual-boot measurements and provides the Windows 10 22H2 VM; owner records a disposition in the spec for each FAIL.
+Work: functional checks per R-003 environment, each recorded with its OS build:
+
+| Environment | Automated (CI) | Manual checklist (4b) |
+| --- | --- | --- |
+| Ubuntu 22.04 X11, Wayland | smoke, 4b, 4c tests | owner-provided VM session |
+| Ubuntu 24.04 X11, Wayland | smoke, 4b, 4c tests | owner-provided VM session |
+| Fedora 45 Wayland | smoke (container) | owner-provided VM session |
+| Bazzite 45 Wayland | — | reference machine |
+| Windows 11 24H2 | smoke on the Windows Server runner | reference machine dual boot (build ≥ 26100 verified) |
+| Windows 10 22H2 | — | owner-provided VM |
+
+Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. If increment 4a's candidate exceeded 20 MB, measure that unmerged candidate. Write `docs/feasibility-report.md` and update AC-048 in `docs/evidence.md`.
+Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
+Needs OK: owner runs or hosts the Windows dual-boot measurements, provides the VMs, and records a disposition in the spec for each FAIL.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
 
 ### 6. Plugin ABI v1 document (R-021)
-Depends on: none (docs only; can run during 1 to 5)
-Tests first: golden payload files and a C11 header that compiles with `-std=c11 -Wall -Werror` in CI.
-Work: `docs/abi/v1.md`, `pleat_abi.h`, the WASM import/export list and golden payloads: magic/version/size headers, `(pointer, length)` UTF-8 strings, ownership (allocator frees), opaque handles, status codes and messages, binary records for frequent operations with batch variants, UTF-8 JSON messages for infrequent ones, threading, reentrancy, cancellation and maximum lengths per call, metadata sections `pleat.manifest.v1` and `.pleatmd` (`__TEXT,__pleatmd`), capability names of R-014.
-Verification: header compiles in CI; independent review by two reviewers finds no blocking issue.
+Depends on: none
+Tests first: `include/pleat_abi.h` compiles as C11 with warnings as errors on Linux (gcc/clang `-std=c11 -Wall -Wextra -Werror`) and Windows (MSVC `/std:c11 /W4 /WX`); `_Static_assert` checks of struct sizes and field offsets; a small C program reads each golden payload in `docs/abi/golden/` and checks its fields.
+Work: `docs/abi/v1.md`, `include/pleat_abi.h`, the WASM import/export list and golden payloads, covering R-021 in full: C calling convention for native; WASM core modules with linear-memory offsets and lengths; fixed-width integers; opaque handles; magic, ABI version and size at the start of every table and struct; `(pointer, length)` UTF-8 strings; the allocating side frees; no Rust types, GPUI types, unwinding or cross-allocator frees across the boundary; numeric status codes plus messages; binary records with batch variants for frequent operations and UTF-8 JSON for infrequent ones; threading, reentrancy, cancellation and maximum lengths per call; metadata sections `pleat.manifest.v1` and `.pleatmd` (`__TEXT,__pleatmd`); the R-014 capability names. CI job for the C checks.
+Verification: C checks green in CI; independent review by two reviewers finds no blocking issue.
 Needs OK: none for writing; the reviewed document is final before increment 9 starts.
-Done when: the document, header and golden payloads are merged after independent review.
+Done when: the document, header, golden payloads and C checks are merged after independent review.
 
 ## Phase B: kernel and persistence (detail after increment 5)
 
 ### 7. Kernel complete (R-005, R-006)
 Depends on: 5
-Work: unified buffer interface, rope backend, a second backend (chunked) for AC-006, word/line/page navigation, injectable clipboard port; full property suite (100 seeds × 1,000 operations per backend).
+Work: unified buffer interface, rope backend, a second backend (chunked) for AC-006, word/line/page navigation, injectable clipboard port; full property suite (100 seeds × 1,000 operations per backend). Adds the R-042 instruction-count gate: iai-callgrind benchmarks of the kernel in Linux CI, > 5% against the base branch flagged, with an injected-regression test and the existing exception path.
 
 ### 8. Files and persistence (R-008, R-009, R-010a, R-011, R-047)
 Depends on: 7
@@ -107,7 +145,7 @@ Work: Rust SDK, C11 samples (native and wasm32), templates, one fixture per [Ini
 ## Phase D: shell and bundled plugins (detail after increment 5)
 
 ### 12. Shell (R-004, R-026, R-027, R-029, R-030, R-031, R-035, R-036)
-Depends on: 7, 9
+Depends on: 8, 10 (and through them 7 and 9)
 Work: windows, tabs, split panes, configuration and reload, themes and tokens, commands, palette and keymap, session restore, incremental rendering, worker pool and revision checks.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
@@ -115,21 +153,23 @@ Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)
-Depends on: 12
+Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
 
 ## Phase E: release readiness
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
-Work: portable archive layout, release manifest and signing verifier, third-party notices, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
-Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements; release itself is owner-only.
+Work: portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
+Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements and provides the Windows 10 22H2 release-candidate VM; release itself is owner-only.
 
 ## AC map
 
+An AC is checked in full in the listed increment. Some get partial checks earlier (noted) and some need later UI to complete: AC-008 IME and bidi E2E, AC-013 startup instrumentation, AC-017 live theme, AC-022 and AC-025 UI checks and AC-045 full release build complete once 12 and 13 exist.
+
 | AC | Increment |
 | --- | --- |
-| AC-001, AC-002, AC-003 | 15 (CI smoke from 4) |
+| AC-001, AC-002, AC-003 | 15 (CI smoke from 4a) |
 | AC-004 | 12 |
 | AC-005, AC-006 | 7 (slice in 3) |
 | AC-008, AC-009, AC-010a, AC-011, AC-047 | 8 |
@@ -139,5 +179,5 @@ Needs OK: the owner creates the Ed25519 release key; the owner runs the referenc
 | AC-026, AC-027, AC-029, AC-030, AC-031, AC-035, AC-036 | 12 |
 | AC-028, AC-032a, AC-033, AC-046 | 13 |
 | AC-039a, AC-040 | 14 |
-| AC-038a, AC-041, AC-042, AC-043, AC-044 | 15 (harness in 2; deterministic gates already in CI) |
+| AC-038a, AC-041, AC-042, AC-043, AC-044 | 15 (harness in 2; binary-size gate exists; instruction-count gate in 7; distribution-size gate in 15) |
 | AC-048 | 5 |
