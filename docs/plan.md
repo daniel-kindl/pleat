@@ -1,9 +1,9 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.2, APPROVED (requirement text @ 77bc432); this plan follows draft 0.3.3 (D-016: no VMs, Windows 10 best-effort), pending owner approval.
+Specification: [spec.md](spec.md) 0.3.3, APPROVED (requirement text @ f8fa092).
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
-Status: revised for spec 0.3.3 and approved by Astra, Neon and Claude; pending the owner's approval of spec 0.3.3; the previous revision (spec 0.3.2) was reviewed by Astra, Neon and Claude and accepted by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
