@@ -75,7 +75,10 @@ the metric has no value, not a value from the other runs. A scroll run also
 fails when its frames span less than 95% of the requested time. After each
 run the launcher kills the program and all its descendants, also when the
 program has already exited: on Linux the program runs in its own process
-group, and Windows keeps the parent process ID of orphans.
+group, and Windows keeps the parent process ID of orphans. Because Windows
+reuses process IDs, a process counts as a child (for killing and for the
+memory and CPU samples) only if it was created after its parent and after
+the launch.
 
 Idle CPU counts the CPU time of the whole process tree. On Linux the time of
 exited, reaped children stays in their parent's total. Windows has no such

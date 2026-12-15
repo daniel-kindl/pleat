@@ -273,7 +273,9 @@ struct Launch {
 impl Drop for Launch {
     fn drop(&mut self) {
         // The whole tree, also when the program itself has exited early.
-        sampler::kill_tree(self.child.id());
+        // Children must be younger than the launch; 2 s allows for clock granularity.
+        let launched_ms = (self.start_wall_ns / 1_000_000).saturating_sub(2_000);
+        sampler::kill_tree(self.child.id(), launched_ms);
         // The program may have exited already; then both calls are harmless.
         let _ = self.child.kill();
         let _ = self.child.wait();

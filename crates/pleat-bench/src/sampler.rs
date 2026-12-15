@@ -29,20 +29,30 @@ pub struct ProcessRow {
     pub first: u64,
     /// Second counter (memory: resident bytes; CPU: kernel time).
     pub second: u64,
+    /// Creation time in milliseconds since the Unix epoch, 0 when unknown.
+    pub created_ms: u64,
 }
 
 /// The process IDs of `root` and all its descendants in `rows`. Empty when
 /// `root` is not in `rows`.
+///
+/// A child is followed only if it was created no earlier than its parent.
+/// Windows keeps the parent process ID of an orphan, and process IDs are
+/// reused, so an older process can name a newer one as its parent.
 #[must_use]
 pub fn tree(root: u32, rows: &[ProcessRow]) -> BTreeSet<u32> {
     let mut members = BTreeSet::new();
     if !rows.iter().any(|row| row.pid == root) {
         return members;
     }
+    let created: BTreeMap<u32, u64> = rows.iter().map(|row| (row.pid, row.created_ms)).collect();
     let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for row in rows {
+        let parent_created = created.get(&row.parent).copied().unwrap_or(0);
+        let younger =
+            row.created_ms == 0 || parent_created == 0 || row.created_ms >= parent_created;
         // PID 0 is the idle process or the Windows `_Total` row.
-        if row.pid != 0 && row.pid != row.parent {
+        if row.pid != 0 && row.pid != row.parent && younger {
             children.entry(row.parent).or_default().push(row.pid);
         }
     }
@@ -110,11 +120,24 @@ pub fn parse_smaps_rollup(text: &str) -> Option<MemorySample> {
     })
 }
 
-/// PowerShell script for a memory snapshot: `P,<pid>,<parent>,<private working set>,<working set>`.
-pub const WINDOWS_MEMORY_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { 'P,' + $_.IDProcess + ',' + $_.CreatingProcessID + ',' + $_.WorkingSetPrivate + ',' + $_.WorkingSet }";
+/// PowerShell for the process tree and CPU times, one line per process:
+/// `C,<pid>,<parent>,<user 100 ns>,<kernel 100 ns>,<created ms since the Unix epoch>`.
+macro_rules! process_lines {
+    () => {
+        "Get-CimInstance Win32_Process | ForEach-Object { $created = 0; if ($_.CreationDate) { $created = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }; 'C,' + $_.ProcessId + ',' + $_.ParentProcessId + ',' + $_.UserModeTime + ',' + $_.KernelModeTime + ',' + $created }"
+    };
+}
 
-/// PowerShell script for a CPU snapshot: `C,<pid>,<parent>,<user 100 ns>,<kernel 100 ns>`.
-pub const WINDOWS_CPU_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | ForEach-Object { 'C,' + $_.ProcessId + ',' + $_.ParentProcessId + ',' + $_.UserModeTime + ',' + $_.KernelModeTime }";
+/// PowerShell script for a CPU snapshot: the `C` lines.
+pub const WINDOWS_CPU_SCRIPT: &str = concat!("$ErrorActionPreference = 'Stop'; ", process_lines!());
+
+/// PowerShell script for a memory snapshot: the `C` lines for the tree, then
+/// `P,<pid>,<creating pid>,<private working set>,<working set>`.
+pub const WINDOWS_MEMORY_SCRIPT: &str = concat!(
+    "$ErrorActionPreference = 'Stop'; ",
+    process_lines!(),
+    "; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { 'P,' + $_.IDProcess + ',' + $_.CreatingProcessID + ',' + $_.WorkingSetPrivate + ',' + $_.WorkingSet }"
+);
 
 /// Parses the output of a Windows script: the lines tagged `tag`. Ignores a
 /// byte order mark, CR, blank lines and lines with another tag.
@@ -137,8 +160,10 @@ pub fn parse_windows_rows(text: &str, tag: &str) -> Result<Vec<ProcessRow>, Stri
             .map(|value| value.trim().parse::<u64>())
             .collect::<Result<_, _>>()
             .map_err(|_| format!("unexpected line {line:?}"))?;
-        let [pid, parent, first, second] = numbers[..] else {
-            return Err(format!("unexpected line {line:?}"));
+        let (pid, parent, first, second, created_ms) = match numbers[..] {
+            [pid, parent, first, second] => (pid, parent, first, second, 0),
+            [pid, parent, first, second, created] => (pid, parent, first, second, created),
+            _ => return Err(format!("unexpected line {line:?}")),
         };
         let to_pid =
             |value: u64| u32::try_from(value).map_err(|_| format!("bad process ID in {line:?}"));
@@ -147,6 +172,7 @@ pub fn parse_windows_rows(text: &str, tag: &str) -> Result<Vec<ProcessRow>, Stri
             parent: to_pid(parent)?,
             first,
             second,
+            created_ms,
         });
     }
     Ok(rows)
@@ -188,14 +214,16 @@ pub fn cpu_sample(root: u32) -> io::Result<CpuSample> {
 /// found through `/proc` while `root` runs. Windows keeps the parent process
 /// ID of an orphan, so the tree is found through `Win32_Process` even after
 /// `root` has exited.
-pub fn kill_tree(root: u32) {
-    platform::kill_tree(root);
+pub fn kill_tree(root: u32, launched_ms: u64) {
+    platform::kill_tree(root, launched_ms);
 }
 
 /// The descendants of `root` in `rows`, also when `root` itself is not in
-/// `rows` because it has exited.
+/// `rows` because it has exited. Then only processes created at or after
+/// `root_created_ms` count, so an older process with a reused parent ID is
+/// never taken for a descendant.
 #[must_use]
-pub fn descendants(root: u32, rows: &[ProcessRow]) -> BTreeSet<u32> {
+pub fn descendants(root: u32, rows: &[ProcessRow], root_created_ms: u64) -> BTreeSet<u32> {
     let mut with_root = rows.to_vec();
     if !rows.iter().any(|row| row.pid == root) {
         with_root.push(ProcessRow {
@@ -203,6 +231,7 @@ pub fn descendants(root: u32, rows: &[ProcessRow]) -> BTreeSet<u32> {
             parent: 0,
             first: 0,
             second: 0,
+            created_ms: root_created_ms,
         });
     }
     let mut members = tree(root, &with_root);
@@ -245,6 +274,8 @@ mod platform {
                     parent,
                     first: ticks,
                     second: 0,
+                    // Linux reparents orphans, so parent IDs are never stale.
+                    created_ms: 0,
                 });
             }
         }
@@ -324,12 +355,12 @@ mod platform {
         })
     }
 
-    pub(super) fn kill_tree(root: u32) {
+    pub(super) fn kill_tree(root: u32, launched_ms: u64) {
         // Descendants that left the process group, while their parent links exist.
         let mut targets: Vec<String> = snapshot()
             .map_or_else(
                 |_| std::collections::BTreeSet::new(),
-                |rows| super::descendants(root, &rows),
+                |rows| super::descendants(root, &rows, launched_ms),
             )
             .into_iter()
             .map(|pid| pid.to_string())
@@ -356,6 +387,10 @@ mod platform {
     };
 
     fn run(script: &str, tag: &str) -> io::Result<Vec<ProcessRow>> {
+        parse_windows_rows(&run_script(script)?, tag).map_err(io::Error::other)
+    }
+
+    fn run_script(script: &str) -> io::Result<String> {
         let output = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .output()?;
@@ -365,16 +400,35 @@ mod platform {
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
-        parse_windows_rows(&String::from_utf8_lossy(&output.stdout), tag).map_err(io::Error::other)
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     pub(super) fn sample_memory(root: u32) -> io::Result<MemorySample> {
-        let (private_bytes, resident_bytes) =
-            sum_tree(root, &run(WINDOWS_MEMORY_SCRIPT, "P")?).ok_or_else(|| gone(root))?;
-        Ok(MemorySample {
-            private_bytes,
-            resident_bytes,
-        })
+        let output = run_script(WINDOWS_MEMORY_SCRIPT)?;
+        let processes = parse_windows_rows(&output, "C").map_err(io::Error::other)?;
+        let memory = parse_windows_rows(&output, "P").map_err(io::Error::other)?;
+        // The tree comes from Win32_Process, which has creation times.
+        let members = tree(root, &processes);
+        if members.is_empty() {
+            return Err(gone(root));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut sample = MemorySample {
+            private_bytes: 0,
+            resident_bytes: 0,
+        };
+        for row in memory.iter().filter(|row| members.contains(&row.pid)) {
+            if seen.insert(row.pid) {
+                sample.private_bytes += row.first;
+                sample.resident_bytes += row.second;
+            }
+        }
+        if !seen.contains(&root) {
+            return Err(io::Error::other(format!(
+                "no memory counters for process {root}"
+            )));
+        }
+        Ok(sample)
     }
 
     pub(super) fn cpu_sample(root: u32) -> io::Result<CpuSample> {
@@ -387,11 +441,11 @@ mod platform {
         })
     }
 
-    pub(super) fn kill_tree(root: u32) {
+    pub(super) fn kill_tree(root: u32, launched_ms: u64) {
         let mut targets = vec![root];
         targets.extend(run(WINDOWS_CPU_SCRIPT, "C").map_or_else(
             |_| std::collections::BTreeSet::new(),
-            |rows| super::descendants(root, &rows),
+            |rows| super::descendants(root, &rows, launched_ms),
         ));
         for pid in targets {
             let _ = Command::new("taskkill")
@@ -409,7 +463,7 @@ mod platform {
 
     use super::{CpuSample, MemorySample};
 
-    pub(super) fn kill_tree(_root: u32) {}
+    pub(super) fn kill_tree(_root: u32, _launched_ms: u64) {}
 
     pub(super) fn sample_memory(_root: u32) -> io::Result<MemorySample> {
         Err(io::Error::new(
@@ -446,6 +500,7 @@ Private_Dirty:       112 kB
             parent,
             first,
             second,
+            created_ms: 0,
         }
     }
 
@@ -496,9 +551,40 @@ Private_Dirty:       112 kB
             row(12, 11, 0, 0),
             row(13, 1, 0, 0),
         ];
-        assert_eq!(descendants(10, &rows), BTreeSet::from([11, 12]));
+        assert_eq!(descendants(10, &rows, 0), BTreeSet::from([11, 12]));
         let alive = [row(10, 1, 0, 0), row(11, 10, 0, 0)];
-        assert_eq!(descendants(10, &alive), BTreeSet::from([11]));
+        assert_eq!(descendants(10, &alive, 0), BTreeSet::from([11]));
+    }
+
+    fn born(pid: u32, parent: u32, created_ms: u64) -> ProcessRow {
+        ProcessRow {
+            created_ms,
+            ..row(pid, parent, 1, 1)
+        }
+    }
+
+    #[test]
+    fn older_process_with_a_reused_parent_id_is_not_a_descendant() {
+        // Process 50 is an orphan from before the launch whose dead parent
+        // had PID 10; the launched program now has PID 10.
+        let rows = [born(10, 1, 5_000), born(11, 10, 5_100), born(50, 10, 1_000)];
+        assert_eq!(tree(10, &rows), BTreeSet::from([10, 11]));
+        assert_eq!(sum_tree(10, &rows), Some((2, 2)));
+        // The launched program has exited: only processes from after the launch count.
+        let exited = [born(11, 10, 5_100), born(50, 10, 1_000)];
+        assert_eq!(descendants(10, &exited, 4_000), BTreeSet::from([11]));
+    }
+
+    #[test]
+    fn parses_windows_rows_with_creation_times() {
+        let rows = parse_windows_rows("C,10,1,5,6,1765800000123\r\n", "C")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let expected = ProcessRow {
+            first: 5,
+            second: 6,
+            ..born(10, 1, 1_765_800_000_123)
+        };
+        assert_eq!(rows, vec![expected]);
     }
 
     #[test]

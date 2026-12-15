@@ -64,8 +64,7 @@ fn run() -> Result<(), String> {
     let mode_name = env(MODE_ENV).unwrap_or_else(|| "idle".to_owned());
     let mode = Mode::parse(&mode_name).ok_or(format!("unknown mode {mode_name:?}"))?;
     let faults = env("PLEAT_BENCH_TARGET_FAULT").unwrap_or_default();
-    // Several faults are comma-separated; the first one picks the behavior.
-    let fault = faults.split(',').next().unwrap_or_default().to_owned();
+    let fault = |name: &str| faults.split(',').any(|item| item == name);
     let alive = Duration::from_millis(env_number("PLEAT_BENCH_TARGET_ALIVE_MS", 600_000)?);
     if mode != Mode::Idle {
         let fixture = env(FIXTURE_ENV).ok_or(format!("{FIXTURE_ENV} is not set"))?;
@@ -74,7 +73,7 @@ fn run() -> Result<(), String> {
         }
     }
 
-    if faults.split(',').any(|name| name == "spawn-child") {
+    if fault("spawn-child") {
         spawn_child(&path)?;
     }
     let io_error = |error: io::Error| format!("{path}: {error}");
@@ -83,20 +82,20 @@ fn run() -> Result<(), String> {
         .0
         .write_all(format!("{HEADER}\n").as_bytes())
         .map_err(io_error)?;
-    if fault != "no-ready" {
-        let ready = if fault == "bad-clock" { 1 } else { wall_ns() };
+    if !fault("no-ready") {
+        let ready = if fault("bad-clock") { 1 } else { wall_ns() };
         events
             .write("ready", &[("wall_ns", ready)])
             .map_err(io_error)?;
     }
-    if fault == "exit-early" {
+    if fault("exit-early") {
         thread::sleep(Duration::from_millis(200));
         return Ok(());
     }
 
-    let short = u64::from(fault == "short");
+    let short = u64::from(fault("short"));
     match mode {
-        _ if fault == "hang" || fault == "no-ready" => {}
+        _ if fault("hang") || fault("no-ready") => {}
         Mode::Idle => {}
         Mode::Keystrokes => {
             let count = env_number(COUNT_ENV, 1000)?.saturating_sub(short);
@@ -113,7 +112,7 @@ fn run() -> Result<(), String> {
             let mut frames = (duration_ms * 1_000_000 / FRAME_NS)
                 .max(2)
                 .saturating_sub(short);
-            if fault == "truncated" {
+            if fault("truncated") {
                 frames = (frames / 10).max(2);
             }
             for index in 0..frames {
@@ -136,7 +135,7 @@ fn run() -> Result<(), String> {
             events.write("done", &[]).map_err(io_error)?;
         }
     }
-    if fault == "exit-after-done" {
+    if fault("exit-after-done") {
         return Ok(());
     }
     while start.elapsed() < alive {
