@@ -3,12 +3,12 @@
 - Related area/domain: Portable desktop text editing and extensibility
 - Complexity: Very High (native desktop UI, large-file editing, third-party binary execution and cross-platform distribution)
 - Specification version: 0.3.1
-- Status: REVIEWED - AWAITING OWNER APPROVAL
+- Status: APPROVED
 - Author: ChatGPT, on behalf of Daniel Kindl (0.1.0); revised by Claude Opus 5.5 as editor (0.2.0–0.3.1)
 - Revision date: 2026-12-15
-- Approval reference: none
+- Approval reference: owner (Daniel Kindl), explicit approval in agent session, 2026-12-15
 - Independent review: 0.1.0 and 0.2.0 reviewed by GPT-6.3 Astra and Gemini 4 Neon (REQUEST CHANGES, both rounds); 0.3.0: Astra REQUEST CHANGES (R-047), Neon READY; 0.3.1 @ 8fee449: READY FOR OWNER APPROVAL from GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.5 (editor)
-- Approved snapshot: none
+- Approved snapshot: 0.3.1, requirement text `docs/spec.md` @ 8fee449
 - Supersedes: 0.3.0 (`docs/spec.md` @ 378d06d)
 - Revision reason: Resolve all open questions and blockers of 0.1.0 and the findings of three review rounds; make every requirement testable.
 
@@ -279,6 +279,6 @@ Proposed glossary for a future `CONTEXT.md`: **kernel** (headless authoritative 
 | 0.1.0 | DRAFT | ChatGPT / 2026-12-15 | D-001–015, R/AC-001–045, C-001–009; initial consolidation | `docs/spec.md` @ eb4d880 | GPT-6.3 Astra: REQUEST CHANGES; Gemini 4 Neon: REQUEST CHANGES | none |
 | 0.2.0 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | Resolved Q-001–005, B-001–004, A-001–005; split R-010, R-024, R-032, R-038, R-039; added R-046–048, C-010, AR-001–002, benchmark protocol; testable ACs throughout | `docs/spec.md` @ 9faa599 | Astra: REQUEST CHANGES; Neon: REQUEST CHANGES | none |
 | 0.3.0 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | R-001, 003, 008–010a, 015, 020, 024a, 025, 027, 030, 032a, 033, 038a, 041, 042, 047, 048 and benchmark protocol: second-round findings | `docs/spec.md` @ 378d06d | Astra: REQUEST CHANGES; Neon: READY | none |
-| 0.3.1 | REVIEWED - AWAITING OWNER APPROVAL | Claude Opus 5.5 (editor) / 2026-12-15 | R-047 peer verification and AC, R-024a restart, R-032a separators, header | `docs/spec.md` @ 8fee449 (requirement text; later commits change only status metadata) | Astra: READY; Neon: READY; Claude: READY | none |
+| 0.3.1 | APPROVED | Claude Opus 5.5 (editor) / 2026-12-15 | R-047 peer verification and AC, R-024a restart, R-032a separators, header | `docs/spec.md` @ 8fee449 (requirement text; later commits change only status metadata) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
 
-Next authorized action: owner approval of 0.3.1 (requirement text @ 8fee449). Approval does not authorize implementation.
+Next authorized action: none. Implementation (starting with dk-plan) needs a separate owner instruction. Approval does not authorize implementation.
