@@ -1,7 +1,7 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.2, APPROVED (requirement text @ 77bc432).
+Specification: [spec.md](spec.md) 0.3.2, APPROVED (requirement text @ 77bc432); this plan follows draft 0.3.3 (D-016: no VMs, Windows 10 best-effort), pending owner approval.
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
 Status: reviewed by Astra, Neon and Claude; accepted by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
@@ -29,7 +29,7 @@ The 45 [Initial] and [Foundation] ACs of the spec, mapped to increments in "AC m
 - Windows: GitHub-hosted runners are Windows Server images. They run the smoke suite on every pull request as extra coverage, not Windows 11 evidence. Windows 11 evidence comes from the owner's Windows 11 notebook (spec 0.3.2, AC-003), run locally; its build must be 24H2 (26100) or later and is recorded. No self-hosted runner (owner decision, 2026-12-15).
 - Linux CI needs GPUI's system packages (Vulkan, Wayland, X11, xkbcommon, fontconfig, freetype) and headless displays (Xvfb, headless Weston, Mesa lavapipe). Headless Weston has no virtual keyboard by default, so CI drives input through an in-process test driver; real OS input paths (IME, OS key events) are checked manually.
 - Linux OS-level key injection on the reference machine uses `/dev/uinput`, which needs root or a udev rule: owner OK before increment 4d's reference run.
-- Owner-provided environments: the Windows 11 notebook, the reference machine's Windows dual boot (build recorded; it must be Windows 11 24H2 or later, or the owner updates it), a Windows 10 22H2 VM, and desktop sessions (VMs) for Ubuntu 22.04 and 24.04 on X11 and Wayland and Fedora 45 on Wayland. Agents cannot create VMs without the owner's OK.
+- Test machines (D-016, no VMs): this reference machine (Bazzite and its Windows dual boot; the Windows build is recorded and must be 24H2 or later, or the owner updates it) and the owner's Windows 11 notebook, provided later. Ubuntu 22.04, 24.04 and Fedora 45 get automated CI evidence only. Windows 10 is best-effort and untested.
 - No open questions on the spec.
 
 ## Phase A: feasibility and contracts
@@ -101,16 +101,15 @@ Work: functional checks per R-003 environment, each recorded with its OS build:
 
 | Environment | Smoke suite | Full functional checklist |
 | --- | --- | --- |
-| Ubuntu 22.04 X11, Wayland | CI (Xvfb, headless Weston) | owner-provided VM, both sessions |
-| Ubuntu 24.04 X11, Wayland | CI (Xvfb, headless Weston) | owner-provided VM, both sessions |
-| Fedora 45 Wayland | CI container (headless Weston) | owner-provided VM |
+| Ubuntu 22.04 X11, Wayland | CI (Xvfb, headless Weston) | — (CI evidence only, spec R-048) |
+| Ubuntu 24.04 X11, Wayland | CI (Xvfb, headless Weston) | — (CI evidence only) |
+| Fedora 45 Wayland | CI container (headless Weston) | — (CI evidence only) |
 | Bazzite 45 Wayland | CI container (headless Weston) and a local run on the reference machine | reference machine |
 | Windows 11 24H2 | owner's Windows 11 notebook (local run); GitHub Windows Server runner as extra | owner's notebook and the reference machine dual boot (builds ≥ 26100 verified) |
-| Windows 10 22H2 | local run in the VM | owner-provided VM |
 
 Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. If any 4-increment exceeded 20 MB, measure the combined unmerged candidate head (see Risks). Write `docs/feasibility-report.md` and update AC-048 in `docs/evidence.md`.
 Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
-Needs OK: owner runs or hosts the Windows dual-boot measurements, provides the VMs and the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
+Needs OK: owner runs or hosts the Windows dual-boot measurements, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
 
 ### 6. Plugin ABI v1 document (R-021)
@@ -163,8 +162,8 @@ Work: structured logs and rotation, crash reports, profiling command, UI string 
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
-Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook; Windows 10 in the VM); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
-Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements and the Windows 11 notebook smoke run, and provides the Windows 10 22H2 release-candidate VM; release itself is owner-only.
+Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
+Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements and the Windows 11 notebook smoke run; release itself is owner-only.
 
 ## AC map
 
