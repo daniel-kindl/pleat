@@ -70,7 +70,8 @@ Cost: four manifests change. In the GPUI workspace, `gpui_platform_linux` and
 member cannot turn off default features that the workspace entry keeps on.
 - Root `Cargo.toml`: `[workspace.dependencies] gpui_renderer_wgpu` gets
   `default-features = false`.
-- `gpui_renderer_wgpu`: add `gles = ["wgpu/gles"]` to `default`. Gate `Backends::GL`
+- `gpui_renderer_wgpu`: remove `"gles"` from the Linux `wgpu` dependency's
+  features and add `gles = ["wgpu/gles"]` to `default`. Gate `Backends::GL`
   and the GL-only code paths with `cfg(feature = "gles")`.
 - `gpui_platform_linux`: the renderer is optional (enabled by `wayland` or
   `x11`), so it forwards with a weak dependency, `gles = ["gpui_renderer_wgpu?/gles"]`,
@@ -158,8 +159,9 @@ Platform side (`gpui/src/platform.rs`):
 5. An `Unavailable` frame during a measured series makes the program exit with
    an error and write no further events, so the harness records a failed run
    (an early exit fails every mode). Neither a later frame nor a skipped
-   `frame` event may stand in for it. The report records the cause; the event
-   format needs no new event.
+   `frame` event may stand in for it. The event format needs no new event; the
+   harness records the early exit (it discards the program's stderr today, so
+   4d adds capturing the cause if the report should name it).
 
 ### Wayland
 
@@ -238,7 +240,8 @@ Change:
    is set after device loss (`directx_renderer.rs:399-411`). The Windows window
    queues `(seq, N)` only for a real present. `unavailable::GraphicsRenderer` in
    `gpui_platform_windows/src/graphics.rs`, the stub for builds without
-   `d3d11`, gets the matching method.
+   `d3d11`, gets the matching methods: the new `draw` result and the statistics
+   poll, because `draw_window` is not gated on `d3d11`.
 2. Poll `GetFrameStatistics` on the main thread, in `draw_window`
    (`gpui_platform_windows/src/events.rs:1374`), which runs after each vsync
    tick, outside the `App` borrow. The vsync thread itself cannot touch the
@@ -254,6 +257,13 @@ Change:
    - When the swap chain is recreated (`handle_device_lost`,
      `directx_renderer.rs:323`), present counts restart, so the queued frames
      are reported `Unavailable`.
+3. Convert `SyncQPCTime` to `Instant` from `Instant::now()`, the current
+   `QueryPerformanceCounter` value and the signed difference
+   `(SyncQPCTime − QPC_now) / frequency`, with `checked_add` or `checked_sub`.
+   `QueryPerformanceFrequency` is already used in `vsync.rs:15-21`. `Instant`
+   uses QPC on Windows. `refresh` is `None`: the statistics carry no refresh
+   period.
+
 Facts checked (2026-12-15, the owner's notebook, 60 Hz display, unlocked,
 the probe redrawing every frame for 10 s, both swap-chain paths):
 - `GetFrameStatistics` works on the DirectComposition swap chain as well as
