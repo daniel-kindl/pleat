@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Checks the plugin ABI (docs/abi/v1.md section 14): compiles
+# include/pleat_abi.h as strict C11 for the native target and for wasm32,
+# then builds and runs the golden payload checker.
+#
+# Usage: scripts/check-abi.sh
+# Needs a C compiler (CC, default cc) and clang for the wasm32 check
+# (CLANG, default clang). Set PLEAT_ABI_SKIP_WASM=1 only where clang is
+# missing locally; CI always runs the wasm32 check.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cc="${CC:-cc}"
+clang="${CLANG:-clang}"
+flags=(-std=c11 -Wall -Wextra -Werror -pedantic -I "$root/include")
+out="$root/target/abi"
+mkdir -p "$out"
+
+echo '#include "pleat_abi.h"' > "$out/include.c"
+
+echo "native header: $cc"
+"$cc" "${flags[@]}" -c "$out/include.c" -o "$out/include.o"
+
+if [[ "${PLEAT_ABI_SKIP_WASM:-0}" == "1" ]]; then
+  echo "wasm32 header: SKIPPED (PLEAT_ABI_SKIP_WASM=1)"
+else
+  echo "wasm32 header: $clang"
+  "$clang" "${flags[@]}" --target=wasm32 -ffreestanding -fsyntax-only "$out/include.c"
+fi
+
+echo "golden payloads"
+"$cc" "${flags[@]}" -o "$out/check_golden" "$root/tests/abi/check_golden.c"
+"$out/check_golden" "$root/docs/abi/golden"

@@ -1,0 +1,35 @@
+# Batch of two text chunks. Items start at 8-byte aligned offsets; padding is zero. Spans inside an item are relative to the item.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 42 41 54                                      #    0: header.magic 'PBAT'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+98 00 00 00                                      #    8: header.size = 152 (0x98)
+00 00 00 00                                      #   12: header.reserved = 0
+50 54 58 54                                      #   16: item_magic 'PTXT'
+02 00 00 00                                      #   20: count = 2
+50 54 58 54                                      #   24: item 0 header.magic 'PTXT'
+01 00                                            #   28: item 0 header.version = 1
+00 00                                            #   30: item 0 header.flags = 0
+3e 00 00 00                                      #   32: item 0 header.size = 62 (0x3e)
+00 00 00 00                                      #   36: item 0 header.reserved = 0
+02 00 00 00 01 00 00 00                          #   40: item 0 document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #   48: item 0 revision = 7
+04 00 00 00 00 00 00 00                          #   56: item 0 start = 4
+0a 00 00 00 00 00 00 00                          #   64: item 0 end = 10 (0xa)
+38 00 00 00                                      #   72: item 0 text.offset = 56 (0x38)
+06 00 00 00                                      #   76: item 0 text.length = 6
+68 c3 a9 6c 6c 6f                                #   80: item 0 text: "héllo"
+00 00                                            #   86: padding
+50 54 58 54                                      #   88: item 1 header.magic 'PTXT'
+01 00                                            #   92: item 1 header.version = 1
+00 00                                            #   94: item 1 header.flags = 0
+3b 00 00 00                                      #   96: item 1 header.size = 59 (0x3b)
+00 00 00 00                                      #  100: item 1 header.reserved = 0
+02 00 00 00 01 00 00 00                          #  104: item 1 document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #  112: item 1 revision = 7
+00 00 00 00 00 00 00 00                          #  120: item 1 start = 0
+03 00 00 00 00 00 00 00                          #  128: item 1 end = 3
+38 00 00 00                                      #  136: item 1 text.offset = 56 (0x38)
+03 00 00 00                                      #  140: item 1 text.length = 3
+73 61 79                                         #  144: item 1 text: "say"
+00 00 00 00 00                                   #  147: padding

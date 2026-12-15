@@ -1,0 +1,6 @@
+{
+  "point": "command",
+  "id": "example.upper.run",
+  "title": "Upper case selection",
+  "shortcut": "ctrl+shift+u"
+}

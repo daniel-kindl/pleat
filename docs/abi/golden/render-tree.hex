@@ -1,0 +1,54 @@
+# Render tree of surface 0x0000000100000005: column > [text 'Hello', table(1 column) > row > cell > text 'cell'].
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 52 4e 44                                      #    0: header.magic 'PRND'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+b9 00 00 00                                      #    8: header.size = 185 (0xb9)
+00 00 00 00                                      #   12: header.reserved = 0
+05 00 00 00 01 00 00 00                          #   16: surface = 4294967301 (0x100000005)
+06 00 00 00                                      #   24: count = 6
+00 00 00 00                                      #   28: reserved = 0
+01 00                                            #   32: nodes[0].kind = 1
+00 00                                            #   34: nodes[0].flags = 0
+ff ff ff ff                                      #   36: nodes[0].parent = 4294967295 (0xffffffff)
+00 00 00 00                                      #   40: nodes[0].style = 0
+00 00 00 00                                      #   44: nodes[0].value = 0
+00 00 00 00                                      #   48: nodes[0].text.offset = 0
+00 00 00 00                                      #   52: nodes[0].text.length = 0
+03 00                                            #   56: nodes[1].kind = 3
+00 00                                            #   58: nodes[1].flags = 0
+00 00 00 00                                      #   60: nodes[1].parent = 0
+01 00 00 00                                      #   64: nodes[1].style = 1
+00 00 00 00                                      #   68: nodes[1].value = 0
+b0 00 00 00                                      #   72: nodes[1].text.offset = 176 (0xb0)
+05 00 00 00                                      #   76: nodes[1].text.length = 5
+05 00                                            #   80: nodes[2].kind = 5
+00 00                                            #   82: nodes[2].flags = 0
+00 00 00 00                                      #   84: nodes[2].parent = 0
+00 00 00 00                                      #   88: nodes[2].style = 0
+01 00 00 00                                      #   92: nodes[2].value = 1
+00 00 00 00                                      #   96: nodes[2].text.offset = 0
+00 00 00 00                                      #  100: nodes[2].text.length = 0
+06 00                                            #  104: nodes[3].kind = 6
+00 00                                            #  106: nodes[3].flags = 0
+02 00 00 00                                      #  108: nodes[3].parent = 2
+00 00 00 00                                      #  112: nodes[3].style = 0
+00 00 00 00                                      #  116: nodes[3].value = 0
+00 00 00 00                                      #  120: nodes[3].text.offset = 0
+00 00 00 00                                      #  124: nodes[3].text.length = 0
+07 00                                            #  128: nodes[4].kind = 7
+00 00                                            #  130: nodes[4].flags = 0
+03 00 00 00                                      #  132: nodes[4].parent = 3
+00 00 00 00                                      #  136: nodes[4].style = 0
+00 00 00 00                                      #  140: nodes[4].value = 0
+00 00 00 00                                      #  144: nodes[4].text.offset = 0
+00 00 00 00                                      #  148: nodes[4].text.length = 0
+03 00                                            #  152: nodes[5].kind = 3
+00 00                                            #  154: nodes[5].flags = 0
+04 00 00 00                                      #  156: nodes[5].parent = 4
+01 00 00 00                                      #  160: nodes[5].style = 1
+00 00 00 00                                      #  164: nodes[5].value = 0
+b5 00 00 00                                      #  168: nodes[5].text.offset = 181 (0xb5)
+04 00 00 00                                      #  172: nodes[5].text.length = 4
+48 65 6c 6c 6f                                   #  176: nodes[1] text: "Hello"
+63 65 6c 6c                                      #  181: nodes[5] text: "cell"

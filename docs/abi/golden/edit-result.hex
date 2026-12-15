@@ -1,0 +1,9 @@
+# Edit result: the edit created revision 8.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 45 44 52                                      #    0: header.magic 'PEDR'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+20 00 00 00                                      #    8: header.size = 32 (0x20)
+00 00 00 00                                      #   12: header.reserved = 0
+02 00 00 00 01 00 00 00                          #   16: document = 4294967298 (0x100000002)
+08 00 00 00 00 00 00 00                          #   24: revision = 8

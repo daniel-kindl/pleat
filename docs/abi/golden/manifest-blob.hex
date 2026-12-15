@@ -1,0 +1,31 @@
+# Manifest blob: header and the exact bytes of manifest.json.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 4c 4d 44                                      #    0: header.magic 'PLMD'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+76 01 00 00                                      #    8: header.size = 374 (0x176)
+00 00 00 00                                      #   12: header.reserved = 0
+18 00 00 00                                      #   16: json.offset = 24 (0x18)
+5e 01 00 00                                      #   20: json.length = 350 (0x15e)
+7b 0a 20 20 22 69 64 22 3a 20 22 65 78 61 6d 70  #   24: json bytes 0..16
+6c 65 2e 75 70 70 65 72 22 2c 0a 20 20 22 6e 61  #   40: json bytes 16..32
+6d 65 22 3a 20 22 55 70 70 65 72 20 63 61 73 65  #   56: json bytes 32..48
+22 2c 0a 20 20 22 76 65 72 73 69 6f 6e 22 3a 20  #   72: json bytes 48..64
+22 30 2e 31 2e 30 22 2c 0a 20 20 22 61 70 69 22  #   88: json bytes 64..80
+3a 20 22 30 2e 31 22 2c 0a 20 20 22 61 62 69 22  #  104: json bytes 80..96
+3a 20 31 2c 0a 20 20 22 6b 69 6e 64 22 3a 20 22  #  120: json bytes 96..112
+77 61 73 6d 22 2c 0a 20 20 22 63 61 70 61 62 69  #  136: json bytes 112..128
+6c 69 74 69 65 73 22 3a 20 5b 22 64 6f 63 75 6d  #  152: json bytes 128..144
+65 6e 74 2e 72 65 61 64 22 2c 20 22 64 6f 63 75  #  168: json bytes 144..160
+6d 65 6e 74 2e 65 64 69 74 22 2c 20 22 63 6f 6d  #  184: json bytes 160..176
+6d 61 6e 64 73 2e 72 65 67 69 73 74 65 72 22 5d  #  200: json bytes 176..192
+2c 0a 20 20 22 61 63 74 69 76 61 74 69 6f 6e 22  #  216: json bytes 192..208
+3a 20 5b 22 6f 6e 5f 63 6f 6d 6d 61 6e 64 3a 65  #  232: json bytes 208..224
+78 61 6d 70 6c 65 2e 75 70 70 65 72 2e 72 75 6e  #  248: json bytes 224..240
+22 5d 2c 0a 20 20 22 63 6f 6e 74 72 69 62 75 74  #  264: json bytes 240..256
+65 73 22 3a 20 7b 0a 20 20 20 20 22 63 6f 6d 6d  #  280: json bytes 256..272
+61 6e 64 73 22 3a 20 5b 7b 20 22 69 64 22 3a 20  #  296: json bytes 272..288
+22 65 78 61 6d 70 6c 65 2e 75 70 70 65 72 2e 72  #  312: json bytes 288..304
+75 6e 22 2c 20 22 74 69 74 6c 65 22 3a 20 22 55  #  328: json bytes 304..320
+70 70 65 72 20 63 61 73 65 20 73 65 6c 65 63 74  #  344: json bytes 320..336
+69 6f 6e 22 20 7d 5d 0a 20 20 7d 0a 7d 0a        #  360: json bytes 336..350
