@@ -13,7 +13,7 @@
 #
 # Usage:
 #   git diff <base> HEAD -- docs/perf-exceptions.md | perf-exception.sh entry <pr>
-#   perf-exception.sh approval <pr> <owner> <head-sha>
+#   perf-exception.sh approval <pr> <owner> <head-sha> <author>
 #     Needs GH_TOKEN and GITHUB_REPOSITORY. Tests set REVIEWS_JSON and
 #     COMMENTS_JSON to files instead.
 set -euo pipefail
@@ -49,7 +49,7 @@ fetch() {
 }
 
 check_approval() {
-  local pr="$1" owner="$2" head="$3" reviews comments review_state comment_count
+  local pr="$1" owner="$2" head="$3" author="$4" reviews comments review_state comment_count
   if [[ -n "${REVIEWS_JSON:-}" ]]; then reviews="$(cat "$REVIEWS_JSON")"; else reviews="$(fetch "pulls/${pr}/reviews")"; fi
   if [[ -n "${COMMENTS_JSON:-}" ]]; then comments="$(cat "$COMMENTS_JSON")"; else comments="$(fetch "issues/${pr}/comments")"; fi
 
@@ -62,6 +62,11 @@ check_approval() {
   if [[ "$review_state" == "APPROVED" ]]; then
     echo "owner approved head ${head}"
     return 0
+  fi
+
+  if [[ "$author" != "$owner" ]]; then
+    echo "error: no owner approval of head ${head} (latest owner review: ${review_state}). The owner must approve the head commit in a review." >&2
+    return 1
   fi
 
   comment_count="$(jq --arg owner "$owner" --arg phrase "perf-exception approved ${head}" '
@@ -77,6 +82,6 @@ check_approval() {
 
 case "${1:-}" in
   entry) check_entry "${2:?usage: entry <pr>}" ;;
-  approval) check_approval "${2:?pr}" "${3:?owner}" "${4:?head-sha}" ;;
-  *) echo "usage: perf-exception.sh entry <pr> | approval <pr> <owner> <head-sha>" >&2; exit 64 ;;
+  approval) check_approval "${2:?pr}" "${3:?owner}" "${4:?head-sha}" "${5:?author}" ;;
+  *) echo "usage: perf-exception.sh entry <pr> | approval <pr> <owner> <head-sha> <author>" >&2; exit 64 ;;
 esac

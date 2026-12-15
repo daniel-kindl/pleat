@@ -110,13 +110,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           OWNER: ${{ github.repository_owner }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           if [[ -z "$PR_NUMBER" ]]; then
             echo "error: size regression on push" >&2
             exit 1
           fi
           git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER"
-          scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA"
+          scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA" "$AUTHOR"
 
   validate:
     name: validate

@@ -7,7 +7,7 @@ both:
 - The pull request adds a row below whose "Pull request" cell is `#<number>`
   and whose Rationale is not empty.
 - The owner approved the current head commit: an approving review of that
-  commit, or, when the owner authored the pull request, a comment containing
+  commit, or, only when the owner authored the pull request, a comment containing
   `perf-exception approved <head-sha>`. Then re-run the failed CI job.
 
 A new push needs a new approval. The ceilings of the spec's budget table stay mandatory;

@@ -42,7 +42,7 @@ approval() {
   printf '%s' "$1" > "$tmp/reviews.json"
   printf '%s' "$2" > "$tmp/comments.json"
   REVIEWS_JSON="$tmp/reviews.json" COMMENTS_JSON="$tmp/comments.json" \
-    "$here/perf-exception.sh" approval 42 owner HEADSHA
+    "$here/perf-exception.sh" approval 42 owner HEADSHA "${3:-owner}"
 }
 expect 0 "approval: owner review of head" approval '[{"user":{"login":"owner"},"state":"APPROVED","commit_id":"HEADSHA"}]' '[]'
 expect 1 "approval: owner review of old commit" approval '[{"user":{"login":"owner"},"state":"APPROVED","commit_id":"OLD"}]' '[]'
@@ -50,6 +50,8 @@ expect 1 "approval: review dismissed later" approval '[{"user":{"login":"owner"}
 expect 1 "approval: other user" approval '[{"user":{"login":"someone"},"state":"APPROVED","commit_id":"HEADSHA"}]' '[]'
 expect 0 "approval: owner comment for head" approval '[]' '[{"user":{"login":"owner"},"body":"perf-exception approved HEADSHA"}]'
 expect 1 "approval: owner comment for old head" approval '[]' '[{"user":{"login":"owner"},"body":"perf-exception approved OLD"}]'
+expect 1 "approval: owner comment on another author's pull request" approval '[]' '[{"user":{"login":"owner"},"body":"perf-exception approved HEADSHA"}]' someone
+expect 0 "approval: review on another author's pull request" approval '[{"user":{"login":"owner"},"state":"APPROVED","commit_id":"HEADSHA"}]' '[]' someone
 expect 1 "approval: comment by other user" approval '[]' '[{"user":{"login":"someone"},"body":"perf-exception approved HEADSHA"}]'
 
 if (( failures > 0 )); then
