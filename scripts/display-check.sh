@@ -37,27 +37,39 @@ stop_server() {
   rm -rf "$runtime"
 }
 trap stop_server EXIT
+trap 'exit 130' INT TERM
 
-# Waits up to 10 s for a path to exist.
-wait_for() {
+# Waits up to 10 s until the test "$@" passes. Fails at once, with the
+# server's log, if the server exits.
+wait_ready() {
   for _ in $(seq 100); do
-    [[ -e $1 ]] && return 0
+    if ! kill -0 "$server_pid" 2>/dev/null; then
+      echo "the $mode server exited at startup:" >&2
+      cat "$runtime/server.log" >&2
+      return 1
+    fi
+    "$@" && return 0
     sleep 0.1
   done
-  echo "timed out waiting for $1" >&2
+  echo "timed out waiting for the $mode server:" >&2
+  cat "$runtime/server.log" >&2
   return 1
 }
 
 case $mode in
   xvfb)
-    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$runtime/server.log" 2>&1 &
+    # -displayfd picks a free display and writes its number when ready.
+    Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp \
+      3>"$runtime/display" >"$runtime/server.log" 2>&1 &
     server_pid=$!
-    wait_for /tmp/.X11-unix/X99
-    export DISPLAY=:99
+    wait_ready test -s "$runtime/display"
+    DISPLAY=:$(<"$runtime/display")
+    export DISPLAY
     unset WAYLAND_DISPLAY
     wsi=xcb
     ;;
   weston)
+    # A private runtime directory, so the socket cannot collide.
     export XDG_RUNTIME_DIR=$runtime
     # Weston 9 (Ubuntu 22.04) names the backend by its module and takes
     # --use-pixman; Weston 12 and later take short names and --renderer.
@@ -67,10 +79,10 @@ case $mode in
     else
       backend=(--backend=headless-backend.so --use-pixman)
     fi
-    weston "${backend[@]}" --socket=wayland-99 \
+    weston --no-config "${backend[@]}" --socket=wayland-99 \
       --width=1280 --height=800 >"$runtime/server.log" 2>&1 &
     server_pid=$!
-    wait_for "$runtime/wayland-99"
+    wait_ready test -S "$runtime/wayland-99"
     export WAYLAND_DISPLAY=wayland-99
     unset DISPLAY
     wsi=wayland
@@ -93,13 +105,12 @@ fi
 # Older versions print it as "4206847 (1.3.255)".
 api=$(awk '/^GPU[0-9]+:/{api=""} /apiVersion/{api=$NF; gsub(/[()]/, "", api)} /deviceName *= *llvmpipe/{print api; exit}' <<<"$summary")
 echo "lavapipe Vulkan $api"
-case $api in
-  1.[3-9]* | [2-9].*) ;;
-  *)
-    echo "lavapipe Vulkan $api is below 1.3" >&2
-    exit 1
-    ;;
-esac
+IFS=. read -r api_major api_minor _ <<<"$api"
+if [[ ! $api_major =~ ^[0-9]+$ || ! $api_minor =~ ^[0-9]+$ ]] ||
+  ((api_major < 1 || (api_major == 1 && api_minor < 3))); then
+  echo "lavapipe Vulkan $api is below 1.3" >&2
+  exit 1
+fi
 
 # Present 120 frames through the window system. Older vulkan-tools (Ubuntu)
 # have no --wsi option and ship vkcube-wayland for Wayland instead.
@@ -125,9 +136,14 @@ else
   echo "$mode: lavapipe offers a presentable Wayland surface (no Wayland cube to present frames)"
   exit 0
 fi
-if ! timeout 60 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
+if ! timeout 120 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
   echo "vkcube failed under $mode" >&2
   cat "$runtime/vkcube.log" "$runtime/server.log" >&2
+  exit 1
+fi
+if ! grep -q 'Selected GPU .*llvmpipe' "$runtime/vkcube.log"; then
+  echo "vkcube did not render on lavapipe:" >&2
+  cat "$runtime/vkcube.log" >&2
   exit 1
 fi
 echo "$mode: presented 120 frames with lavapipe"

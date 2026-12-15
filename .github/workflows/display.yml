@@ -68,7 +68,7 @@ jobs:
           # The tags follow updates within the release, as users' systems do.
           - name: fedora-45
             image: registry.fedoraproject.org/fedora:45
-            packages: weston mesa-vulkan-drivers vulkan-tools
+            packages: weston mesa-vulkan-drivers vulkan-tools libxkbcommon-x11
           # Bazzite is a multi-GB desktop image without Weston; Weston comes
           # from the Fedora repositories, which the image keeps enabled.
           - name: bazzite-45
@@ -101,9 +101,15 @@ jobs:
           podman run --rm -v "$PWD/scripts:/scripts:ro" -e PACKAGES "$IMAGE" bash -c '
             set -euo pipefail
             grep -E "^(NAME|VERSION)=" /etc/os-release
-            # PACKAGES is a space-separated list.
-            # shellcheck disable=SC2086
-            dnf -y -q install $PACKAGES
+            read -ra packages <<<"$PACKAGES"
+            dnf -y -q install -- "${packages[@]}"
             rpm -q weston mesa-vulkan-drivers
+            # The R-003 runtime libraries that the pleat binary will link.
+            libraries=$(ldconfig -p)
+            for library in libvulkan.so.1 libwayland-client.so.0 libxkbcommon.so.0 \
+              libxkbcommon-x11.so.0 libxcb.so.1 libX11-xcb.so.1 libfontconfig.so.1 \
+              libfreetype.so.6; do
+              grep -q -F "$library " <<<"$libraries" || { echo "missing $library" >&2; exit 1; }
+            done
             /scripts/display-check.sh weston
           '
