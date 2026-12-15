@@ -204,10 +204,13 @@ typedef struct pleat_render_node {
   pleat_span text; /* TEXT: the text; IMAGE: the image path; otherwise 0, 0 */
 } pleat_render_node;
 
-/* A complete retained tree for one surface, nodes in pre-order. */
+/* A complete retained tree for one surface, nodes in pre-order. A tree
+ * built from a document names it and its revision; otherwise both are 0. */
 typedef struct pleat_render_tree {
   pleat_header header; /* PLEAT_MAGIC_RENDER_TREE */
   pleat_handle surface;
+  pleat_handle document;
+  uint64_t revision;
   uint32_t count;
   uint32_t reserved; /* 0 */
   /* followed by count pleat_render_node, then the text bytes */
@@ -420,10 +423,12 @@ PLEAT_ASSERT_LAYOUT(pleat_render_node, style, 8);
 PLEAT_ASSERT_LAYOUT(pleat_render_node, value, 12);
 PLEAT_ASSERT_LAYOUT(pleat_render_node, text, 16);
 
-PLEAT_ASSERT_SIZE(pleat_render_tree, 32);
+PLEAT_ASSERT_SIZE(pleat_render_tree, 48);
 PLEAT_ASSERT_LAYOUT(pleat_render_tree, surface, 16);
-PLEAT_ASSERT_LAYOUT(pleat_render_tree, count, 24);
-PLEAT_ASSERT_LAYOUT(pleat_render_tree, reserved, 28);
+PLEAT_ASSERT_LAYOUT(pleat_render_tree, document, 24);
+PLEAT_ASSERT_LAYOUT(pleat_render_tree, revision, 32);
+PLEAT_ASSERT_LAYOUT(pleat_render_tree, count, 40);
+PLEAT_ASSERT_LAYOUT(pleat_render_tree, reserved, 44);
 
 PLEAT_ASSERT_SIZE(pleat_command, 64);
 PLEAT_ASSERT_LAYOUT(pleat_command, document, 16);
@@ -436,11 +441,22 @@ PLEAT_ASSERT_LAYOUT(pleat_command, arguments, 56);
 PLEAT_ASSERT_SIZE(pleat_manifest_blob, 24);
 PLEAT_ASSERT_LAYOUT(pleat_manifest_blob, json, 16);
 
-/* The tables: a 16-byte header, then one pointer per function. */
-PLEAT_ASSERT_SIZE(pleat_host_v1, 16 + 8 * sizeof(void (*)(void)));
-PLEAT_ASSERT_SIZE(pleat_plugin_v1, 16 + 3 * sizeof(void (*)(void)));
-PLEAT_ASSERT_LAYOUT(pleat_host_v1, input_read, 16);
-PLEAT_ASSERT_LAYOUT(pleat_plugin_v1, activate, 16);
+/* The tables: a 16-byte header, then one pointer per function, in this
+ * order. A reordered slot breaks every existing plugin. */
+#define PLEAT_SLOT(index) (16 + (index) * sizeof(void (*)(void)))
+PLEAT_ASSERT_SIZE(pleat_host_v1, PLEAT_SLOT(8));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, input_read, PLEAT_SLOT(0));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, output_write, PLEAT_SLOT(1));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, error_set, PLEAT_SLOT(2));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, error_get, PLEAT_SLOT(3));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, is_cancelled, PLEAT_SLOT(4));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, log, PLEAT_SLOT(5));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, request, PLEAT_SLOT(6));
+PLEAT_ASSERT_LAYOUT(pleat_host_v1, result_read, PLEAT_SLOT(7));
+PLEAT_ASSERT_SIZE(pleat_plugin_v1, PLEAT_SLOT(3));
+PLEAT_ASSERT_LAYOUT(pleat_plugin_v1, activate, PLEAT_SLOT(0));
+PLEAT_ASSERT_LAYOUT(pleat_plugin_v1, deactivate, PLEAT_SLOT(1));
+PLEAT_ASSERT_LAYOUT(pleat_plugin_v1, invoke, PLEAT_SLOT(2));
 
 #ifdef __cplusplus
 }

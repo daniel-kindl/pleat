@@ -1,0 +1,16 @@
+# Malformed command: the empty arguments span has offset 200, not 0.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 43 4d 44                                      #    0: header.magic 'PCMD'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+51 00 00 00                                      #    8: header.size = 81 (0x51)
+00 00 00 00                                      #   12: header.reserved = 0
+02 00 00 00 01 00 00 00                          #   16: document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #   24: revision = 7
+04 00 00 00 00 00 00 00                          #   32: anchor = 4
+0a 00 00 00 00 00 00 00                          #   40: head = 10 (0xa)
+40 00 00 00                                      #   48: command.offset = 64 (0x40)
+11 00 00 00                                      #   52: command.length = 17 (0x11)
+c8 00 00 00                                      #   56: arguments.offset = 200 (0xc8)
+00 00 00 00                                      #   60: arguments.length = 0
+65 78 61 6d 70 6c 65 2e 75 70 70 65 72 2e 72 75 6e #   64: command: "example.upper.run"
