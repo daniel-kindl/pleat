@@ -1,0 +1,427 @@
+//! Headless editing kernel of Pleat (spec R-005, R-006, R-008).
+//!
+//! This is the minimal start of the kernel for the feasibility prototype
+//! (plan increment 3): one text buffer with a document revision, one caret
+//! with a selection, caret movement and deletion by grapheme cluster, and
+//! undo and redo. It has no UI dependency.
+//!
+//! All offsets are UTF-8 byte offsets into the text. An offset must lie on a
+//! character boundary; a public method rejects any other offset with an
+//! [`EditError`] and never panics on it. The rope that stores the text is an
+//! implementation detail, so another storage backend can replace it without a
+//! change to this interface (R-006).
+
+mod grapheme;
+
+use std::fmt;
+use std::ops::Range;
+
+use ropey::Rope;
+
+/// A selection: the anchor stays fixed while the head (the caret) moves.
+///
+/// When anchor and head are equal, the selection is empty and is just the
+/// caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    anchor: usize,
+    head: usize,
+}
+
+impl Selection {
+    /// A selection from `anchor` to `head`, both byte offsets.
+    #[must_use]
+    pub const fn new(anchor: usize, head: usize) -> Self {
+        Self { anchor, head }
+    }
+
+    /// An empty selection: the caret at `offset`.
+    #[must_use]
+    pub const fn caret(offset: usize) -> Self {
+        Self::new(offset, offset)
+    }
+
+    /// The fixed end of the selection.
+    #[must_use]
+    pub const fn anchor(self) -> usize {
+        self.anchor
+    }
+
+    /// The moving end of the selection: the caret.
+    #[must_use]
+    pub const fn head(self) -> usize {
+        self.head
+    }
+
+    /// The lower offset of the two ends.
+    #[must_use]
+    pub const fn start(self) -> usize {
+        if self.anchor < self.head {
+            self.anchor
+        } else {
+            self.head
+        }
+    }
+
+    /// The higher offset of the two ends.
+    #[must_use]
+    pub const fn end(self) -> usize {
+        if self.anchor < self.head {
+            self.head
+        } else {
+            self.anchor
+        }
+    }
+
+    /// Whether the selection covers no text.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.anchor == self.head
+    }
+
+    /// The selected byte range, from [`start`](Self::start) to
+    /// [`end`](Self::end).
+    #[must_use]
+    pub const fn range(self) -> Range<usize> {
+        self.start()..self.end()
+    }
+}
+
+/// A rejected offset or range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditError {
+    /// The offset is past the end of the text.
+    OutOfBounds {
+        /// The rejected offset.
+        offset: usize,
+        /// The text length in bytes.
+        len: usize,
+    },
+    /// The offset is inside a multi-byte character.
+    NotCharBoundary {
+        /// The rejected offset.
+        offset: usize,
+    },
+    /// The range starts after it ends.
+    InvertedRange {
+        /// The range start.
+        start: usize,
+        /// The range end.
+        end: usize,
+    },
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfBounds { offset, len } => {
+                write!(
+                    formatter,
+                    "offset {offset} is past the end of the text ({len} bytes)"
+                )
+            }
+            Self::NotCharBoundary { offset } => {
+                write!(formatter, "offset {offset} is inside a character")
+            }
+            Self::InvertedRange { start, end } => {
+                write!(formatter, "range {start}..{end} starts after it ends")
+            }
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+/// One recorded change: the text at `start` that was `removed` became
+/// `inserted`, and the selection went from `before` to `after`.
+#[derive(Clone, Debug)]
+struct Change {
+    start: usize,
+    removed: String,
+    inserted: String,
+    before: Selection,
+    after: Selection,
+}
+
+/// A text buffer with one selection and undo history.
+///
+/// Every change to the text, including undo and redo, raises the
+/// [revision](Self::revision) by one. Moving the caret or the selection does
+/// not change the text, so it keeps the revision and records no history.
+#[derive(Clone, Debug, Default)]
+pub struct Buffer {
+    rope: Rope,
+    selection: Selection,
+    revision: u64,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self::caret(0)
+    }
+}
+
+impl Buffer {
+    /// An empty buffer at revision 0.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A buffer that holds `text`, with the caret at offset 0, at revision 0
+    /// and with no history.
+    #[must_use]
+    pub fn from_text(text: &str) -> Self {
+        Self {
+            rope: Rope::from_str(text),
+            ..Self::default()
+        }
+    }
+
+    /// The whole text.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.rope.to_string()
+    }
+
+    /// The text in `range`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditError`] if the range is inverted, past the end, or
+    /// does not start and end on character boundaries.
+    pub fn slice(&self, range: Range<usize>) -> Result<String, EditError> {
+        self.check_range(&range)?;
+        Ok(self.rope.byte_slice(range).to_string())
+    }
+
+    /// The text length in bytes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rope.len_bytes()
+    }
+
+    /// Whether the text is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The document revision. It starts at 0 and rises by one with each
+    /// change to the text.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The current selection.
+    #[must_use]
+    pub const fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    /// Whether [`undo`](Self::undo) has a change to revert.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether [`redo`](Self::redo) has a change to apply again.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Sets the selection. Both ends may be anywhere on a character
+    /// boundary, also inside a grapheme cluster.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditError`] if an end is past the text or inside a
+    /// character. The selection then stays unchanged.
+    pub fn set_selection(&mut self, selection: Selection) -> Result<(), EditError> {
+        self.check_offset(selection.anchor)?;
+        self.check_offset(selection.head)?;
+        self.selection = selection;
+        Ok(())
+    }
+
+    /// Types `text`: it replaces the selection, and the caret goes to the
+    /// end of the inserted text. If that leaves the text as it was, only the
+    /// caret moves: no new revision and no history.
+    pub fn insert(&mut self, text: &str) {
+        let range = self.selection.range();
+        self.apply(range, text);
+    }
+
+    /// Replaces the text in `range` with `text`. The caret goes to the end of
+    /// the inserted text. If that leaves the text as it was, only the caret
+    /// moves: no new revision and no history.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditError`] if the range is inverted, past the end, or
+    /// does not start and end on character boundaries. The buffer then stays
+    /// unchanged.
+    pub fn replace(&mut self, range: Range<usize>, text: &str) -> Result<(), EditError> {
+        self.check_range(&range)?;
+        self.apply(range, text);
+        Ok(())
+    }
+
+    /// Backspace: deletes the selection, or the grapheme cluster before the
+    /// caret if the selection is empty. A caret inside a cluster deletes that
+    /// whole cluster, so no part of a cluster is left behind.
+    pub fn delete_backward(&mut self) {
+        let range = if self.selection.is_empty() {
+            let head = self.selection.head;
+            if head == 0 {
+                return;
+            }
+            // The next boundary after the previous one is the caret itself,
+            // or the end of the cluster that contains the caret.
+            let start = grapheme::previous_boundary(&self.rope, head);
+            start..grapheme::next_boundary(&self.rope, start)
+        } else {
+            self.selection.range()
+        };
+        self.apply(range, "");
+    }
+
+    /// Delete: deletes the selection, or the grapheme cluster after the
+    /// caret if the selection is empty. A caret inside a cluster deletes that
+    /// whole cluster, so no part of a cluster is left behind.
+    pub fn delete_forward(&mut self) {
+        let range = if self.selection.is_empty() {
+            let head = self.selection.head;
+            if head == self.len() {
+                return;
+            }
+            // The previous boundary before the next one is the caret itself,
+            // or the start of the cluster that contains the caret.
+            let end = grapheme::next_boundary(&self.rope, head);
+            grapheme::previous_boundary(&self.rope, end)..end
+        } else {
+            self.selection.range()
+        };
+        self.apply(range, "");
+    }
+
+    /// Moves the caret one grapheme cluster left. With `extend`, the anchor
+    /// stays and the selection grows or shrinks. Without it, a non-empty
+    /// selection collapses to its start, and an empty one moves.
+    pub fn move_left(&mut self, extend: bool) {
+        self.selection = if extend {
+            Selection::new(
+                self.selection.anchor,
+                grapheme::previous_boundary(&self.rope, self.selection.head),
+            )
+        } else if self.selection.is_empty() {
+            Selection::caret(grapheme::previous_boundary(&self.rope, self.selection.head))
+        } else {
+            Selection::caret(self.selection.start())
+        };
+    }
+
+    /// Moves the caret one grapheme cluster right. With `extend`, the anchor
+    /// stays and the selection grows or shrinks. Without it, a non-empty
+    /// selection collapses to its end, and an empty one moves.
+    pub fn move_right(&mut self, extend: bool) {
+        self.selection = if extend {
+            Selection::new(
+                self.selection.anchor,
+                grapheme::next_boundary(&self.rope, self.selection.head),
+            )
+        } else if self.selection.is_empty() {
+            Selection::caret(grapheme::next_boundary(&self.rope, self.selection.head))
+        } else {
+            Selection::caret(self.selection.end())
+        };
+    }
+
+    /// Reverts the latest change and restores the selection from before it.
+    /// Returns `false`, and changes nothing, if there is no change to revert.
+    pub fn undo(&mut self) -> bool {
+        let Some(change) = self.undo.pop() else {
+            return false;
+        };
+        let start = change.start;
+        self.splice(start..start + change.inserted.len(), &change.removed);
+        self.selection = change.before;
+        self.redo.push(change);
+        true
+    }
+
+    /// Applies the latest reverted change again and restores the selection
+    /// from after it. Returns `false`, and changes nothing, if there is no
+    /// reverted change.
+    pub fn redo(&mut self) -> bool {
+        let Some(change) = self.redo.pop() else {
+            return false;
+        };
+        let start = change.start;
+        self.splice(start..start + change.removed.len(), &change.inserted);
+        self.selection = change.after;
+        self.undo.push(change);
+        true
+    }
+
+    /// Replaces a checked range, puts the caret after the new text, records
+    /// the change and clears the redo history. An edit that leaves the text
+    /// as it was only moves the caret: it keeps the revision and the history.
+    fn apply(&mut self, range: Range<usize>, text: &str) {
+        let after = Selection::caret(range.start + text.len());
+        let removed = self.rope.byte_slice(range.clone()).to_string();
+        if removed == text {
+            self.selection = after;
+            return;
+        }
+        let before = self.selection;
+        self.splice(range.clone(), text);
+        self.selection = after;
+        self.undo.push(Change {
+            start: range.start,
+            removed,
+            inserted: text.to_owned(),
+            before,
+            after,
+        });
+        self.redo.clear();
+    }
+
+    /// Replaces a checked byte range in the rope and raises the revision.
+    fn splice(&mut self, range: Range<usize>, text: &str) {
+        let start = self.rope.byte_to_char(range.start);
+        let end = self.rope.byte_to_char(range.end);
+        self.rope.remove(start..end);
+        self.rope.insert(start, text);
+        self.revision += 1;
+    }
+
+    fn check_offset(&self, offset: usize) -> Result<(), EditError> {
+        let len = self.len();
+        if offset > len {
+            return Err(EditError::OutOfBounds { offset, len });
+        }
+        if self.rope.char_to_byte(self.rope.byte_to_char(offset)) != offset {
+            return Err(EditError::NotCharBoundary { offset });
+        }
+        Ok(())
+    }
+
+    fn check_range(&self, range: &Range<usize>) -> Result<(), EditError> {
+        if range.start > range.end {
+            return Err(EditError::InvertedRange {
+                start: range.start,
+                end: range.end,
+            });
+        }
+        self.check_offset(range.start)?;
+        self.check_offset(range.end)
+    }
+}
+
+#[cfg(test)]
+mod tests;
