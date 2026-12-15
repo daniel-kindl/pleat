@@ -32,3 +32,7 @@ print_stdout = "warn"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# SHA-256 of the 100 MB fixture is slow unoptimized; tests hash it.
+[profile.dev.package.sha2]
+opt-level = 3

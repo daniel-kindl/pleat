@@ -21,6 +21,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 
 - Format: `cargo fmt --all --check`
 - Lint: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- Lint the Windows-only code from Linux (needs
+  `rustup target add x86_64-pc-windows-msvc`): the same command with
+  `--target x86_64-pc-windows-msvc`
 - Test: `cargo test --workspace --locked`
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
@@ -32,6 +35,10 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
   `(cd target/fixtures && sha256sum -c fixtures-v1.sha256)`. Never commit them. A change to the output needs a new
   fixture version.
+- Benchmarks: `target/release/pleat-bench --app <program>`; see
+  [docs/benchmark.md](docs/benchmark.md). Harness check against the test
+  target: `target/release/pleat-bench --app target/release/pleat-bench-target
+  --quick --evict none`.
 
 CI (`.github/workflows/ci.yml`) runs all of these on Linux (ubuntu-22.04, the
 glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
