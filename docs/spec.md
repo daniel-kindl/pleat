@@ -282,6 +282,6 @@ Proposed glossary for a future `CONTEXT.md`: **kernel** (headless authoritative 
 | 0.3.0 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | R-001, 003, 008–010a, 015, 020, 024a, 025, 027, 030, 032a, 033, 038a, 041, 042, 047, 048 and benchmark protocol: second-round findings | `docs/spec.md` @ 378d06d | Astra: REQUEST CHANGES; Neon: READY | none |
 | 0.3.1 | SUPERSEDED | Claude Opus 5.5 (editor) / 2026-12-15 | R-047 peer verification and AC, R-024a restart, R-032a separators, header | `docs/spec.md` @ 8fee449 (requirement text; later commits change only status metadata) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
 | 0.3.2 | APPROVED (current) | Claude Opus 5.5 (editor) / 2026-12-15 | AC-003: Windows 11 smoke on the owner's notebook instead of CI | `docs/spec.md` @ 77bc432 (requirement text) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
-| 0.3.3 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | D-016; R-003, AC-003, R-048, C-008: Windows 10 best-effort, no VMs | this commit | NOT RUN | none |
+| 0.3.3 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | D-016; R-003, AC-003, R-048, C-008, AC-008, AC-039a, out of scope, benchmark protocol: Windows 10 best-effort, no VMs | this commit | NOT RUN | none |
 
 Next authorized action: independent review of 0.3.3, then owner approval. Implementation needs the owner's instruction per increment. Approval does not authorize implementation.
