@@ -77,29 +77,25 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Bazzite image needs about 11 GB unpacked. Remove preinstalled
-      # toolchains that these jobs do not use, and record the space.
-      - name: Free disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
-
+      # Podman, not Docker: the Bazzite image has more layers than Docker's
+      # overlay2 driver accepts ("max depth exceeded"). It needs about 11 GB
+      # unpacked; the log records the free space.
       - name: Pull the image
         env:
           IMAGE: ${{ matrix.image }}
         run: |
-          docker pull -q "$IMAGE"
-          docker image ls "$IMAGE"
-          df -h /
+          podman --version
+          df -h / "$HOME"
+          podman pull -q "$IMAGE"
+          podman image ls "$IMAGE"
+          df -h / "$HOME"
 
       - name: Check headless Weston with lavapipe
         env:
           IMAGE: ${{ matrix.image }}
           PACKAGES: ${{ matrix.packages }}
         run: |
-          docker run --rm -v "$PWD/scripts:/scripts:ro" -e PACKAGES "$IMAGE" bash -c '
+          podman run --rm -v "$PWD/scripts:/scripts:ro" -e PACKAGES "$IMAGE" bash -c '
             set -euo pipefail
             grep -E "^(NAME|VERSION)=" /etc/os-release
             # PACKAGES is a space-separated list.
