@@ -12,7 +12,11 @@ tools="$(rustc --print sysroot)/lib/rustlib/${host}/bin"
 case "$host" in
   *-linux-gnu)
     max_glibc="2.35"
-    versions="$("$tools/llvm-readobj" --dyn-syms "$binary" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -uV)"
+    versions="$("$tools/llvm-readobj" --dyn-syms "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -uV)"
+    if [[ -z "$versions" ]]; then
+      echo "error: no glibc symbol versions found; the llvm-readobj output format may have changed" >&2
+      exit 1
+    fi
     echo "glibc symbol versions: $(echo "$versions" | tr '\n' ' ')"
     highest="$(printf '%s\n%s\n' "$versions" "$max_glibc" | sort -V | tail -n 1)"
     if [[ "$highest" != "$max_glibc" ]]; then
@@ -21,9 +25,13 @@ case "$host" in
     fi
     ;;
   *-windows-msvc)
-    dlls="$("$tools/llvm-readobj.exe" --coff-imports "$binary" | sed -n 's/^ *Name: //p' | sort -u)"
+    dlls="$("$tools/llvm-readobj.exe" --coff-imports "$binary" | tr -d '\r' | sed -n 's/^ *Name: //p' | sort -u)"
+    if [[ -z "$dlls" ]]; then
+      echo "error: no imported DLLs found; the llvm-readobj output format may have changed" >&2
+      exit 1
+    fi
     echo "imported DLLs: $(echo "$dlls" | tr '\n' ' ')"
-    if grep -iqE '^(vcruntime|msvcp)' <<< "$dlls"; then
+    if grep -iqE '^(vcruntime|msvcp|msvcr|concrt|vcomp)' <<< "$dlls"; then
       echo "error: binary imports the Visual C++ runtime; link the CRT statically" >&2
       exit 1
     fi

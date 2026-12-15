@@ -8,20 +8,24 @@ on:
     types: [opened, synchronize, reopened]
   # An owner approval can unblock a recorded performance exception (R-042).
   pull_request_review:
-    types: [submitted]
+    types: [submitted, dismissed]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+# A review run gets its own group, so a review never cancels a push run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}-${{ github.event.review.id || 'code' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   rust:
     name: rust (${{ matrix.os }})
+    # A review re-runs CI only on an open pull request, and a plain comment
+    # review never does.
+    if: ${{ github.event_name != 'pull_request_review' || (github.event.pull_request.state == 'open' && github.event.review.state != 'commented') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -72,7 +76,10 @@ jobs:
         run: |
           git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
           if [[ -f "$RUNNER_TEMP/base/Cargo.toml" ]]; then
-            cargo build --manifest-path "$RUNNER_TEMP/base/Cargo.toml" --workspace --release --locked
+            # Build inside the base tree, so its own .cargo/config.toml applies,
+            # with the same toolchain as the head build.
+            toolchain="$(rustup show active-toolchain | cut -d ' ' -f 1)"
+            (cd "$RUNNER_TEMP/base" && RUSTUP_TOOLCHAIN="$toolchain" cargo build --workspace --release --locked)
           else
             echo "the base branch has no Cargo workspace: no baseline"
           fi
@@ -85,7 +92,8 @@ jobs:
         run: |
           base_binary="$RUNNER_TEMP/base/target/release/pleat$EXE"
           status=0
-          if [[ "$IS_PR" == "true" && -f "$base_binary" ]]; then
+          # A base workspace without its binary fails in size-gate.sh.
+          if [[ "$IS_PR" == "true" && -f "$RUNNER_TEMP/base/Cargo.toml" ]]; then
             scripts/size-gate.sh "target/release/pleat$EXE" "$base_binary" || status=$?
           else
             scripts/size-gate.sh "target/release/pleat$EXE" || status=$?
@@ -112,8 +120,12 @@ jobs:
 
   validate:
     name: validate
+    if: ${{ github.event_name != 'pull_request_review' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
