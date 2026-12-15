@@ -1,7 +1,7 @@
 # Evidence matrix
 
 Maps each [Initial] and [Foundation] acceptance criterion of the approved
-specification ([spec.md](spec.md), 0.3.1, requirement text @ 8fee449) to its
+specification ([spec.md](spec.md), 0.3.3, requirement text @ f8fa092) to its
 check and latest result (spec R-044, §8). [Vision] ACs are out of scope for the
 first release and not listed.
 

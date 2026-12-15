@@ -4,8 +4,8 @@ Pleat: portable desktop text editor. Rust, GPUI, WASM and native plugins.
 
 ## Specification
 
-- [docs/spec.md](docs/spec.md) is APPROVED at version 0.3.1 (requirement text
-  @ 8fee449). Implementation follows that exact text. A change to it needs a new
+- [docs/spec.md](docs/spec.md) is APPROVED at version 0.3.3 (requirement text
+  @ f8fa092). Implementation follows that exact text. A change to it needs a new
   review and owner approval.
 - Approval does not authorize implementation. Feature work starts only on the
   owner's instruction, planned first with dk-plan. The first increment is the
@@ -13,6 +13,7 @@ Pleat: portable desktop text editor. Rust, GPUI, WASM and native plugins.
 - Terms: [CONTEXT.md](CONTEXT.md). Evidence per acceptance criterion:
   [docs/evidence.md](docs/evidence.md). Dependency rationale:
   [docs/dependencies.md](docs/dependencies.md).
+- The implementation plan is [docs/plan.md](docs/plan.md).
 
 ## Commands
 
