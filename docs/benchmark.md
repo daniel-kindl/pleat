@@ -69,7 +69,8 @@ MB is 1,000,000 bytes. p95 uses the nearest-rank method: the value at index
 `ceil(0.95 × n) − 1` of the sorted samples, the 19th of 20 runs.
 
 A run fails when it times out, misses events, or the program exits before
-the launcher kills it, even after `done`. One failed run fails its metric:
+the launcher kills it, even after `done` (the launcher checks again 200 ms
+after `done`). One failed run fails its metric:
 the metric has no value, not a value from the other runs. A scroll run also
 fails when its frames span less than 95% of the requested time. After each
 run the launcher kills the program and all its descendants.

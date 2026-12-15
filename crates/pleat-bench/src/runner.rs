@@ -27,6 +27,8 @@ pub const SCROLL_FIXTURE: &str = "fixtures-v1-100k-lines.txt";
 pub const OPEN_FIXTURE: &str = "fixtures-v1-100mb.txt";
 
 const POLL: Duration = Duration::from_millis(2);
+/// Time after `done` in which the program must not exit.
+const EXIT_GRACE: Duration = Duration::from_millis(200);
 const NS_PER_MS: f64 = 1_000_000.0;
 const BYTES_PER_MB: f64 = 1_000_000.0;
 
@@ -714,9 +716,14 @@ impl Runner<'_> {
         let fixture = self.fixture(fixture);
         let mut launch = self.launch(mode, Some(&fixture))?;
         launch.wait_ready(self.options.ready_timeout)?;
-        launch.wait_until("done", work + self.options.mode_timeout, |events| {
+        let events = launch.wait_until("done", work + self.options.mode_timeout, |events| {
             events.iter().any(|event| event.kind == "done")
-        })
+        })?;
+        // An exit right after `done` can race the poll; a short grace period
+        // catches it, so a program that crashes on completion fails the run.
+        thread::sleep(EXIT_GRACE);
+        launch.alive()?;
+        Ok(events)
     }
 
     fn values(events: &[Event], kind: &str, field: &str) -> Result<Vec<u64>, String> {
