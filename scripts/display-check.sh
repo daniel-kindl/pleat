@@ -126,7 +126,11 @@ elif [[ ${PLEAT_DISPLAY_SURFACE_ONLY:-} != 1 ]]; then
 else
   # Ubuntu 22.04 has no Wayland cube. Check that lavapipe offers a
   # presentable Wayland surface; the GPUI smoke suite presents frames.
-  info=$(vulkaninfo 2>/dev/null) || true
+  if ! info=$(vulkaninfo 2>&1); then
+    echo "vulkaninfo failed under $mode:" >&2
+    cat - "$runtime/server.log" <<<"$info" >&2
+    exit 1
+  fi
   surfaces=$(sed -n '/Presentable Surfaces/,/^Device Properties/p' <<<"$info")
   if ! grep -q 'Surface type = VK_KHR_wayland_surface' <<<"$surfaces" ||
     ! grep -q 'PRESENT_MODE_FIFO_KHR' <<<"$surfaces"; then
