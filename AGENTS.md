@@ -35,7 +35,10 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   contract is [docs/abi/v1.md](docs/abi/v1.md); a change to a layout there
   needs the header, the golden payloads and the checker changed with it.
 - Headless display check: `scripts/display-check.sh xvfb|weston` checks that
-  Xvfb or headless Weston and Mesa lavapipe present Vulkan frames. CI runs it
+  Xvfb or headless Weston and Mesa lavapipe present Vulkan frames; it loads
+  only the lavapipe driver. Ubuntu 22.04 has no Wayland cube, so its Weston
+  job sets `PLEAT_DISPLAY_SURFACE_ONLY=1` and checks only for a presentable
+  Wayland surface. CI runs it
   in `.github/workflows/display.yml` (Ubuntu 22.04 and 24.04, Fedora 45 and
   Bazzite 45 containers). Locally, run it in a container:
   `podman run --rm --security-opt label=disable -v "$PWD/scripts:/scripts:ro"

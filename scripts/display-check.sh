@@ -3,9 +3,28 @@
 # can present frames, the environment the GPUI smoke suite needs (R-003,
 # AC-003). Usage: display-check.sh xvfb|weston
 # Needs: Xvfb or weston, vulkaninfo and vkcube (vulkan-tools), lavapipe.
+# PLEAT_DISPLAY_SURFACE_ONLY=1 accepts a presentable Wayland surface instead
+# of presented frames where no Wayland cube exists (Ubuntu 22.04 only).
 set -euo pipefail
 
 mode=${1:?usage: display-check.sh xvfb|weston}
+
+# Load only lavapipe, so no check can pass on a hardware driver (AC-003).
+# Loaders before 1.3.207 (Ubuntu 22.04) read VK_ICD_FILENAMES. Newer Mesa
+# drops the architecture from the manifest name.
+lvp_icd=
+for candidate in /usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+  /usr/share/vulkan/icd.d/lvp_icd.json; do
+  if [[ -f $candidate ]]; then
+    lvp_icd=$candidate
+    break
+  fi
+done
+if [[ -z $lvp_icd ]]; then
+  echo "no lavapipe driver manifest in /usr/share/vulkan/icd.d" >&2
+  exit 1
+fi
+export VK_DRIVER_FILES=$lvp_icd VK_ICD_FILENAMES=$lvp_icd
 runtime=$(mktemp -d)
 chmod 700 "$runtime"
 server_pid=
@@ -64,8 +83,9 @@ esac
 
 # lavapipe is the only device CI has; the GPUI renderer needs Vulkan 1.3.
 summary=$(vulkaninfo --summary 2>&1) || true
-if ! grep -q 'deviceName *= *llvmpipe' <<<"$summary"; then
-  echo "no lavapipe device" >&2
+devices=$(grep -c 'deviceName *=' <<<"$summary" || true)
+if ((devices != 1)) || ! grep -q 'deviceName *= *llvmpipe' <<<"$summary"; then
+  echo "expected lavapipe as the only device, found $devices" >&2
   echo "$summary" >&2
   exit 1
 fi
@@ -89,6 +109,9 @@ elif [[ $wsi == xcb ]]; then
   cube=(vkcube)
 elif command -v vkcube-wayland >/dev/null; then
   cube=(vkcube-wayland)
+elif [[ ${PLEAT_DISPLAY_SURFACE_ONLY:-} != 1 ]]; then
+  echo "no Wayland cube to present frames under $mode" >&2
+  exit 1
 else
   # Ubuntu 22.04 has no Wayland cube. Check that lavapipe offers a
   # presentable Wayland surface; the GPUI smoke suite presents frames.

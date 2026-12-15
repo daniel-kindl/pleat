@@ -51,7 +51,10 @@ jobs:
       - name: Check Xvfb with lavapipe
         run: scripts/display-check.sh xvfb
 
+      # Ubuntu 22.04 has no Wayland cube: accept a presentable surface there.
       - name: Check headless Weston with lavapipe
+        env:
+          PLEAT_DISPLAY_SURFACE_ONLY: ${{ matrix.os == 'ubuntu-22.04' && '1' || '' }}
         run: scripts/display-check.sh weston
 
   container:
