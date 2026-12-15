@@ -75,7 +75,7 @@ A full IDE, mandatory cloud services or accounts, centralized marketplace, autom
 | D-013 | Strict performance budgets with feasibility validation, 5% regression limit, selective dependencies, risk-based testing | Owner discussion |
 | D-014 | Progressive accessibility, localization readiness, local diagnostics and no remote telemetry | Owner discussion |
 | D-015 | Foundation-first initial release; additional capabilities incrementally | Owner discussion |
-| D-016 | Windows 10 becomes best-effort (amends D-003): no Windows 10 test machine; testing only on the reference machine and the owner's Windows 11 notebook, no VMs | Owner, agent session 2026-12-15 |
+| D-016 | Windows 10 becomes best-effort (amends D-003): no Windows 10 test machine; local and manual testing only on the reference machine and the owner's Windows 11 notebook, no VMs; GitHub-hosted CI stays in use | Owner, agent session 2026-12-15 |
 
 The release tags, numeric defaults, platform matrix, benchmark protocol and plugin contracts in this revision are reviewer resolutions of 0.1.0's open questions. They become owner decisions only through owner approval of this exact revision.
 
