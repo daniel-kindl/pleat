@@ -32,6 +32,10 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
   `(cd target/fixtures && sha256sum -c fixtures-v1.sha256)`. Never commit them. A change to the output needs a new
   fixture version.
+- Benchmarks: `target/release/pleat-bench --app <program>`; see
+  [docs/benchmark.md](docs/benchmark.md). Harness check against the test
+  target: `target/release/pleat-bench --app target/release/pleat-bench-target
+  --quick --evict none`.
 
 CI (`.github/workflows/ci.yml`) runs all of these on Linux (ubuntu-22.04, the
 glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.

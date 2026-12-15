@@ -1,0 +1,401 @@
+//! Memory and CPU of a process tree.
+//!
+//! Linux: PSS and RSS from `/proc/<pid>/smaps_rollup`, CPU time from
+//! `/proc/<pid>/stat`. Windows: private working set and working set from
+//! `Win32_PerfFormattedData_PerfProc_Process`, CPU time from `Win32_Process`,
+//! read through PowerShell, so no `unsafe` Win32 call is needed. The
+//! PowerShell scripts print integers only, so the locale does not matter.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+/// Memory of a process tree in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemorySample {
+    /// Gated value: Linux PSS, Windows private working set.
+    pub private_bytes: u64,
+    /// Reported value: resident set size (Linux RSS, Windows working set).
+    pub resident_bytes: u64,
+}
+
+/// One process in a snapshot: its parent and two counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessRow {
+    /// Process ID.
+    pub pid: u32,
+    /// Parent process ID.
+    pub parent: u32,
+    /// First counter (memory: private bytes; CPU: user time).
+    pub first: u64,
+    /// Second counter (memory: resident bytes; CPU: kernel time).
+    pub second: u64,
+}
+
+/// The process IDs of `root` and all its descendants in `rows`. Empty when
+/// `root` is not in `rows`.
+#[must_use]
+pub fn tree(root: u32, rows: &[ProcessRow]) -> BTreeSet<u32> {
+    let mut members = BTreeSet::new();
+    if !rows.iter().any(|row| row.pid == root) {
+        return members;
+    }
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for row in rows {
+        // PID 0 is the idle process or the Windows `_Total` row.
+        if row.pid != 0 && row.pid != row.parent {
+            children.entry(row.parent).or_default().push(row.pid);
+        }
+    }
+    let mut pending = vec![root];
+    while let Some(pid) = pending.pop() {
+        if members.insert(pid) {
+            pending.extend(children.get(&pid).into_iter().flatten());
+        }
+    }
+    members
+}
+
+/// Sums both counters over the tree of `root`. `None` when `root` is gone.
+#[must_use]
+pub fn sum_tree(root: u32, rows: &[ProcessRow]) -> Option<(u64, u64)> {
+    let members = tree(root, rows);
+    if members.is_empty() {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let mut sums = (0, 0);
+    for row in rows.iter().filter(|row| members.contains(&row.pid)) {
+        // Windows performance data can list a PID twice; count it once.
+        if seen.insert(row.pid) {
+            sums.0 += row.first;
+            sums.1 += row.second;
+        }
+    }
+    Some(sums)
+}
+
+/// Parses `/proc/<pid>/stat`: parent PID, user and system time in clock ticks.
+#[must_use]
+pub fn parse_linux_stat(text: &str) -> Option<(u32, u64, u64)> {
+    // The command name (field 2) can contain spaces and parentheses.
+    let rest = &text[text.rfind(')')? + 1..];
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    // After the name: state is field 3, so field n is at index n - 3.
+    let parent = fields.get(1)?.parse().ok()?;
+    let user = fields.get(11)?.parse().ok()?;
+    let system = fields.get(12)?.parse().ok()?;
+    Some((parent, user, system))
+}
+
+/// Parses `/proc/<pid>/smaps_rollup`: PSS and RSS in bytes.
+#[must_use]
+pub fn parse_smaps_rollup(text: &str) -> Option<MemorySample> {
+    let field = |name: &str| -> Option<u64> {
+        let line = text.lines().find(|line| line.starts_with(name))?;
+        let kilobytes: u64 = line[name.len()..]
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse()
+            .ok()?;
+        kilobytes.checked_mul(1024)
+    };
+    Some(MemorySample {
+        private_bytes: field("Pss:")?,
+        resident_bytes: field("Rss:")?,
+    })
+}
+
+/// PowerShell script for a memory snapshot: `P,<pid>,<parent>,<private working set>,<working set>`.
+pub const WINDOWS_MEMORY_SCRIPT: &str = "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { 'P,' + $_.IDProcess + ',' + $_.CreatingProcessID + ',' + $_.WorkingSetPrivate + ',' + $_.WorkingSet }";
+
+/// PowerShell script for a CPU snapshot: `C,<pid>,<parent>,<user 100 ns>,<kernel 100 ns>`.
+pub const WINDOWS_CPU_SCRIPT: &str = "Get-CimInstance Win32_Process | ForEach-Object { 'C,' + $_.ProcessId + ',' + $_.ParentProcessId + ',' + $_.UserModeTime + ',' + $_.KernelModeTime }";
+
+/// Parses the output of a Windows script: the lines tagged `tag`. Ignores a
+/// byte order mark, CR, blank lines and lines with another tag.
+///
+/// # Errors
+///
+/// A tagged line that does not have four unsigned integers.
+pub fn parse_windows_rows(text: &str, tag: &str) -> Result<Vec<ProcessRow>, String> {
+    let mut rows = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim_end_matches('\r').trim();
+        let Some(values) = line
+            .strip_prefix(tag)
+            .and_then(|rest| rest.strip_prefix(','))
+        else {
+            continue;
+        };
+        let numbers: Vec<u64> = values
+            .split(',')
+            .map(|value| value.trim().parse::<u64>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| format!("unexpected line {line:?}"))?;
+        let [pid, parent, first, second] = numbers[..] else {
+            return Err(format!("unexpected line {line:?}"));
+        };
+        let to_pid =
+            |value: u64| u32::try_from(value).map_err(|_| format!("bad process ID in {line:?}"));
+        rows.push(ProcessRow {
+            pid: to_pid(pid)?,
+            parent: to_pid(parent)?,
+            first,
+            second,
+        });
+    }
+    Ok(rows)
+}
+
+/// Memory of the process tree of `root`.
+///
+/// # Errors
+///
+/// `NotFound` when `root` has exited; any error reading the counters.
+pub fn sample_memory(root: u32) -> io::Result<MemorySample> {
+    platform::sample_memory(root)
+}
+
+/// CPU time (user plus kernel) of the process tree of `root`, in nanoseconds.
+///
+/// # Errors
+///
+/// `NotFound` when `root` has exited; any error reading the counters.
+pub fn cpu_time_ns(root: u32) -> io::Result<u64> {
+    platform::cpu_time_ns(root)
+}
+
+fn gone(root: u32) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("process {root} has exited"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::fs;
+    use std::io;
+    use std::process::Command;
+    use std::sync::OnceLock;
+
+    use super::{MemorySample, ProcessRow, gone, parse_linux_stat, parse_smaps_rollup, sum_tree};
+
+    /// Every process with its parent, plus user and system ticks.
+    fn snapshot() -> io::Result<Vec<ProcessRow>> {
+        let mut rows = Vec::new();
+        for entry in fs::read_dir("/proc")? {
+            let Ok(pid) = entry?.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            // A process can exit between the listing and the read.
+            let Ok(text) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            if let Some((parent, user, system)) = parse_linux_stat(&text) {
+                rows.push(ProcessRow {
+                    pid,
+                    parent,
+                    first: user,
+                    second: system,
+                });
+            }
+        }
+        Ok(rows)
+    }
+
+    pub(super) fn sample_memory(root: u32) -> io::Result<MemorySample> {
+        let rows = snapshot()?;
+        let members = super::tree(root, &rows);
+        if members.is_empty() {
+            return Err(gone(root));
+        }
+        let mut total = MemorySample {
+            private_bytes: 0,
+            resident_bytes: 0,
+        };
+        for pid in members {
+            let text = match fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
+                Ok(text) => text,
+                Err(_) if pid != root => continue,
+                Err(error) => return Err(error),
+            };
+            let sample = parse_smaps_rollup(&text).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unexpected smaps_rollup of {pid}"),
+                )
+            })?;
+            total.private_bytes += sample.private_bytes;
+            total.resident_bytes += sample.resident_bytes;
+        }
+        Ok(total)
+    }
+
+    fn ticks_per_second() -> io::Result<u64> {
+        static TICKS: OnceLock<Option<u64>> = OnceLock::new();
+        TICKS
+            .get_or_init(|| {
+                let output = Command::new("getconf").arg("CLK_TCK").output().ok()?;
+                String::from_utf8(output.stdout)
+                    .ok()?
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|&ticks| ticks > 0)
+            })
+            .ok_or_else(|| io::Error::other("getconf CLK_TCK failed"))
+    }
+
+    pub(super) fn cpu_time_ns(root: u32) -> io::Result<u64> {
+        let ticks = ticks_per_second()?;
+        let (user, system) = sum_tree(root, &snapshot()?).ok_or_else(|| gone(root))?;
+        Ok((user + system) * (1_000_000_000 / ticks))
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::io;
+    use std::process::Command;
+
+    use super::{
+        MemorySample, ProcessRow, WINDOWS_CPU_SCRIPT, WINDOWS_MEMORY_SCRIPT, gone,
+        parse_windows_rows, sum_tree,
+    };
+
+    fn run(script: &str, tag: &str) -> io::Result<Vec<ProcessRow>> {
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output()?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "PowerShell failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        parse_windows_rows(&String::from_utf8_lossy(&output.stdout), tag).map_err(io::Error::other)
+    }
+
+    pub(super) fn sample_memory(root: u32) -> io::Result<MemorySample> {
+        let (private_bytes, resident_bytes) =
+            sum_tree(root, &run(WINDOWS_MEMORY_SCRIPT, "P")?).ok_or_else(|| gone(root))?;
+        Ok(MemorySample {
+            private_bytes,
+            resident_bytes,
+        })
+    }
+
+    pub(super) fn cpu_time_ns(root: u32) -> io::Result<u64> {
+        let (user, kernel) =
+            sum_tree(root, &run(WINDOWS_CPU_SCRIPT, "C")?).ok_or_else(|| gone(root))?;
+        // Win32_Process reports times in 100 ns units.
+        Ok((user + kernel) * 100)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+mod platform {
+    use std::io;
+
+    use super::MemorySample;
+
+    pub(super) fn sample_memory(_root: u32) -> io::Result<MemorySample> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Linux and Windows only",
+        ))
+    }
+
+    pub(super) fn cpu_time_ns(_root: u32) -> io::Result<u64> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Linux and Windows only",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SMAPS_ROLLUP: &str = "\
+55bb7b1f6000-7fff0f0fe000 ---p 00000000 00:00 0                          [rollup]
+Rss:                2168 kB
+Pss:                 166 kB
+Pss_Dirty:           112 kB
+Pss_Anon:            112 kB
+Shared_Clean:       2020 kB
+Private_Dirty:       112 kB
+";
+
+    fn row(pid: u32, parent: u32, first: u64, second: u64) -> ProcessRow {
+        ProcessRow {
+            pid,
+            parent,
+            first,
+            second,
+        }
+    }
+
+    #[test]
+    fn parses_pss_and_rss_from_smaps_rollup() {
+        assert_eq!(
+            parse_smaps_rollup(SMAPS_ROLLUP),
+            Some(MemorySample {
+                private_bytes: 166 * 1024,
+                resident_bytes: 2168 * 1024,
+            })
+        );
+        assert_eq!(parse_smaps_rollup("Rss: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn parses_linux_stat_with_spaces_in_the_name() {
+        let stat = "4242 (my (odd) name) S 4000 4242 4242 0 -1 4194560 100 0 0 0 731 52 0 0 20 0 3 0 123 4096 100 18446744073709551615";
+        assert_eq!(parse_linux_stat(stat), Some((4000, 731, 52)));
+        assert_eq!(parse_linux_stat("no parenthesis"), None);
+    }
+
+    #[test]
+    fn parses_windows_output_with_bom_and_crlf() {
+        let output = "\u{feff}P,0,0,0,0\r\nP,4242,4000,10485760,20971520\r\n\r\nP,4243,4242,1048576,2097152\r\nnoise\r\n";
+        let rows = parse_windows_rows(output, "P").unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1], row(4242, 4000, 10_485_760, 20_971_520));
+        assert_eq!(sum_tree(4242, &rows), Some((11_534_336, 23_068_672)));
+    }
+
+    #[test]
+    fn rejects_windows_lines_that_are_not_integers() {
+        // A locale-formatted number must fail, not parse as something else.
+        assert!(parse_windows_rows("P,1,0,1.234,5\n", "P").is_err());
+        assert!(parse_windows_rows("P,1,0,5\n", "P").is_err());
+        assert_eq!(parse_windows_rows("C,1,0,5,6\n", "P"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn tree_sums_descendants_once_and_ignores_others() {
+        let rows = [
+            row(1, 0, 1, 1),
+            row(10, 1, 100, 1000),
+            row(11, 10, 20, 200),
+            row(12, 11, 3, 30),
+            row(12, 11, 3, 30),
+            row(13, 1, 9, 9),
+        ];
+        assert_eq!(tree(10, &rows), BTreeSet::from([10, 11, 12]));
+        assert_eq!(sum_tree(10, &rows), Some((123, 1230)));
+        assert_eq!(sum_tree(99, &rows), None);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn samples_the_current_process() {
+        let pid = std::process::id();
+        let memory = sample_memory(pid).unwrap_or_else(|error| panic!("memory: {error}"));
+        assert!(memory.private_bytes > 0 && memory.resident_bytes >= memory.private_bytes / 2);
+        cpu_time_ns(pid).unwrap_or_else(|error| panic!("cpu: {error}"));
+    }
+}

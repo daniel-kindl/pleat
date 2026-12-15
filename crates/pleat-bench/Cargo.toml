@@ -1,0 +1,21 @@
+[package]
+name = "pleat-bench"
+description = "Benchmark harness for the Pleat benchmark protocol (spec §5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json = "1.0.154"

@@ -1,0 +1,121 @@
+# Benchmark harness
+
+`pleat-bench` runs the benchmark protocol of [spec.md](spec.md) §5 against a
+program and writes a JSON report with the environment manifest. It measures
+the budget table metrics (R-041). `pleat-bench-target` is a test program that
+writes the same events, so the harness is tested before the editor exists.
+
+## Run
+
+From the repository root:
+
+```sh
+cargo run --release --locked -p pleat-fixtures
+cargo build --release --locked -p pleat-bench
+target/release/pleat-bench --app <program> \
+  --set candidate_commit=<sha> --set baseline_commit=<sha>
+```
+
+The report goes to `target/bench/report.json`; a summary goes to standard
+output. Exit status: 0 when every metric was measured and is within its limit,
+1 when a metric failed or is above its limit, 2 for a usage or setup error.
+
+Options: `--only <groups>` (`size,startup,idle,keystrokes,scroll,open`),
+`--distribution <dir>` and `--archive <file>` for the distribution sizes,
+`--set <field>=<value>` for a manifest field that cannot be detected,
+`--fixtures <dir>`, `--out <file>`, `--quick` (short values for testing the
+harness, never gate evidence). `--help` lists them all.
+
+To check the harness itself against the test target:
+
+```sh
+cargo build --release --locked -p pleat-bench
+target/release/pleat-bench --app target/release/pleat-bench-target --quick --evict none
+```
+
+## Cache eviction for cold runs
+
+Cold startup and the 100 MB open evict the file cache before each run.
+
+- Linux: `vmtouch -e` on the program's directory and the fixture (the
+  default). Install `vmtouch` first, for example `brew install vmtouch`.
+- Windows: RAMMap "Empty Standby List", which clears the whole standby list.
+  Run the harness as administrator with
+  `--evict-command "RAMMap64.exe -accepteula -Es"`; RAMMap is from
+  Sysinternals and is not bundled.
+- `--evict none` skips eviction. The cold runs are then warm, and the report
+  says it is not gate evidence.
+
+The manifest records the method.
+
+## What is measured
+
+| Metric | How | Gate |
+| --- | --- | --- |
+| `cold_startup_p95` | process creation to the `ready` event, 20 runs, cache evicted before each | ≤ 300 ms |
+| `cold_startup_median`, `warm_startup_p95`, `warm_startup_median` | the same; warm runs without eviction | reported |
+| `idle_memory_max` | from 10 s after `ready`, one sample per second for 30 s; Linux PSS of the process tree, Windows private working set; maximum | ≤ 60 MB |
+| `idle_rss_max` | the same samples, RSS (Windows working set) | reported |
+| `idle_cpu` | CPU time of the process tree over 60 s, after 30 s settling, as a percentage of one logical core | ≤ 0.5% |
+| `core_binary_size` | size of the program file | ≤ 20 MB |
+| `distribution_size` | total bytes under `--distribution` | ≤ 50 MB |
+| `distribution_archive_size` | size of `--archive` | reported |
+| `keystroke_to_display_p95` | `keystroke` events of 1,000 keystrokes into the 10,000-line fixture | ≤ 16 ms |
+| `scroll_frame_time_p95` | differences of `frame` times over 30 s of scrolling through the 100,000-line fixture | ≤ 16.7 ms |
+| `open_100mb_p95` | `open` viewport time of 20 cold opens of the 100 MB fixture | ≤ 1000 ms |
+| `open_100mb_full_load_p95` | `open` full-load time of the same runs | reported |
+
+MB is 1,000,000 bytes. p95 uses the nearest-rank method: the value at index
+`ceil(0.95 × n) − 1` of the sorted samples, the 19th of 20 runs.
+
+A run that times out, misses events or exits early fails. One failed run
+fails its metric: the metric has no value, not a value from the other runs.
+
+Windows reads memory and CPU through PowerShell (`Get-CimInstance`), so each
+sample takes about a second; the report records the sample count.
+
+## Gate evidence
+
+A report is gate evidence (`gate_evidence: true`) only with the protocol
+values, real cache eviction, the `pleat` binary, every metric group and no
+failed metric. Otherwise `not_gate_evidence_reasons` says why. The reference
+machine and the gating rules are in spec §5 and R-041.
+
+## Environment manifest
+
+Detected on Linux from `/etc/os-release`, `/proc`, `lspci`, `vulkaninfo`,
+`kscreen-doctor`, `powerprofilesctl` or `tuned-adm`, and the session
+variables; on Windows from `Get-CimInstance` and `powercfg`. A field that
+cannot be detected is `unavailable`; set it with `--set`. The candidate and
+baseline commits always come from `--set`, because the harness does not know
+which build it measures. Fixture hashes are checked against the fixture
+manifest before any run.
+
+## Event file format `pleat-bench-events v1`
+
+The launcher sets these variables for the measured program:
+
+| Variable | Value |
+| --- | --- |
+| `PLEAT_BENCH_EVENTS` | path of the event file to write |
+| `PLEAT_BENCH_MODE` | `idle`, `keystrokes`, `scroll` or `open` |
+| `PLEAT_BENCH_FIXTURE` | fixture path for `keystrokes`, `scroll` and `open` |
+| `PLEAT_BENCH_COUNT` | keystroke count for `keystrokes` |
+| `PLEAT_BENCH_DURATION_MS` | scrolling time for `scroll` |
+
+The program writes the header line `pleat-bench-events v1`, then one event per
+line and flushes after each line. An event is a kind, then `name=value` fields
+separated by single spaces; each value is an unsigned decimal integer. A line
+is read only when its LF is written. Times are nanoseconds.
+
+| Event | When |
+| --- | --- |
+| `ready wall_ns=<t>` | the first presented frame that accepts input; `t` from the wall clock (`SystemTime` since the Unix epoch), the only clock the launcher and the program share |
+| `keystroke latency_ns=<d>` | per keystroke: input-event timestamp to presentation of the frame that shows the character |
+| `frame present_ns=<t>` | per frame while scrolling: presentation time on the program's monotonic clock |
+| `open viewport_ns=<d> full_ns=<d>` | open command to the first presented, editable viewport, and to the end of the full load |
+| `done` | the mode is complete |
+
+In `idle` mode the program writes `ready` and waits. The launcher kills the
+program after each run. The editor writes these events through its benchmark
+hooks (plan increment 4d).
