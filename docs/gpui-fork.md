@@ -212,20 +212,31 @@ Change:
    - Each queued frame with `N < P` that was not reported is `Discarded`.
    - A `DXGI_ERROR_FRAME_STATISTICS_DISJOINT` result restarts the queue. The
      frames in flight are reported `Unavailable`.
-3. Convert QPC ticks to `Instant` with `Instant::now() − (QPC_now − SyncQPCTime) / frequency`.
+3. Convert QPC ticks to `Instant` from `Instant::now()` and the signed
+   difference `SyncQPCTime − QPC_now` divided by the frequency.
    `QueryPerformanceFrequency` is already used in `vsync.rs:15-21`. `Instant`
    uses QPC on Windows.
 
-Facts checked: WINDOWS_SPIKE
+Facts checked (2026-12-15, the owner's notebook, 60 Hz display, unlocked,
+the probe redrawing every frame for 10 s, both swap-chain paths):
+- `GetFrameStatistics` works on the DirectComposition swap chain as well as
+  the HWND one. The first call returns `DXGI_ERROR_FRAME_STATISTICS_DISJOINT`
+  and the next two return all-zero fields; the patch treats both as
+  `Unavailable`.
+- From then on `PresentCount` advances by one per present and trails
+  `GetLastPresentCount` by 2 to 3 presents; successive `SyncQPCTime` values
+  are 16.65 ms apart (one missed vblank in each run shows as 33 ms).
+- So step 2 maps each present to its own vblank time, reported 2 to 3 frames
+  later.
+- One HWND-path row had a `SyncQPCTime` 2 ms after the call that read it, so
+  the conversion must allow `at` to be later than `Instant::now()` (use
+  `checked_add`, not a subtraction that assumes the past).
+- With the session locked or the lid closed, every field stays 0, so a locked
+  session reports `Unavailable`.
 
-Fallback, if statistics do not work on the composition swap chain:
-- Do not switch to the HWND swap chain for benchmarks only, because that would
-  measure a different presentation path from the one users get.
-- `DwmGetCompositionTimingInfo` (already called in `vsync.rs:67`) gives the
-  time of the last composed frame. It can bound the present time, but it
-  cannot tie the time to one present.
-- If neither gives a per-frame time, the owner decides on a spec disposition for
-  how Windows measures keystroke-to-display.
+The spike shows that no fallback is needed. If a future Windows or driver
+breaks the statistics, the frames report `Unavailable` and the run fails; the
+benchmark does not switch to the HWND swap chain, which users do not get.
 
 ## Fork layout
 
