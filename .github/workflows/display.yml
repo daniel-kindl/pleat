@@ -104,12 +104,13 @@ jobs:
             read -ra packages <<<"$PACKAGES"
             dnf -y -q install -- "${packages[@]}"
             rpm -q weston mesa-vulkan-drivers
-            # The R-003 runtime libraries that the pleat binary will link.
+            # The x86-64 R-003 runtime libraries that the pleat binary will
+            # link. Multilib images also carry i686 copies, which do not count.
             libraries=$(ldconfig -p)
             for library in libvulkan.so.1 libwayland-client.so.0 libxkbcommon.so.0 \
               libxkbcommon-x11.so.0 libxcb.so.1 libX11-xcb.so.1 libfontconfig.so.1 \
               libfreetype.so.6; do
-              grep -q -F "$library " <<<"$libraries" || { echo "missing $library" >&2; exit 1; }
+              grep -q -F "$library (libc6,x86-64)" <<<"$libraries" || { echo "missing x86-64 $library" >&2; exit 1; }
             done
             /scripts/display-check.sh weston
           '
