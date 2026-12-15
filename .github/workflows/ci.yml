@@ -84,19 +84,22 @@ jobs:
           IS_PR: ${{ github.event_name != 'push' }}
         run: |
           base_binary="$RUNNER_TEMP/base/target/release/pleat$EXE"
+          status=0
           if [[ "$IS_PR" == "true" && -f "$base_binary" ]]; then
             scripts/size-gate.sh "target/release/pleat$EXE" "$base_binary" || status=$?
           else
             scripts/size-gate.sh "target/release/pleat$EXE" || status=$?
           fi
-          echo "status=${status:-0}" >> "$GITHUB_OUTPUT"
-          if [[ "${status:-0}" == "1" ]]; then exit 1; fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          # 0: ok. 2: regression, checked in the next step. Anything else fails.
+          if [[ "$status" != "0" && "$status" != "2" ]]; then exit 1; fi
 
       - name: Check the performance exception
         if: ${{ steps.size.outputs.status == '2' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -104,7 +107,8 @@ jobs:
             echo "error: size regression on push" >&2
             exit 1
           fi
-          scripts/perf-exception.sh "$BASE_SHA" "$PR_NUMBER" "$OWNER"
+          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER"
+          scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA"
 
   validate:
     name: validate
@@ -143,6 +147,7 @@ jobs:
         run: |
           command -v shellcheck
           shellcheck scripts/*.sh
+          scripts/test-gates.sh
           ARCHIVE="$RUNNER_TEMP/actionlint.tar.gz"
           curl -fsSL -o "$ARCHIVE" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           echo "$ACTIONLINT_SHA256  $ARCHIVE" | sha256sum --check --strict

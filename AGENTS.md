@@ -25,7 +25,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
 - Dependencies: `cargo deny --locked check`
-- Scripts: `shellcheck scripts/*.sh`
+- Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
 
 CI (`.github/workflows/ci.yml`) runs all of these on Linux (ubuntu-22.04, the
 glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.

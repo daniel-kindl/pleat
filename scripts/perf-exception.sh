@@ -1,26 +1,82 @@
 #!/usr/bin/env bash
 # Decide whether a pull request may keep a flagged performance regression
-# (spec R-042): docs/perf-exceptions.md must name the pull request (#<number>)
-# in this pull request's changes, and the repository owner must have approved
-# the pull request.
-# Usage: scripts/perf-exception.sh <base-sha> <pr-number> <owner-login>
-# Needs GH_TOKEN and GITHUB_REPOSITORY.
+# (spec R-042). Both checks must pass:
+#
+#   entry: the pull request adds a row to docs/perf-exceptions.md whose
+#          "Pull request" cell is #<number> and whose Rationale cell is not
+#          empty. Reads the added diff lines on stdin.
+#   approval: the repository owner approved the current head commit, either
+#          with an approving review of that commit (latest owner review wins),
+#          or, when the owner is the author and GitHub forbids self-approval,
+#          with a comment that contains "perf-exception approved <head-sha>".
+#          After commenting, re-run the failed CI job.
+#
+# Usage:
+#   git diff <base> HEAD -- docs/perf-exceptions.md | perf-exception.sh entry <pr>
+#   perf-exception.sh approval <pr> <owner> <head-sha>
+#     Needs GH_TOKEN and GITHUB_REPOSITORY. Tests set REVIEWS_JSON and
+#     COMMENTS_JSON to files instead.
 set -euo pipefail
 
-base="${1:?usage}"
-pr="${2:?usage}"
-owner="${3:?usage}"
+trim() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
 
-added="$(git diff "$base" HEAD -- docs/perf-exceptions.md | grep -E '^\+' || true)"
-if ! grep -qE "#${pr}([^0-9]|$)" <<< "$added"; then
-  echo "error: no entry for #${pr} added to docs/perf-exceptions.md" >&2
-  exit 1
-fi
+check_entry() {
+  local pr="$1" line rationale
+  local -a cells
+  while IFS= read -r line; do
+    [[ "$line" == "+|"* ]] || continue
+    IFS='|' read -r -a cells <<< "${line#+}"
+    # cells: "" Date "Pull request" Metric Baseline Candidate Change Rationale ""
+    (( ${#cells[@]} >= 8 )) || continue
+    [[ "$(trim "${cells[2]}")" == "#${pr}" ]] || continue
+    rationale="$(trim "${cells[7]}")"
+    if [[ -n "$rationale" ]]; then
+      echo "perf exception entry found for #${pr}"
+      return 0
+    fi
+  done
+  echo "error: no row for #${pr} with a rationale added to docs/perf-exceptions.md" >&2
+  return 1
+}
 
-state="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews" --paginate \
-  --jq "[.[] | select(.user.login == \"${owner}\")] | last | .state // \"NONE\"")"
-if [[ "$state" != "APPROVED" ]]; then
-  echo "error: the owner has not approved #${pr} (latest owner review: ${state})" >&2
-  exit 1
-fi
-echo "perf exception recorded and approved for #${pr}"
+fetch() {
+  # Aggregate all pages into one array.
+  gh api "repos/${GITHUB_REPOSITORY}/$1" --paginate --slurp --jq 'add // []'
+}
+
+check_approval() {
+  local pr="$1" owner="$2" head="$3" reviews comments review_state comment_count
+  if [[ -n "${REVIEWS_JSON:-}" ]]; then reviews="$(cat "$REVIEWS_JSON")"; else reviews="$(fetch "pulls/${pr}/reviews")"; fi
+  if [[ -n "${COMMENTS_JSON:-}" ]]; then comments="$(cat "$COMMENTS_JSON")"; else comments="$(fetch "issues/${pr}/comments")"; fi
+
+  # The latest owner review that approves or blocks counts; comments do not
+  # change an approval. It must be for the current head commit.
+  review_state="$(jq -r --arg owner "$owner" --arg head "$head" '
+    [.[] | select(.user.login == $owner and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+    | last
+    | if . == null then "NONE" elif .state != "APPROVED" then .state elif .commit_id == $head then "APPROVED" else "APPROVED_OLD_COMMIT" end' <<< "$reviews")"
+  if [[ "$review_state" == "APPROVED" ]]; then
+    echo "owner approved head ${head}"
+    return 0
+  fi
+
+  comment_count="$(jq --arg owner "$owner" --arg phrase "perf-exception approved ${head}" '
+    [.[] | select(.user.login == $owner and (.body | contains($phrase)))] | length' <<< "$comments")"
+  if (( comment_count > 0 )); then
+    echo "owner approved head ${head} by comment"
+    return 0
+  fi
+
+  echo "error: no owner approval of head ${head} (latest owner review: ${review_state}). The owner can review, or comment \"perf-exception approved ${head}\", then re-run the job." >&2
+  return 1
+}
+
+case "${1:-}" in
+  entry) check_entry "${2:?usage: entry <pr>}" ;;
+  approval) check_approval "${2:?pr}" "${3:?owner}" "${4:?head-sha}" ;;
+  *) echo "usage: perf-exception.sh entry <pr> | approval <pr> <owner> <head-sha>" >&2; exit 64 ;;
+esac
