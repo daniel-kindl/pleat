@@ -3,13 +3,13 @@
 - Related area/domain: Portable desktop text editing and extensibility
 - Complexity: Very High (native desktop UI, large-file editing, third-party binary execution and cross-platform distribution)
 - Specification version: 0.3.2
-- Status: REVIEWED - AWAITING OWNER APPROVAL (0.3.2). The approved revision 0.3.1 stays authoritative until the owner approves 0.3.2.
+- Status: APPROVED
 - Author: ChatGPT, on behalf of Daniel Kindl (0.1.0); revised by Claude Opus 5.5 as editor (0.2.0–0.3.2)
 - Revision date: 2026-12-15
-- Approval reference: 0.3.1 approved by the owner (Daniel Kindl), explicit approval in agent session, 2026-12-15; 0.3.2 not yet approved
+- Approval reference: 0.3.1 and 0.3.2 approved by the owner (Daniel Kindl), explicit approvals in agent session, 2026-12-15
 - Independent review: 0.1.0 and 0.2.0 reviewed by GPT-6.3 Astra and Gemini 4 Neon (REQUEST CHANGES, both rounds); 0.3.0: Astra REQUEST CHANGES (R-047), Neon READY; 0.3.1 @ 8fee449: READY FOR OWNER APPROVAL from GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.5 (editor); 0.3.2 @ 77bc432: READY FOR OWNER APPROVAL from Astra, Neon and Claude
-- Approved snapshot: 0.3.1, requirement text `docs/spec.md` @ 8fee449
-- Supersedes: 0.3.1 (`docs/spec.md` @ 8fee449), once approved
+- Approved snapshot: 0.3.2, requirement text `docs/spec.md` @ 77bc432
+- Supersedes: 0.3.1 (`docs/spec.md` @ 8fee449)
 - Revision reason: 0.3.2: AC-003 Windows 11 evidence comes from the owner's Windows 11 notebook; GitHub offers no Windows 11 runners and the owner declined a self-hosted runner (2026-12-15).
 
 ## 1. Problem statement
@@ -279,7 +279,7 @@ Proposed glossary for a future `CONTEXT.md`: **kernel** (headless authoritative 
 | 0.1.0 | DRAFT | ChatGPT / 2026-12-15 | D-001–015, R/AC-001–045, C-001–009; initial consolidation | `docs/spec.md` @ eb4d880 | GPT-6.3 Astra: REQUEST CHANGES; Gemini 4 Neon: REQUEST CHANGES | none |
 | 0.2.0 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | Resolved Q-001–005, B-001–004, A-001–005; split R-010, R-024, R-032, R-038, R-039; added R-046–048, C-010, AR-001–002, benchmark protocol; testable ACs throughout | `docs/spec.md` @ 9faa599 | Astra: REQUEST CHANGES; Neon: REQUEST CHANGES | none |
 | 0.3.0 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-15 | R-001, 003, 008–010a, 015, 020, 024a, 025, 027, 030, 032a, 033, 038a, 041, 042, 047, 048 and benchmark protocol: second-round findings | `docs/spec.md` @ 378d06d | Astra: REQUEST CHANGES; Neon: READY | none |
-| 0.3.1 | APPROVED | Claude Opus 5.5 (editor) / 2026-12-15 | R-047 peer verification and AC, R-024a restart, R-032a separators, header | `docs/spec.md` @ 8fee449 (requirement text; later commits change only status metadata) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
-| 0.3.2 | REVIEWED - AWAITING OWNER APPROVAL | Claude Opus 5.5 (editor) / 2026-12-15 | AC-003: Windows 11 smoke on the owner's notebook instead of CI | `docs/spec.md` @ 77bc432 (requirement text) | Astra: READY; Neon: READY; Claude: READY | none |
+| 0.3.1 | SUPERSEDED | Claude Opus 5.5 (editor) / 2026-12-15 | R-047 peer verification and AC, R-024a restart, R-032a separators, header | `docs/spec.md` @ 8fee449 (requirement text; later commits change only status metadata) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
+| 0.3.2 | APPROVED | Claude Opus 5.5 (editor) / 2026-12-15 | AC-003: Windows 11 smoke on the owner's notebook instead of CI | `docs/spec.md` @ 77bc432 (requirement text) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
 
-Next authorized action: owner approval of 0.3.2 (requirement text @ 77bc432). Implementation needs a separate owner instruction. Approval does not authorize implementation.
+Next authorized action: implementation per `docs/plan.md` on the owner's instruction. Implementation needs a separate owner instruction. Approval does not authorize implementation.

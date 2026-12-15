@@ -1,9 +1,9 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.1, APPROVED (requirement text @ 8fee449). This plan assumes the AC-003 change of draft 0.3.2 (Windows 11 smoke on the owner's notebook); if the owner does not approve 0.3.2, the Windows 11 rows return to an open item.
+Specification: [spec.md](spec.md) 0.3.2, APPROVED (requirement text @ 77bc432).
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
-Status: DRAFT. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude; accepted by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
@@ -22,11 +22,11 @@ The 45 [Initial] and [Foundation] ACs of the spec, mapped to increments in "AC m
 ## Risks and open questions
 
 - GPUI feasibility (AR-002): idle memory ≤ 60 MB, binary ≤ 20 MB, startup ≤ 300 ms, bidi caret and IME may fail. Increment 5 measures; a miss stops Phase B work until the owner records a disposition in the spec.
-- Presentation timestamps: the spec measures keystroke-to-display with Wayland presentation-time and DXGI frame statistics. GPUI 0.3.0 does not expose either (no `wp_presentation` binding; the D3D11 swap chain is private). Increment 4d needs an owner decision before it starts: (a) a small GPUI patch carried as a pinned git dependency (needs an allow-git entry in `deny.toml`, an owner OK because it widens a gate, and upstreaming), or (b) a spec revision that names another measurement method. Recommendation: (a), with the patch offered upstream.
+- Presentation timestamps: the spec measures keystroke-to-display with Wayland presentation-time and DXGI frame statistics. GPUI 0.3.0 does not expose either (no `wp_presentation` binding; the D3D11 swap chain is private). Owner decision (2026-12-15): option (a). Increment 4d carries a small GPUI patch as a dependency pinned to a commit of a fork under the owner's GitHub account, with one `allow-git` entry for that fork in `deny.toml` (approved), and offers the patch upstream. When upstream GPUI exposes the timestamps, the patch and the `allow-git` entry are removed.
 - Dependency versions: initial selection takes the newest release that is at least 14 days old (the Renovate delay), unless the owner approves an exception. Target gpui 0.3.0 with gpui_platform 0.3.0 (released 2026-12-09, eligible 2026-12-23); do not fall back to 0.2.2, whose renderer and API differ. Increments 1, 2, 3 and 6 come first, so 4 starts no earlier than 2026-12-23. Wasmi: newest 2.0.x eligible at the start of 4c. `cargo deny` re-verifies licenses.
 - Size gate: each of 4a–4d can grow the binary by more than 5% (4a adds GPUI, 4c adds Wasmi). Such a pull request needs a `docs/perf-exceptions.md` row and the owner's approval (an approving review of the head commit, or the `perf-exception approved <head-sha>` comment when the owner is the author). Above 20 MB the gate fails without waiver. Then that pull request stays unmerged, the remaining 4-increments stack on its branch (each also unmerged), increment 5 measures the combined candidate head and records the size FAIL with all other checks, and the owner decides. Nothing above 20 MB merges without a spec disposition.
 - Unsafe code: the workspace forbids `unsafe`. Phase A avoids it: the harness reads Windows private working set from `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process` filtered by process ID (`WorkingSetPrivate`), which avoids localized counter names and Win32 calls. The native plugin adapter (increment 9) will need a crate-level exception, recorded in that increment.
-- Windows: GitHub-hosted runners are Windows Server images. They run the smoke suite on every pull request as extra coverage, not Windows 11 evidence. Windows 11 evidence comes from the owner's Windows 11 notebook (spec draft 0.3.2), run locally; its build must be 24H2 (26100) or later and is recorded. No self-hosted runner (owner decision, 2026-12-15).
+- Windows: GitHub-hosted runners are Windows Server images. They run the smoke suite on every pull request as extra coverage, not Windows 11 evidence. Windows 11 evidence comes from the owner's Windows 11 notebook (spec 0.3.2, AC-003), run locally; its build must be 24H2 (26100) or later and is recorded. No self-hosted runner (owner decision, 2026-12-15).
 - Linux CI needs GPUI's system packages (Vulkan, Wayland, X11, xkbcommon, fontconfig, freetype) and headless displays (Xvfb, headless Weston, Mesa lavapipe). Headless Weston has no virtual keyboard by default, so CI drives input through an in-process test driver; real OS input paths (IME, OS key events) are checked manually.
 - Linux OS-level key injection on the reference machine uses `/dev/uinput`, which needs root or a udev rule: owner OK before increment 4d's reference run.
 - Owner-provided environments: the Windows 11 notebook, the reference machine's Windows dual boot (build recorded; it must be Windows 11 24H2 or later, or the owner updates it), a Windows 10 22H2 VM, and desktop sessions (VMs) for Ubuntu 22.04 and 24.04 on X11 and Wayland and Fedora 45 on Wayland. Agents cannot create VMs without the owner's OK.
@@ -91,7 +91,7 @@ Depends on: 4a, 1, 2
 Tests first: with the harness's event format, the app writes process-start, input-ready-frame, per-keystroke input and presentation timestamps, frame times, and timed-open events (open start, first editable viewport, full load); a test run through the harness under headless Weston in Linux CI produces a complete event file.
 Work: the presentation-timestamp mechanism chosen by the owner (see Risks); input timestamps from a monotonic high-resolution clock (QPC on Windows); benchmark hooks for scripted keystrokes (OS-level injection on the reference machine: uinput on Linux, SendInput on Windows), programmatic scrolling and timed file open.
 Verification: harness reports from the prototype on Linux CI (functional, not gated) and one local run on Bazzite.
-Needs OK: owner decision on the presentation-timestamp mechanism before this increment starts (with option (a), the `allow-git` entry in `deny.toml`); `/dev/uinput` access on Bazzite; a size exception if the gate flags.
+Needs OK: creating the GPUI fork under the owner's account (decision (a) is approved); `/dev/uinput` access on Bazzite; a size exception if the gate flags.
 Done when: the harness produces a full protocol report from the prototype on Bazzite.
 
 ### 5. Feasibility run and report (R-048 gate)
