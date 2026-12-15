@@ -21,6 +21,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 
 - Format: `cargo fmt --all --check`
 - Lint: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- Lint the Windows-only code from Linux (needs
+  `rustup target add x86_64-pc-windows-msvc`): the same command with
+  `--target x86_64-pc-windows-msvc`
 - Test: `cargo test --workspace --locked`
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`

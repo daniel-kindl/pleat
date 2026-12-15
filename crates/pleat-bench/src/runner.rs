@@ -225,6 +225,12 @@ pub fn run(options: &Options) -> Result<Report, String> {
     if options.groups.len() != Group::ALL.len() {
         reasons.push("not every metric group ran".to_owned());
     }
+    if metrics
+        .iter()
+        .any(|metric| metric.status == Status::Skipped && metric.limit.is_some())
+    {
+        reasons.push("a gated metric was not measured".to_owned());
+    }
     if metrics.iter().any(|metric| metric.status == Status::Failed) {
         reasons.push("a metric has a failed run".to_owned());
     }

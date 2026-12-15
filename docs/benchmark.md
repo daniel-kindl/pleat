@@ -77,7 +77,8 @@ sample takes about a second; the report records the sample count.
 ## Gate evidence
 
 A report is gate evidence (`gate_evidence: true`) only with the protocol
-values, real cache eviction, the `pleat` binary, every metric group and no
+values, real cache eviction, the `pleat` binary, every metric group, every
+gated metric measured (so `--distribution` is needed), both commits set and no
 failed metric. Otherwise `not_gate_evidence_reasons` says why. The reference
 machine and the gating rules are in spec §5 and R-041.
 
