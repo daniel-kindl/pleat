@@ -1,0 +1,4 @@
+# Link the C runtime statically on Windows, so no Visual C++ redistributable
+# is needed (spec R-001). Do not set RUSTFLAGS in CI: it overrides this file.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
