@@ -68,7 +68,7 @@ Tests first: automated smoke test through an in-process test driver: launch with
 Work: in `crates/pleat`, add gpui and gpui_platform (see Risks); a window with a text view over the kernel slice; open by command-line path; typing, caret, selection, scrolling, save. CI: install GPUI system packages; build once on ubuntu-22.04; run the smoke suite with that binary on ubuntu-22.04 (Xvfb and headless Weston), ubuntu-24.04 (Xvfb and headless Weston), a Fedora 45 container and a Bazzite 45 container (headless Weston each); and on the GitHub Windows runner.
 Verification: smoke suite green on every CI environment; `scripts/check-linkage.sh` passes; size gate passes, with an exception entry if above 5%, or the stacking rule in Risks applies above 20 MB.
 Needs OK: owner approval of a size exception if the gate flags.
-Done when: the smoke test passes in CI on all listed environments.
+Done when: the smoke suite passes in CI on all listed environments.
 
 ### 4b. Platform text input and integration
 Depends on: 4a
@@ -81,7 +81,7 @@ Done when: the smoke suite includes these checks and the checklist has one recor
 ### 4c. Wasmi sample plugin execution
 Depends on: 4a
 Tests first: a failing test that loads the sample module, invokes its command on the text "abc" with the selection covering it, and asserts the buffer becomes "ABC"; a test that a module with a trap leaves the buffer unchanged.
-Work: Wasmi behind a minimal internal trait, engine created lazily; a sample module written in WAT, compiled to a `.wasm` file by a build or test helper (the `wat` crate as a build- or dev-dependency, so the release binary carries no WAT parser and no extra Rust target is needed); a throwaway prototype interface, marked unstable, replaced by ABI v1 in increment 9; a command in the prototype that runs the plugin on the selection.
+Work: Wasmi behind a minimal internal trait, engine created lazily; a sample module written in WAT, compiled to a `.wasm` file by a build or test helper (the `wat` crate as a build- or dev-dependency, so the release binary carries no WAT parser and no extra Rust target is needed); a throwaway prototype interface, marked unstable, replaced by ABI v1 in increment 9; a command in the prototype that runs the plugin on the selection. CI passes the compiled sample `.wasm` with the binary to the jobs that run the ubuntu-22.04 build, so they need no Rust toolchain.
 Verification: `cargo test` green; the smoke suite runs the plugin command; the checklist's plugin item run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the prototype runs the sample plugin and the result is asserted.
