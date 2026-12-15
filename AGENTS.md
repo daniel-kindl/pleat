@@ -37,9 +37,10 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Headless display check: `scripts/display-check.sh xvfb|weston` checks that
   Xvfb or headless Weston and Mesa lavapipe present Vulkan frames. CI runs it
   in `.github/workflows/display.yml` (Ubuntu 22.04 and 24.04, Fedora 45 and
-  Bazzite 45 containers). Locally, run it in a container, for example
-  `podman run --rm -v "$PWD/scripts:/scripts:ro" registry.fedoraproject.org/fedora:45`
-  after `dnf install weston mesa-vulkan-drivers vulkan-tools`.
+  Bazzite 45 containers). Locally, run it in a container:
+  `podman run --rm --security-opt label=disable -v "$PWD/scripts:/scripts:ro"
+  registry.fedoraproject.org/fedora:45 bash -c 'dnf -y -q install weston
+  mesa-vulkan-drivers vulkan-tools && /scripts/display-check.sh weston'`.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
