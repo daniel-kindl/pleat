@@ -43,6 +43,8 @@ extern "C" {
 #define PLEAT_MAGIC_HIGHLIGHT PLEAT_FOURCC('P', 'H', 'L', 'T')
 #define PLEAT_MAGIC_RENDER_TREE PLEAT_FOURCC('P', 'R', 'N', 'D')
 #define PLEAT_MAGIC_COMMAND PLEAT_FOURCC('P', 'C', 'M', 'D')
+#define PLEAT_MAGIC_HIGHLIGHT_REQUEST PLEAT_FOURCC('P', 'H', 'R', 'Q')
+#define PLEAT_MAGIC_TRANSFORM PLEAT_FOURCC('P', 'T', 'R', 'F')
 #define PLEAT_MAGIC_MANIFEST PLEAT_FOURCC('P', 'L', 'M', 'D')
 #define PLEAT_MAGIC_HOST_TABLE PLEAT_FOURCC('P', 'H', 'S', 'T')
 #define PLEAT_MAGIC_PLUGIN_TABLE PLEAT_FOURCC('P', 'P', 'L', 'G')
@@ -74,21 +76,25 @@ typedef int32_t pleat_status;
 
 /* ---- 5. Handles --------------------------------------------------------- */
 
-/* An opaque handle minted by the host: generation in the high 32 bits, slot
- * in the low 32 bits. 0 is never valid. */
+/* An opaque handle minted by the host. Its encoding is the host's choice.
+ * 0 is never valid. */
 typedef uint64_t pleat_handle;
 
 #define PLEAT_HANDLE_NONE ((pleat_handle)0)
 
 /* ---- 6. Limits ---------------------------------------------------------- */
 
-#define PLEAT_DEFAULT_MESSAGE_LIMIT 1048576u /* bytes, R-014 default */
+/* R-014 defaults, in the spec's units: 1 MB = 1,000,000 bytes. */
+#define PLEAT_DEFAULT_MESSAGE_LIMIT 1000000u /* bytes */
+#define PLEAT_DEFAULT_MEMORY_PAGES 976u      /* 64 KiB pages, <= 64 MB */
 #define PLEAT_MAX_ID_LENGTH 128u
 #define PLEAT_MAX_ERROR_LENGTH 4096u
 #define PLEAT_MAX_LOG_LENGTH 4096u
 #define PLEAT_MAX_MANIFEST_LENGTH 65536u
 #define PLEAT_MAX_BATCH_COUNT 4096u
 #define PLEAT_MAX_RENDER_NODES 65536u
+#define PLEAT_MAX_EDIT_ENTRIES 4096u
+#define PLEAT_MAX_STYLES 256u
 
 /* ---- 7. Wire records ---------------------------------------------------- */
 /*
@@ -200,7 +206,7 @@ typedef struct pleat_render_node {
   uint16_t flags;  /* 0 in ABI version 1 */
   uint32_t parent; /* index of an earlier node, or PLEAT_NODE_NO_PARENT */
   uint32_t style;  /* index into the plugin's registered style names */
-  uint32_t value;  /* kind-specific, see v1.md 7.8; otherwise 0 */
+  uint32_t value;  /* kind-specific, see v1.md 7.8 (IMAGE: PLEAT_IMAGE_*) */
   pleat_span text; /* TEXT: the text; IMAGE: the image path; otherwise 0, 0 */
 } pleat_render_node;
 
@@ -215,6 +221,34 @@ typedef struct pleat_render_tree {
   uint32_t reserved; /* 0 */
   /* followed by count pleat_render_node, then the text bytes */
 } pleat_render_tree;
+
+/* The input of a highlight invocation: which highlighter, for which
+ * language, over which range of which revision. */
+typedef struct pleat_highlight_request {
+  pleat_header header; /* PLEAT_MAGIC_HIGHLIGHT_REQUEST */
+  pleat_handle document;
+  uint64_t revision;
+  uint64_t start;
+  uint64_t end;
+  pleat_span highlighter; /* the registered highlighter id */
+  pleat_span language;    /* the document's language id */
+} pleat_highlight_request;
+
+/* The input of a transform invocation: which transform, and the selected
+ * text of one revision. */
+typedef struct pleat_transform {
+  pleat_header header; /* PLEAT_MAGIC_TRANSFORM */
+  pleat_handle document;
+  uint64_t revision;
+  uint64_t start;
+  uint64_t end;
+  pleat_span transform; /* the registered transform id */
+  pleat_span text;      /* the bytes [start, end) */
+} pleat_transform;
+
+/* Where an image node's path is resolved (pleat_render_node.value). */
+#define PLEAT_IMAGE_FROM_PLUGIN 0u
+#define PLEAT_IMAGE_FROM_DOCUMENT 1u
 
 /* The input of a command invocation. */
 typedef struct pleat_command {
@@ -236,7 +270,7 @@ typedef struct pleat_manifest_blob {
 
 /* ---- 8. Request and invocation kinds ------------------------------------ */
 
-/* Host requests (pleat_host_request). 0x01xx: binary records. 0x02xx:
+/* Host requests (request). 0x01xx: binary records. 0x02xx:
  * JSON messages. */
 #define PLEAT_REQUEST_TEXT_READ 0x0101u
 #define PLEAT_REQUEST_EDIT 0x0102u
@@ -248,6 +282,7 @@ typedef struct pleat_manifest_blob {
 #define PLEAT_REQUEST_EVENT_SUBSCRIBE 0x0205u
 #define PLEAT_REQUEST_EVENT_PUBLISH 0x0206u
 #define PLEAT_REQUEST_JOB_SPAWN 0x0207u
+#define PLEAT_REQUEST_JOB_CANCEL 0x0208u
 
 /* Plugin invocations (invoke). */
 #define PLEAT_INVOKE_COMMAND 1u
@@ -354,11 +389,16 @@ pleat_status pleat_invoke(pleat_handle call, uint32_t kind,
 
 /* ---- 11. Layout checks -------------------------------------------------- */
 
+#if defined(__cplusplus)
+#define PLEAT_STATIC_ASSERT static_assert
+#else
+#define PLEAT_STATIC_ASSERT _Static_assert
+#endif
 #define PLEAT_ASSERT_LAYOUT(type, field, offset)                              \
-  _Static_assert(offsetof(type, field) == (offset),                           \
-                 #type "." #field " is at offset " #offset)
+  PLEAT_STATIC_ASSERT(offsetof(type, field) == (offset),                      \
+                      #type "." #field " is at offset " #offset)
 #define PLEAT_ASSERT_SIZE(type, bytes)                                        \
-  _Static_assert(sizeof(type) == (bytes), #type " is " #bytes " bytes")
+  PLEAT_STATIC_ASSERT(sizeof(type) == (bytes), #type " is " #bytes " bytes")
 
 PLEAT_ASSERT_SIZE(pleat_header, 16);
 PLEAT_ASSERT_LAYOUT(pleat_header, magic, 0);
@@ -437,6 +477,22 @@ PLEAT_ASSERT_LAYOUT(pleat_command, anchor, 32);
 PLEAT_ASSERT_LAYOUT(pleat_command, head, 40);
 PLEAT_ASSERT_LAYOUT(pleat_command, command, 48);
 PLEAT_ASSERT_LAYOUT(pleat_command, arguments, 56);
+
+PLEAT_ASSERT_SIZE(pleat_highlight_request, 64);
+PLEAT_ASSERT_LAYOUT(pleat_highlight_request, document, 16);
+PLEAT_ASSERT_LAYOUT(pleat_highlight_request, revision, 24);
+PLEAT_ASSERT_LAYOUT(pleat_highlight_request, start, 32);
+PLEAT_ASSERT_LAYOUT(pleat_highlight_request, end, 40);
+PLEAT_ASSERT_LAYOUT(pleat_highlight_request, highlighter, 48);
+PLEAT_ASSERT_LAYOUT(pleat_highlight_request, language, 56);
+
+PLEAT_ASSERT_SIZE(pleat_transform, 64);
+PLEAT_ASSERT_LAYOUT(pleat_transform, document, 16);
+PLEAT_ASSERT_LAYOUT(pleat_transform, revision, 24);
+PLEAT_ASSERT_LAYOUT(pleat_transform, start, 32);
+PLEAT_ASSERT_LAYOUT(pleat_transform, end, 40);
+PLEAT_ASSERT_LAYOUT(pleat_transform, transform, 48);
+PLEAT_ASSERT_LAYOUT(pleat_transform, text, 56);
 
 PLEAT_ASSERT_SIZE(pleat_manifest_blob, 24);
 PLEAT_ASSERT_LAYOUT(pleat_manifest_blob, json, 16);

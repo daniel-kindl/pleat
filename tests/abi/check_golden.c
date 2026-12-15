@@ -198,9 +198,74 @@ static int valid_utf8(const unsigned char *s, uint32_t length) {
   return 1;
 }
 
-/* Checks the span at `at` against [data_start, size) and its UTF-8. */
-static pleat_status check_span(const unsigned char *b, uint32_t at,
-                               uint32_t data_start, uint32_t size) {
+/* The layout of each record type (v1.md section 7). */
+typedef struct layout {
+  uint32_t magic;
+  uint32_t fixed;        /* size of the fixed part */
+  uint32_t count_at;     /* offset of the array count, or 0 if no array */
+  uint32_t entry_size;   /* size of one array entry */
+  uint32_t entry_span;   /* offset of a span inside each entry, or 0 */
+  uint32_t max_count;    /* the limit of section 6 */
+  uint32_t spans[2];     /* offsets of spans in the fixed part, or 0 */
+  int variable;          /* may carry variable data after the arrays */
+} layout;
+
+static const layout layouts[] = {
+    {PLEAT_MAGIC_BATCH, 24, 20, 0, 0, PLEAT_MAX_BATCH_COUNT, {0, 0}, 1},
+    {PLEAT_MAGIC_RANGE, 48, 0, 0, 0, 0, {0, 0}, 0},
+    {PLEAT_MAGIC_TEXT_CHUNK, 56, 0, 0, 0, 0, {48, 0}, 1},
+    {PLEAT_MAGIC_EDIT, 40, 32, 24, 16, PLEAT_MAX_EDIT_ENTRIES, {0, 0}, 1},
+    {PLEAT_MAGIC_EDIT_RESULT, 32, 0, 0, 0, 0, {0, 0}, 0},
+    {PLEAT_MAGIC_HIGHLIGHT, 40, 32, 24, 0, UINT32_MAX, {0, 0}, 0},
+    {PLEAT_MAGIC_RENDER_TREE, 48, 40, 24, 16, PLEAT_MAX_RENDER_NODES, {0, 0},
+     1},
+    {PLEAT_MAGIC_COMMAND, 64, 0, 0, 0, 0, {48, 56}, 1},
+    {PLEAT_MAGIC_HIGHLIGHT_REQUEST, 64, 0, 0, 0, 0, {48, 56}, 1},
+    {PLEAT_MAGIC_TRANSFORM, 64, 0, 0, 0, 0, {48, 56}, 1},
+    {PLEAT_MAGIC_MANIFEST, 24, 0, 0, 0, 0, {16, 0}, 1},
+};
+
+static const layout *find_layout(uint32_t magic) {
+  for (size_t i = 0; i < sizeof layouts / sizeof layouts[0]; i++) {
+    if (layouts[i].magic == magic) {
+      return &layouts[i];
+    }
+  }
+  return NULL;
+}
+
+/* Calls `visit` for the offset of every span of a record whose arrays are
+ * known to fit. Stops at the first non-OK status. */
+typedef pleat_status (*span_visitor)(const unsigned char *b, uint32_t at,
+                                     uint32_t data_start, uint32_t size);
+
+static pleat_status each_span(const unsigned char *b, const layout *l,
+                              uint32_t count, uint32_t data_start,
+                              uint32_t size, span_visitor visit) {
+  for (size_t k = 0; k < 2; k++) {
+    if (l->spans[k] != 0) {
+      pleat_status status = visit(b, l->spans[k], data_start, size);
+      if (status != PLEAT_OK) {
+        return status;
+      }
+    }
+  }
+  if (l->entry_span != 0) {
+    for (uint32_t i = 0; i < count; i++) {
+      pleat_status status =
+          visit(b, l->fixed + i * l->entry_size + l->entry_span, data_start,
+                size);
+      if (status != PLEAT_OK) {
+        return status;
+      }
+    }
+  }
+  return PLEAT_OK;
+}
+
+/* Step 7: an empty span is (0, 0); any other lies in [data_start, size). */
+static pleat_status span_bounds(const unsigned char *b, uint32_t at,
+                                uint32_t data_start, uint32_t size) {
   uint64_t offset = u32_at(b, at);
   uint64_t length = u32_at(b, at + 4);
   if (length == 0) {
@@ -209,48 +274,35 @@ static pleat_status check_span(const unsigned char *b, uint32_t at,
   if (offset < data_start || offset + length > size) {
     return PLEAT_ERR_BAD_LENGTH;
   }
-  return valid_utf8(b + offset, (uint32_t)length) ? PLEAT_OK
-                                                  : PLEAT_ERR_INVALID_UTF8;
+  return PLEAT_OK;
+}
+
+/* Step 8. */
+static pleat_status span_utf8(const unsigned char *b, uint32_t at,
+                              uint32_t data_start, uint32_t size) {
+  (void)data_start;
+  (void)size;
+  return valid_utf8(b + u32_at(b, at), u32_at(b, at + 4))
+             ? PLEAT_OK
+             : PLEAT_ERR_INVALID_UTF8;
 }
 
 static pleat_status validate(const unsigned char *b, uint32_t length,
                              uint32_t magic);
 
 /* The kind-specific value of a render node (v1.md 7.8). */
-static int node_value_valid(uint16_t kind, uint32_t value) {
+static int node_value_valid(uint16_t kind, uint32_t value,
+                            uint64_t tree_document) {
   switch (kind) {
   case PLEAT_NODE_BORDER:
     return value <= 16;
   case PLEAT_NODE_TABLE:
     return value >= 1 && value <= 64;
+  case PLEAT_NODE_IMAGE:
+    return value == PLEAT_IMAGE_FROM_PLUGIN ||
+           (value == PLEAT_IMAGE_FROM_DOCUMENT && tree_document != 0);
   default:
     return value == 0;
-  }
-}
-
-/* Fixed size of each record type, or 0 if unknown. */
-static uint32_t fixed_size(uint32_t magic) {
-  switch (magic) {
-  case PLEAT_MAGIC_BATCH:
-    return (uint32_t)sizeof(pleat_batch);
-  case PLEAT_MAGIC_RANGE:
-    return (uint32_t)sizeof(pleat_range);
-  case PLEAT_MAGIC_TEXT_CHUNK:
-    return (uint32_t)sizeof(pleat_text_chunk);
-  case PLEAT_MAGIC_EDIT:
-    return (uint32_t)sizeof(pleat_edit);
-  case PLEAT_MAGIC_EDIT_RESULT:
-    return (uint32_t)sizeof(pleat_edit_result);
-  case PLEAT_MAGIC_HIGHLIGHT:
-    return (uint32_t)sizeof(pleat_highlight);
-  case PLEAT_MAGIC_RENDER_TREE:
-    return (uint32_t)sizeof(pleat_render_tree);
-  case PLEAT_MAGIC_COMMAND:
-    return (uint32_t)sizeof(pleat_command);
-  case PLEAT_MAGIC_MANIFEST:
-    return (uint32_t)sizeof(pleat_manifest_blob);
-  default:
-    return 0;
   }
 }
 
@@ -258,15 +310,16 @@ static pleat_status validate_batch(const unsigned char *b, uint32_t size) {
   uint32_t item_magic = u32_at(b, 16);
   uint32_t count = u32_at(b, 20);
   uint64_t at = sizeof(pleat_batch);
-  uint64_t end;
-  if (item_magic == PLEAT_MAGIC_BATCH || fixed_size(item_magic) == 0) {
-    return PLEAT_ERR_INVALID_ARGUMENT;
+  if (count > PLEAT_MAX_BATCH_COUNT) {
+    return PLEAT_ERR_LIMIT_EXCEEDED;
   }
-  if (count == 0 || count > PLEAT_MAX_BATCH_COUNT) {
-    return PLEAT_ERR_BAD_LENGTH;
+  if (count == 0 || item_magic == PLEAT_MAGIC_BATCH ||
+      find_layout(item_magic) == NULL) {
+    return PLEAT_ERR_INVALID_ARGUMENT;
   }
   for (uint32_t i = 0; i < count; i++) {
     uint32_t item_size;
+    uint64_t end;
     pleat_status status;
     if (at + sizeof(pleat_header) > size) {
       return PLEAT_ERR_BAD_LENGTH;
@@ -290,21 +343,91 @@ static pleat_status validate_batch(const unsigned char *b, uint32_t size) {
       }
     }
   }
-  if (at != size) {
-    return PLEAT_ERR_BAD_SIZE;
+  return at == size ? PLEAT_OK : PLEAT_ERR_BAD_SIZE;
+}
+
+/* Step 9 for render trees. */
+static pleat_status render_rules(const unsigned char *b, uint32_t count) {
+  const uint32_t fixed = (uint32_t)sizeof(pleat_render_tree);
+  const uint32_t node_size = (uint32_t)sizeof(pleat_render_node);
+  uint64_t tree_document = u64_at(b, 24);
+  uint32_t *children;
+  pleat_status status = PLEAT_OK;
+  if (u32_at(b, 44) != 0 || count == 0 ||
+      (tree_document == 0) != (u64_at(b, 32) == 0)) {
+    return PLEAT_ERR_INVALID_ARGUMENT;
   }
-  return PLEAT_OK;
+  children = (uint32_t *)calloc(count, sizeof *children);
+  if (children == NULL) {
+    return PLEAT_ERR_INTERNAL;
+  }
+  for (uint32_t i = 0; i < count && status == PLEAT_OK; i++) {
+    uint32_t node = fixed + i * node_size;
+    uint16_t kind = u16_at(b, node);
+    uint32_t parent = u32_at(b, node + 4);
+    uint32_t text_length = u32_at(b, node + 20);
+    uint16_t parent_kind = 0;
+    int leaf_with_text = kind == PLEAT_NODE_TEXT || kind == PLEAT_NODE_IMAGE;
+    if (u16_at(b, node + 2) != 0 || kind < PLEAT_NODE_COLUMN ||
+        kind > PLEAT_NODE_IMAGE ||
+        !node_value_valid(kind, u32_at(b, node + 12), tree_document) ||
+        (!leaf_with_text && text_length != 0) ||
+        (kind == PLEAT_NODE_IMAGE && text_length == 0)) {
+      status = PLEAT_ERR_INVALID_ARGUMENT;
+    } else if (i == 0) {
+      if (parent != PLEAT_NODE_NO_PARENT || kind == PLEAT_NODE_TABLE_ROW ||
+          kind == PLEAT_NODE_TABLE_CELL) {
+        status = PLEAT_ERR_INVALID_ARGUMENT;
+      }
+    } else if (parent >= i) {
+      status = PLEAT_ERR_INVALID_ARGUMENT;
+    } else {
+      parent_kind = u16_at(b, fixed + parent * node_size);
+      if (parent_kind == PLEAT_NODE_TEXT || parent_kind == PLEAT_NODE_IMAGE ||
+          (parent_kind == PLEAT_NODE_TABLE) != (kind == PLEAT_NODE_TABLE_ROW) ||
+          (parent_kind == PLEAT_NODE_TABLE_ROW) !=
+              (kind == PLEAT_NODE_TABLE_CELL)) {
+        status = PLEAT_ERR_INVALID_ARGUMENT;
+      } else if (kind == PLEAT_NODE_TABLE_CELL) {
+        /* The row's parent is a table, checked when the row was visited. */
+        uint32_t table = u32_at(b, fixed + parent * node_size + 4);
+        children[parent]++;
+        if (children[parent] > u32_at(b, fixed + table * node_size + 12)) {
+          status = PLEAT_ERR_INVALID_ARGUMENT;
+        }
+      }
+    }
+  }
+  free(children);
+  return status;
+}
+
+static int sorted_ranges(const unsigned char *b, uint32_t first,
+                         uint32_t count, uint32_t entry_size,
+                         int allow_empty) {
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t entry = first + i * entry_size;
+    uint64_t start = u64_at(b, entry);
+    uint64_t end = u64_at(b, entry + 8);
+    if (start > end || (!allow_empty && start == end)) {
+      return 0;
+    }
+    if (i > 0 && u64_at(b, entry - entry_size + 8) > start) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static pleat_status validate(const unsigned char *b, uint32_t length,
                              uint32_t magic) {
-  uint32_t fixed;
+  const layout *l;
   uint32_t size;
-  uint32_t count;
+  uint32_t count = 0;
   uint64_t data_start;
   pleat_status status;
 
-  /* Steps 1 to 5. */
+  /* Steps 1 to 4: the header only. */
   if (length < sizeof(pleat_header)) {
     return PLEAT_ERR_BAD_SIZE;
   }
@@ -317,176 +440,93 @@ static pleat_status validate(const unsigned char *b, uint32_t length,
   if (u16_at(b, 6) != 0 || u32_at(b, 12) != 0) {
     return PLEAT_ERR_INVALID_ARGUMENT;
   }
-  fixed = fixed_size(magic);
-  size = u32_at(b, 8);
-  if (fixed == 0) {
+  l = find_layout(magic);
+  if (l == NULL) {
     return PLEAT_ERR_BAD_MAGIC;
   }
-  if (size < fixed || size != length) {
+
+  /* Step 5. */
+  size = u32_at(b, 8);
+  if (size < l->fixed || size != length) {
     return PLEAT_ERR_BAD_SIZE;
   }
-
-  /* Steps 6 to 9, per record type. */
-  switch (magic) {
-  case PLEAT_MAGIC_BATCH:
+  if (magic == PLEAT_MAGIC_BATCH) {
     return validate_batch(b, size);
-  case PLEAT_MAGIC_RANGE:
-    if (size != fixed) {
-      return PLEAT_ERR_BAD_SIZE;
+  }
+
+  /* Step 6: limits. */
+  if (magic == PLEAT_MAGIC_MANIFEST && size > PLEAT_MAX_MANIFEST_LENGTH) {
+    return PLEAT_ERR_LIMIT_EXCEEDED;
+  }
+  if (l->count_at != 0) {
+    count = u32_at(b, l->count_at);
+    if (count > l->max_count) {
+      return PLEAT_ERR_LIMIT_EXCEEDED;
     }
+  }
+
+  /* Step 6a: arrays fit; records without variable data have no more. */
+  data_start = (uint64_t)l->fixed + (uint64_t)count * l->entry_size;
+  if (data_start > size) {
+    return PLEAT_ERR_BAD_LENGTH;
+  }
+  if (!l->variable && data_start != size) {
+    return l->count_at != 0 ? PLEAT_ERR_BAD_LENGTH : PLEAT_ERR_BAD_SIZE;
+  }
+
+  /* Steps 7 and 8, each over all spans. */
+  status = each_span(b, l, count, (uint32_t)data_start, size, span_bounds);
+  if (status == PLEAT_OK) {
+    status = each_span(b, l, count, (uint32_t)data_start, size, span_utf8);
+  }
+  if (status != PLEAT_OK) {
+    return status;
+  }
+
+  /* Step 9: record rules. */
+  switch (magic) {
+  case PLEAT_MAGIC_RANGE:
     return u64_at(b, 32) <= u64_at(b, 40) ? PLEAT_OK
                                           : PLEAT_ERR_INVALID_ARGUMENT;
   case PLEAT_MAGIC_TEXT_CHUNK:
-    status = check_span(b, 48, fixed, size);
-    if (status != PLEAT_OK) {
-      return status;
-    }
+  case PLEAT_MAGIC_TRANSFORM:
     if (u64_at(b, 24) == 0 || u64_at(b, 32) > u64_at(b, 40) ||
-        u64_at(b, 40) - u64_at(b, 32) != u32_at(b, 52)) {
+        u64_at(b, 40) - u64_at(b, 32) != u32_at(b, magic == PLEAT_MAGIC_TRANSFORM ? 60 : 52) ||
+        (magic == PLEAT_MAGIC_TRANSFORM && u32_at(b, 52) == 0)) {
+      return PLEAT_ERR_INVALID_ARGUMENT;
+    }
+    return PLEAT_OK;
+  case PLEAT_MAGIC_HIGHLIGHT_REQUEST:
+    if (u64_at(b, 24) == 0 || u64_at(b, 32) > u64_at(b, 40) ||
+        u32_at(b, 52) == 0 || u32_at(b, 60) == 0) {
       return PLEAT_ERR_INVALID_ARGUMENT;
     }
     return PLEAT_OK;
   case PLEAT_MAGIC_EDIT:
-    count = u32_at(b, 32);
-    if (count == 0 || count > PLEAT_MAX_BATCH_COUNT) {
-      return PLEAT_ERR_BAD_LENGTH;
-    }
-    data_start = (uint64_t)fixed + (uint64_t)count * sizeof(pleat_edit_entry);
-    if (data_start > size) {
-      return PLEAT_ERR_BAD_LENGTH;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-      uint32_t entry = fixed + i * (uint32_t)sizeof(pleat_edit_entry);
-      status = check_span(b, entry + 16, (uint32_t)data_start, size);
-      if (status != PLEAT_OK) {
-        return status;
-      }
-    }
-    if (u64_at(b, 24) == 0 || u32_at(b, 36) != 0) {
+    if (u64_at(b, 24) == 0 || u32_at(b, 36) != 0 || count == 0 ||
+        !sorted_ranges(b, l->fixed, count, l->entry_size, 1)) {
       return PLEAT_ERR_INVALID_ARGUMENT;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-      uint32_t entry = fixed + i * (uint32_t)sizeof(pleat_edit_entry);
-      if (u64_at(b, entry) > u64_at(b, entry + 8)) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
-      if (i > 0 && u64_at(b, entry - (uint32_t)sizeof(pleat_edit_entry) +
-                                 8) > u64_at(b, entry)) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
     }
     return PLEAT_OK;
   case PLEAT_MAGIC_EDIT_RESULT:
-    if (size != fixed) {
-      return PLEAT_ERR_BAD_SIZE;
-    }
     return u64_at(b, 24) != 0 ? PLEAT_OK : PLEAT_ERR_INVALID_ARGUMENT;
   case PLEAT_MAGIC_HIGHLIGHT:
-    count = u32_at(b, 32);
-    if ((uint64_t)fixed + (uint64_t)count * sizeof(pleat_highlight_span) !=
-        size) {
-      return PLEAT_ERR_BAD_LENGTH;
-    }
-    if (u64_at(b, 24) == 0 || u32_at(b, 36) != 0) {
+    if (u64_at(b, 24) == 0 || u32_at(b, 36) != 0 ||
+        !sorted_ranges(b, l->fixed, count, l->entry_size, 0)) {
       return PLEAT_ERR_INVALID_ARGUMENT;
     }
     for (uint32_t i = 0; i < count; i++) {
-      uint32_t span = fixed + i * (uint32_t)sizeof(pleat_highlight_span);
-      if (u32_at(b, span + 20) != 0 || u64_at(b, span) >= u64_at(b, span + 8)) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
-      if (i > 0 && u64_at(b, span - (uint32_t)sizeof(pleat_highlight_span) +
-                                 8) > u64_at(b, span)) {
+      if (u32_at(b, l->fixed + i * l->entry_size + 20) != 0) {
         return PLEAT_ERR_INVALID_ARGUMENT;
       }
     }
     return PLEAT_OK;
   case PLEAT_MAGIC_RENDER_TREE:
-    count = u32_at(b, 40);
-    if (count == 0 || count > PLEAT_MAX_RENDER_NODES) {
-      return PLEAT_ERR_BAD_LENGTH;
-    }
-    data_start =
-        (uint64_t)fixed + (uint64_t)count * sizeof(pleat_render_node);
-    if (data_start > size) {
-      return PLEAT_ERR_BAD_LENGTH;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-      uint32_t node = fixed + i * (uint32_t)sizeof(pleat_render_node);
-      status = check_span(b, node + 16, (uint32_t)data_start, size);
-      if (status != PLEAT_OK) {
-        return status;
-      }
-    }
-    if (u32_at(b, 44) != 0 || (u64_at(b, 24) == 0) != (u64_at(b, 32) == 0)) {
-      return PLEAT_ERR_INVALID_ARGUMENT;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-      uint32_t node = fixed + i * (uint32_t)sizeof(pleat_render_node);
-      uint16_t kind = u16_at(b, node);
-      uint32_t parent = u32_at(b, node + 4);
-      uint16_t parent_kind = 0;
-      if (u16_at(b, node + 2) != 0 || kind < PLEAT_NODE_COLUMN ||
-          kind > PLEAT_NODE_IMAGE) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
-      if ((i == 0) != (parent == PLEAT_NODE_NO_PARENT)) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
-      if (!node_value_valid(kind, u32_at(b, node + 12))) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
-      if (i > 0) {
-        if (parent >= i) {
-          return PLEAT_ERR_INVALID_ARGUMENT;
-        }
-        parent_kind =
-            u16_at(b, fixed + parent * (uint32_t)sizeof(pleat_render_node));
-        if (parent_kind == PLEAT_NODE_TEXT || parent_kind == PLEAT_NODE_IMAGE) {
-          return PLEAT_ERR_INVALID_ARGUMENT;
-        }
-        if ((parent_kind == PLEAT_NODE_TABLE) !=
-                (kind == PLEAT_NODE_TABLE_ROW) ||
-            (parent_kind == PLEAT_NODE_TABLE_ROW) !=
-                (kind == PLEAT_NODE_TABLE_CELL)) {
-          return PLEAT_ERR_INVALID_ARGUMENT;
-        }
-      }
-    }
-    /* A table row has at most as many cells as its table has columns. */
-    for (uint32_t i = 0; i < count; i++) {
-      uint32_t row = fixed + i * (uint32_t)sizeof(pleat_render_node);
-      uint32_t cells = 0;
-      if (u16_at(b, row) != PLEAT_NODE_TABLE_ROW) {
-        continue;
-      }
-      for (uint32_t k = i + 1; k < count; k++) {
-        if (u32_at(b, fixed + k * (uint32_t)sizeof(pleat_render_node) + 4) ==
-            i) {
-          cells++;
-        }
-      }
-      if (cells > u32_at(b, fixed +
-                                u32_at(b, row + 4) *
-                                    (uint32_t)sizeof(pleat_render_node) +
-                                12)) {
-        return PLEAT_ERR_INVALID_ARGUMENT;
-      }
-    }
-    return PLEAT_OK;
-  case PLEAT_MAGIC_COMMAND:
-    status = check_span(b, 48, fixed, size);
-    if (status == PLEAT_OK) {
-      status = check_span(b, 56, fixed, size);
-    }
-    return status;
+    return render_rules(b, count);
   case PLEAT_MAGIC_MANIFEST:
-    if (size > PLEAT_MAX_MANIFEST_LENGTH) {
-      return PLEAT_ERR_LIMIT_EXCEEDED;
-    }
-    return check_span(b, 16, fixed, size);
+    return u32_at(b, 20) != 0 ? PLEAT_OK : PLEAT_ERR_INVALID_ARGUMENT;
   default:
-    return PLEAT_ERR_BAD_MAGIC;
+    return PLEAT_OK;
   }
 }
 
@@ -718,6 +758,49 @@ static void check_command(void) {
   free(b);
 }
 
+static void check_highlight_request(void) {
+  uint32_t length = 0;
+  unsigned char *b = load("highlight-request.hex",
+                          PLEAT_MAGIC_HIGHLIGHT_REQUEST, &length);
+  pleat_highlight_request request;
+  if (b == NULL) {
+    return;
+  }
+  CHECK(length == 82);
+  check_header(b, PLEAT_MAGIC_HIGHLIGHT_REQUEST, 82);
+  CHECK(u64_at(b, 16) == document);
+  CHECK(u64_at(b, 24) == 7);
+  CHECK(u64_at(b, 32) == 0);
+  CHECK(u64_at(b, 40) == 15);
+  CHECK(span_is(b, 48, "example.syntax"));
+  CHECK(span_is(b, 56, "rust"));
+  memcpy(&request, b, sizeof request);
+  CHECK(request.end == 15 && request.highlighter.offset == 64 &&
+        request.language.offset == 78 && request.language.length == 4);
+  free(b);
+}
+
+static void check_transform(void) {
+  uint32_t length = 0;
+  unsigned char *b = load("transform.hex", PLEAT_MAGIC_TRANSFORM, &length);
+  pleat_transform transform;
+  if (b == NULL) {
+    return;
+  }
+  CHECK(length == 88);
+  check_header(b, PLEAT_MAGIC_TRANSFORM, 88);
+  CHECK(u64_at(b, 16) == document);
+  CHECK(u64_at(b, 24) == 7);
+  CHECK(u64_at(b, 32) == 4);
+  CHECK(u64_at(b, 40) == 10);
+  CHECK(span_is(b, 48, "example.case.upper"));
+  CHECK(span_is(b, 56, "h\xc3\xa9llo"));
+  memcpy(&transform, b, sizeof transform);
+  CHECK(transform.transform.length == 18 && transform.text.offset == 82 &&
+        transform.text.length == 6);
+  free(b);
+}
+
 static void check_manifest(void) {
   uint32_t length = 0;
   size_t json_length = 0;
@@ -816,6 +899,8 @@ int main(int argc, char **argv) {
   check_highlight();
   check_render_tree();
   check_command();
+  check_highlight_request();
+  check_transform();
   check_manifest();
   check_json("manifest.json");
   check_json("register-command.json");
@@ -832,6 +917,10 @@ int main(int argc, char **argv) {
                   PLEAT_ERR_INVALID_ARGUMENT);
   check_malformed("bad-empty-span.hex", PLEAT_MAGIC_COMMAND,
                   PLEAT_ERR_BAD_LENGTH);
+  check_malformed("bad-root-row.hex", PLEAT_MAGIC_RENDER_TREE,
+                  PLEAT_ERR_INVALID_ARGUMENT);
+  check_malformed("bad-batch-count.hex", PLEAT_MAGIC_BATCH,
+                  PLEAT_ERR_LIMIT_EXCEEDED);
   check_mutations();
 
   if (failures != 0) {

@@ -1,0 +1,17 @@
+# Transform example.case.upper of bytes [4, 10) of revision 7.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 54 52 46                                      #    0: header.magic 'PTRF'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+58 00 00 00                                      #    8: header.size = 88 (0x58)
+00 00 00 00                                      #   12: header.reserved = 0
+02 00 00 00 01 00 00 00                          #   16: document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #   24: revision = 7
+04 00 00 00 00 00 00 00                          #   32: start = 4
+0a 00 00 00 00 00 00 00                          #   40: end = 10 (0xa)
+40 00 00 00                                      #   48: transform.offset = 64 (0x40)
+12 00 00 00                                      #   52: transform.length = 18 (0x12)
+52 00 00 00                                      #   56: text.offset = 82 (0x52)
+06 00 00 00                                      #   60: text.length = 6
+65 78 61 6d 70 6c 65 2e 63 61 73 65 2e 75 70 70 65 72 #   64: transform: "example.case.upper"
+68 c3 a9 6c 6c 6f                                #   82: text: "héllo"

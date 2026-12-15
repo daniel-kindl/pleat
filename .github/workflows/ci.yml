@@ -69,10 +69,9 @@ jobs:
       # wasm32), and the golden payloads match docs/abi/v1.md.
       - name: Check the plugin ABI (gcc, clang)
         if: ${{ runner.os == 'Linux' }}
-        env:
-          CC: gcc
-          CLANG: clang
-        run: scripts/check-abi.sh
+        run: |
+          CC=gcc CXX=g++ CLANG=clang scripts/check-abi.sh
+          CC=clang CXX=clang++ CLANG=clang scripts/check-abi.sh
 
       # The same checks with MSVC. vcvars64.bat sets up cl in this shell.
       - name: Check the plugin ABI (MSVC)
