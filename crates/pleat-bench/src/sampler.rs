@@ -74,17 +74,21 @@ pub fn sum_tree(root: u32, rows: &[ProcessRow]) -> Option<(u64, u64)> {
     Some(sums)
 }
 
-/// Parses `/proc/<pid>/stat`: parent PID, user and system time in clock ticks.
+/// Parses `/proc/<pid>/stat`: parent PID and CPU time in clock ticks, the
+/// sum of user, system, and reaped children's user and system time.
 #[must_use]
-pub fn parse_linux_stat(text: &str) -> Option<(u32, u64, u64)> {
+pub fn parse_linux_stat(text: &str) -> Option<(u32, u64)> {
     // The command name (field 2) can contain spaces and parentheses.
     let rest = &text[text.rfind(')')? + 1..];
     let fields: Vec<&str> = rest.split_whitespace().collect();
     // After the name: state is field 3, so field n is at index n - 3.
     let parent = fields.get(1)?.parse().ok()?;
-    let user = fields.get(11)?.parse().ok()?;
-    let system = fields.get(12)?.parse().ok()?;
-    Some((parent, user, system))
+    let mut ticks: u64 = 0;
+    // utime, stime, cutime, cstime: fields 14 to 17.
+    for index in 11..=14 {
+        ticks = ticks.checked_add(fields.get(index)?.parse().ok()?)?;
+    }
+    Some((parent, ticks))
 }
 
 /// Parses `/proc/<pid>/smaps_rollup`: PSS and RSS in bytes.
@@ -157,13 +161,29 @@ pub fn sample_memory(root: u32) -> io::Result<MemorySample> {
     platform::sample_memory(root)
 }
 
-/// CPU time (user plus kernel) of the process tree of `root`, in nanoseconds.
+/// CPU time of a process tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CpuSample {
+    /// User plus kernel time of the tree, in nanoseconds. On Linux this
+    /// includes reaped children of tree members.
+    pub total_ns: u64,
+    /// The processes of the tree.
+    pub pids: BTreeSet<u32>,
+}
+
+/// CPU time of the process tree of `root`.
 ///
 /// # Errors
 ///
 /// `NotFound` when `root` has exited; any error reading the counters.
-pub fn cpu_time_ns(root: u32) -> io::Result<u64> {
-    platform::cpu_time_ns(root)
+pub fn cpu_sample(root: u32) -> io::Result<CpuSample> {
+    platform::cpu_sample(root)
+}
+
+/// Kills every descendant of `root`, not `root` itself (Windows: `root`
+/// too). Errors are ignored: a process may exit on its own meanwhile.
+pub fn kill_descendants(root: u32) {
+    platform::kill_descendants(root);
 }
 
 fn gone(root: u32) -> io::Error {
@@ -180,9 +200,11 @@ mod platform {
     use std::process::Command;
     use std::sync::OnceLock;
 
-    use super::{MemorySample, ProcessRow, gone, parse_linux_stat, parse_smaps_rollup, sum_tree};
+    use super::{
+        CpuSample, MemorySample, ProcessRow, gone, parse_linux_stat, parse_smaps_rollup, tree,
+    };
 
-    /// Every process with its parent, plus user and system ticks.
+    /// Every process with its parent and its CPU ticks.
     fn snapshot() -> io::Result<Vec<ProcessRow>> {
         let mut rows = Vec::new();
         for entry in fs::read_dir("/proc")? {
@@ -193,12 +215,12 @@ mod platform {
             let Ok(text) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
                 continue;
             };
-            if let Some((parent, user, system)) = parse_linux_stat(&text) {
+            if let Some((parent, ticks)) = parse_linux_stat(&text) {
                 rows.push(ProcessRow {
                     pid,
                     parent,
-                    first: user,
-                    second: system,
+                    first: ticks,
+                    second: 0,
                 });
             }
         }
@@ -207,7 +229,7 @@ mod platform {
 
     pub(super) fn sample_memory(root: u32) -> io::Result<MemorySample> {
         let rows = snapshot()?;
-        let members = super::tree(root, &rows);
+        let members = tree(root, &rows);
         if members.is_empty() {
             return Err(gone(root));
         }
@@ -218,8 +240,20 @@ mod platform {
         for pid in members {
             let text = match fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
                 Ok(text) => text,
-                Err(_) if pid != root => continue,
-                Err(error) => return Err(error),
+                // A descendant that exited meanwhile: ENOENT or ESRCH.
+                Err(error)
+                    if pid != root
+                        && (error.kind() == io::ErrorKind::NotFound
+                            || error.raw_os_error() == Some(3)) =>
+                {
+                    continue;
+                }
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("/proc/{pid}/smaps_rollup: {error}"),
+                    ));
+                }
             };
             let sample = parse_smaps_rollup(&text).ok_or_else(|| {
                 io::Error::new(
@@ -248,10 +282,38 @@ mod platform {
             .ok_or_else(|| io::Error::other("getconf CLK_TCK failed"))
     }
 
-    pub(super) fn cpu_time_ns(root: u32) -> io::Result<u64> {
-        let ticks = ticks_per_second()?;
-        let (user, system) = sum_tree(root, &snapshot()?).ok_or_else(|| gone(root))?;
-        Ok((user + system) * (1_000_000_000 / ticks))
+    pub(super) fn cpu_sample(root: u32) -> io::Result<CpuSample> {
+        let ticks_per_second = ticks_per_second()?;
+        let rows = snapshot()?;
+        let pids = tree(root, &rows);
+        if pids.is_empty() {
+            return Err(gone(root));
+        }
+        let ticks: u64 = rows
+            .iter()
+            .filter(|row| pids.contains(&row.pid))
+            .map(|row| row.first)
+            .sum();
+        Ok(CpuSample {
+            total_ns: ticks * (1_000_000_000 / ticks_per_second),
+            pids,
+        })
+    }
+
+    pub(super) fn kill_descendants(root: u32) {
+        let Ok(rows) = snapshot() else { return };
+        let descendants: Vec<String> = tree(root, &rows)
+            .into_iter()
+            .filter(|&pid| pid != root)
+            .map(|pid| pid.to_string())
+            .collect();
+        if !descendants.is_empty() {
+            let _ = Command::new("kill")
+                .arg("-KILL")
+                .args(&descendants)
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
     }
 }
 
@@ -261,8 +323,8 @@ mod platform {
     use std::process::Command;
 
     use super::{
-        MemorySample, ProcessRow, WINDOWS_CPU_SCRIPT, WINDOWS_MEMORY_SCRIPT, gone,
-        parse_windows_rows, sum_tree,
+        CpuSample, MemorySample, ProcessRow, WINDOWS_CPU_SCRIPT, WINDOWS_MEMORY_SCRIPT, gone,
+        parse_windows_rows, sum_tree, tree,
     };
 
     fn run(script: &str, tag: &str) -> io::Result<Vec<ProcessRow>> {
@@ -287,11 +349,22 @@ mod platform {
         })
     }
 
-    pub(super) fn cpu_time_ns(root: u32) -> io::Result<u64> {
-        let (user, kernel) =
-            sum_tree(root, &run(WINDOWS_CPU_SCRIPT, "C")?).ok_or_else(|| gone(root))?;
-        // Win32_Process reports times in 100 ns units.
-        Ok((user + kernel) * 100)
+    pub(super) fn cpu_sample(root: u32) -> io::Result<CpuSample> {
+        let rows = run(WINDOWS_CPU_SCRIPT, "C")?;
+        let (user, kernel) = sum_tree(root, &rows).ok_or_else(|| gone(root))?;
+        Ok(CpuSample {
+            // Win32_Process reports times in 100 ns units.
+            total_ns: (user + kernel) * 100,
+            pids: tree(root, &rows),
+        })
+    }
+
+    pub(super) fn kill_descendants(root: u32) {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &root.to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
 }
 
@@ -299,7 +372,9 @@ mod platform {
 mod platform {
     use std::io;
 
-    use super::MemorySample;
+    use super::{CpuSample, MemorySample};
+
+    pub(super) fn kill_descendants(_root: u32) {}
 
     pub(super) fn sample_memory(_root: u32) -> io::Result<MemorySample> {
         Err(io::Error::new(
@@ -308,7 +383,7 @@ mod platform {
         ))
     }
 
-    pub(super) fn cpu_time_ns(_root: u32) -> io::Result<u64> {
+    pub(super) fn cpu_sample(_root: u32) -> io::Result<CpuSample> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "Linux and Windows only",
@@ -354,7 +429,9 @@ Private_Dirty:       112 kB
     #[test]
     fn parses_linux_stat_with_spaces_in_the_name() {
         let stat = "4242 (my (odd) name) S 4000 4242 4242 0 -1 4194560 100 0 0 0 731 52 0 0 20 0 3 0 123 4096 100 18446744073709551615";
-        assert_eq!(parse_linux_stat(stat), Some((4000, 731, 52)));
+        // utime 731 + stime 52 + cutime 7 + cstime 3.
+        let stat = stat.replace(" 731 52 0 0 ", " 731 52 7 3 ");
+        assert_eq!(parse_linux_stat(&stat), Some((4000, 793)));
         assert_eq!(parse_linux_stat("no parenthesis"), None);
     }
 
@@ -396,6 +473,7 @@ Private_Dirty:       112 kB
         let pid = std::process::id();
         let memory = sample_memory(pid).unwrap_or_else(|error| panic!("memory: {error}"));
         assert!(memory.private_bytes > 0 && memory.resident_bytes >= memory.private_bytes / 2);
-        cpu_time_ns(pid).unwrap_or_else(|error| panic!("cpu: {error}"));
+        let cpu = cpu_sample(pid).unwrap_or_else(|error| panic!("cpu: {error}"));
+        assert!(cpu.pids.contains(&pid));
     }
 }

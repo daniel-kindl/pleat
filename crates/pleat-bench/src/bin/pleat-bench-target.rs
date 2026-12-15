@@ -5,7 +5,10 @@
 //!
 //! `PLEAT_BENCH_TARGET_FAULT` injects a failure: `no-ready` (never ready),
 //! `exit-early` (exits soon after ready), `hang` (never done), `short` (one
-//! event fewer than requested) or `bad-clock` (a ready time before the launch).
+//! event fewer than requested), `truncated` (scrolls for a tenth of the time),
+//! `exit-after-done` (exits right after done), `bad-clock` (a ready time before
+//! the launch) or `spawn-child` (starts an idle copy of itself and appends its
+//! PID to the file named by `PLEAT_BENCH_TARGET_CHILD_PIDS`).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -68,6 +71,9 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if fault == "spawn-child" {
+        spawn_child(&path)?;
+    }
     let io_error = |error: io::Error| format!("{path}: {error}");
     let mut events = Events(File::create(&path).map_err(io_error)?);
     events
@@ -101,9 +107,12 @@ fn run() -> Result<(), String> {
         }
         Mode::Scroll => {
             let duration_ms = env_number(DURATION_ENV, 30_000)?;
-            let frames = (duration_ms * 1_000_000 / FRAME_NS)
+            let mut frames = (duration_ms * 1_000_000 / FRAME_NS)
                 .max(2)
                 .saturating_sub(short);
+            if fault == "truncated" {
+                frames = (frames / 10).max(2);
+            }
             for index in 0..frames {
                 events
                     .write("frame", &[("present_ns", index * FRAME_NS)])
@@ -124,8 +133,35 @@ fn run() -> Result<(), String> {
             events.write("done", &[]).map_err(io_error)?;
         }
     }
+    if fault == "exit-after-done" {
+        return Ok(());
+    }
     while start.elapsed() < alive {
         thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// Starts an idle copy of this program with its own event file and records
+/// its PID, so a test can check that the launcher kills the whole tree.
+fn spawn_child(events: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let child = std::process::Command::new(exe)
+        .env(EVENTS_ENV, format!("{events}.child"))
+        .env(MODE_ENV, "idle")
+        .env_remove("PLEAT_BENCH_TARGET_FAULT")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("spawn child: {error}"))?;
+    if let Some(list) = env("PLEAT_BENCH_TARGET_CHILD_PIDS") {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&list)
+            .map_err(|error| format!("{list}: {error}"))?;
+        writeln!(file, "{}", child.id()).map_err(|error| format!("{list}: {error}"))?;
     }
     Ok(())
 }

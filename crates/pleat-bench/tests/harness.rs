@@ -177,6 +177,61 @@ fn missing_events_fail_the_metric() {
 }
 
 #[test]
+fn truncated_scroll_fails_the_metric() {
+    let mut options = options("truncated", &[Group::Scroll], Some("truncated"));
+    options.protocol.scroll_s = 2;
+    assert_failed(&run(&options), "scroll_frame_time_p95", "frames span");
+}
+
+#[test]
+fn exit_right_after_done_is_a_failed_run() {
+    assert_failed(
+        &run(&options(
+            "exit-after-done",
+            &[Group::Keystrokes],
+            Some("exit-after-done"),
+        )),
+        "keystroke_to_display_p95",
+        "exited",
+    );
+}
+
+#[test]
+fn launcher_kills_the_whole_process_tree() {
+    let mut options = options("spawn-child", &[Group::Startup], Some("spawn-child"));
+    let list = options.work_dir.join("child-pids.txt");
+    options.child_env.push((
+        "PLEAT_BENCH_TARGET_CHILD_PIDS".to_owned(),
+        list.to_string_lossy().into_owned(),
+    ));
+    let report = run(&options);
+    assert!(!report.failed(), "{:?}", report.metrics);
+    let text = std::fs::read_to_string(&list).unwrap_or_else(|error| panic!("{error}"));
+    let pids: Vec<u32> = text.lines().filter_map(|line| line.parse().ok()).collect();
+    // 3 cold and 3 warm runs, one child each.
+    assert_eq!(pids.len(), 6, "{text:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut alive: Vec<u32> = pids.clone();
+    while !alive.is_empty() && std::time::Instant::now() < deadline {
+        alive.retain(|&pid| pleat_bench::sampler::cpu_sample(pid).is_ok_and(|_| !is_zombie(pid)));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(alive.is_empty(), "children still running: {alive:?}");
+}
+
+/// A killed Linux process stays a zombie until its new parent reaps it.
+fn is_zombie(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            stat.rsplit(')')
+                .next()
+                .map(|rest| rest.trim_start().starts_with('Z'))
+        })
+        .unwrap_or(false)
+}
+
+#[test]
 fn ready_before_launch_is_a_failed_run() {
     assert_failed(
         &run(&options("bad-clock", &[Group::Startup], Some("bad-clock"))),

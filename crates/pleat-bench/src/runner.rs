@@ -258,6 +258,11 @@ struct Launch {
 
 impl Drop for Launch {
     fn drop(&mut self) {
+        // Descendants first, while their parent links still exist. If the
+        // program has exited already, its children are no longer in its tree.
+        if matches!(self.child.try_wait(), Ok(None)) {
+            sampler::kill_descendants(self.child.id());
+        }
         // The program may have exited already; then both calls are harmless.
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -283,20 +288,21 @@ impl Launch {
     ) -> Result<Vec<Event>, String> {
         let deadline = Instant::now() + timeout;
         loop {
+            // A program that exited or missed the deadline fails the run,
+            // even if its events are complete: it must run until killed.
             let exited = self.child.try_wait().map_err(|error| error.to_string())?;
-            // Read after the exit check, so events written just before an exit count.
-            let events = self.read_events()?;
-            if done(&events) {
-                return Ok(events);
-            }
             if let Some(status) = exited {
                 return Err(format!("the program exited ({status}) before {what}"));
             }
+            let events = self.read_events()?;
             if Instant::now() >= deadline {
                 return Err(format!(
                     "timeout after {} ms waiting for {what}",
                     timeout.as_millis()
                 ));
+            }
+            if done(&events) {
+                return Ok(events);
             }
             thread::sleep(POLL);
         }
@@ -341,6 +347,22 @@ fn duration_ns(duration: Duration) -> u64 {
 )]
 fn as_f64(value: u64) -> f64 {
     value as f64
+}
+
+/// CPU time between two samples of the same process tree.
+///
+/// Linux counts the CPU time of reaped children in their parent, so the
+/// total never loses an exited process. Windows does not, so there a process
+/// that leaves the tree during the window fails the run.
+fn cpu_window_ns(first: &sampler::CpuSample, last: &sampler::CpuSample) -> Result<u64, String> {
+    if cfg!(windows) && !first.pids.is_subset(&last.pids) {
+        return Err(
+            "a process of the tree exited during the CPU window: its CPU time is lost".to_owned(),
+        );
+    }
+    last.total_ns
+        .checked_sub(first.total_ns)
+        .ok_or_else(|| "the CPU time of the process tree decreased".to_owned())
 }
 
 /// Samples of one idle launch.
@@ -536,7 +558,7 @@ impl Runner<'_> {
 
         let mut private = Vec::new();
         let mut resident = Vec::new();
-        let mut cpu_first: Option<(u64, Instant)> = None;
+        let mut cpu_first: Option<(sampler::CpuSample, Instant)> = None;
         let mut cpu_result = None;
         let mut next_sample = memory_start;
         loop {
@@ -544,18 +566,18 @@ impl Runner<'_> {
             if cpu_first.is_none() && elapsed >= cpu_start {
                 launch.alive()?;
                 cpu_first = Some((
-                    sampler::cpu_time_ns(pid).map_err(|error| error.to_string())?,
+                    sampler::cpu_sample(pid).map_err(|error| error.to_string())?,
                     Instant::now(),
                 ));
             }
-            if let Some((first_cpu, first_at)) = cpu_first
+            if let Some((first_cpu, first_at)) = &cpu_first
                 && cpu_result.is_none()
                 && elapsed >= cpu_end
             {
                 launch.alive()?;
-                let last_cpu = sampler::cpu_time_ns(pid).map_err(|error| error.to_string())?;
+                let last_cpu = sampler::cpu_sample(pid).map_err(|error| error.to_string())?;
                 let wall = duration_ns(first_at.elapsed());
-                cpu_result = Some((last_cpu.saturating_sub(first_cpu), wall));
+                cpu_result = Some((cpu_window_ns(first_cpu, &last_cpu)?, wall));
             }
             if next_sample < memory_end && elapsed >= next_sample {
                 launch.alive()?;
@@ -721,6 +743,7 @@ impl Runner<'_> {
         let result = self
             .mode_run(Mode::Scroll, SCROLL_FIXTURE, work)
             .and_then(|events| Self::values(&events, "frame", "present_ns"))
+            .and_then(|present| scroll_covers(&present, work).map(|()| present))
             .and_then(|present| {
                 stats::frame_times(&present)
                     .ok_or_else(|| "fewer than 2 frames, or frames out of order".to_owned())
@@ -779,6 +802,25 @@ impl Runner<'_> {
     }
 }
 
+/// The frames span at least 95% of the requested scrolling time, so a
+/// truncated scroll cannot pass as a fast one.
+fn scroll_covers(present_ns: &[u64], requested: Duration) -> Result<(), String> {
+    let span = match (present_ns.first(), present_ns.last()) {
+        (Some(first), Some(last)) => last.saturating_sub(*first),
+        _ => 0,
+    };
+    let required = duration_ns(requested) / 100 * 95;
+    if span >= required {
+        Ok(())
+    } else {
+        Err(format!(
+            "frames span {} ms of the requested {} ms of scrolling",
+            span / 1_000_000,
+            requested.as_millis()
+        ))
+    }
+}
+
 fn skipped(name: &str, unit: &str, limit: Option<f64>, note: &str) -> Metric {
     Metric {
         name: name.to_owned(),
@@ -834,6 +876,31 @@ mod tests {
         assert_eq!(median, Err("run 3: timeout".to_owned()));
         let (p95, _) = percentiles_ms(&Ok(vec![1_000_000, 3_000_000, 2_000_000]));
         assert_eq!(p95, Ok((3.0, 3)));
+    }
+
+    #[test]
+    fn scroll_must_cover_the_requested_time() {
+        let thirty = Duration::from_secs(30);
+        let frames: Vec<u64> = (0..=4320).map(|index| index * 6_944_444).collect();
+        assert_eq!(scroll_covers(&frames, thirty), Ok(()));
+        assert!(scroll_covers(&[0, 1_000_000], thirty).is_err());
+        assert!(scroll_covers(&[], thirty).is_err());
+    }
+
+    #[test]
+    fn cpu_window_fails_when_time_goes_backwards() {
+        let sample = |total_ns, pids: &[u32]| sampler::CpuSample {
+            total_ns,
+            pids: pids.iter().copied().collect(),
+        };
+        assert_eq!(
+            cpu_window_ns(&sample(100, &[1]), &sample(350, &[1, 2])),
+            Ok(250)
+        );
+        assert!(cpu_window_ns(&sample(100, &[1, 2]), &sample(50, &[1])).is_err());
+        if cfg!(windows) {
+            assert!(cpu_window_ns(&sample(100, &[1, 2]), &sample(500, &[1])).is_err());
+        }
     }
 
     #[test]

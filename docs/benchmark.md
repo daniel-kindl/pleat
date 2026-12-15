@@ -68,8 +68,15 @@ The manifest records the method.
 MB is 1,000,000 bytes. p95 uses the nearest-rank method: the value at index
 `ceil(0.95 × n) − 1` of the sorted samples, the 19th of 20 runs.
 
-A run that times out, misses events or exits early fails. One failed run
-fails its metric: the metric has no value, not a value from the other runs.
+A run fails when it times out, misses events, or the program exits before
+the launcher kills it, even after `done`. One failed run fails its metric:
+the metric has no value, not a value from the other runs. A scroll run also
+fails when its frames span less than 95% of the requested time. After each
+run the launcher kills the program and all its descendants.
+
+Idle CPU counts the CPU time of the whole process tree. On Linux the time of
+exited, reaped children stays in their parent's total. Windows has no such
+total, so a process that leaves the tree during the CPU window fails the run.
 
 Windows reads memory and CPU through PowerShell (`Get-CimInstance`), so each
 sample takes about a second; the report records the sample count.
@@ -117,6 +124,7 @@ is read only when its LF is written. Times are nanoseconds.
 | `open viewport_ns=<d> full_ns=<d>` | open command to the first presented, editable viewport, and to the end of the full load |
 | `done` | the mode is complete |
 
-In `idle` mode the program writes `ready` and waits. The launcher kills the
-program after each run. The editor writes these events through its benchmark
+In `idle` mode the program writes `ready` and waits. In every mode the
+program keeps running until the launcher kills it; exiting on its own is a
+failed run. The editor writes these events through its benchmark
 hooks (plan increment 4d).
