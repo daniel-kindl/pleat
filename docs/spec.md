@@ -4,9 +4,9 @@
 - Complexity: Very High (native desktop UI, large-file editing, third-party binary execution and cross-platform distribution)
 - Specification version: 0.3.2
 - Status: DRAFT (0.3.2). The approved revision 0.3.1 stays authoritative until the owner approves 0.3.2.
-- Author: ChatGPT, on behalf of Daniel Kindl (0.1.0); revised by Claude Opus 5.5 as editor (0.2.0–0.3.1)
+- Author: ChatGPT, on behalf of Daniel Kindl (0.1.0); revised by Claude Opus 5.5 as editor (0.2.0–0.3.2)
 - Revision date: 2026-12-15
-- Approval reference: owner (Daniel Kindl), explicit approval in agent session, 2026-12-15
+- Approval reference: 0.3.1 approved by the owner (Daniel Kindl), explicit approval in agent session, 2026-12-15; 0.3.2 not yet approved
 - Independent review: 0.1.0 and 0.2.0 reviewed by GPT-6.3 Astra and Gemini 4 Neon (REQUEST CHANGES, both rounds); 0.3.0: Astra REQUEST CHANGES (R-047), Neon READY; 0.3.1 @ 8fee449: READY FOR OWNER APPROVAL from GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.5 (editor)
 - Approved snapshot: 0.3.1, requirement text `docs/spec.md` @ 8fee449
 - Supersedes: 0.3.1 (`docs/spec.md` @ 8fee449), once approved
