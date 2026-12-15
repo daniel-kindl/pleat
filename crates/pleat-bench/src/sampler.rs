@@ -111,10 +111,10 @@ pub fn parse_smaps_rollup(text: &str) -> Option<MemorySample> {
 }
 
 /// PowerShell script for a memory snapshot: `P,<pid>,<parent>,<private working set>,<working set>`.
-pub const WINDOWS_MEMORY_SCRIPT: &str = "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { 'P,' + $_.IDProcess + ',' + $_.CreatingProcessID + ',' + $_.WorkingSetPrivate + ',' + $_.WorkingSet }";
+pub const WINDOWS_MEMORY_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { 'P,' + $_.IDProcess + ',' + $_.CreatingProcessID + ',' + $_.WorkingSetPrivate + ',' + $_.WorkingSet }";
 
 /// PowerShell script for a CPU snapshot: `C,<pid>,<parent>,<user 100 ns>,<kernel 100 ns>`.
-pub const WINDOWS_CPU_SCRIPT: &str = "Get-CimInstance Win32_Process | ForEach-Object { 'C,' + $_.ProcessId + ',' + $_.ParentProcessId + ',' + $_.UserModeTime + ',' + $_.KernelModeTime }";
+pub const WINDOWS_CPU_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | ForEach-Object { 'C,' + $_.ProcessId + ',' + $_.ParentProcessId + ',' + $_.UserModeTime + ',' + $_.KernelModeTime }";
 
 /// Parses the output of a Windows script: the lines tagged `tag`. Ignores a
 /// byte order mark, CR, blank lines and lines with another tag.

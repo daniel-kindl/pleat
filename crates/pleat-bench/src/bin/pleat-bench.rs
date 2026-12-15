@@ -155,7 +155,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
                 options.eviction = match value("--evict")?.as_str() {
                     "vmtouch" => Eviction::Vmtouch,
                     "none" => Eviction::None,
-                    "command" => Eviction::Command(String::new()),
+                    // Keeps a command given earlier with --evict-command.
+                    "command" => match options.eviction {
+                        Eviction::Command(ref line) => Eviction::Command(line.clone()),
+                        _ => Eviction::Command(String::new()),
+                    },
                     other => return Err(format!("unknown eviction {other:?}")),
                 };
             }
@@ -193,7 +197,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
     }
     let cold = options.groups.contains(&Group::Startup) || options.groups.contains(&Group::Open);
     if cold && !eviction_given && options.eviction == Eviction::None {
-        return Err("cold runs need a cache eviction: give --evict-command (Windows: RAMMap64.exe -Es as administrator) or --evict none".to_owned());
+        return Err("cold runs need a cache eviction: give --evict-command (Windows: RAMMap64.exe -accepteula -Es as administrator) or --evict none".to_owned());
     }
     Ok(Some((options, out)))
 }

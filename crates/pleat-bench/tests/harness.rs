@@ -267,6 +267,21 @@ fn launcher_command_writes_a_report() {
 }
 
 #[test]
+fn manifest_must_list_every_fixture_used() {
+    let dir = test_dir("partial-fixtures");
+    let spec = pleat_fixtures::PROTOCOL_FIXTURES[1];
+    pleat_fixtures::generate_all(&[spec], &dir, pleat_fixtures::DEFAULT_SEED)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let mut options = options("partial", &[Group::Keystrokes], None);
+    options.fixtures = dir;
+    let error = runner::run(&options).err().unwrap_or_default();
+    assert!(
+        error.contains("fixtures-v1-100k-lines.txt is not in"),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn launcher_rejects_bad_usage() {
     let status = Command::new(LAUNCHER)
         .args(["--app", TARGET, "--only", "nonsense"])

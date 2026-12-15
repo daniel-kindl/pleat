@@ -200,6 +200,18 @@ pub fn run(options: &Options) -> Result<Report, String> {
     if needs_fixtures {
         manifest.fixture_hashes =
             environment::verify_fixtures(&options.fixtures).map_err(|error| error.to_string())?;
+        // A manifest that omits a fixture would leave it unverified.
+        for name in [KEYSTROKE_FIXTURE, SCROLL_FIXTURE, OPEN_FIXTURE] {
+            if !manifest.fixture_hashes.contains_key(name) {
+                return Err(format!(
+                    "{name} is not in {}",
+                    options
+                        .fixtures
+                        .join(pleat_fixtures::MANIFEST_NAME)
+                        .display()
+                ));
+            }
+        }
     }
 
     let mut runner = Runner {
@@ -481,7 +493,12 @@ impl Runner<'_> {
     }
 
     fn app_dir(&self) -> &Path {
-        self.options.app.parent().unwrap_or_else(|| Path::new("."))
+        // `Path::new("pleat").parent()` is `Some("")`.
+        self.options
+            .app
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
     }
 
     fn fixture(&self, name: &str) -> PathBuf {
@@ -554,7 +571,6 @@ impl Runner<'_> {
         let memory_start = Duration::from_secs(protocol.memory_settle_s);
         let memory_end = memory_start + Duration::from_secs(protocol.memory_window_s);
         let cpu_start = Duration::from_secs(protocol.cpu_settle_s);
-        let cpu_end = cpu_start + Duration::from_secs(protocol.cpu_window_s);
 
         let mut private = Vec::new();
         let mut resident = Vec::new();
@@ -572,7 +588,7 @@ impl Runner<'_> {
             }
             if let Some((first_cpu, first_at)) = &cpu_first
                 && cpu_result.is_none()
-                && elapsed >= cpu_end
+                && first_at.elapsed() >= Duration::from_secs(protocol.cpu_window_s)
             {
                 launch.alive()?;
                 let last_cpu = sampler::cpu_sample(pid).map_err(|error| error.to_string())?;
