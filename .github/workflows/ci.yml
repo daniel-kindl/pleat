@@ -61,6 +61,10 @@ jobs:
       - name: Run the tests
         run: cargo test --workspace --locked
 
+      # The gate scripts run on both platforms, so test them on both.
+      - name: Test the gate scripts
+        run: scripts/test-gates.sh
+
       # R-045: one documented command builds the release artifacts.
       - name: Build the release binary
         run: cargo build --workspace --release --locked
@@ -160,7 +164,6 @@ jobs:
         run: |
           command -v shellcheck
           shellcheck scripts/*.sh
-          scripts/test-gates.sh
           ARCHIVE="$RUNNER_TEMP/actionlint.tar.gz"
           curl -fsSL -o "$ARCHIVE" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           echo "$ACTIONLINT_SHA256  $ARCHIVE" | sha256sum --check --strict

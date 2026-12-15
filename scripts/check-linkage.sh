@@ -12,7 +12,7 @@ tools="$(rustc --print sysroot)/lib/rustlib/${host}/bin"
 case "$host" in
   *-linux-gnu)
     max_glibc="2.35"
-    versions="$("$tools/llvm-readobj" --dyn-syms "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -uV)"
+    versions="$("$tools/llvm-readobj" --dyn-syms "$binary" | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | sed 's/GLIBC_//' | sort -uV)"
     if [[ -z "$versions" ]]; then
       echo "error: no glibc symbol versions found; the llvm-readobj output format may have changed" >&2
       exit 1

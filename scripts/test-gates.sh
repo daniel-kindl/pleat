@@ -49,6 +49,9 @@ expect 1 "approval: owner review of old commit" approval '[{"user":{"login":"own
 expect 1 "approval: review dismissed later" approval '[{"user":{"login":"owner"},"state":"APPROVED","commit_id":"HEADSHA"},{"user":{"login":"owner"},"state":"DISMISSED","commit_id":"HEADSHA"}]' '[]'
 expect 1 "approval: other user" approval '[{"user":{"login":"someone"},"state":"APPROVED","commit_id":"HEADSHA"}]' '[]'
 expect 0 "approval: owner comment for head" approval '[]' '[{"user":{"login":"owner"},"body":"perf-exception approved HEADSHA"}]'
+expect 0 "approval: owner comment with phrase on its own line" approval '[]' '[{"user":{"login":"owner"},"body":"Accepted.\r\n  perf-exception approved HEADSHA  \r\n"}]'
+expect 1 "approval: quoted error message" approval '[]' '[{"user":{"login":"owner"},"body":"CI says: perf-exception approved HEADSHA, then re-run"}]'
+expect 1 "approval: comment with null body" approval '[]' '[{"user":{"login":"owner"},"body":null}]'
 expect 1 "approval: owner comment for old head" approval '[]' '[{"user":{"login":"owner"},"body":"perf-exception approved OLD"}]'
 expect 1 "approval: owner comment on another author's pull request" approval '[]' '[{"user":{"login":"owner"},"body":"perf-exception approved HEADSHA"}]' someone
 expect 0 "approval: review on another author's pull request" approval '[{"user":{"login":"owner"},"state":"APPROVED","commit_id":"HEADSHA"}]' '[]' someone
