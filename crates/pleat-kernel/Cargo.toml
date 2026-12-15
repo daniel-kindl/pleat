@@ -1,0 +1,23 @@
+[package]
+name = "pleat-kernel"
+description = "Headless editing kernel of Pleat: text buffer, caret, selection and undo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ropey = { version = "1.6.1", default-features = false, features = ["cr_lines", "simd"] }
+unicode-segmentation = "1.13.3"
+
+# Tests store the text in tiny rope chunks, so grapheme clusters and edits
+# cross chunk boundaries even in short test texts. Only builds in a test
+# invocation get the feature; `cargo build --release` does not, so the
+# editor binary keeps the normal chunk size.
+[dev-dependencies]
+ropey = { version = "1.6.1", default-features = false, features = ["cr_lines", "simd", "small_chunks"] }
+
+[lints]
+workspace = true

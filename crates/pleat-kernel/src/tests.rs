@@ -1,0 +1,327 @@
+use super::{Buffer, EditError, Selection};
+
+/// Moves right from offset 0 to the end and returns each caret offset.
+fn carets_right(text: &str) -> Vec<usize> {
+    let mut buffer = Buffer::from_text(text);
+    let mut carets = vec![0];
+    while buffer.selection().head() < buffer.len() {
+        buffer.move_right(false);
+        carets.push(buffer.selection().head());
+    }
+    carets
+}
+
+/// Moves left from the end to offset 0 and returns each caret offset.
+fn carets_left(text: &str) -> Vec<usize> {
+    let mut buffer = Buffer::from_text(text);
+    let mut caret = Selection::caret(buffer.len());
+    buffer
+        .set_selection(caret)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let mut carets = vec![caret.head()];
+    while caret.head() > 0 {
+        buffer.move_left(false);
+        caret = buffer.selection();
+        carets.push(caret.head());
+    }
+    carets
+}
+
+fn ok<T>(result: Result<T, EditError>) -> T {
+    result.unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[test]
+fn caret_moves_over_whole_grapheme_clusters() {
+    // e + combining acute, woman technologist (ZWJ sequence), flag of
+    // Czechia (two regional indicators), CRLF, rainbow flag (variation
+    // selector and ZWJ), Hangul syllable as jamo.
+    let text = "e\u{301}\u{1F469}\u{200D}\u{1F4BB}\u{1F1E8}\u{1F1FF}\r\n\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}\u{1100}\u{1161}x";
+    let mut expected = vec![0];
+    for cluster in [
+        "e\u{301}",
+        "\u{1F469}\u{200D}\u{1F4BB}",
+        "\u{1F1E8}\u{1F1FF}",
+        "\r\n",
+        "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
+        "\u{1100}\u{1161}",
+        "x",
+    ] {
+        let last = *expected.last().unwrap_or(&0);
+        expected.push(last + cluster.len());
+    }
+    assert_eq!(carets_right(text), expected);
+    expected.reverse();
+    assert_eq!(carets_left(text), expected);
+}
+
+#[test]
+fn grapheme_movement_crosses_rope_chunks() {
+    // Test builds use tiny rope chunks, so in a long text many clusters
+    // straddle a chunk boundary.
+    let unit = "ab\u{1F469}\u{200D}\u{1F4BB}c\u{301}\u{1F1E8}\u{1F1FF}\r\n";
+    let text = unit.repeat(200);
+    let carets = carets_right(&text);
+    assert_eq!(carets.len(), 200 * 6 + 1);
+    let mut reversed = carets_left(&text);
+    reversed.reverse();
+    assert_eq!(carets, reversed);
+    // Every caret is a cluster boundary of the plain string.
+    let expected: Vec<usize> =
+        unicode_segmentation::UnicodeSegmentation::grapheme_indices(text.as_str(), true)
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+            .collect();
+    assert_eq!(carets, expected);
+}
+
+#[test]
+fn backspace_and_delete_remove_one_cluster() {
+    let mut buffer = Buffer::from_text("a\u{1F1E8}\u{1F1FF}e\u{301}b");
+    ok(buffer.set_selection(Selection::caret(1 + 8)));
+    buffer.delete_backward();
+    assert_eq!(buffer.text(), "ae\u{301}b");
+    assert_eq!(buffer.selection(), Selection::caret(1));
+    buffer.delete_forward();
+    assert_eq!(buffer.text(), "ab");
+    assert_eq!(buffer.selection(), Selection::caret(1));
+}
+
+#[test]
+fn backspace_at_start_and_delete_at_end_change_nothing() {
+    let mut buffer = Buffer::from_text("ab");
+    buffer.delete_backward();
+    ok(buffer.set_selection(Selection::caret(2)));
+    buffer.delete_forward();
+    assert_eq!(buffer.text(), "ab");
+    assert_eq!(buffer.revision(), 0);
+    assert!(!buffer.can_undo());
+}
+
+#[test]
+fn typing_replaces_the_selection() {
+    let mut buffer = Buffer::from_text("hello world");
+    ok(buffer.set_selection(Selection::new(11, 6)));
+    buffer.insert("there");
+    assert_eq!(buffer.text(), "hello there");
+    assert_eq!(buffer.selection(), Selection::caret(11));
+    buffer.insert("!");
+    assert_eq!(buffer.text(), "hello there!");
+}
+
+#[test]
+fn delete_removes_a_selection_in_either_direction() {
+    let mut buffer = Buffer::from_text("abcdef");
+    ok(buffer.set_selection(Selection::new(4, 1)));
+    buffer.delete_forward();
+    assert_eq!(buffer.text(), "aef");
+    assert_eq!(buffer.selection(), Selection::caret(1));
+    ok(buffer.set_selection(Selection::new(1, 3)));
+    buffer.delete_backward();
+    assert_eq!(buffer.text(), "a");
+}
+
+#[test]
+fn replace_sets_the_caret_after_the_new_text() {
+    let mut buffer = Buffer::from_text("one two three");
+    ok(buffer.replace(4..7, "2"));
+    assert_eq!(buffer.text(), "one 2 three");
+    assert_eq!(buffer.selection(), Selection::caret(5));
+}
+
+#[test]
+fn shift_movement_extends_and_plain_movement_collapses() {
+    let mut buffer = Buffer::from_text("abcd");
+    ok(buffer.set_selection(Selection::caret(1)));
+    buffer.move_right(true);
+    buffer.move_right(true);
+    assert_eq!(buffer.selection(), Selection::new(1, 3));
+    buffer.move_left(true);
+    assert_eq!(buffer.selection(), Selection::new(1, 2));
+    buffer.move_left(true);
+    buffer.move_left(true);
+    assert_eq!(buffer.selection(), Selection::new(1, 0));
+    buffer.move_right(false);
+    assert_eq!(buffer.selection(), Selection::caret(1));
+    ok(buffer.set_selection(Selection::new(3, 1)));
+    buffer.move_left(false);
+    assert_eq!(buffer.selection(), Selection::caret(1));
+    ok(buffer.set_selection(Selection::new(1, 3)));
+    buffer.move_left(false);
+    assert_eq!(buffer.selection(), Selection::caret(1));
+    ok(buffer.set_selection(Selection::new(3, 1)));
+    buffer.move_right(false);
+    assert_eq!(buffer.selection(), Selection::caret(3));
+}
+
+#[test]
+fn movement_stops_at_the_ends() {
+    let mut buffer = Buffer::from_text("a");
+    buffer.move_left(false);
+    assert_eq!(buffer.selection(), Selection::caret(0));
+    buffer.move_right(false);
+    buffer.move_right(false);
+    assert_eq!(buffer.selection(), Selection::caret(1));
+    let mut empty = Buffer::new();
+    empty.move_left(true);
+    empty.move_right(true);
+    assert_eq!(empty.selection(), Selection::caret(0));
+}
+
+#[test]
+fn caret_inside_a_cluster_moves_to_the_cluster_edges() {
+    // The caret may be set between e and the combining accent.
+    let mut buffer = Buffer::from_text("e\u{301}x");
+    ok(buffer.set_selection(Selection::caret(1)));
+    buffer.move_right(false);
+    assert_eq!(buffer.selection(), Selection::caret(3));
+    ok(buffer.set_selection(Selection::caret(1)));
+    buffer.move_left(false);
+    assert_eq!(buffer.selection(), Selection::caret(0));
+}
+
+#[test]
+fn undo_and_redo_restore_text_and_selection() {
+    let mut buffer = Buffer::from_text("abc");
+    ok(buffer.set_selection(Selection::new(1, 3)));
+    buffer.insert("XY");
+    assert_eq!(buffer.text(), "aXY");
+    buffer.move_left(false);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "abc");
+    assert_eq!(buffer.selection(), Selection::new(1, 3));
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "aXY");
+    assert_eq!(buffer.selection(), Selection::caret(3));
+    assert!(!buffer.redo());
+}
+
+#[test]
+fn full_undo_restores_the_original_and_full_redo_the_final_text() {
+    let mut buffer = Buffer::from_text("start");
+    ok(buffer.set_selection(Selection::caret(5)));
+    for word in [" one", " two", " three"] {
+        buffer.insert(word);
+    }
+    buffer.delete_backward();
+    ok(buffer.replace(0..5, "begin"));
+    let final_text = buffer.text();
+    while buffer.undo() {}
+    assert_eq!(buffer.text(), "start");
+    assert_eq!(buffer.selection(), Selection::caret(5));
+    while buffer.redo() {}
+    assert_eq!(buffer.text(), final_text);
+}
+
+#[test]
+fn a_new_edit_after_undo_clears_redo() {
+    let mut buffer = Buffer::new();
+    buffer.insert("a");
+    buffer.insert("b");
+    assert!(buffer.undo());
+    assert!(buffer.can_redo());
+    buffer.insert("c");
+    assert!(!buffer.can_redo());
+    assert!(!buffer.redo());
+    assert_eq!(buffer.text(), "ac");
+}
+
+#[test]
+fn undo_and_redo_with_no_history_change_nothing() {
+    let mut buffer = Buffer::from_text("x");
+    assert!(!buffer.undo());
+    assert!(!buffer.redo());
+    assert_eq!(buffer.revision(), 0);
+    assert_eq!(buffer.text(), "x");
+}
+
+#[test]
+fn revision_rises_with_every_text_change_and_never_falls() {
+    let mut buffer = Buffer::from_text("ab");
+    assert_eq!(buffer.revision(), 0);
+    buffer.insert("x");
+    assert_eq!(buffer.revision(), 1);
+    buffer.move_right(true);
+    ok(buffer.set_selection(Selection::caret(0)));
+    assert_eq!(buffer.revision(), 1, "moving the caret keeps the revision");
+    buffer.insert("");
+    assert_eq!(
+        buffer.revision(),
+        1,
+        "an edit that changes nothing keeps it"
+    );
+    assert!(buffer.undo());
+    assert_eq!(buffer.revision(), 2, "undo is a new revision");
+    assert!(buffer.redo());
+    assert_eq!(buffer.revision(), 3, "redo is a new revision");
+    ok(buffer.replace(0..1, "y"));
+    assert_eq!(buffer.revision(), 4);
+}
+
+#[test]
+fn bad_offsets_are_rejected_and_change_nothing() {
+    // "é" is two bytes, so offset 1 is inside it.
+    let mut buffer = Buffer::from_text("\u{E9}a");
+    ok(buffer.set_selection(Selection::caret(2)));
+    assert_eq!(
+        buffer.set_selection(Selection::new(0, 1)),
+        Err(EditError::NotCharBoundary { offset: 1 })
+    );
+    assert_eq!(
+        buffer.set_selection(Selection::caret(4)),
+        Err(EditError::OutOfBounds { offset: 4, len: 3 })
+    );
+    assert_eq!(
+        buffer.replace(1..3, "x"),
+        Err(EditError::NotCharBoundary { offset: 1 })
+    );
+    assert_eq!(
+        buffer.replace(0..9, "x"),
+        Err(EditError::OutOfBounds { offset: 9, len: 3 })
+    );
+    #[expect(
+        clippy::reversed_empty_ranges,
+        reason = "the test passes an inverted range on purpose"
+    )]
+    let inverted = buffer.replace(3..2, "x");
+    assert_eq!(inverted, Err(EditError::InvertedRange { start: 3, end: 2 }));
+    assert_eq!(
+        buffer.slice(0..1),
+        Err(EditError::NotCharBoundary { offset: 1 })
+    );
+    assert_eq!(buffer.text(), "\u{E9}a");
+    assert_eq!(buffer.selection(), Selection::caret(2));
+    assert_eq!(buffer.revision(), 0);
+    assert!(!buffer.can_undo());
+}
+
+#[test]
+fn slice_returns_the_text_in_a_range() {
+    let buffer = Buffer::from_text("hello world");
+    assert_eq!(ok(buffer.slice(6..11)), "world");
+    assert_eq!(ok(buffer.slice(3..3)), "");
+}
+
+#[test]
+fn selection_reports_its_range_in_either_direction() {
+    let backward = Selection::new(5, 2);
+    assert_eq!((backward.start(), backward.end()), (2, 5));
+    assert_eq!(backward.range(), 2..5);
+    assert!(!backward.is_empty());
+    assert_eq!(Selection::new(2, 5).range(), 2..5);
+    assert!(Selection::caret(3).is_empty());
+}
+
+#[test]
+fn line_endings_are_stored_unchanged() {
+    let text = "a\r\nb\rc\nd";
+    let mut buffer = Buffer::from_text(text);
+    assert_eq!(buffer.text(), text);
+    ok(buffer.set_selection(Selection::caret(3)));
+    buffer.delete_backward();
+    assert_eq!(
+        buffer.text(),
+        "ab\rc\nd",
+        "backspace removes CRLF as one cluster"
+    );
+}
