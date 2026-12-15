@@ -30,7 +30,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
-  `sha256sum -c`. Never commit them. A change to the output needs a new
+  `(cd target/fixtures && sha256sum -c fixtures-v1.sha256)`. Never commit them. A change to the output needs a new
   fixture version.
 
 CI (`.github/workflows/ci.yml`) runs all of these on Linux (ubuntu-22.04, the

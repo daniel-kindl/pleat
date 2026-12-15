@@ -133,7 +133,16 @@ fn protocol_fixture_hashes_are_pinned() {
 
 #[test]
 fn generate_all_writes_every_fixture_and_a_manifest() {
-    let dir = std::env::temp_dir().join(format!("pleat-fixtures-test-{}", std::process::id()));
+    // Created exclusively, so the cleanup below never deletes a directory
+    // that this test did not create.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "pleat-fixtures-test-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
     let small = [
         SMALL,
         FixtureSpec {
