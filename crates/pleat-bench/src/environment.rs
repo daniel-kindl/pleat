@@ -274,6 +274,8 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
+    use std::collections::BTreeMap;
+
     use super::{Manifest, or_unavailable, output, parse_key_values};
 
     /// Prints `key=value` lines. Numbers are concatenated as integers, so the
@@ -298,8 +300,7 @@ Get-CimInstance Win32_VideoController | ForEach-Object {
             "powershell.exe",
             &["-NoProfile", "-NonInteractive", "-Command", SCRIPT],
         )
-        .map(|text| parse_key_values(&text))
-        .unwrap_or_default();
+        .map_or_else(BTreeMap::new, |text| parse_key_values(&text));
         let get = |key: &str| or_unavailable(values.get(key).cloned());
         Manifest {
             os_build: get("os_build"),
