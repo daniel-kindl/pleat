@@ -143,6 +143,7 @@ typedef struct pleat_text_chunk {
   uint64_t revision;
   uint64_t start;
   uint64_t end;
+  uint64_t length; /* the document's length at revision */
   pleat_span text;
 } pleat_text_chunk;
 
@@ -421,12 +422,13 @@ PLEAT_ASSERT_LAYOUT(pleat_range, revision, 24);
 PLEAT_ASSERT_LAYOUT(pleat_range, start, 32);
 PLEAT_ASSERT_LAYOUT(pleat_range, end, 40);
 
-PLEAT_ASSERT_SIZE(pleat_text_chunk, 56);
+PLEAT_ASSERT_SIZE(pleat_text_chunk, 64);
 PLEAT_ASSERT_LAYOUT(pleat_text_chunk, document, 16);
 PLEAT_ASSERT_LAYOUT(pleat_text_chunk, revision, 24);
 PLEAT_ASSERT_LAYOUT(pleat_text_chunk, start, 32);
 PLEAT_ASSERT_LAYOUT(pleat_text_chunk, end, 40);
-PLEAT_ASSERT_LAYOUT(pleat_text_chunk, text, 48);
+PLEAT_ASSERT_LAYOUT(pleat_text_chunk, length, 48);
+PLEAT_ASSERT_LAYOUT(pleat_text_chunk, text, 56);
 
 PLEAT_ASSERT_SIZE(pleat_edit_entry, 24);
 PLEAT_ASSERT_LAYOUT(pleat_edit_entry, start, 0);

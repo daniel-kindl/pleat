@@ -213,7 +213,7 @@ typedef struct layout {
 static const layout layouts[] = {
     {PLEAT_MAGIC_BATCH, 24, 20, 0, 0, PLEAT_MAX_BATCH_COUNT, {0, 0}, 1},
     {PLEAT_MAGIC_RANGE, 48, 0, 0, 0, 0, {0, 0}, 0},
-    {PLEAT_MAGIC_TEXT_CHUNK, 56, 0, 0, 0, 0, {48, 0}, 1},
+    {PLEAT_MAGIC_TEXT_CHUNK, 64, 0, 0, 0, 0, {56, 0}, 1},
     {PLEAT_MAGIC_EDIT, 40, 32, 24, 16, PLEAT_MAX_EDIT_ENTRIES, {0, 0}, 1},
     {PLEAT_MAGIC_EDIT_RESULT, 32, 0, 0, 0, 0, {0, 0}, 0},
     {PLEAT_MAGIC_HIGHLIGHT, 40, 32, 24, 0, UINT32_MAX, {0, 0}, 0},
@@ -489,10 +489,24 @@ static pleat_status validate(const unsigned char *b, uint32_t length,
     return u64_at(b, 32) <= u64_at(b, 40) ? PLEAT_OK
                                           : PLEAT_ERR_INVALID_ARGUMENT;
   case PLEAT_MAGIC_TEXT_CHUNK:
+    if (u64_at(b, 24) == 0 || u64_at(b, 32) > u64_at(b, 40) ||
+        u64_at(b, 40) > u64_at(b, 48) ||
+        u64_at(b, 40) - u64_at(b, 32) != u32_at(b, 60)) {
+      return PLEAT_ERR_INVALID_ARGUMENT;
+    }
+    return PLEAT_OK;
   case PLEAT_MAGIC_TRANSFORM:
     if (u64_at(b, 24) == 0 || u64_at(b, 32) > u64_at(b, 40) ||
-        u64_at(b, 40) - u64_at(b, 32) != u32_at(b, magic == PLEAT_MAGIC_TRANSFORM ? 60 : 52) ||
-        (magic == PLEAT_MAGIC_TRANSFORM && u32_at(b, 52) == 0)) {
+        u64_at(b, 40) - u64_at(b, 32) != u32_at(b, 60) ||
+        u32_at(b, 52) == 0) {
+      return PLEAT_ERR_INVALID_ARGUMENT;
+    }
+    return PLEAT_OK;
+  case PLEAT_MAGIC_COMMAND:
+    if (u32_at(b, 52) == 0 ||
+        (u64_at(b, 16) == 0
+             ? (u64_at(b, 24) | u64_at(b, 32) | u64_at(b, 40)) != 0
+             : u64_at(b, 24) == 0)) {
       return PLEAT_ERR_INVALID_ARGUMENT;
     }
     return PLEAT_OK;
@@ -808,17 +822,18 @@ static void check_range(void) {
 static void check_chunk_at(const unsigned char *b, uint64_t start,
                            uint64_t end, const char *text) {
   pleat_text_chunk chunk;
-  uint32_t size = 56 + (uint32_t)strlen(text);
+  uint32_t size = 64 + (uint32_t)strlen(text);
   check_header(b, PLEAT_MAGIC_TEXT_CHUNK, size);
   CHECK(u64_at(b, 16) == document);
   CHECK(u64_at(b, 24) == 7);
   CHECK(u64_at(b, 32) == start);
   CHECK(u64_at(b, 40) == end);
-  CHECK(u32_at(b, 48) == 56);
-  CHECK(span_is(b, 48, text));
+  CHECK(u64_at(b, 48) == 16); /* "say h\xc3\xa9llo world" */
+  CHECK(u32_at(b, 56) == 64);
+  CHECK(span_is(b, 56, text));
   memcpy(&chunk, b, sizeof chunk);
-  CHECK(chunk.start == start && chunk.end == end && chunk.text.offset == 56 &&
-        chunk.text.length == strlen(text));
+  CHECK(chunk.start == start && chunk.end == end && chunk.length == 16 &&
+        chunk.text.offset == 64 && chunk.text.length == strlen(text));
 }
 
 static void check_text_chunk(void) {
@@ -827,7 +842,7 @@ static void check_text_chunk(void) {
   if (b == NULL) {
     return;
   }
-  CHECK(length == 62);
+  CHECK(length == 70);
   check_chunk_at(b, 4, 10, "h\xc3\xa9llo");
   free(b);
 }
@@ -839,15 +854,15 @@ static void check_batch(void) {
   if (b == NULL) {
     return;
   }
-  CHECK(length == 152);
-  check_header(b, PLEAT_MAGIC_BATCH, 152);
+  CHECK(length == 168);
+  check_header(b, PLEAT_MAGIC_BATCH, 168);
   CHECK(u32_at(b, 16) == PLEAT_MAGIC_TEXT_CHUNK);
   CHECK(u32_at(b, 20) == 2);
   check_chunk_at(b + 24, 4, 10, "h\xc3\xa9llo");
-  /* The first item is 62 bytes, so the second starts at 24 + 64. */
-  CHECK(b[86] == 0 && b[87] == 0);
-  check_chunk_at(b + 88, 0, 3, "say");
-  for (uint32_t i = 147; i < 152; i++) {
+  /* The first item is 70 bytes, so the second starts at 24 + 72. */
+  CHECK(b[94] == 0 && b[95] == 0);
+  check_chunk_at(b + 96, 0, 3, "say");
+  for (uint32_t i = 163; i < 168; i++) {
     CHECK(b[i] == 0);
   }
   free(b);
@@ -1128,11 +1143,11 @@ static void check_mutations(void) {
   if (b == NULL) {
     return;
   }
-  b[56 + 1] = 0xC3; /* breaks the two-byte sequence of the e-acute */
-  b[56 + 2] = 0x28;
+  b[64 + 1] = 0xC3; /* breaks the two-byte sequence of the e-acute */
+  b[64 + 2] = 0x28;
   CHECK(validate(b, length, PLEAT_MAGIC_TEXT_CHUNK) == PLEAT_ERR_INVALID_UTF8);
-  b[56 + 1] = 0xC3;
-  b[56 + 2] = 0xA9;
+  b[64 + 1] = 0xC3;
+  b[64 + 2] = 0xA9;
   b[40] = 3; /* end before start */
   CHECK(validate(b, length, PLEAT_MAGIC_TEXT_CHUNK) ==
         PLEAT_ERR_INVALID_ARGUMENT);
