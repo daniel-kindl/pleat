@@ -1,0 +1,58 @@
+# Evidence matrix
+
+Maps each [Initial] and [Foundation] acceptance criterion of the approved
+specification ([spec.md](spec.md), 0.3.1, requirement text @ 8fee449) to its
+check and latest result (spec R-044, §8). [Vision] ACs are out of scope for the
+first release and not listed.
+
+Update a row when its check exists or runs. Result is PASS or FAIL with the
+commit, environment and command; NOT RUN until then. An AC passes only when its
+whole criterion is checked.
+
+| AC | Tag | Check or procedure | Result | Commit and environment | Command |
+| --- | --- | --- | --- | --- | --- |
+| AC-001 | Initial | portability E2E and write audit | NOT RUN | | |
+| AC-002 | Initial | distribution E2E | NOT RUN | | |
+| AC-003 | Initial | CI matrix and release checklist | NOT RUN | | |
+| AC-004 | Initial | UI E2E, token contrast check, screenshot review | NOT RUN | | |
+| AC-005 | Initial | unit and property tests | NOT RUN | | |
+| AC-006 | Foundation | property and contract tests | NOT RUN | | |
+| AC-008 | Initial | encoding/Unicode tests and platform E2E | NOT RUN | | |
+| AC-009 | Initial | fault-injection E2E | NOT RUN | | |
+| AC-010a | Initial | property tests | NOT RUN | | |
+| AC-011 | Foundation | failure E2E | NOT RUN | | |
+| AC-047 | Foundation | multi-instance E2E | NOT RUN | | |
+| AC-012 | Initial | SDK conformance tests | NOT RUN | | |
+| AC-013 | Initial | instrumentation and dependency check | NOT RUN | | |
+| AC-014 | Initial | security and fault tests | NOT RUN | | |
+| AC-015 | Initial | lifecycle tests | NOT RUN | | |
+| AC-016 | Foundation | contract tests | NOT RUN | | |
+| AC-017 | Initial | UI and API conformance | NOT RUN | | |
+| AC-018 | Initial | integration and security tests | NOT RUN | | |
+| AC-019 | Initial | dependency graph fixtures | NOT RUN | | |
+| AC-020 | Initial | API compatibility suite | NOT RUN | | |
+| AC-021 | Foundation | ABI conformance and fuzzing | NOT RUN | | |
+| AC-022 | Initial | fault injection | NOT RUN | | |
+| AC-023 | Initial | clean-environment SDK E2E | NOT RUN | | |
+| AC-024a | Initial | offline E2E | NOT RUN | | |
+| AC-025 | Initial | security fixtures | NOT RUN | | |
+| AC-026 | Initial | configuration tests | NOT RUN | | |
+| AC-027 | Initial | reload E2E | NOT RUN | | |
+| AC-028 | Initial | workspace E2E | NOT RUN | | |
+| AC-029 | Initial | session E2E and I/O instrumentation | NOT RUN | | |
+| AC-030 | Initial | command tests | NOT RUN | | |
+| AC-031 | Initial | visual and configuration tests | NOT RUN | | |
+| AC-032a | Initial | search integration and resource tests | NOT RUN | | |
+| AC-033 | Initial | Markdown E2E and network audit | NOT RUN | | |
+| AC-035 | Foundation | differential and resource tests | NOT RUN | | |
+| AC-036 | Initial | concurrency and performance tests | NOT RUN | | |
+| AC-038a | Foundation | signing tests | NOT RUN | | |
+| AC-039a | Initial | accessibility E2E and lint | NOT RUN | | |
+| AC-040 | Initial | diagnostics and privacy E2E | NOT RUN | | |
+| AC-041 | Foundation | reference benchmark suite | NOT RUN | | |
+| AC-042 | Foundation | CI regression gate | NOT RUN | | |
+| AC-043 | Foundation | dependency audit | NOT RUN | | |
+| AC-044 | Foundation | evidence matrix | NOT RUN | | |
+| AC-045 | Initial | build and SDK E2E | NOT RUN | | |
+| AC-046 | Initial | token differential tests and plugin E2E | NOT RUN | | |
+| AC-048 | Foundation | feasibility report | NOT RUN | | |

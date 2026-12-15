@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/daniel-kindl/pleat"
+# No crate is published (spec AR-001).
+publish = false
+
+# Each member crate sets `[lints] workspace = true`.
+# CI runs Clippy with `-D warnings`, so each warning fails the build.
+# Format: rustfmt default. No rustfmt.toml.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+
+# Small, fast release binaries (spec R-041 budgets). The panic strategy is
+# left at the default until the architecture plan decides it.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
