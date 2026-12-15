@@ -595,7 +595,7 @@ static int json_decode(const unsigned char *s, size_t length, json_key *out) {
       static const char from[] = "\"\\/bfnrt";
       static const char to[] = "\"\\/\b\f\n\r\t";
       const char *found = strchr(from, c);
-      if (found == NULL || out->length == JSON_KEY_MAX) {
+      if (c == '\0' || found == NULL || out->length == JSON_KEY_MAX) {
         return 0;
       }
       out->bytes[out->length++] = (unsigned char)to[found - from];
@@ -680,7 +680,7 @@ static int json_string(json_parser *p, size_t *out_start, size_t *out_end) {
             return 0;
           }
         }
-      } else if (strchr("\"\\/bfnrt", c) == NULL) {
+      } else if (c == '\0' || strchr("\"\\/bfnrt", c) == NULL) {
         return 0;
       }
     }
@@ -1212,6 +1212,15 @@ static void check_json_rules(void) {
   for (size_t k = 0; rejected[k] != NULL; k++) {
     CHECK(!json_parse(&parser, (const unsigned char *)rejected[k],
                       strlen(rejected[k])));
+  }
+  /* A backslash before a NUL byte is no escape, in a key or in a value. */
+  {
+    static const char nul_key[] = "{\"a\\\0\":1}";
+    static const char nul_value[] = "{\"a\":\"b\\\0\"}";
+    CHECK(!json_parse(&parser, (const unsigned char *)nul_key,
+                      sizeof nul_key - 1));
+    CHECK(!json_parse(&parser, (const unsigned char *)nul_value,
+                      sizeof nul_value - 1));
   }
   /* Depth 64 (the top object and 63 arrays) passes; depth 65 fails. */
   for (int depth = 64; depth <= 65; depth++) {
