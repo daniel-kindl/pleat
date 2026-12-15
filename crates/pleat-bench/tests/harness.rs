@@ -196,27 +196,44 @@ fn exit_right_after_done_is_a_failed_run() {
     );
 }
 
-#[test]
-fn launcher_kills_the_whole_process_tree() {
-    let mut options = options("spawn-child", &[Group::Startup], Some("spawn-child"));
+fn child_pids(options: &mut Options) -> PathBuf {
     let list = options.work_dir.join("child-pids.txt");
     options.child_env.push((
         "PLEAT_BENCH_TARGET_CHILD_PIDS".to_owned(),
         list.to_string_lossy().into_owned(),
     ));
-    let report = run(&options);
-    assert!(!report.failed(), "{:?}", report.metrics);
-    let text = std::fs::read_to_string(&list).unwrap_or_else(|error| panic!("{error}"));
+    list
+}
+
+fn assert_all_gone(list: &Path, expected: usize) {
+    let text = std::fs::read_to_string(list).unwrap_or_else(|error| panic!("{error}"));
     let pids: Vec<u32> = text.lines().filter_map(|line| line.parse().ok()).collect();
-    // 3 cold and 3 warm runs, one child each.
-    assert_eq!(pids.len(), 6, "{text:?}");
+    assert_eq!(pids.len(), expected, "{text:?}");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let mut alive: Vec<u32> = pids.clone();
+    let mut alive = pids;
     while !alive.is_empty() && std::time::Instant::now() < deadline {
         alive.retain(|&pid| pleat_bench::sampler::cpu_sample(pid).is_ok_and(|_| !is_zombie(pid)));
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(alive.is_empty(), "children still running: {alive:?}");
+}
+
+#[test]
+fn launcher_kills_children_of_a_program_that_exited() {
+    let mut options = options("orphan", &[Group::Idle], Some("exit-early,spawn-child"));
+    let list = child_pids(&mut options);
+    assert_failed(&run(&options), "idle_cpu", "exited");
+    assert_all_gone(&list, 1);
+}
+
+#[test]
+fn launcher_kills_the_whole_process_tree() {
+    let mut options = options("spawn-child", &[Group::Startup], Some("spawn-child"));
+    let list = child_pids(&mut options);
+    let report = run(&options);
+    assert!(!report.failed(), "{:?}", report.metrics);
+    // 3 cold and 3 warm runs, one child each.
+    assert_all_gone(&list, 6);
 }
 
 /// A killed Linux process stays a zombie until its new parent reaps it.

@@ -272,11 +272,8 @@ struct Launch {
 
 impl Drop for Launch {
     fn drop(&mut self) {
-        // Descendants first, while their parent links still exist. If the
-        // program has exited already, its children are no longer in its tree.
-        if matches!(self.child.try_wait(), Ok(None)) {
-            sampler::kill_descendants(self.child.id());
-        }
+        // The whole tree, also when the program itself has exited early.
+        sampler::kill_tree(self.child.id());
         // The program may have exited already; then both calls are harmless.
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -367,7 +364,10 @@ fn as_f64(value: u64) -> f64 {
 ///
 /// Linux counts the CPU time of reaped children in their parent, so the
 /// total never loses an exited process. Windows does not, so there a process
-/// that leaves the tree during the window fails the run.
+/// that leaves the tree during the window fails the run, and a child that
+/// starts and exits between the two samples is not counted. Pleat runs as one
+/// process (spec R-047; native plugins are in-process, C-002), so this limit
+/// affects only programs with child processes.
 fn cpu_window_ns(first: &sampler::CpuSample, last: &sampler::CpuSample) -> Result<u64, String> {
     if cfg!(windows) && !first.pids.is_subset(&last.pids) {
         return Err(
@@ -483,6 +483,9 @@ impl Runner<'_> {
         // Taken right before process creation: startup is measured from here.
         let start_wall_ns = wall_ns();
         let start = Instant::now();
+        // Its own process group, so orphans of an early exit can be killed.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let child = command
             .spawn()
             .map_err(|error| format!("{}: {error}", self.options.app.display()))?;

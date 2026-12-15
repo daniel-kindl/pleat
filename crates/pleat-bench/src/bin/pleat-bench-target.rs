@@ -8,7 +8,8 @@
 //! event fewer than requested), `truncated` (scrolls for a tenth of the time),
 //! `exit-after-done` (exits right after done), `bad-clock` (a ready time before
 //! the launch) or `spawn-child` (starts an idle copy of itself and appends its
-//! PID to the file named by `PLEAT_BENCH_TARGET_CHILD_PIDS`).
+//! PID to the file named by `PLEAT_BENCH_TARGET_CHILD_PIDS`). Several faults
+//! are comma-separated, such as `exit-early,spawn-child`.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -62,7 +63,9 @@ fn run() -> Result<(), String> {
     let path = env(EVENTS_ENV).ok_or(format!("{EVENTS_ENV} is not set"))?;
     let mode_name = env(MODE_ENV).unwrap_or_else(|| "idle".to_owned());
     let mode = Mode::parse(&mode_name).ok_or(format!("unknown mode {mode_name:?}"))?;
-    let fault = env("PLEAT_BENCH_TARGET_FAULT").unwrap_or_default();
+    let faults = env("PLEAT_BENCH_TARGET_FAULT").unwrap_or_default();
+    // Several faults are comma-separated; the first one picks the behavior.
+    let fault = faults.split(',').next().unwrap_or_default().to_owned();
     let alive = Duration::from_millis(env_number("PLEAT_BENCH_TARGET_ALIVE_MS", 600_000)?);
     if mode != Mode::Idle {
         let fixture = env(FIXTURE_ENV).ok_or(format!("{FIXTURE_ENV} is not set"))?;
@@ -71,7 +74,7 @@ fn run() -> Result<(), String> {
         }
     }
 
-    if fault == "spawn-child" {
+    if faults.split(',').any(|name| name == "spawn-child") {
         spawn_child(&path)?;
     }
     let io_error = |error: io::Error| format!("{path}: {error}");

@@ -73,11 +73,16 @@ the launcher kills it, even after `done` (the launcher checks again 200 ms
 after `done`). One failed run fails its metric:
 the metric has no value, not a value from the other runs. A scroll run also
 fails when its frames span less than 95% of the requested time. After each
-run the launcher kills the program and all its descendants.
+run the launcher kills the program and all its descendants, also when the
+program has already exited: on Linux the program runs in its own process
+group, and Windows keeps the parent process ID of orphans.
 
 Idle CPU counts the CPU time of the whole process tree. On Linux the time of
 exited, reaped children stays in their parent's total. Windows has no such
-total, so a process that leaves the tree during the CPU window fails the run.
+total, so a process that leaves the tree during the CPU window fails the run,
+and a child that starts and exits between the two CPU samples is not counted.
+Pleat runs as one process (spec R-047; native plugins are in-process, C-002),
+so this limit matters only for programs with child processes.
 
 Windows reads memory and CPU through PowerShell (`Get-CimInstance`), so each
 sample takes about a second; the report records the sample count.

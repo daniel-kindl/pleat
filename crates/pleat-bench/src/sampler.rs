@@ -180,10 +180,34 @@ pub fn cpu_sample(root: u32) -> io::Result<CpuSample> {
     platform::cpu_sample(root)
 }
 
-/// Kills every descendant of `root`, not `root` itself (Windows: `root`
-/// too). Errors are ignored: a process may exit on its own meanwhile.
-pub fn kill_descendants(root: u32) {
-    platform::kill_descendants(root);
+/// Kills every descendant of `root`, also when `root` has exited, and
+/// `root` itself. Errors are ignored: a process may exit on its own meanwhile.
+///
+/// Linux: the launcher starts `root` in its own process group, so the whole
+/// group is killed, orphans included; descendants that left the group are
+/// found through `/proc` while `root` runs. Windows keeps the parent process
+/// ID of an orphan, so the tree is found through `Win32_Process` even after
+/// `root` has exited.
+pub fn kill_tree(root: u32) {
+    platform::kill_tree(root);
+}
+
+/// The descendants of `root` in `rows`, also when `root` itself is not in
+/// `rows` because it has exited.
+#[must_use]
+pub fn descendants(root: u32, rows: &[ProcessRow]) -> BTreeSet<u32> {
+    let mut with_root = rows.to_vec();
+    if !rows.iter().any(|row| row.pid == root) {
+        with_root.push(ProcessRow {
+            pid: root,
+            parent: 0,
+            first: 0,
+            second: 0,
+        });
+    }
+    let mut members = tree(root, &with_root);
+    members.remove(&root);
+    members
 }
 
 fn gone(root: u32) -> io::Error {
@@ -300,20 +324,24 @@ mod platform {
         })
     }
 
-    pub(super) fn kill_descendants(root: u32) {
-        let Ok(rows) = snapshot() else { return };
-        let descendants: Vec<String> = tree(root, &rows)
+    pub(super) fn kill_tree(root: u32) {
+        // Descendants that left the process group, while their parent links exist.
+        let mut targets: Vec<String> = snapshot()
+            .map_or_else(
+                |_| std::collections::BTreeSet::new(),
+                |rows| super::descendants(root, &rows),
+            )
             .into_iter()
-            .filter(|&pid| pid != root)
             .map(|pid| pid.to_string())
             .collect();
-        if !descendants.is_empty() {
-            let _ = Command::new("kill")
-                .arg("-KILL")
-                .args(&descendants)
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+        // The process group of `root`, orphans included.
+        targets.push(format!("-{root}"));
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .arg("--")
+            .args(&targets)
+            .stderr(std::process::Stdio::null())
+            .status();
     }
 }
 
@@ -359,12 +387,19 @@ mod platform {
         })
     }
 
-    pub(super) fn kill_descendants(root: u32) {
-        let _ = Command::new("taskkill")
-            .args(["/PID", &root.to_string(), "/T", "/F"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+    pub(super) fn kill_tree(root: u32) {
+        let mut targets = vec![root];
+        targets.extend(run(WINDOWS_CPU_SCRIPT, "C").map_or_else(
+            |_| std::collections::BTreeSet::new(),
+            |rows| super::descendants(root, &rows),
+        ));
+        for pid in targets {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
     }
 }
 
@@ -374,7 +409,7 @@ mod platform {
 
     use super::{CpuSample, MemorySample};
 
-    pub(super) fn kill_descendants(_root: u32) {}
+    pub(super) fn kill_tree(_root: u32) {}
 
     pub(super) fn sample_memory(_root: u32) -> io::Result<MemorySample> {
         Err(io::Error::new(
@@ -450,6 +485,20 @@ Private_Dirty:       112 kB
         assert!(parse_windows_rows("P,1,0,1.234,5\n", "P").is_err());
         assert!(parse_windows_rows("P,1,0,5\n", "P").is_err());
         assert_eq!(parse_windows_rows("C,1,0,5,6\n", "P"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn descendants_are_found_after_the_root_exited() {
+        // Root 10 has exited; Windows keeps its children's parent IDs.
+        let rows = [
+            row(1, 0, 0, 0),
+            row(11, 10, 0, 0),
+            row(12, 11, 0, 0),
+            row(13, 1, 0, 0),
+        ];
+        assert_eq!(descendants(10, &rows), BTreeSet::from([11, 12]));
+        let alive = [row(10, 1, 0, 0), row(11, 10, 0, 0)];
+        assert_eq!(descendants(10, &alive), BTreeSet::from([11]));
     }
 
     #[test]
