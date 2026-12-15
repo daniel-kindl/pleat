@@ -1213,7 +1213,7 @@ static void check_json_rules(void) {
     CHECK(!json_parse(&parser, (const unsigned char *)rejected[k],
                       strlen(rejected[k])));
   }
-  /* 64 nested arrays inside the top object pass; 65 fail. */
+  /* Depth 64 (the top object and 63 arrays) passes; depth 65 fails. */
   for (int depth = 64; depth <= 65; depth++) {
     size_t n = 0;
     n += (size_t)snprintf(deep + n, sizeof deep - n, "{\"a\":");
