@@ -530,6 +530,224 @@ static pleat_status validate(const unsigned char *b, uint32_t length,
   }
 }
 
+/* ---- JSON (v1.md 11.1) ------------------------------------------------- */
+
+/* A strict RFC 8259 parser that also enforces 11.1: depth at most 64, no
+ * duplicate keys, integers within +-(2^53 - 1) without fraction or
+ * exponent. It records the keys of the top-level object. */
+typedef struct json_parser {
+  const unsigned char *s;
+  size_t length;
+  size_t at;
+  const unsigned char *top_keys[64];
+  size_t top_key_lengths[64];
+  size_t top_key_count;
+} json_parser;
+
+static void json_space(json_parser *p) {
+  while (p->at < p->length &&
+         (p->s[p->at] == ' ' || p->s[p->at] == '\n' || p->s[p->at] == '\t' ||
+          p->s[p->at] == '\r')) {
+    p->at++;
+  }
+}
+
+static int json_value(json_parser *p, int depth);
+
+/* Parses a string; on success stores where its raw bytes are. */
+static int json_string(json_parser *p, size_t *out_start, size_t *out_end) {
+  if (p->at >= p->length || p->s[p->at] != '"') {
+    return 0;
+  }
+  p->at++;
+  *out_start = p->at;
+  while (p->at < p->length) {
+    unsigned char c = p->s[p->at];
+    if (c == '"') {
+      *out_end = p->at;
+      p->at++;
+      return 1;
+    }
+    if (c < 0x20) {
+      return 0;
+    }
+    if (c == '\\') {
+      p->at++;
+      if (p->at >= p->length) {
+        return 0;
+      }
+      c = p->s[p->at];
+      if (c == 'u') {
+        for (int k = 0; k < 4; k++) {
+          p->at++;
+          if (p->at >= p->length || hex_value(p->s[p->at]) < 0) {
+            return 0;
+          }
+        }
+      } else if (strchr("\"\\/bfnrt", c) == NULL) {
+        return 0;
+      }
+    }
+    p->at++;
+  }
+  return 0;
+}
+
+static int json_number(json_parser *p) {
+  size_t digits = 0;
+  uint64_t value = 0;
+  if (p->at < p->length && p->s[p->at] == '-') {
+    p->at++;
+  }
+  if (p->at < p->length && p->s[p->at] == '0') {
+    p->at++;
+    digits = 1;
+  } else {
+    while (p->at < p->length && p->s[p->at] >= '0' && p->s[p->at] <= '9') {
+      value = value * 10 + (uint64_t)(p->s[p->at] - '0');
+      if (++digits > 16) {
+        return 0;
+      }
+      p->at++;
+    }
+  }
+  /* 11.1: integers only, within +-(2^53 - 1). */
+  return digits > 0 && value <= 9007199254740991u;
+}
+
+static int json_object(json_parser *p, int depth) {
+  size_t starts[256];
+  size_t ends[256];
+  size_t count = 0;
+  p->at++; /* '{' */
+  json_space(p);
+  if (p->at < p->length && p->s[p->at] == '}') {
+    p->at++;
+    return 1;
+  }
+  for (;;) {
+    size_t start = 0;
+    size_t end = 0;
+    json_space(p);
+    if (!json_string(p, &start, &end) || count == 256) {
+      return 0;
+    }
+    for (size_t k = 0; k < count; k++) {
+      if (ends[k] - starts[k] == end - start &&
+          memcmp(p->s + starts[k], p->s + start, end - start) == 0) {
+        return 0; /* duplicate key */
+      }
+    }
+    starts[count] = start;
+    ends[count] = end;
+    count++;
+    if (depth == 1 && p->top_key_count < 64) {
+      p->top_keys[p->top_key_count] = p->s + start;
+      p->top_key_lengths[p->top_key_count] = end - start;
+      p->top_key_count++;
+    }
+    json_space(p);
+    if (p->at >= p->length || p->s[p->at] != ':') {
+      return 0;
+    }
+    p->at++;
+    if (!json_value(p, depth)) {
+      return 0;
+    }
+    json_space(p);
+    if (p->at < p->length && p->s[p->at] == ',') {
+      p->at++;
+      continue;
+    }
+    if (p->at < p->length && p->s[p->at] == '}') {
+      p->at++;
+      return 1;
+    }
+    return 0;
+  }
+}
+
+static int json_array(json_parser *p, int depth) {
+  p->at++; /* '[' */
+  json_space(p);
+  if (p->at < p->length && p->s[p->at] == ']') {
+    p->at++;
+    return 1;
+  }
+  for (;;) {
+    if (!json_value(p, depth)) {
+      return 0;
+    }
+    json_space(p);
+    if (p->at < p->length && p->s[p->at] == ',') {
+      p->at++;
+      continue;
+    }
+    if (p->at < p->length && p->s[p->at] == ']') {
+      p->at++;
+      return 1;
+    }
+    return 0;
+  }
+}
+
+static int json_literal(json_parser *p, const char *word) {
+  size_t n = strlen(word);
+  if (p->length - p->at < n || memcmp(p->s + p->at, word, n) != 0) {
+    return 0;
+  }
+  p->at += n;
+  return 1;
+}
+
+static int json_value(json_parser *p, int depth) {
+  size_t start = 0;
+  size_t end = 0;
+  json_space(p);
+  if (p->at >= p->length) {
+    return 0;
+  }
+  switch (p->s[p->at]) {
+  case '{':
+    return depth < 64 && json_object(p, depth + 1);
+  case '[':
+    return depth < 64 && json_array(p, depth + 1);
+  case '"':
+    return json_string(p, &start, &end);
+  case 't':
+    return json_literal(p, "true");
+  case 'f':
+    return json_literal(p, "false");
+  case 'n':
+    return json_literal(p, "null");
+  default:
+    return json_number(p);
+  }
+}
+
+/* Parses a whole document whose top level must be an object. */
+static int json_parse(json_parser *p, const unsigned char *s, size_t length) {
+  memset(p, 0, sizeof *p);
+  p->s = s;
+  p->length = length;
+  json_space(p);
+  if (p->at >= p->length || p->s[p->at] != '{' || !json_value(p, 0)) {
+    return 0;
+  }
+  json_space(p);
+  return p->at == p->length;
+}
+
+static int json_has_key(const json_parser *p, const char *key) {
+  for (size_t k = 0; k < p->top_key_count; k++) {
+    if (p->top_key_lengths[k] == strlen(key) &&
+        memcmp(p->top_keys[k], key, p->top_key_lengths[k]) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* ---- Golden checks ------------------------------------------------------ */
 
 static unsigned char *load(const char *name, uint32_t magic,
@@ -822,18 +1040,63 @@ static void check_manifest(void) {
   free(b);
 }
 
-static void check_json(const char *name) {
+/* Checks a JSON golden: valid by 11.1, LF only, with the required keys. */
+static void check_json(const char *name, const char *const *keys) {
   size_t length = 0;
   unsigned char *json;
+  json_parser parser;
   current = name;
   json = read_file(name, &length);
   if (json == NULL) {
     return;
   }
-  CHECK(length > 0 && json[0] == '{');
   CHECK(valid_utf8(json, (uint32_t)length));
   CHECK(memchr(json, '\r', length) == NULL);
+  CHECK(json_parse(&parser, json, length));
+  for (size_t k = 0; keys[k] != NULL; k++) {
+    if (!json_has_key(&parser, keys[k])) {
+      fprintf(stderr, "FAIL %s: missing key %s\n", name, keys[k]);
+      failures++;
+    }
+  }
   free(json);
+}
+
+/* The JSON parser must reject what 11.1 rejects. */
+static void check_json_rules(void) {
+  static const char *const rejected[] = {
+      "{",
+      "{\"a\":1,\"a\":2}",
+      "{\"a\":1.5}",
+      "{\"a\":9007199254740992}",
+      "{\"a\":[1,]}",
+      "[1]",
+      "{\"a\":tru}",
+      NULL,
+  };
+  char deep[200];
+  json_parser parser;
+  current = "JSON rules";
+  for (size_t k = 0; rejected[k] != NULL; k++) {
+    CHECK(!json_parse(&parser, (const unsigned char *)rejected[k],
+                      strlen(rejected[k])));
+  }
+  /* 64 nested arrays inside the top object pass; 65 fail. */
+  for (int depth = 64; depth <= 65; depth++) {
+    size_t n = 0;
+    n += (size_t)snprintf(deep + n, sizeof deep - n, "{\"a\":");
+    for (int k = 1; k < depth; k++) {
+      deep[n++] = '[';
+    }
+    for (int k = 1; k < depth; k++) {
+      deep[n++] = ']';
+    }
+    deep[n++] = '}';
+    CHECK(json_parse(&parser, (const unsigned char *)deep, n) ==
+          (depth == 64));
+  }
+  CHECK(json_parse(&parser, (const unsigned char *)"{\"a\":-9007199254740991}",
+                   strlen("{\"a\":-9007199254740991}")));
 }
 
 static void check_malformed(const char *name, uint32_t magic,
@@ -902,8 +1165,15 @@ int main(int argc, char **argv) {
   check_highlight_request();
   check_transform();
   check_manifest();
-  check_json("manifest.json");
-  check_json("register-command.json");
+  {
+    static const char *const manifest_keys[] = {
+        "id", "name", "version", "api", "abi", "kind", "capabilities",
+        "activation", NULL};
+    static const char *const register_keys[] = {"point", "id", "title", NULL};
+    check_json("manifest.json", manifest_keys);
+    check_json("register-command.json", register_keys);
+  }
+  check_json_rules();
 
   check_malformed("bad-magic.hex", PLEAT_MAGIC_RANGE, PLEAT_ERR_BAD_MAGIC);
   check_malformed("bad-version.hex", PLEAT_MAGIC_RANGE, PLEAT_ERR_BAD_VERSION);
