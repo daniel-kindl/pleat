@@ -3,7 +3,7 @@
 Issue: none
 Specification: [spec.md](spec.md) 0.3.2, APPROVED (requirement text @ 77bc432); this plan follows draft 0.3.3 (D-016: no VMs, Windows 10 best-effort), pending owner approval.
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
-Status: reviewed by Astra, Neon and Claude; accepted by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: revised for spec draft 0.3.3, pending its review and owner approval; the previous revision (spec 0.3.2) was reviewed by Astra, Neon and Claude and accepted by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
@@ -109,7 +109,7 @@ Work: functional checks per R-003 environment, each recorded with its OS build:
 
 Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. If any 4-increment exceeded 20 MB, measure the combined unmerged candidate head (see Risks). Write `docs/feasibility-report.md` and update AC-048 in `docs/evidence.md`.
 Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
-Needs OK: owner runs or hosts the Windows dual-boot measurements, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
+Needs OK: owner runs or hosts the Windows dual-boot measurements and manual checklist, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
 
 ### 6. Plugin ABI v1 document (R-021)
@@ -163,7 +163,7 @@ Work: structured logs and rotation, crash reports, profiling command, UI string 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
 Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
-Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements and the Windows 11 notebook smoke run; release itself is owner-only.
+Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements, the Windows manual E2E and AC-001 portability run (dual boot), and the Windows 11 notebook smoke run; release itself is owner-only.
 
 ## AC map
 
