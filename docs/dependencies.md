@@ -7,8 +7,7 @@ recorded here first.
 
 | Crate | Version | License | Purpose | Platform notes | Footprint | Alternatives and rationale |
 | --- | --- | --- | --- | --- | --- | --- |
-
-No dependencies yet.
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | SHA-256 of the benchmark fixtures and their manifest (`pleat-fixtures`, spec §5) | Pure Rust; Linux and Windows | Dev tool only, not in the `pleat` binary. Pulls block-buffer, cfg-if, const-oid, cpufeatures, crypto-common, digest, hybrid-array, typenum, and libc on some non-x86 targets (via cpufeatures) | RustCrypto, widely used. Own SHA-256: avoidable risk. `ring`/`aws-lc-rs`: C or assembly build, more than a hash needs. Transitive versions held at releases at least 14 days old: block-buffer 0.12.1, cpufeatures 0.3.1, hybrid-array 0.4.15 |
 
 ## Release prerequisites
 
