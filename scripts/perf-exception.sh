@@ -85,7 +85,7 @@ check_approval() {
     return 0
   fi
 
-  echo "error: no owner approval of head ${head} (latest owner review: ${review_state}). The owner can approve it in a review, or post a comment whose only line is: perf-exception approved <head-sha>. Then re-run the job." >&2
+  echo "error: no owner approval of head ${head} (latest owner review: ${review_state}). The owner can approve it in a review, or post a comment with a line that is exactly: perf-exception approved <head-sha>. Then re-run the job." >&2
   return 1
 }
 
