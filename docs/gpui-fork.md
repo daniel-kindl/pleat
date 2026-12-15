@@ -6,8 +6,8 @@ Creating the fork and opening anything upstream need the owner's OK.
 
 All code references are to the published 0.3.0 crates, which were built from
 `zed-industries/gpui` tag `v0.3.0` (commit `531fd5df2f7f`). Paths are relative
-to each crate. The facts were read from that source on 2026-12-15. A fact marked
-**verify** was not confirmed and has an increment-4d check.
+to each crate. The facts were read from that source on 2026-12-15. Facts not
+yet confirmed are listed under "Verify in 4d".
 
 ## Goals
 
@@ -16,8 +16,9 @@ to each crate. The facts were read from that source on 2026-12-15. A fact marked
   benchmark hooks need this for `keystroke latency_ns` and `frame present_ns`
   ([benchmark.md](benchmark.md), spec §5 "Keystroke-to-display").
 - Patch B (Vulkan-only): on Linux, pleat can build GPUI's wgpu renderer
-  without the GL backend, so EGL and `libgallium` are never loaded (probe: idle
-  PSS 75.3 MB → 54.5 MB, with the profile decided in the plan).
+  without the GL backend, so EGL and `libgallium` are never loaded (probe, both
+  with `panic = "abort"`: idle PSS 75.3 MB with `opt-level = "s"` and GL, 54.5 MB
+  Vulkan-only with `opt-level = "z"`; plan, Risks).
 - pleat keeps `unsafe_code = "forbid"`. pleat calls no clock or platform API
   of its own, so the patches do every conversion.
 - Both patches are small, opt-in and keep the default behavior. Then they can
@@ -29,7 +30,7 @@ Out of scope: macOS, iOS and web, and X11 timestamps (see Patch A, X11).
 
 ### Today
 
-- `WgpuContext::instance` (`gpui_renderer_wgpu/src/wgpu_context.rs:490-499`)
+- `WgpuContext::instance` (`gpui_renderer_wgpu/src/wgpu_context.rs:491-500`)
   hardcodes `backends: VULKAN | GL`. It is called on first window creation
   (`wgpu_renderer.rs:325`), after device loss (`wgpu_renderer.rs:2230`) and for
   headless contexts (`wgpu_context.rs:211`).
@@ -41,7 +42,8 @@ Out of scope: macOS, iOS and web, and X11 timestamps (see Patch A, X11).
   `linux_platform()` and `WindowOptions` carry no renderer option. GPUI never
   calls wgpu's `Backends::from_env`, so `WGPU_BACKEND` has no effect.
 - GL is the fallback when no Vulkan adapter passes the surface test
-  (`try_adapter_with_surface`, `wgpu_context.rs:536-600`). Without GL, window
+  (`select_adapter_and_device`, `wgpu_context.rs:536-600`, with the surface
+  test `try_adapter_with_surface` at `:663`). Without GL, window
   creation fails with an error on a system without Vulkan. R-003 requires
   Vulkan 1.3, so pleat does not need that fallback.
 
@@ -63,17 +65,28 @@ Probe measurement for B3 (2026-12-15, same probe and profile as the plan):
 B3 gives the smaller binary, and the choice is fixed at build time, so it
 cannot silently regress.
 
-Cost: three manifests change.
+Cost: four manifests change. In the GPUI workspace, `gpui_platform_linux` and
+`gpui_platform` inherit `gpui_renderer_wgpu` with `workspace = true`, and a
+member cannot turn off default features that the workspace entry keeps on.
+- Root `Cargo.toml`: `[workspace.dependencies] gpui_renderer_wgpu` gets
+  `default-features = false`.
 - `gpui_renderer_wgpu`: add `gles = ["wgpu/gles"]` to `default`. Gate `Backends::GL`
   and the GL-only code paths with `cfg(feature = "gles")`.
-- `gpui_platform_linux`: depend on the renderer with `default-features = false`
-  and forward `gles`.
-- `gpui_platform`: forward `gles` to `gpui_platform_linux`, in its defaults.
+- `gpui_platform_linux`: the renderer is optional (enabled by `wayland` or
+  `x11`), so it forwards with a weak dependency, `gles = ["gpui_renderer_wgpu?/gles"]`,
+  and lists `gles` in `default`. A strong forward would pull the renderer into
+  builds without `wayland` and `x11`.
+- `gpui_platform`: forwards `gles = ["gpui_platform_linux/gles", "gpui_renderer_wgpu?/gles"]`
+  in its defaults; its own optional `gpui_renderer_wgpu` dependency (for
+  `test-support` and `bench-support`) inherits `default-features = false` from
+  the workspace.
 
-pleat then depends on `gpui_platform` with `default-features = false`, plus
-the features it needs (`wayland`, `x11`, and `multithreaded` if it is still
-needed after 4a). `cargo tree -e features -i wgpu` in CI asserts that `gles`
-stays off. Any other crate that enables the default would turn it back on.
+pleat then depends on `gpui_platform` with `default-features = false` and
+features `wayland` and `x11` (`multithreaded` only affects the web platform).
+CI asserts that `gles` stays off in the shipped graph with
+`cargo tree -e features,no-dev -i wgpu --target x86_64-unknown-linux-gnu`.
+A dependency that turns on GPUI's defaults would bring it back, and that check
+catches it.
 
 B1 is a one-line, independent upstream change, useful to other GPUI users for
 debugging. Offer it upstream separately. pleat does not rely on it.
@@ -112,38 +125,49 @@ Platform side (`gpui/src/platform.rs`):
   compiles unchanged:
   - `on_frame_presented(&self, Box<dyn FnMut(FramePresented)>) {}`
   - `present_seq(&self) -> Option<u64> { None }`
-- The other implementors are X11, headless, test, macOS, iOS, web and the
-  Windows `d3d11`-off stub in `gpui_platform_windows/src/graphics.rs`.
+- The other implementors are X11, headless, test, macOS, iOS and web.
 - The platform increments its window's present sequence only when the renderer
   really presented.
-- `Window` registers the platform callback in `Window::new`. It dispatches to
-  the app on the main thread, as `on_request_frame` does
-  (`gpui/src/window.rs:2192`).
+- `Window` registers the platform callback in `Window::new`. It always
+  defers the app callback with a foreground-executor spawn, as
+  `on_appearance_changed` does (`gpui/src/window.rs:2483-2504`), never a
+  synchronous `handle.update`. A platform may report from inside `draw`
+  (for example `Unavailable`), when `App` and `Window` are already borrowed
+  (`window.rs:2361-2376`); a synchronous update would panic there.
 - `next_present_seq` is `present_seq() + 1`. If the platform returns `None`,
   `next_present_seq` returns 0 and no callback is called.
 
 ### How the benchmark uses it
 
-1. The 4d injector stamps `Instant::now()` immediately before it writes the key
-   to `/dev/uinput` (Linux) or calls `SendInput` (Windows). This is the
-   spec's input-event timestamp, on the same clock as `at`. It includes the
-   OS input path and any wait for the UI thread, which a stamp taken when the
-   app receives the key would miss.
+1. The 4d injector runs inside the pleat process, as a benchmark-hook thread,
+   so it shares the `Instant` clock with Patch A. It stamps `Instant::now()`
+   immediately before it writes the key to `/dev/uinput` (Linux) or calls
+   `SendInput` (Windows). This is the spec's input-event timestamp. It includes
+   the OS input path and any wait for the UI thread, which a stamp taken when
+   the app receives the key would miss. Both OS calls need FFI: 4d either uses a
+   safe wrapper crate (a `docs/dependencies.md` row) or records a crate-level
+   `unsafe` exception for the hook, as increment 9 will for the native adapter.
+   An injector outside the process would instead need raw clock values from
+   Patch A, because an `Instant` cannot cross a process boundary.
 2. When the app applies the key, it records `(input_instant, next_present_seq)`.
 3. The keystroke's latency is `at − input_instant` of the first `Presented`
    frame with `seq ≥` the recorded number. Frame content is cumulative, so a
    `Discarded` frame passes the keystroke to the next presented one.
 4. `frame present_ns` uses each `at`, as nanoseconds since a fixed `Instant`
    taken when the program started (the program's monotonic clock).
-5. Any `Unavailable` frame in a measured series fails that run. It produces no
-   number, as the harness already handles missing events.
+5. An `Unavailable` frame during a measured series makes the program exit with
+   an error and write no further events, so the harness records a failed run
+   (an early exit fails every mode). Neither a later frame nor a skipped
+   `frame` event may stand in for it. The report records the cause; the event
+   format needs no new event.
 
 ### Wayland
 
 Today:
-- GPUI binds globals in `Globals::new` (`gpui_platform_linux/src/linux/wayland/client.rs:271-309`).
+- GPUI binds globals in `Globals::new` (`gpui_platform_linux/src/linux/wayland/client.rs:271-321`).
 - In `WaylandWindow::draw` (`wayland/window.rs:2068`), GPUI requests a
-  `wl_surface.frame` callback (`:2099-2102`) before calling `renderer.draw` (`:2104`).
+  `wl_surface.frame` callback (`:2099-2102`, only when none is pending) before
+  calling `renderer.draw` (`:2103-2104`).
 - wgpu then presents through `vkQueuePresentKHR`. The Vulkan driver's WSI
   attaches and commits the `wl_surface` on the same `wl_display` connection
   (`wgpu-hal/src/vulkan/instance.rs:559-581`), so GPUI's requests go out
@@ -157,14 +181,19 @@ Today:
 Change:
 1. Bind `wp_presentation` (version 1..=2) as an optional global in `Globals`,
    and store its `clock_id`.
-2. In `draw`, next to the frame callback, request
+2. In `draw`, just before `renderer.draw`, request
    `wp_presentation.feedback(surface)` with user data `{window, seq = present_seq + 1}`.
+   Request it on every draw, outside the `pending_frame_callback` guard, so
+   unthrottled presents also get feedback.
 3. If `renderer.draw` returns `false` (no present, `window.rs:2107`), mark that
    feedback stale. Its event then attaches to a later commit of GPUI's own and
    is ignored. On `true`, increment `present_seq`.
 4. On `presented`: if `clock_id` is `CLOCK_MONOTONIC`, convert the timestamp to
-   `Instant` (`Instant::now() − (clock_gettime(CLOCK_MONOTONIC) − t)`) and report
-   `Presented`, with `refresh` from the event. Otherwise report `Unavailable`.
+   `Instant` from `Instant::now()` and the signed difference
+   `t − clock_gettime(CLOCK_MONOTONIC)` (`checked_add` or `checked_sub`; `t` can
+   be in the future, because the protocol lets the compositor include display
+   latency). Report `Presented`, with `refresh` from the event, or `None` when
+   the event's `refresh` is 0 (unknown). Otherwise report `Unavailable`.
    On `discarded`, report `Discarded`. Without the global, report `Unavailable`.
    `libc` is already a dependency on Linux.
 5. Rust's `Instant` uses `CLOCK_MONOTONIC` on Linux. That is documented in std's
@@ -180,9 +209,10 @@ Verify in 4d:
   thread.
 - Headless Weston on the CI images (ubuntu-22.04 Weston 9, ubuntu-24.04,
   Fedora 45) advertises `wp_presentation`. The 4d CI test needs it.
-  `scripts/display-check.sh` already notes that Weston 9 on ubuntu-22.04 runs a
-  surface-only Vulkan check. If that runner cannot present, it checks the event
-  file format only and records `Unavailable`.
+  `scripts/display-check.sh` runs a surface-only Vulkan check there, because
+  ubuntu-22.04 has no `vkcube-wayland`; whether the probe presents there is not
+  known yet. If it cannot, that runner checks the event file format only, and
+  the report records why the latency series is missing.
 
 X11: GPUI uses no Present extension. It paces frames with a timer at the RandR
 refresh rate (`x11/client.rs:2058-2096`). The X11 window keeps the default
@@ -194,35 +224,42 @@ Bazzite (Wayland) and Windows only (spec §5).
 Today:
 - GPUI creates a flip-model swap chain (`DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL`)
   with `CreateSwapChainForComposition` on a DirectComposition visual
-  (`gpui_renderer_d3d11/src/directx_renderer.rs:1388-1413`).
+  (`gpui_renderer_d3d11/src/directx_renderer.rs:1390-1414`).
 - `GPUI_DISABLE_DIRECT_COMPOSITION` selects `CreateSwapChainForHwnd`
-  (`:1415-1444`).
+  (`:1416-1445`).
 - `D3D11Renderer::present` calls `Present(0, 0)` (`:312-321`). GPUI paces
   frames with its own vsync thread (`gpui_platform_windows/src/vsync.rs`).
 - `IDXGISwapChain::GetFrameStatistics` and `GetLastPresentCount` are reachable
   through `IDXGISwapChain1` with the `windows` features GPUI already enables.
 
 Change:
-1. After each successful `Present`, read `GetLastPresentCount` (call it `N`) and
-   queue `(seq, N)`.
-2. On each vsync tick or request frame, call `GetFrameStatistics`. It reports
-   the latest present that reached the screen: `PresentCount` (call it `P`)
-   and `SyncQPCTime`.
+1. `D3D11Renderer::draw` returns whether `Present` ran and, if it did,
+   `GetLastPresentCount` (call it `N`). It does not present while `skip_draws`
+   is set after device loss (`directx_renderer.rs:399-411`). The Windows window
+   queues `(seq, N)` only for a real present. `unavailable::GraphicsRenderer` in
+   `gpui_platform_windows/src/graphics.rs`, the stub for builds without
+   `d3d11`, gets the matching method.
+2. Poll `GetFrameStatistics` on the main thread, in `draw_window`
+   (`gpui_platform_windows/src/events.rs:1374`), which runs after each vsync
+   tick, outside the `App` borrow. The vsync thread itself cannot touch the
+   renderer. The call reports the latest present that reached the screen:
+   `PresentCount` (call it `P`) and `SyncQPCTime`.
    - Each queued frame with `N == P` is `Presented` at `SyncQPCTime`.
    - Each queued frame with `N < P` that was not reported is `Discarded`.
-   - A `DXGI_ERROR_FRAME_STATISTICS_DISJOINT` result restarts the queue. The
-     frames in flight are reported `Unavailable`.
-3. Convert QPC ticks to `Instant` from `Instant::now()` and the signed
-   difference `SyncQPCTime − QPC_now` divided by the frequency.
-   `QueryPerformanceFrequency` is already used in `vsync.rs:15-21`. `Instant`
-   uses QPC on Windows.
-
+   - `DXGI_ERROR_FRAME_STATISTICS_DISJOINT`, or all-zero fields, keep the
+     queue waiting. After 8 such polls in a row with frames queued, the queued
+     frames are reported `Unavailable`. The start of each window shows one
+     `DISJOINT` and two all-zero polls, so a measured series starts after a
+     warm-up of at least 10 presented frames.
+   - When the swap chain is recreated (`handle_device_lost`,
+     `directx_renderer.rs:323`), present counts restart, so the queued frames
+     are reported `Unavailable`.
 Facts checked (2026-12-15, the owner's notebook, 60 Hz display, unlocked,
 the probe redrawing every frame for 10 s, both swap-chain paths):
 - `GetFrameStatistics` works on the DirectComposition swap chain as well as
   the HWND one. The first call returns `DXGI_ERROR_FRAME_STATISTICS_DISJOINT`
-  and the next two return all-zero fields; the patch treats both as
-  `Unavailable`.
+  and the next two return all-zero fields: the warm-up that step 2 waits
+  through.
 - From then on `PresentCount` advances by one per present and trails
   `GetLastPresentCount` by 2 to 3 presents; successive `SyncQPCTime` values
   are 16.65 ms apart (one missed vblank in each run shows as 33 ms).
@@ -231,8 +268,14 @@ the probe redrawing every frame for 10 s, both swap-chain paths):
 - One HWND-path row had a `SyncQPCTime` 2 ms after the call that read it, so
   the conversion must allow `at` to be later than `Instant::now()` (use
   `checked_add`, not a subtraction that assumes the past).
-- With the session locked or the lid closed, every field stays 0, so a locked
-  session reports `Unavailable`.
+- With the session locked or the lid closed, every field stays 0, so after
+  8 polls the frames are `Unavailable`.
+
+Verify in 4d:
+- The spike presented every frame. When presents stop, for example after the
+  last keystroke, `PresentCount` must still reach the last `N` on later polls.
+  `draw_window` must also keep running while nothing is drawn, or a final
+  poll must be scheduled.
 
 The spike shows that no fallback is needed. If a future Windows or driver
 breaks the statistics, the frames report `Unavailable` and the run fails; the
@@ -253,14 +296,14 @@ benchmark does not switch to the HWND swap chain, which users do not get.
   [patch.crates-io]
   gpui = { git = "https://github.com/daniel-kindl/gpui", rev = "<sha>" }
   gpui_platform = { git = "https://github.com/daniel-kindl/gpui", rev = "<sha>" }
-  gpui_platform_linux = { git = "https://github.com/daniel-kindl/gpui", rev = "<sha>" }
-  gpui_platform_windows = { git = "https://github.com/daniel-kindl/gpui", rev = "<sha>" }
-  gpui_renderer_wgpu = { git = "https://github.com/daniel-kindl/gpui", rev = "<sha>" }
-  gpui_renderer_d3d11 = { git = "https://github.com/daniel-kindl/gpui", rev = "<sha>" }
   ```
 
-  - Every `gpui*` crate in pleat's graph comes from the same commit.
-    `cargo tree -d` must then show one copy of each.
+  - Only the crates pleat takes from crates.io directly are patched. Inside
+    the fork, `gpui_platform` reaches `gpui_platform_linux`,
+    `gpui_platform_windows`, the renderers and the other `gpui_*` crates
+    through workspace path dependencies, so they come from the same commit.
+    Patching them as well would only produce "patch was not used" warnings.
+  - `cargo tree -d` must show one copy of each `gpui*` crate.
   - The crate versions stay `0.3.0`, so the existing `=0.3.0` requirements still match.
 - `deny.toml`: `[sources] allow-git = ["https://github.com/daniel-kindl/gpui"]`.
   The plan's decision (a) approved this entry.
@@ -287,7 +330,8 @@ request. Agents only prepare the branches and drafts on request.
 Removal:
 - Drop a patch from the fork when an upstream release has the same capability.
 - Remove the fork, its `[patch]` entries and the `allow-git` entry only when
-  upstream has both (plan, Risks).
+  upstream covers every patch the fork carries, including any later one, such
+  as a fix for the Windows idle-CPU failure (plan, Risks).
 - If upstream accepts a different API, pleat adapts to it, and the patch is not
   kept.
 
