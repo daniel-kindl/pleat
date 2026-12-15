@@ -1,7 +1,7 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.1, APPROVED (requirement text @ 8fee449).
+Specification: [spec.md](spec.md) 0.3.1, APPROVED (requirement text @ 8fee449). This plan assumes the AC-003 change of draft 0.3.2 (Windows 11 smoke on the owner's notebook); if the owner does not approve 0.3.2, the Windows 11 rows return to an open item.
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
 Status: DRAFT. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
@@ -26,17 +26,17 @@ The 45 [Initial] and [Foundation] ACs of the spec, mapped to increments in "AC m
 - Dependency versions: initial selection takes the newest release that is at least 14 days old (the Renovate delay), unless the owner approves an exception. Target gpui 0.3.0 with gpui_platform 0.3.0 (released 2026-12-09, eligible 2026-12-23); do not fall back to 0.2.2, whose renderer and API differ. Increments 1, 2, 3 and 6 come first, so 4 starts no earlier than 2026-12-23. Wasmi: newest 2.0.x eligible at the start of 4c. `cargo deny` re-verifies licenses.
 - Size gate: each of 4a–4d can grow the binary by more than 5% (4a adds GPUI, 4c adds Wasmi). Such a pull request needs a `docs/perf-exceptions.md` row and the owner's approval (an approving review of the head commit, or the `perf-exception approved <head-sha>` comment when the owner is the author). Above 20 MB the gate fails without waiver. Then that pull request stays unmerged, the remaining 4-increments stack on its branch (each also unmerged), increment 5 measures the combined candidate head and records the size FAIL with all other checks, and the owner decides. Nothing above 20 MB merges without a spec disposition.
 - Unsafe code: the workspace forbids `unsafe`. Phase A avoids it: the harness reads Windows private working set from `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process` filtered by process ID (`WorkingSetPrivate`), which avoids localized counter names and Win32 calls. The native plugin adapter (increment 9) will need a crate-level exception, recorded in that increment.
-- Windows CI: AC-003 requires the automated smoke suite on Windows 11 24H2 in CI with WARP. GitHub-hosted runners are Windows Server images, so they do not count. Recommendation: a self-hosted Windows 11 24H2 VM runner (labels `windows-11-24h2`), run only for pushes to `main` and manual dispatch, never for pull requests from forks, because the repository is public. Setting it up needs the owner's OK (infrastructure). The alternative is a spec revision of AC-003. Until then, Windows Server runs give extra coverage, not AC-003 evidence.
+- Windows: GitHub-hosted runners are Windows Server images. They run the smoke suite on every pull request as extra coverage, not Windows 11 evidence. Windows 11 evidence comes from the owner's Windows 11 notebook (spec draft 0.3.2), run locally; its build must be 24H2 (26100) or later and is recorded. No self-hosted runner (owner decision, 2026-12-15).
 - Linux CI needs GPUI's system packages (Vulkan, Wayland, X11, xkbcommon, fontconfig, freetype) and headless displays (Xvfb, headless Weston, Mesa lavapipe). Headless Weston has no virtual keyboard by default, so CI drives input through an in-process test driver; real OS input paths (IME, OS key events) are checked manually.
 - Linux OS-level key injection on the reference machine uses `/dev/uinput`, which needs root or a udev rule: owner OK before increment 4d's reference run.
-- Owner-provided environments: the reference machine's Windows dual boot (build recorded; it must be Windows 11 24H2 or later, or the owner updates it), a Windows 10 22H2 VM, and desktop sessions (VMs) for Ubuntu 22.04 and 24.04 on X11 and Wayland and Fedora 45 on Wayland. Agents cannot create VMs without the owner's OK.
+- Owner-provided environments: the Windows 11 notebook, the reference machine's Windows dual boot (build recorded; it must be Windows 11 24H2 or later, or the owner updates it), a Windows 10 22H2 VM, and desktop sessions (VMs) for Ubuntu 22.04 and 24.04 on X11 and Wayland and Fedora 45 on Wayland. Agents cannot create VMs without the owner's OK.
 - No open questions on the spec.
 
 ## Phase A: feasibility and contracts
 
 Logical dependencies: 1, 2, 3 and 6 have none; 4a depends on 3; 4b, 4c and 4d depend on 4a, and 4d also on 1 and 2; 5 depends on 1, 2 and all of 4. Shared files: 1, 2, 3 and 4 edit `Cargo.lock` and `docs/dependencies.md`; 4a–4d share `crates/pleat` and possibly `docs/perf-exceptions.md`; 4 and 6 edit `.github/workflows/ci.yml`. Those pull requests merge one at a time and rebase on each other. 6 does not touch `Cargo.lock` or `docs/dependencies.md`. 4b, 4c and 4d can be developed in parallel but merge in order.
 
-The prototype smoke suite: one test-driver run of the 4a smoke steps plus the automated checks of 4b and the plugin command of 4c. "Smoke suite" below means all of it. The full functional checklist: every R-048 item (window, text rendering, real OS keyboard input, Japanese IME commit and cancel, bidi layout and caret, clipboard, resize, native file dialog, clean shutdown, the Wasmi sample plugin), done by hand.
+The smoke suite grows with each increment: 4a adds launch, type, scroll, save, close; 4b adds clipboard, resize and bidi caret checks; 4c adds the plugin command. Each increment's verification runs the suite as it stands after that increment. The full functional checklist (`docs/feasibility-checklist.md`, written in 4b) lists every R-048 item (window, text rendering, real OS keyboard input, Japanese IME commit and cancel, bidi layout and caret, clipboard, resize, native file dialog, clean shutdown, the Wasmi sample plugin), done by hand; 4b runs it without the plugin item, 4c adds that item, and increment 5 runs it complete.
 
 ### 1. Deterministic fixture generator (`fixtures-v1`)
 Depends on: none
@@ -65,16 +65,16 @@ Done when: the tests pass and the crate has no UI dependency.
 ### 4a. Window over the kernel
 Depends on: 3
 Tests first: automated smoke test through an in-process test driver: launch with a file argument, type a fixed string, scroll, save, close, compare the file bytes; runs under Xvfb, headless Weston and WARP.
-Work: in `crates/pleat`, add gpui and gpui_platform (see Risks); a window with a text view over the kernel slice; open by command-line path; typing, caret, selection, scrolling, save. CI: install GPUI system packages; build once on ubuntu-22.04; run the smoke suite with that binary on ubuntu-22.04 (Xvfb and headless Weston), ubuntu-24.04 (Xvfb and headless Weston) and a Fedora 45 container (headless Weston); on the GitHub Windows runner; and on the self-hosted Windows 11 24H2 runner once it exists.
+Work: in `crates/pleat`, add gpui and gpui_platform (see Risks); a window with a text view over the kernel slice; open by command-line path; typing, caret, selection, scrolling, save. CI: install GPUI system packages; build once on ubuntu-22.04; run the smoke suite with that binary on ubuntu-22.04 (Xvfb and headless Weston), ubuntu-24.04 (Xvfb and headless Weston), a Fedora 45 container and a Bazzite 45 container (headless Weston each); and on the GitHub Windows runner.
 Verification: smoke suite green on every CI environment; `scripts/check-linkage.sh` passes; size gate passes, with an exception entry if above 5%, or the stacking rule in Risks applies above 20 MB.
-Needs OK: owner approval of a size exception if the gate flags; owner OK for the self-hosted Windows 11 runner (see Risks).
+Needs OK: owner approval of a size exception if the gate flags.
 Done when: the smoke test passes in CI on all listed environments.
 
 ### 4b. Platform text input and integration
 Depends on: 4a
-Tests first: automated where headless CI allows, added to the smoke suite: clipboard copy/paste round trip, window resize keeps caret and text, bidi fixtures (Arabic/Latin, Hebrew/Latin) give the expected visual caret positions through the test driver.
+Tests first: automated where headless CI allows, added to the smoke suite (cumulative, see above): clipboard copy/paste round trip, window resize keeps caret and text, bidi fixtures (Arabic/Latin, Hebrew/Latin) give the expected visual caret positions through the test driver.
 Work: IME composition, bidi display and caret, clipboard, resize, open/save via the native file dialog, clean shutdown. Write the full functional checklist (`docs/feasibility-checklist.md`) with steps and expected results for every item.
-Verification: smoke suite green in CI; full checklist run once on Bazzite.
+Verification: smoke suite green in CI; the checklist, without the plugin item, run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the smoke suite includes these checks and the checklist has one recorded run.
 
@@ -82,7 +82,7 @@ Done when: the smoke suite includes these checks and the checklist has one recor
 Depends on: 4a
 Tests first: a failing test that loads the sample module, invokes its command on the text "abc" with the selection covering it, and asserts the buffer becomes "ABC"; a test that a module with a trap leaves the buffer unchanged.
 Work: Wasmi behind a minimal internal trait, engine created lazily; a sample module written in WAT, compiled to a `.wasm` file by a build or test helper (the `wat` crate as a build- or dev-dependency, so the release binary carries no WAT parser and no extra Rust target is needed); a throwaway prototype interface, marked unstable, replaced by ABI v1 in increment 9; a command in the prototype that runs the plugin on the selection.
-Verification: `cargo test` green; the smoke suite runs the plugin command.
+Verification: `cargo test` green; the smoke suite runs the plugin command; the checklist's plugin item run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the prototype runs the sample plugin and the result is asserted.
 
@@ -104,13 +104,13 @@ Work: functional checks per R-003 environment, each recorded with its OS build:
 | Ubuntu 22.04 X11, Wayland | CI (Xvfb, headless Weston) | owner-provided VM, both sessions |
 | Ubuntu 24.04 X11, Wayland | CI (Xvfb, headless Weston) | owner-provided VM, both sessions |
 | Fedora 45 Wayland | CI container (headless Weston) | owner-provided VM |
-| Bazzite 45 Wayland | local run on the reference machine | reference machine |
-| Windows 11 24H2 | self-hosted CI runner (WARP) | reference machine dual boot (build ≥ 26100 verified) |
+| Bazzite 45 Wayland | CI container (headless Weston) and a local run on the reference machine | reference machine |
+| Windows 11 24H2 | owner's Windows 11 notebook (local run); GitHub Windows Server runner as extra | owner's notebook and the reference machine dual boot (builds ≥ 26100 verified) |
 | Windows 10 22H2 | local run in the VM | owner-provided VM |
 
 Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. If any 4-increment exceeded 20 MB, measure the combined unmerged candidate head (see Risks). Write `docs/feasibility-report.md` and update AC-048 in `docs/evidence.md`.
 Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
-Needs OK: owner runs or hosts the Windows dual-boot measurements, provides the VMs and the Windows 11 runner (or a spec revision of AC-003), and records a disposition in the spec for each FAIL.
+Needs OK: owner runs or hosts the Windows dual-boot measurements, provides the VMs and the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
 
 ### 6. Plugin ABI v1 document (R-021)
@@ -163,8 +163,8 @@ Work: structured logs and rotation, crash reports, profiling command, UI string 
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
-Work: AC-003 smoke on every matrix entry including the self-hosted Windows 11 24H2 runner; portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
-Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements and provides the Windows 10 22H2 release-candidate VM; release itself is owner-only.
+Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook; Windows 10 in the VM); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
+Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements and the Windows 11 notebook smoke run, and provides the Windows 10 22H2 release-candidate VM; release itself is owner-only.
 
 ## AC map
 
