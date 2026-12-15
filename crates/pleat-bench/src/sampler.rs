@@ -49,8 +49,9 @@ pub fn tree(root: u32, rows: &[ProcessRow]) -> BTreeSet<u32> {
     let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for row in rows {
         let parent_created = created.get(&row.parent).copied().unwrap_or(0);
-        let younger =
-            row.created_ms == 0 || parent_created == 0 || row.created_ms >= parent_created;
+        // Unknown parent time (Linux): follow. Unknown child time under a known
+        // parent time (Windows): do not follow.
+        let younger = parent_created == 0 || row.created_ms >= parent_created;
         // PID 0 is the idle process or the Windows `_Total` row.
         if row.pid != 0 && row.pid != row.parent && younger {
             children.entry(row.parent).or_default().push(row.pid);
@@ -144,7 +145,7 @@ pub const WINDOWS_MEMORY_SCRIPT: &str = concat!(
 ///
 /// # Errors
 ///
-/// A tagged line that does not have four unsigned integers.
+/// A tagged line that does not have four or five unsigned integers.
 pub fn parse_windows_rows(text: &str, tag: &str) -> Result<Vec<ProcessRow>, String> {
     let mut rows = Vec::new();
     for line in text.trim_start_matches('\u{feff}').lines() {
@@ -449,7 +450,8 @@ mod platform {
         ));
         for pid in targets {
             let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                // No `/T`: it follows stale parent IDs; `targets` is the filtered tree.
+                .args(["/PID", &pid.to_string(), "/F"])
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
@@ -573,6 +575,9 @@ Private_Dirty:       112 kB
         // The launched program has exited: only processes from after the launch count.
         let exited = [born(11, 10, 5_100), born(50, 10, 1_000)];
         assert_eq!(descendants(10, &exited, 4_000), BTreeSet::from([11]));
+        // A child without a creation time under a parent with one is not followed.
+        let unknown = [born(10, 1, 5_000), born(60, 10, 0)];
+        assert_eq!(tree(10, &unknown), BTreeSet::from([10]));
     }
 
     #[test]
