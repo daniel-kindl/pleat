@@ -1,0 +1,11 @@
+# Range: document 0x0000000100000002, revision 7, bytes [4, 10).
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 52 4e 47                                      #    0: header.magic 'PRNG'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+30 00 00 00                                      #    8: header.size = 48 (0x30)
+00 00 00 00                                      #   12: header.reserved = 0
+02 00 00 00 01 00 00 00                          #   16: document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #   24: revision = 7
+04 00 00 00 00 00 00 00                          #   32: start = 4
+0a 00 00 00 00 00 00 00                          #   40: end = 10 (0xa)

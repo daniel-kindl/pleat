@@ -65,6 +65,27 @@ jobs:
       - name: Test the gate scripts
         run: scripts/test-gates.sh
 
+      # R-021: the plugin ABI header compiles as strict C11 (native and
+      # wasm32), and the golden payloads match docs/abi/v1.md.
+      - name: Check the plugin ABI (gcc, clang)
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          CC=gcc CXX=g++ CLANG=clang scripts/check-abi.sh
+          CC=clang CXX=clang++ CLANG=clang scripts/check-abi.sh
+
+      # The same checks with MSVC. vcvars64.bat sets up cl in this shell.
+      - name: Check the plugin ABI (MSVC)
+        if: ${{ runner.os == 'Windows' }}
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if not exist target\abi mkdir target\abi
+          echo #include "pleat_abi.h"> target\abi\include.c
+          cl /nologo /std:c11 /W4 /WX /Iinclude /c /Fotarget\abi\include.obj target\abi\include.c || exit /b 1
+          cl /nologo /std:c11 /W4 /WX /Iinclude /Fotarget\abi\ /Fetarget\abi\check_golden.exe tests\abi\check_golden.c || exit /b 1
+          target\abi\check_golden.exe docs\abi\golden || exit /b 1
+
       # R-045: one documented command builds the release artifacts.
       - name: Build the release binary
         run: cargo build --workspace --release --locked

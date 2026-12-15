@@ -1,0 +1,9 @@
+# Malformed batch: count 4097 exceeds the batch limit of 4096. The items are not present.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 42 41 54                                      #    0: header.magic 'PBAT'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+18 00 00 00                                      #    8: header.size = 24 (0x18)
+00 00 00 00                                      #   12: header.reserved = 0
+50 52 4e 47                                      #   16: item_magic 'PRNG'
+01 10 00 00                                      #   20: count = 4097 (0x1001)

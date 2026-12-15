@@ -1,0 +1,21 @@
+# Malformed edit: entry 1 starts before entry 0 ends.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 45 44 54                                      #    0: header.magic 'PEDT'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+5a 00 00 00                                      #    8: header.size = 90 (0x5a)
+00 00 00 00                                      #   12: header.reserved = 0
+02 00 00 00 01 00 00 00                          #   16: document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #   24: base_revision = 7
+02 00 00 00                                      #   32: count = 2
+00 00 00 00                                      #   36: reserved = 0
+04 00 00 00 00 00 00 00                          #   40: entries[0].start = 4
+08 00 00 00 00 00 00 00                          #   48: entries[0].end = 8
+58 00 00 00                                      #   56: entries[0].text.offset = 88 (0x58)
+01 00 00 00                                      #   60: entries[0].text.length = 1
+06 00 00 00 00 00 00 00                          #   64: entries[1].start = 6
+07 00 00 00 00 00 00 00                          #   72: entries[1].end = 7
+59 00 00 00                                      #   80: entries[1].text.offset = 89 (0x59)
+01 00 00 00                                      #   84: entries[1].text.length = 1
+58                                               #   88: entries[0] text: "X"
+59                                               #   89: entries[1] text: "Y"

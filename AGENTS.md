@@ -30,6 +30,10 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
 - Dependencies: `cargo deny --locked check`
 - Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
+- Plugin ABI (header as strict C11 for native and wasm32, golden payloads):
+  `scripts/check-abi.sh`. Needs gcc or clang, and clang for wasm32. The ABI
+  contract is [docs/abi/v1.md](docs/abi/v1.md); a change to a layout there
+  needs the header, the golden payloads and the checker changed with it.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
