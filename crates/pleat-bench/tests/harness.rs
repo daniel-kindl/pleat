@@ -110,22 +110,19 @@ fn full_quick_run_reports_every_metric() {
     );
     assert!(metric(&report, "idle_cpu").value.is_some());
     assert_eq!(metric(&report, "distribution_size").status, Status::Skipped);
-    // Quick values, no eviction, the test target, no baseline commit and no
-    // distribution size.
+    // Quick values, no eviction, the test target, no baseline commit, no
+    // distribution size and a given session state.
     assert!(!report.gate_evidence);
     assert_eq!(
         report.not_gate_evidence_reasons.len(),
-        5,
+        6,
         "{:?}",
         report.not_gate_evidence_reasons
     );
     assert_eq!(report.manifest.candidate_commit, "abc1234");
     assert_eq!(report.manifest.baseline_commit, "unavailable");
     assert_eq!(report.manifest.cache_eviction, "none");
-    assert_eq!(
-        report.manifest.session_state,
-        "active before and after the runs"
-    );
+    assert_eq!(report.manifest.session_state, "given");
     assert_eq!(report.manifest.fixture_hashes.len(), 3);
     assert_eq!(
         report
@@ -356,6 +353,23 @@ fn skipped_session_check_is_not_gate_evidence() {
             .not_gate_evidence_reasons
             .iter()
             .any(|reason| reason == "the session state was not checked"),
+        "{:?}",
+        report.not_gate_evidence_reasons
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn session_check_does_not_apply_outside_windows() {
+    let mut options = options("session-detect", &[Group::Size], None);
+    options.session_check = SessionCheck::Detect;
+    let report = run(&options);
+    assert_eq!(report.manifest.session_state, "not applicable");
+    assert!(
+        !report
+            .not_gate_evidence_reasons
+            .iter()
+            .any(|reason| reason.contains("session")),
         "{:?}",
         report.not_gate_evidence_reasons
     );

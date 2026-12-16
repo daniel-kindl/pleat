@@ -152,18 +152,20 @@ pub fn parse_key_values(text: &str) -> BTreeMap<String, String> {
     values
 }
 
-/// Whether the session can give valid measurements. A locked session or a
-/// display that is off, such as a notebook with its lid closed in Modern
-/// Standby, changes startup and idle CPU (plan, Risks), so such a run is not
-/// valid.
+/// Whether the session can give valid measurements. A locked session, a
+/// display that is off, or Modern Standby (a notebook with its lid closed, or
+/// a display turned off, freezes every process) changes startup and idle CPU
+/// (plan, Risks), so such a run is not valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
-    /// Unlocked, and at least one display is active.
+    /// Unlocked, the display on, and no Modern Standby since the start.
     Active,
     /// The lock screen runs.
     Locked,
-    /// No display is active.
+    /// The display is off.
     DisplayOff,
+    /// The machine entered Modern Standby since the start.
+    Standby,
     /// The state could not be detected, with the reason.
     Unknown(String),
 }
@@ -176,39 +178,52 @@ impl SessionState {
             Self::Active => "active".to_owned(),
             Self::Locked => "locked".to_owned(),
             Self::DisplayOff => "display off".to_owned(),
+            Self::Standby => "in Modern Standby".to_owned(),
             Self::Unknown(reason) => format!("unknown ({reason})"),
         }
     }
 }
 
 /// The session state from the `key=value` output of the Windows probe:
-/// `logonui`, the number of lock screen (`LogonUI`) processes, and
-/// `displays_active`, the number of monitors that report `Active`.
+/// `logonui`, the number of lock screen (`LogonUI`) processes; `display`, the
+/// session display status (0 off, 1 on, 2 dimmed; negative when Windows did
+/// not report it); `standby_entries`, the number of Modern Standby entries
+/// (Kernel-Power event 506) since the start.
 #[must_use]
 pub fn session_state(values: &BTreeMap<String, String>) -> SessionState {
-    let count = |key: &str| values.get(key).and_then(|value| value.parse::<u32>().ok());
-    let (Some(logonui), Some(displays)) = (count("logonui"), count("displays_active")) else {
+    let number = |key: &str| values.get(key).and_then(|value| value.parse::<i64>().ok());
+    let (Some(logonui), Some(display), Some(standby)) = (
+        number("logonui"),
+        number("display"),
+        number("standby_entries"),
+    ) else {
         return SessionState::Unknown("the session probe gave no counts".to_owned());
     };
     if logonui > 0 {
         SessionState::Locked
-    } else if displays == 0 {
-        SessionState::DisplayOff
+    } else if standby > 0 {
+        SessionState::Standby
     } else {
-        SessionState::Active
+        match display {
+            0 => SessionState::DisplayOff,
+            1 | 2 => SessionState::Active,
+            _ => SessionState::Unknown(format!("display status {display}")),
+        }
     }
 }
 
-/// Detects the session state. `None` where the check does not apply: only
-/// Windows runs are checked (plan, Risks).
+/// Detects the session state, counting Modern Standby entries since `since`.
+/// `None` where the check does not apply: only Windows runs are checked
+/// (plan, Risks).
 #[must_use]
-pub fn detect_session() -> Option<SessionState> {
+pub fn detect_session(since: std::time::SystemTime) -> Option<SessionState> {
     #[cfg(windows)]
     {
-        Some(platform::session())
+        Some(platform::session(since))
     }
     #[cfg(not(windows))]
     {
+        let _ = since;
         None
     }
 }
@@ -339,19 +354,73 @@ mod platform {
 
     use super::{Manifest, SessionState, or_unavailable, output, parse_key_values, session_state};
 
-    /// Prints `logonui=<count>` and `displays_active=<count>`. A failed WMI
-    /// query stops the script, so the state is unknown, not active.
-    const SESSION_SCRIPT: &str = r"
+    /// Prints the `key=value` lines that [`session_state`] reads. Every
+    /// error stops the script, so the state is unknown, not active.
+    /// `SINCE_UNIX_S` is replaced with the start time. PowerShell compiles the
+    /// display status helper; pleat itself has no unsafe code.
+    const SESSION_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
-$monitors = @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBasicDisplayParams)
-'logonui=' + @(Get-Process -Name LogonUI -ErrorAction SilentlyContinue).Count
-'displays_active=' + @($monitors | Where-Object { $_.Active }).Count
-";
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class PleatDisplayStatus
+{
+    private delegate uint Callback(IntPtr context, uint type, IntPtr setting);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Recipient { public Callback Routine; public IntPtr Context; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Setting { public Guid PowerSetting; public uint DataLength; public uint Data; }
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerSettingRegisterNotification(ref Guid setting, uint flags, ref Recipient recipient, out IntPtr handle);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerSettingUnregisterNotification(IntPtr handle);
+    // GUID_SESSION_DISPLAY_STATUS. Registering sends the current value at once.
+    public static int Read()
+    {
+        int state = -1;
+        ManualResetEvent done = new ManualResetEvent(false);
+        Callback routine = delegate(IntPtr context, uint type, IntPtr setting)
+        {
+            if (type == 0x8013 && setting != IntPtr.Zero)
+            {
+                Setting value = (Setting)Marshal.PtrToStructure(setting, typeof(Setting));
+                state = (int)value.Data;
+                done.Set();
+            }
+            return 0;
+        };
+        Recipient recipient = new Recipient { Routine = routine, Context = IntPtr.Zero };
+        Guid guid = new Guid("2B84C20E-AD23-4ddf-93DB-05FFBD7EFCA5");
+        IntPtr handle;
+        if (PowerSettingRegisterNotification(ref guid, 2, ref recipient, out handle) != 0) { return -2; }
+        done.WaitOne(2000);
+        PowerSettingUnregisterNotification(handle);
+        GC.KeepAlive(routine);
+        return state;
+    }
+}
+'@
+$since = [DateTimeOffset]::FromUnixTimeSeconds(SINCE_UNIX_S).LocalDateTime
+try {
+  $standby = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 506; StartTime = $since }).Count
+} catch {
+  if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
+  $standby = 0
+}
+'logonui=' + @(Get-Process | Where-Object { $_.ProcessName -eq 'LogonUI' }).Count
+'display=' + [PleatDisplayStatus]::Read()
+'standby_entries=' + $standby
+"#;
 
-    pub(super) fn session() -> SessionState {
+    pub(super) fn session(since: std::time::SystemTime) -> SessionState {
+        let since = since
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let script = SESSION_SCRIPT.replace("SINCE_UNIX_S", &since.to_string());
         output(
             "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-Command", SESSION_SCRIPT],
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
         )
         .map_or_else(
             || SessionState::Unknown("the PowerShell session probe failed".to_owned()),
@@ -482,29 +551,46 @@ mod tests {
     }
 
     #[test]
-    fn session_state_needs_unlocked_session_and_active_display() {
+    fn session_state_needs_unlocked_session_display_on_and_no_standby() {
         let state = |text: &str| session_state(&parse_key_values(text));
-        assert_eq!(
-            state("logonui=0\r\ndisplays_active=1\r\n"),
-            SessionState::Active
-        );
-        assert_eq!(
-            state("logonui=1\r\ndisplays_active=1\r\n"),
-            SessionState::Locked
-        );
-        assert_eq!(
-            state("logonui=1\r\ndisplays_active=0\r\n"),
-            SessionState::Locked
-        );
-        assert_eq!(
-            state("logonui=0\r\ndisplays_active=0\r\n"),
-            SessionState::DisplayOff
-        );
-        assert!(matches!(state("logonui=0\r\n"), SessionState::Unknown(_)));
+        let probe = |logonui: i32, display: i32, standby: i32| {
+            state(&format!(
+                "logonui={logonui}\r\ndisplay={display}\r\nstandby_entries={standby}\r\n"
+            ))
+        };
+        assert_eq!(probe(0, 1, 0), SessionState::Active);
+        assert_eq!(probe(0, 2, 0), SessionState::Active);
+        assert_eq!(probe(1, 1, 0), SessionState::Locked);
+        assert_eq!(probe(1, 0, 1), SessionState::Locked);
+        assert_eq!(probe(0, 0, 0), SessionState::DisplayOff);
+        assert_eq!(probe(0, 1, 1), SessionState::Standby);
+        assert!(matches!(probe(0, -1, 0), SessionState::Unknown(_)));
+        assert!(matches!(probe(0, -2, 0), SessionState::Unknown(_)));
         assert!(matches!(
-            state("logonui=0\r\ndisplays_active=yes\r\n"),
+            state("logonui=0\r\ndisplay=1\r\n"),
             SessionState::Unknown(_)
         ));
+        assert!(matches!(
+            state("logonui=0\r\ndisplay=on\r\nstandby_entries=0\r\n"),
+            SessionState::Unknown(_)
+        ));
+    }
+
+    /// Runs the real Windows probe: it must compile and print every value,
+    /// whatever the state of this machine.
+    #[cfg(windows)]
+    #[test]
+    fn windows_session_probe_prints_every_value() {
+        let state = detect_session(std::time::SystemTime::now());
+        assert!(
+            !matches!(
+                &state,
+                Some(SessionState::Unknown(reason))
+                    if reason == "the PowerShell session probe failed"
+                        || reason == "the session probe gave no counts"
+            ),
+            "{state:?}"
+        );
     }
 
     #[test]

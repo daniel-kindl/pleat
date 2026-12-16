@@ -175,7 +175,8 @@ pub enum SessionCheck {
     Detect,
     /// Do not check. The report is not gate evidence.
     Skip,
-    /// Use these states instead of detecting them (tests use it).
+    /// Use these states instead of detecting them (tests use it). The
+    /// report is not gate evidence.
     Given {
         /// State before the runs.
         before: SessionState,
@@ -187,10 +188,10 @@ pub enum SessionCheck {
 /// Checks the session state before or after the runs. `Ok(true)` when it
 /// was checked and active, `Ok(false)` when the check does not apply or is
 /// skipped.
-fn check_session(check: &SessionCheck, after: bool) -> Result<bool, String> {
+fn check_session(check: &SessionCheck, since: SystemTime, after: bool) -> Result<bool, String> {
     let state = match check {
         SessionCheck::Skip => return Ok(false),
-        SessionCheck::Detect => environment::detect_session(),
+        SessionCheck::Detect => environment::detect_session(since),
         SessionCheck::Given {
             before,
             after: later,
@@ -221,7 +222,8 @@ fn check_session(check: &SessionCheck, after: bool) -> Result<bool, String> {
 pub fn run(options: &Options) -> Result<Report, String> {
     fs::create_dir_all(&options.work_dir)
         .map_err(|error| format!("{}: {error}", options.work_dir.display()))?;
-    let checked = check_session(&options.session_check, false)?;
+    let started = SystemTime::now();
+    let checked = check_session(&options.session_check, started, false)?;
     let mut manifest = environment::detect();
     for (name, value) in &options.manifest_fields {
         if !manifest.set(name, value.clone()) {
@@ -274,14 +276,18 @@ pub fn run(options: &Options) -> Result<Report, String> {
         }
     }
 
-    check_session(&options.session_check, true)?;
+    check_session(&options.session_check, started, true)?;
     manifest.session_state = match (&options.session_check, checked) {
         (SessionCheck::Skip, _) => {
             reasons.push("the session state was not checked".to_owned());
             "not checked".to_owned()
         }
-        (_, true) => "active before and after the runs".to_owned(),
-        (_, false) => "not applicable".to_owned(),
+        (SessionCheck::Given { .. }, _) => {
+            reasons.push("the session state was given, not detected".to_owned());
+            "given".to_owned()
+        }
+        (SessionCheck::Detect, true) => "active before and after the runs".to_owned(),
+        (SessionCheck::Detect, false) => "not applicable".to_owned(),
     };
     if options.protocol != Protocol::spec() {
         reasons.push("protocol values differ from the spec".to_owned());
@@ -307,7 +313,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
     Ok(Report {
         format: REPORT_FORMAT.to_owned(),
         app: options.app.display().to_string(),
-        started_unix_s: SystemTime::now()
+        started_unix_s: started
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs()),
         manifest,

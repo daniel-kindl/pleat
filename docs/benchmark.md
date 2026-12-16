@@ -51,19 +51,28 @@ The manifest records the method.
 
 ## Windows session state
 
-On Windows, a locked session or a display that is off (such as a notebook
-with its lid closed, in Modern Standby) changes startup and idle CPU. The
+On Windows, a locked session, a display that is off, or Modern Standby
+changes startup and idle CPU. A notebook with its lid closed, or one whose
+display turns off, enters Modern Standby and freezes every process. The
 harness therefore checks the session before the first run and after the last:
-no lock screen (`LogonUI`) runs, and at least one monitor in
-`root\wmi WmiMonitorBasicDisplayParams` reports `Active`. If either check
-fails, or the state cannot be detected, the harness stops with exit status 2
-and writes no report; after the runs, it discards their measurements. Open the
-lid, unlock, keep the display on, and run again. The manifest records the
-state in `session_state`.
+
+- no lock screen (`LogonUI`) runs;
+- the session display is on or dimmed (`GUID_SESSION_DISPLAY_STATUS`, read
+  by a small C# helper that PowerShell compiles);
+- the System log has no Modern Standby entry (Kernel-Power event 506) since
+  the harness started.
+
+If a check fails, or the state cannot be detected, the harness stops with exit
+status 2 and writes no report; after the runs, it discards their
+measurements. Open the lid, unlock, keep the display on, and run again. The
+manifest records the state in `session_state`. Limit: a display that turns off
+and on again during the runs without Modern Standby, as on some desktops, is
+not detected; set the display timeout longer than the run.
 
 `--no-session-check` skips the check, for machines without a desktop session
-such as CI runners. The report is then not gate evidence. Linux runs are not
-checked (`session_state` is `not applicable`).
+such as CI runners. The report is then not gate evidence, on any platform.
+Linux runs are not checked: by default `session_state` is `not applicable`
+and does not affect gate evidence.
 
 ## What is measured
 
