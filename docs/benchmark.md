@@ -24,7 +24,8 @@ Options: `--only <groups>` (`size,startup,idle,keystrokes,scroll,open`),
 `--distribution <dir>` and `--archive <file>` for the distribution sizes,
 `--set <field>=<value>` for a manifest field that cannot be detected,
 `--fixtures <dir>`, `--out <file>`, `--quick` (short values for testing the
-harness, never gate evidence). `--help` lists them all.
+harness, never gate evidence), `--no-session-check` (see Windows session
+state). `--help` lists them all.
 
 To check the harness itself against the test target:
 
@@ -47,6 +48,22 @@ Cold startup and the 100 MB open evict the file cache before each run.
   says it is not gate evidence.
 
 The manifest records the method.
+
+## Windows session state
+
+On Windows, a locked session or a display that is off (such as a notebook
+with its lid closed, in Modern Standby) changes startup and idle CPU. The
+harness therefore checks the session before the first run and after the last:
+no lock screen (`LogonUI`) runs, and at least one monitor in
+`root\wmi WmiMonitorBasicDisplayParams` reports `Active`. If either check
+fails, or the state cannot be detected, the harness stops with exit status 2
+and writes no report; after the runs, it discards their measurements. Open the
+lid, unlock, keep the display on, and run again. The manifest records the
+state in `session_state`.
+
+`--no-session-check` skips the check, for machines without a desktop session
+such as CI runners. The report is then not gate evidence. Linux runs are not
+checked (`session_state` is `not applicable`).
 
 ## What is measured
 
@@ -94,8 +111,8 @@ sample takes about a second; the report records the sample count.
 
 A report is gate evidence (`gate_evidence: true`) only with the protocol
 values, real cache eviction, the `pleat` binary, every metric group, every
-gated metric measured (so `--distribution` is needed), both commits set and no
-failed metric. Otherwise `not_gate_evidence_reasons` says why. The reference
+gated metric measured (so `--distribution` is needed), both commits set, the
+Windows session state checked and no failed metric. Otherwise `not_gate_evidence_reasons` says why. The reference
 machine and the gating rules are in spec §5 and R-041.
 
 ## Environment manifest
@@ -105,7 +122,8 @@ Detected on Linux from `/etc/os-release`, `/proc`, `lspci`, `vulkaninfo`,
 variables; on Windows from `Get-CimInstance` and `powercfg`. A field that
 cannot be detected is `unavailable`; set it with `--set`. The candidate and
 baseline commits always come from `--set`, because the harness does not know
-which build it measures. Fixture hashes are checked against the fixture
+which build it measures. `session_state` is detected and cannot be set.
+Fixture hashes are checked against the fixture
 manifest before any run.
 
 ## Event file format `pleat-bench-events v1`

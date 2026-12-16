@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use pleat_bench::report::{Protocol, Report, Status};
-use pleat_bench::runner::{self, Eviction, Group, Options};
+use pleat_bench::runner::{self, Eviction, Group, Options, SessionCheck};
 
 const USAGE: &str = "\
 usage: pleat-bench --app <program> [options]
@@ -25,6 +25,8 @@ usage: pleat-bench --app <program> [options]
   --quick                  short protocol values for testing the harness (not gate evidence)
   --ready-timeout-ms <ms>  time to the ready event before a run fails (default 30000)
   --mode-timeout-ms <ms>   extra time for a mode before a run fails (default 120000)
+  --no-session-check       on Windows, do not require an unlocked session with
+                           the display on before and after the runs (not gate evidence)
 
 Exit status: 0 all metrics measured and within limits, 1 a metric failed or is
 above its limit, 2 usage or setup error.";
@@ -133,6 +135,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
         mode_timeout: Duration::from_secs(120),
         manifest_fields: Vec::new(),
         child_env: Vec::new(),
+        session_check: SessionCheck::Detect,
     };
     let mut eviction_given = false;
     while let Some(arg) = args.next() {
@@ -181,6 +184,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
                     .push((name.to_owned(), field.to_owned()));
             }
             "--quick" => options.protocol = Protocol::quick(),
+            "--no-session-check" => options.session_check = SessionCheck::Skip,
             "--ready-timeout-ms" => {
                 options.ready_timeout =
                     Duration::from_millis(number(&value("--ready-timeout-ms")?)?);

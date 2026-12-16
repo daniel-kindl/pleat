@@ -152,6 +152,67 @@ pub fn parse_key_values(text: &str) -> BTreeMap<String, String> {
     values
 }
 
+/// Whether the session can give valid measurements. A locked session or a
+/// display that is off, such as a notebook with its lid closed in Modern
+/// Standby, changes startup and idle CPU (plan, Risks), so such a run is not
+/// valid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    /// Unlocked, and at least one display is active.
+    Active,
+    /// The lock screen runs.
+    Locked,
+    /// No display is active.
+    DisplayOff,
+    /// The state could not be detected, with the reason.
+    Unknown(String),
+}
+
+impl SessionState {
+    /// Short description for messages and the manifest.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Active => "active".to_owned(),
+            Self::Locked => "locked".to_owned(),
+            Self::DisplayOff => "display off".to_owned(),
+            Self::Unknown(reason) => format!("unknown ({reason})"),
+        }
+    }
+}
+
+/// The session state from the `key=value` output of the Windows probe:
+/// `logonui`, the number of lock screen (`LogonUI`) processes, and
+/// `displays_active`, the number of monitors that report `Active`.
+#[must_use]
+pub fn session_state(values: &BTreeMap<String, String>) -> SessionState {
+    let count = |key: &str| values.get(key).and_then(|value| value.parse::<u32>().ok());
+    let (Some(logonui), Some(displays)) = (count("logonui"), count("displays_active")) else {
+        return SessionState::Unknown("the session probe gave no counts".to_owned());
+    };
+    if logonui > 0 {
+        SessionState::Locked
+    } else if displays == 0 {
+        SessionState::DisplayOff
+    } else {
+        SessionState::Active
+    }
+}
+
+/// Detects the session state. `None` where the check does not apply: only
+/// Windows runs are checked (plan, Risks).
+#[must_use]
+pub fn detect_session() -> Option<SessionState> {
+    #[cfg(windows)]
+    {
+        Some(platform::session())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Reads a fixture manifest in `sha256sum` format, checks the SHA-256 of
 /// every listed file in `dir`, and returns the hashes by file name.
 ///
@@ -276,7 +337,27 @@ mod platform {
 mod platform {
     use std::collections::BTreeMap;
 
-    use super::{Manifest, or_unavailable, output, parse_key_values};
+    use super::{Manifest, SessionState, or_unavailable, output, parse_key_values, session_state};
+
+    /// Prints `logonui=<count>` and `displays_active=<count>`. A failed WMI
+    /// query stops the script, so the state is unknown, not active.
+    const SESSION_SCRIPT: &str = r"
+$ErrorActionPreference = 'Stop'
+$monitors = @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBasicDisplayParams)
+'logonui=' + @(Get-Process -Name LogonUI -ErrorAction SilentlyContinue).Count
+'displays_active=' + @($monitors | Where-Object { $_.Active }).Count
+";
+
+    pub(super) fn session() -> SessionState {
+        output(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", SESSION_SCRIPT],
+        )
+        .map_or_else(
+            || SessionState::Unknown("the PowerShell session probe failed".to_owned()),
+            |text| session_state(&parse_key_values(&text)),
+        )
+    }
 
     /// Prints `key=value` lines. Numbers are concatenated as integers, so the
     /// locale does not matter.
@@ -398,6 +479,32 @@ mod tests {
             Some("10.0.26100.1")
         );
         assert!(!values.contains_key("display_mode"));
+    }
+
+    #[test]
+    fn session_state_needs_unlocked_session_and_active_display() {
+        let state = |text: &str| session_state(&parse_key_values(text));
+        assert_eq!(
+            state("logonui=0\r\ndisplays_active=1\r\n"),
+            SessionState::Active
+        );
+        assert_eq!(
+            state("logonui=1\r\ndisplays_active=1\r\n"),
+            SessionState::Locked
+        );
+        assert_eq!(
+            state("logonui=1\r\ndisplays_active=0\r\n"),
+            SessionState::Locked
+        );
+        assert_eq!(
+            state("logonui=0\r\ndisplays_active=0\r\n"),
+            SessionState::DisplayOff
+        );
+        assert!(matches!(state("logonui=0\r\n"), SessionState::Unknown(_)));
+        assert!(matches!(
+            state("logonui=0\r\ndisplays_active=yes\r\n"),
+            SessionState::Unknown(_)
+        ));
     }
 
     #[test]
