@@ -108,7 +108,7 @@ Steps:
 6. Hold a letter key, then release it.
 
 Required:
-- Each typed character appears at the caret once, in order.
+- In step 1, each typed character appears at the caret once, in order.
 - Backspace and Delete remove the selection, or else one grapheme.
 - On lines 1 and 2, one caret step crosses the whole cluster (`e` with its
   accent, the whole emoji sequence), and one Backspace after it leaves only
@@ -155,9 +155,11 @@ Steps, on lines 3 to 5 of `unicode.txt`:
 2. Move the caret through each line, one keypress at a time, from the start to
    the end, then back.
 3. Click inside the RTL word and at its edges.
-4. Put the caret at the boundary between `abc ` and the RTL word and type `X`;
-   undo. Put it between the second and third letter of the RTL word and type
-   `X`; undo.
+4. Lines 3 and 4: put the caret at the logical offset after `abc ` (the
+   boundary before the RTL word), type `X`, save, then undo. Line 5: put the
+   caret at the logical offset before `abc`, type `X`, save, then undo. On
+   each line, put the caret between the second and third letter of the RTL
+   word, type `X`, save, then undo.
 5. Select across the boundary with the selection keys.
 
 Required:
@@ -167,7 +169,7 @@ Required:
 - Steps 2 and 3 match the model recorded by 4b, and every logical offset of
   the line can be reached.
 - After each insertion in step 4, the saved line holds `X` at the logical
-  offset of the caret (compare the saved bytes); the display then shows the
+  offset of the caret (compare the saved bytes before the undo); the display then shows the
   line in the visual order of the Unicode Bidirectional Algorithm, in which
   `X` can stand away from where the caret was drawn. Undo restores the line.
 - The selection covers exactly the selected logical range; it can show as
