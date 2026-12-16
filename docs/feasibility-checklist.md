@@ -6,10 +6,10 @@ input devices. The automated smoke suite covers part of the same ground in CI;
 it does not replace this checklist.
 
 Status: written ahead of increment 4b, before the prototype exists. Steps name
-only what the spec fixes. Where a step needs a prototype gesture, such as a key
-binding, a menu entry or how the plugin command is invoked, it says "(gesture:
-4b)" or "(gesture: 4c)", and that increment fills it in before the first
-recorded run. No run is recorded yet.
+only what the spec fixes. Where a step needs a prototype detail, such as a key
+binding, a menu entry, the bidi caret model or how the plugin command is
+invoked, it says "(4b)" or "(4c)". Increment 4b fills in items 1 to 9 before
+its recorded run; increment 4c fills in item 10. No run is recorded yet.
 
 ## Where it runs
 
@@ -40,15 +40,21 @@ The other R-003 environments get CI smoke evidence only.
 - Record in the run table: date, installation, OS build, kernel (Linux), GPU
   and driver, compositor or session type, display mode and scaling, keyboard
   layout, IME and its version, prototype commit, tester.
-- Windows: the session is unlocked, the lid is open and the display stays on
-  for the whole run. With the lid closed Windows is in Modern Standby and
-  presents almost nothing.
+- Windows: the session is unlocked, the display stays on and, on the notebook,
+  the lid is open for the whole run. With the lid closed Windows is in Modern
+  Standby and presents almost nothing. Record the session, display and lid
+  state in the run notes (plan, Risks).
 - Linux: a real Wayland session on the GPU, not Xvfb or headless Weston.
 
 ## Items
 
-Each item passes only when every expected result holds. Record FAIL with what
-was seen. A step that cannot be performed is a FAIL, not a skip.
+Each item has required results and observations.
+
+- Required: what the spec fixes (R-008, R-048). The item passes only when
+  every required result holds. Record FAIL with what was seen. A required step
+  that cannot be performed is a FAIL, not a skip.
+- Observe: behavior the spec leaves open. Record what was seen. An
+  observation is never a FAIL; it informs later shell work.
 
 ### 1. Window
 
@@ -57,46 +63,58 @@ Steps:
 2. Move the window, minimize it, restore it, maximize it and restore it again.
 3. Switch to another application and back.
 
-Expected:
-- A window opens with the file's text and accepts input without a further click.
-- The window has the platform's normal decorations, title and taskbar or dock
-  entry, and every window operation above works.
-- After restore and refocus the content is intact and redrawn, without
-  artifacts or a blank frame that stays.
+Required:
+- A window opens and shows the file's text.
+- After each window operation and after refocus, the window shows the text
+  intact and accepts input.
+
+Observe: whether input needs a click first, the decorations and title, any
+blank or stale frame during the operations.
 
 ### 2. Text rendering
 
 Steps:
 1. Open `unicode.txt`.
-2. Look at each line at 100 % scaling, and at 150 % or 200 % if the display
-   offers it. Record the scaling used.
+2. Look at each line. Record the display scaling; if the display offers a
+   second scaling, repeat there.
 
-Expected:
-- All glyphs are drawn: no empty boxes (tofu) for the Latin, Arabic, Hebrew,
-  combining-mark and emoji text. Record the fallback font if one is used.
-- The accent of line 1 sits on the `e`; the emoji of line 2 shows as one glyph.
+Required:
+- No line shows missing-glyph boxes (tofu) for the Latin, Arabic, Hebrew or
+  combining-mark text.
+- The accent of line 1 is drawn on the `e`.
 - Arabic letters are joined in their contextual forms.
-- Text is sharp at each scaling and does not overlap between lines.
+- Lines do not overlap.
+
+Observe: the fallback fonts used; whether the emoji of line 2 shows as one
+glyph or as separate glyphs (Unicode permits either, UTS #51); sharpness at
+each scaling.
 
 ### 3. Real OS keyboard input
 
-Uses a physical keyboard, not injected events.
+Uses a physical keyboard, not injected events. Navigation and selection keys
+are the prototype's (4b).
 
 Steps:
-1. In `ascii.txt`, type `The quick brown fox` at the end of the line.
-2. Move the caret with Left, Right, Home and End, and select with Shift plus
-   those keys.
+1. Open a fresh `ascii.txt`. Type `The quick brown fox` at the end of the
+   line.
+2. Move the caret by character and by line end, and select with the selection
+   keys.
 3. Delete with Backspace and Delete, including a selection.
-4. Type a character that needs a dead key or AltGr on the tester's layout,
+4. Open `unicode.txt`. On line 1, move the caret from the start one step at a
+   time to the end of the line, then press Backspace once after the accented
+   `e`, then undo. Do the same on line 2 with the emoji.
+5. Type a character that needs a dead key or AltGr on the tester's layout,
    such as `é` or `@`. Record the layout.
-5. Hold a letter key for two seconds.
+6. Hold a letter key, then release it.
 
-Expected:
-- Each keystroke appears at the caret once, in order, without visible delay.
-- Caret and selection move and extend as the keys say; Backspace and Delete
-  remove the selection or one grapheme.
-- Dead-key and AltGr characters arrive as the composed character.
-- Key repeat inserts at the platform's repeat rate and stops on release.
+Required:
+- Each typed character appears at the caret once, in order.
+- Backspace and Delete remove the selection, or else one grapheme.
+- On lines 1 and 2, one caret step crosses the whole cluster (`e` with its
+  accent, the whole emoji sequence), and one Backspace after it leaves only
+  `x` on the line.
+
+Observe: dead-key and AltGr results, key repeat, any visible delay.
 
 ### 4. Japanese IME, commit and cancel
 
@@ -104,134 +122,149 @@ Linux: Fcitx 5 with Mozc, or IBus with Mozc; Windows: Microsoft IME
 (Japanese). Record which.
 
 Steps:
-1. Turn the IME on and type `nihongo`.
+1. In a fresh `ascii.txt`, turn the IME on at the end of the line and type
+   `nihongo`.
 2. Convert with Space and commit with Enter.
-3. Type `kanji`, convert, then cancel with Escape until the preedit is gone.
-4. Type `a`, then move the caret with an arrow key while the preedit is open.
+3. Type `kanji`, convert, then cancel with Escape until the composition is
+   gone.
+4. Type `a`, press an arrow key, then commit or cancel.
 
-Expected:
-- While composing, the preedit shows inline at the caret, marked as
-  uncommitted, and the candidate window appears next to it.
+Required:
 - Commit inserts the converted text, such as `日本語`, once at the caret; the
-  buffer holds only the committed text.
-- Cancel leaves the buffer as it was before step 3, with no stray characters.
-- Step 4 either commits or cancels the preedit as the platform does; it never
-  duplicates text or leaves a preedit that cannot be removed. Record which.
+  buffer holds the committed text and no romaji or preedit residue.
+- Cancel leaves the buffer as it was before step 3.
+- Step 4 ends with the buffer holding either the committed text or nothing
+  from the composition: no duplicate text and no composition that cannot be
+  ended.
+
+Observe: whether the preedit shows inline at the caret, where the candidate
+window appears, and what the arrow key does (the IME may move within the
+composition).
 
 ### 5. Bidi layout and caret
 
 The spec requires visual order with logical-order storage and correct caret
-movement (R-008, AC-008). It does not fix whether the arrow keys move
-logically or visually; increment 4b records the prototype's model here before
-the first run. Model: (4b).
+movement (R-008, AC-008). It fixes neither whether arrow keys move logically
+or visually nor the caret's side at a direction boundary, where one logical
+offset has two visual positions. Increment 4b records its model here: for
+each of lines 3 to 5, the visual caret position for each logical offset,
+including the boundary affinity, and the key behavior. Model: (4b).
 
 Steps, on lines 3 to 5 of `unicode.txt`:
 1. Look at the line layout.
 2. Move the caret through each line, one keypress at a time, from the start to
    the end, then back.
-3. Click at several points inside and at the edges of the RTL run.
-4. Type `X` at the boundary between the Latin and the RTL text, and inside the
-   RTL text. Undo after each.
-5. Select across the boundary with Shift and the arrow keys.
+3. Click inside the RTL word and at its edges.
+4. Put the caret at the boundary between `abc ` and the RTL word and type `X`;
+   undo. Put it between the second and third letter of the RTL word and type
+   `X`; undo.
+5. Select across the boundary with the selection keys.
 
-Expected:
+Required:
 - Lines 3 and 4 show the RTL word with its letters right to left between the
-  Latin words; line 5 is an RTL paragraph, starting at the right, with `abc`
+  Latin words; line 5 is an RTL paragraph that starts at the right, with `abc`
   reading left to right.
-- Every logical position of the line can be reached; the caret never skips a
-  grapheme and never stops twice at the same logical position.
-- The caret is drawn at the visual place of its logical position; at a
-  direction boundary it shows on the side of the run it belongs to.
-- A click puts the caret at the nearest grapheme boundary under the pointer.
-- Typed text appears where the caret was drawn and is stored at the caret's
-  logical position (check with a save and a byte comparison, or the test
-  driver); undo restores the line.
-- A selection across the boundary highlights exactly the selected logical
-  range, which can show as two visual pieces.
+- Steps 2 and 3 match the model recorded by 4b, and every logical offset of
+  the line can be reached.
+- After each insertion in step 4, the saved line holds `X` at the logical
+  offset of the caret (compare the saved bytes); the display then shows the
+  line in the visual order of the Unicode Bidirectional Algorithm, in which
+  `X` can stand away from where the caret was drawn. Undo restores the line.
+- The selection covers exactly the selected logical range; it can show as
+  two visual pieces.
 
 ### 6. Clipboard
 
+Copy, cut and paste keys are the prototype's (4b).
+
 Steps:
-1. Select `hello` in the prototype and copy (gesture: 4b). Paste into another
-   application, such as a terminal or a text editor of the OS.
-2. Copy line 3 of `unicode.txt` from another application and paste it into the
-   prototype.
+1. Open a fresh `ascii.txt`, select `hello` and copy it. Paste it into
+   another application, such as a terminal or an editor of the OS.
+2. Copy line 3 of `unicode.txt` from another application and paste it into
+   the prototype. Repeat with line 2 (the emoji).
 3. Cut a selection and paste it at another place.
 
-Expected:
+Required:
 - The other application receives exactly `hello`.
-- The prototype inserts the pasted text exactly, including the Arabic, with no
-  added or lost line ending. Repeat with line 2 (the emoji).
-- Cut removes the selection and pastes it once.
+- The prototype inserts the pasted text exactly, with no added or lost line
+  ending (compare the saved bytes).
+- Cut removes the selection and the paste inserts it once.
 
 ### 7. Resize
 
 Steps:
-1. Open the 10,000-line fixture `target/fixtures/fixtures-v1-10k-lines.txt`
-   and place the caret near the middle of the view.
+1. Open the 10,000-line fixture `target/fixtures/fixtures-v1-10k-lines.txt`,
+   scroll to the middle and select part of one line.
 2. Drag the window edge and corner slowly and fast, larger and smaller,
    down to the smallest size the window allows.
 3. Maximize and restore.
 
-Expected:
-- Content redraws during and after the drag, with no frames that stay stretched
-  or black, and the text does not scale.
-- The caret and the selection stay on the same text; the view keeps the caret
-  visible.
-- The prototype does not hang or crash at the smallest size.
+Required:
+- After each resize the view redraws the text at its normal size.
+- The caret and the selection stay on the same text.
+- The prototype does not hang or crash, including at the smallest size.
+
+Observe: stretched, black or stale frames during the drag; whether the view
+keeps the caret visible.
 
 ### 8. Native file dialog
 
+The open and save-as commands are the prototype's (4b).
+
 Steps:
-1. Open a file through the open dialog (gesture: 4b): choose `ascii.txt`.
-2. Edit it and save through the save-as dialog under a new name in the
+1. Open `ascii.txt` through the open dialog.
+2. Edit it and save it through the save-as dialog under a new name in the
    scratch directory.
 3. Open the dialog again and cancel it.
 
-Expected:
+Required:
 - The dialog is the platform's own, not one drawn by the prototype. Record
   which (on Linux, for example, the desktop portal's file chooser).
-- The chosen file opens; the saved file has the edited text and the original
-  file is unchanged.
-- Cancel changes nothing and returns focus to the prototype.
+- The chosen file opens; the new file holds the edited text and `ascii.txt`
+  is unchanged.
+- Cancel changes nothing in the buffer and the prototype accepts input again.
 
 ### 9. Clean shutdown
 
 Steps:
-1. Close the window with the window's close button.
-2. Start it again, then close it with the platform shortcut (Alt+F4 on
+1. Start the prototype from a terminal with a saved file and close it with
+   the window's close button.
+2. Start it again and close it with the platform's close shortcut (Alt+F4 on
    Windows, the compositor's close action on Linux).
-3. Start it from a terminal and close it.
+3. Start it again, make an unsaved edit and close it.
 
-Expected:
-- The process exits promptly with exit status 0; record the time. No process
+Required:
+- After steps 1 and 2 the process exits with status 0 and no process of it
   remains (check with Task Manager or `ps`).
-- The terminal shows no panic, crash report or error output.
-- Saved files are complete; nothing is written outside the scratch directory
-  and the prototype's directory (spec C-010 exclusions apply).
-- With unsaved edits, the prototype's behavior is recorded (prompt, discard or
-  keep). The prototype does not have to prompt; shell behavior is later work.
+- The terminal shows no panic or crash output.
+
+Observe: the time to exit; what step 3 does (prompt, discard or keep). The
+prototype does not have to prompt; shell behavior is later work. The write
+audit is not part of this checklist; it belongs to AC-001 (increment 15).
 
 ### 10. Sample plugin
 
-Increment 4c adds the plugin. Run on Bazzite in 4c, and everywhere in
+Increment 4c adds the plugin and fills in this item: the command's gesture,
+how the compiled sample `.wasm` is placed for the prototype, and the expected
+results for steps 3 and 4. Run on Bazzite in 4c, and everywhere in
 increment 5.
 
 Steps:
-1. Type `abc`, select it, and run the sample plugin's command (gesture: 4c).
+1. In a fresh `ascii.txt`, type `abc`, select it, and run the sample plugin's
+   command (4c).
 2. Undo.
-3. Run the command with no selection, and on a selection with Arabic text.
+3. Run the command with no selection (4c).
+4. Run it on a selection of line 3 of `unicode.txt` (4c).
 
-Expected:
-- The selection becomes `ABC`.
-- Undo restores `abc`.
-- No selection and non-ASCII text give the result that 4c defines, and never a
-  crash, a hang or a partial edit. Expected result: (4c).
+Required:
+- Step 1 turns the selection into `ABC`; undo restores `abc`.
+- Steps 3 and 4 give the result that 4c records, and never a crash, a hang or
+  a partial edit.
 
 ## Run record
 
-One row for each run. A PASS needs a recorded run; until then each item
-stays open.
+One row for each run. An item without a recorded run stays open; it is
+never a PASS.
 
 | Date | Installation and OS build | Prototype commit | Tester | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

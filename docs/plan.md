@@ -52,7 +52,7 @@ The 45 [Initial] and [Foundation] ACs of the spec, mapped to increments in "AC m
 
 Logical dependencies: 1, 2, 3 and 6 have none; 4a depends on 3; 4b, 4c and 4d depend on 4a, and 4d also on 1 and 2; 5 depends on 1, 2 and all of 4. Shared files: 1, 2, 3 and 4 edit `Cargo.lock` and `docs/dependencies.md`; 4a–4d share `crates/pleat` and possibly `docs/perf-exceptions.md`; 4 and 6 edit `.github/workflows/ci.yml`. Those pull requests merge one at a time and rebase on each other. 6 does not touch `Cargo.lock` or `docs/dependencies.md`. 4b, 4c and 4d can be developed in parallel but merge in order.
 
-The smoke suite grows with each increment: 4a adds launch, type, scroll, save, close; 4b adds clipboard, resize and bidi caret checks; 4c adds the plugin command. Each increment's verification runs the suite as it stands after that increment. The full functional checklist ([feasibility-checklist.md](feasibility-checklist.md), written ahead of 4b, completed in 4b) lists every R-048 item (window, text rendering, real OS keyboard input, Japanese IME commit and cancel, bidi layout and caret, clipboard, resize, native file dialog, clean shutdown, the Wasmi sample plugin), done by hand; 4b runs it without the plugin item, 4c runs that item, and increment 5 runs it complete.
+The smoke suite grows with each increment: 4a adds launch, type, scroll, save, close; 4b adds clipboard, resize and bidi caret checks; 4c adds the plugin command. Each increment's verification runs the suite as it stands after that increment. The full functional checklist ([feasibility-checklist.md](feasibility-checklist.md), written ahead of 4b; 4b completes items 1–9, 4c item 10) lists every R-048 item (window, text rendering, real OS keyboard input, Japanese IME commit and cancel, bidi layout and caret, clipboard, resize, native file dialog, clean shutdown, the Wasmi sample plugin), done by hand; 4b runs it without the plugin item, 4c runs that item, and increment 5 runs it complete.
 
 ### 1. Deterministic fixture generator (`fixtures-v1`)
 Depends on: none
@@ -89,7 +89,7 @@ Done when: the smoke suite passes in CI on all listed environments.
 ### 4b. Platform text input and integration
 Depends on: 4a
 Tests first: automated where headless CI allows, added to the smoke suite (cumulative, see above): clipboard copy/paste round trip, window resize keeps caret and text, bidi fixtures (Arabic/Latin, Hebrew/Latin) give the expected visual caret positions through the test driver.
-Work: IME composition, bidi display and caret, clipboard, resize, open/save via the native file dialog, clean shutdown. Complete the full functional checklist ([feasibility-checklist.md](feasibility-checklist.md), written ahead of 4b) with the prototype's gestures and the bidi caret model.
+Work: IME composition, bidi display and caret, clipboard, resize, open/save via the native file dialog, clean shutdown. Complete items 1–9 of the full functional checklist ([feasibility-checklist.md](feasibility-checklist.md), written ahead of 4b) with the prototype's key bindings and the bidi caret model.
 Verification: smoke suite green in CI; the checklist, without the plugin item, run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the smoke suite includes these checks and the checklist has one recorded run.
@@ -97,7 +97,7 @@ Done when: the smoke suite includes these checks and the checklist has one recor
 ### 4c. Wasmi sample plugin execution
 Depends on: 4a; its checklist run needs the checklist from 4b
 Tests first: a failing test that loads the sample module, invokes its command on the text "abc" with the selection covering it, and asserts the buffer becomes "ABC"; a test that a module with a trap leaves the buffer unchanged.
-Work: Wasmi behind a minimal internal trait, engine created lazily; a sample module written in WAT, compiled to a `.wasm` file by a build or test helper (the `wat` crate as a build- or dev-dependency, so the release binary carries no WAT parser and no extra Rust target is needed); a throwaway prototype interface, marked unstable, replaced by ABI v1 in increment 9; a command in the prototype that runs the plugin on the selection. CI passes the compiled sample `.wasm` with the binary to the jobs that run the ubuntu-22.04 build, so they need no Rust toolchain.
+Work: Wasmi behind a minimal internal trait, engine created lazily; a sample module written in WAT, compiled to a `.wasm` file by a build or test helper (the `wat` crate as a build- or dev-dependency, so the release binary carries no WAT parser and no extra Rust target is needed); a throwaway prototype interface, marked unstable, replaced by ABI v1 in increment 9; a command in the prototype that runs the plugin on the selection. Fill in checklist item 10 (gesture, placement of the sample `.wasm`, expected results without a selection and on non-ASCII text). CI passes the compiled sample `.wasm` with the binary to the jobs that run the ubuntu-22.04 build, so they need no Rust toolchain.
 Verification: `cargo test` green; the smoke suite runs the plugin command; the checklist's plugin item run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the prototype runs the sample plugin and the result is asserted.
