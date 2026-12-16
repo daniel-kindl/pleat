@@ -333,7 +333,7 @@ fn locked_session_or_display_off_fails_the_run() {
         "{locked}"
     );
     let off = session_error(SessionState::Active, SessionState::DisplayOff);
-    assert!(off.contains("session display off after the runs"), "{off}");
+    assert!(off.contains("session display off during the runs"), "{off}");
     assert!(off.contains("discarded"), "{off}");
     let unknown = session_error(
         SessionState::Unknown("no probe".to_owned()),

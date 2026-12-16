@@ -34,8 +34,8 @@ pub struct Manifest {
     pub display_mode: String,
     /// Rust toolchain.
     pub toolchain: String,
-    /// Session state before and after the runs, on Windows: an unlocked
-    /// session with the display on. `not applicable` elsewhere, `not checked`
+    /// Session state from before the first run until after the last, on
+    /// Windows: an unlocked session with the display on. `not applicable` elsewhere, `not checked`
     /// with `--no-session-check`. Absent in reports from before the check.
     #[serde(default)]
     pub session_state: String,

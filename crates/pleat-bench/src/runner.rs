@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::environment::{self, SessionState};
+use crate::environment::{self, SessionState, SessionWatch};
 use crate::events::{
     self, COUNT_ENV, DURATION_ENV, EVENTS_ENV, Event, FIXTURE_ENV, MODE_ENV, Mode,
 };
@@ -164,14 +164,15 @@ pub struct Options {
     pub manifest_fields: Vec<(String, String)>,
     /// Extra environment for the measured program (tests use it).
     pub child_env: Vec<(String, String)>,
-    /// How the session state is checked before and after the runs.
+    /// How the session state is checked over the runs.
     pub session_check: SessionCheck,
 }
 
-/// How the launcher checks the session state before and after the runs.
+/// How the launcher checks the session state from before the first run until
+/// after the last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionCheck {
-    /// Detect it with [`environment::detect_session`].
+    /// Watch it with [`environment::watch_session`].
     Detect,
     /// Do not check. The report is not gate evidence.
     Skip,
@@ -180,37 +181,64 @@ pub enum SessionCheck {
     Given {
         /// State before the runs.
         before: SessionState,
-        /// State after the runs.
+        /// State over the runs.
         after: SessionState,
     },
 }
 
-/// Checks the session state before or after the runs. `Ok(true)` when it
-/// was checked and active, `Ok(false)` when the check does not apply or is
-/// skipped.
-fn check_session(check: &SessionCheck, since: SystemTime, after: bool) -> Result<bool, String> {
-    let state = match check {
-        SessionCheck::Skip => return Ok(false),
-        SessionCheck::Detect => environment::detect_session(since),
-        SessionCheck::Given {
-            before,
-            after: later,
-        } => Some(if after { later } else { before }.clone()),
-    };
-    match state {
-        None => Ok(false),
-        Some(SessionState::Active) => Ok(true),
-        Some(state) => Err(format!(
-            "session {} {} the runs: measurements need an unlocked session with the display on; open the lid, unlock and keep the display on, then run again, or give --no-session-check (not gate evidence){}",
-            state.describe(),
-            if after { "after" } else { "before" },
-            if after {
-                " (the measurements of this run are discarded)"
-            } else {
-                ""
-            }
-        )),
+/// An error unless `state` is active. `during` is false before the runs.
+fn require_active(state: &SessionState, during: bool) -> Result<(), String> {
+    if *state == SessionState::Active {
+        return Ok(());
     }
+    Err(format!(
+        "session {} {} the runs: measurements need an unlocked session with the display on; open the lid, unlock and keep the display on, then run again, or give --no-session-check (not gate evidence){}",
+        state.describe(),
+        if during { "during" } else { "before" },
+        if during {
+            " (the measurements of this run are discarded)"
+        } else {
+            ""
+        }
+    ))
+}
+
+/// Checks the session before the runs and, when detected, keeps watching it.
+fn start_session_watch(check: &SessionCheck) -> Result<Option<SessionWatch>, String> {
+    match check {
+        SessionCheck::Skip => Ok(None),
+        SessionCheck::Given { before, .. } => require_active(before, false).map(|()| None),
+        SessionCheck::Detect => match environment::watch_session() {
+            // Dropping the watch on the error stops the watcher.
+            Some((watch, state)) => require_active(&state, false).map(|()| Some(watch)),
+            None => Ok(None),
+        },
+    }
+}
+
+/// Checks the session over the runs and returns the manifest's
+/// `session_state`, adding a reason when the report is not gate evidence.
+fn finish_session_watch(
+    check: &SessionCheck,
+    watch: Option<SessionWatch>,
+    reasons: &mut Vec<String>,
+) -> Result<String, String> {
+    Ok(match (check, watch) {
+        (SessionCheck::Skip, _) => {
+            reasons.push("the session state was not checked".to_owned());
+            "not checked".to_owned()
+        }
+        (SessionCheck::Given { after, .. }, _) => {
+            require_active(after, true)?;
+            reasons.push("the session state was given, not detected".to_owned());
+            "given".to_owned()
+        }
+        (SessionCheck::Detect, Some(watch)) => {
+            require_active(&watch.finish(), true)?;
+            "active from before the first run until after the last".to_owned()
+        }
+        (SessionCheck::Detect, None) => "not applicable".to_owned(),
+    })
 }
 
 /// Runs the requested metric groups and returns the report.
@@ -223,7 +251,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
     fs::create_dir_all(&options.work_dir)
         .map_err(|error| format!("{}: {error}", options.work_dir.display()))?;
     let started = SystemTime::now();
-    let checked = check_session(&options.session_check, started, false)?;
+    let watch = start_session_watch(&options.session_check)?;
     let mut manifest = environment::detect();
     for (name, value) in &options.manifest_fields {
         if !manifest.set(name, value.clone()) {
@@ -276,19 +304,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
         }
     }
 
-    check_session(&options.session_check, started, true)?;
-    manifest.session_state = match (&options.session_check, checked) {
-        (SessionCheck::Skip, _) => {
-            reasons.push("the session state was not checked".to_owned());
-            "not checked".to_owned()
-        }
-        (SessionCheck::Given { .. }, _) => {
-            reasons.push("the session state was given, not detected".to_owned());
-            "given".to_owned()
-        }
-        (SessionCheck::Detect, true) => "active before and after the runs".to_owned(),
-        (SessionCheck::Detect, false) => "not applicable".to_owned(),
-    };
+    manifest.session_state = finish_session_watch(&options.session_check, watch, &mut reasons)?;
     if options.protocol != Protocol::spec() {
         reasons.push("protocol values differ from the spec".to_owned());
     }

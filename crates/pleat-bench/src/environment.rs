@@ -153,18 +153,18 @@ pub fn parse_key_values(text: &str) -> BTreeMap<String, String> {
 }
 
 /// Whether the session can give valid measurements. A locked session, a
-/// display that is off, or Modern Standby (a notebook with its lid closed, or
-/// a display turned off, freezes every process) changes startup and idle CPU
+/// display that is off, or a suspended machine changes startup and idle CPU
 /// (plan, Risks), so such a run is not valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
-    /// Unlocked, the display on, and no Modern Standby since the start.
+    /// Unlocked, with the display on, and never suspended while watched.
     Active,
-    /// The lock screen runs.
+    /// The session is or was locked.
     Locked,
-    /// The display is off.
+    /// The display is or was off.
     DisplayOff,
-    /// The machine entered Modern Standby since the start.
+    /// The machine entered Modern Standby or stopped the watcher for longer
+    /// than [`MAX_GAP_MS`].
     Standby,
     /// The state could not be detected, with the reason.
     Unknown(String),
@@ -178,52 +178,109 @@ impl SessionState {
             Self::Active => "active".to_owned(),
             Self::Locked => "locked".to_owned(),
             Self::DisplayOff => "display off".to_owned(),
-            Self::Standby => "in Modern Standby".to_owned(),
+            Self::Standby => "suspended or in Modern Standby".to_owned(),
             Self::Unknown(reason) => format!("unknown ({reason})"),
         }
     }
 }
 
-/// The session state from the `key=value` output of the Windows probe:
-/// `logonui`, the number of lock screen (`LogonUI`) processes; `display`, the
-/// session display status (0 off, 1 on, 2 dimmed; negative when Windows did
-/// not report it); `standby_entries`, the number of Modern Standby entries
-/// (Kernel-Power event 506) since the start.
+/// The longest gap, in milliseconds, between two polls of the session
+/// watcher (it polls every 250 ms) before the machine counts as suspended.
+pub const MAX_GAP_MS: i64 = 5_000;
+
+/// The session state from the `key=value` counts of the Windows session
+/// watcher, from its start until it printed them:
+///
+/// - `display_first`: the first display status (0 off, 1 on, 2 dimmed;
+///   negative when Windows did not report it);
+/// - `display_off`: how often the display status was off;
+/// - `locked` and `lock_unknown`: how many polls found the session of the
+///   watcher locked, or could not read its lock state;
+/// - `max_gap_ms`: the longest time between two polls;
+/// - `standby_entries`: the Modern Standby entries (Kernel-Power event 506)
+///   in the System log after the start;
+/// - `log_continuous`: 1 when the System log kept every record since the
+///   start.
 #[must_use]
 pub fn session_state(values: &BTreeMap<String, String>) -> SessionState {
     let number = |key: &str| values.get(key).and_then(|value| value.parse::<i64>().ok());
-    let (Some(logonui), Some(display), Some(standby)) = (
-        number("logonui"),
-        number("display"),
-        number("standby_entries"),
-    ) else {
-        return SessionState::Unknown("the session probe gave no counts".to_owned());
+    let counts = [
+        "display_first",
+        "display_off",
+        "locked",
+        "lock_unknown",
+        "max_gap_ms",
+        "standby_entries",
+        "log_continuous",
+    ]
+    .map(number);
+    let [
+        Some(display_first),
+        Some(display_off),
+        Some(locked),
+        Some(lock_unknown),
+        Some(max_gap_ms),
+        Some(standby),
+        Some(log_continuous),
+    ] = counts
+    else {
+        return SessionState::Unknown("the session watcher gave no counts".to_owned());
     };
-    if logonui > 0 {
+    if locked > 0 {
         SessionState::Locked
-    } else if standby > 0 {
+    } else if standby > 0 || max_gap_ms > MAX_GAP_MS {
         SessionState::Standby
+    } else if display_first == 0 || display_off > 0 {
+        SessionState::DisplayOff
+    } else if !matches!(display_first, 1 | 2) {
+        SessionState::Unknown(format!("display status {display_first}"))
+    } else if lock_unknown > 0 {
+        SessionState::Unknown("the lock state could not be read".to_owned())
+    } else if log_continuous != 1 {
+        SessionState::Unknown("the System log lost records".to_owned())
     } else {
-        match display {
-            0 => SessionState::DisplayOff,
-            1 | 2 => SessionState::Active,
-            _ => SessionState::Unknown(format!("display status {display}")),
+        SessionState::Active
+    }
+}
+
+/// Watches the session from before the first run until after the last, so
+/// a lock, a display that turns off or a suspend in between is seen.
+#[derive(Debug)]
+pub struct SessionWatch {
+    #[cfg(windows)]
+    watcher: Option<platform::Watcher>,
+}
+
+impl SessionWatch {
+    /// Stops watching and returns the state over the whole watch.
+    #[must_use]
+    pub fn finish(self) -> SessionState {
+        #[cfg(windows)]
+        {
+            self.watcher.map_or_else(
+                || SessionState::Unknown("the session watcher did not start".to_owned()),
+                platform::Watcher::finish,
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            SessionState::Unknown("the session is watched only on Windows".to_owned())
         }
     }
 }
 
-/// Detects the session state, counting Modern Standby entries since `since`.
-/// `None` where the check does not apply: only Windows runs are checked
-/// (plan, Risks).
+/// Starts watching the session and returns the watch with the state at the
+/// start. `None` where the check does not apply: only Windows runs are
+/// checked (plan, Risks).
 #[must_use]
-pub fn detect_session(since: std::time::SystemTime) -> Option<SessionState> {
+pub fn watch_session() -> Option<(SessionWatch, SessionState)> {
     #[cfg(windows)]
     {
-        Some(platform::session(since))
+        let (watcher, state) = platform::Watcher::start();
+        Some((SessionWatch { watcher }, state))
     }
     #[cfg(not(windows))]
     {
-        let _ = since;
         None
     }
 }
@@ -351,20 +408,28 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use std::collections::BTreeMap;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::sync::mpsc::{self, Receiver};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use super::{Manifest, SessionState, or_unavailable, output, parse_key_values, session_state};
 
-    /// Prints the `key=value` lines that [`session_state`] reads. Every
+    /// The session watcher. It compiles a helper with `Add-Type` (pleat
+    /// itself has no unsafe code) that keeps the display status
+    /// registration open and polls the lock state of its own session every
+    /// 250 ms. It prints the counts that [`session_state`] reads and `ready`,
+    /// waits until its standard input closes, then prints the counts again,
+    /// with the Modern Standby entries since the start, and `done`. Every
     /// error stops the script, so the state is unknown, not active.
-    /// `SINCE_UNIX_S` is replaced with the start time. PowerShell compiles the
-    /// display status helper; pleat itself has no unsafe code.
-    const SESSION_SCRIPT: &str = r#"
+    const WATCH_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
-public static class PleatDisplayStatus
+public static class PleatSessionWatch
 {
     private delegate uint Callback(IntPtr context, uint type, IntPtr setting);
     [StructLayout(LayoutKind.Sequential)]
@@ -375,57 +440,205 @@ public static class PleatDisplayStatus
     private static extern uint PowerSettingRegisterNotification(ref Guid setting, uint flags, ref Recipient recipient, out IntPtr handle);
     [DllImport("powrprof.dll")]
     private static extern uint PowerSettingUnregisterNotification(IntPtr handle);
-    // GUID_SESSION_DISPLAY_STATUS. Registering sends the current value at once.
-    public static int Read()
+    [DllImport("wtsapi32.dll")]
+    private static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int infoClass, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr memory);
+    private static readonly object Gate = new object();
+    private static readonly ManualResetEvent FirstDisplay = new ManualResetEvent(false);
+    private static readonly ManualResetEvent FirstPoll = new ManualResetEvent(false);
+    private static Callback routine;
+    private static IntPtr handle = IntPtr.Zero;
+    private static Thread poller;
+    private static volatile bool stopping;
+    private static int displayFirst = -1;
+    private static int displayOff;
+    private static int locked;
+    private static int lockUnknown;
+    private static int maxGapMs;
+    // WTSSessionInfoEx (25) of the current session (-1): SessionFlags is at
+    // byte 12 of WTSINFOEXW level 1; 0 locked, 1 unlocked.
+    private static int LockFlags()
     {
-        int state = -1;
-        ManualResetEvent done = new ManualResetEvent(false);
-        Callback routine = delegate(IntPtr context, uint type, IntPtr setting)
+        IntPtr buffer;
+        int bytes;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, -1, 25, out buffer, out bytes)) { return -1; }
+        try { return Marshal.ReadInt32(buffer, 12); } finally { WTSFreeMemory(buffer); }
+    }
+    // TickCount keeps counting while the machine sleeps, so a long gap
+    // between polls shows that the process was frozen.
+    private static void Poll()
+    {
+        int last = Environment.TickCount;
+        while (!stopping)
+        {
+            int flags = LockFlags();
+            int now = Environment.TickCount;
+            int gap = unchecked(now - last);
+            last = now;
+            lock (Gate)
+            {
+                if (flags == 0) { locked++; } else if (flags != 1) { lockUnknown++; }
+                if (gap > maxGapMs) { maxGapMs = gap; }
+            }
+            FirstPoll.Set();
+            Thread.Sleep(250);
+        }
+    }
+    public static void Start()
+    {
+        routine = delegate(IntPtr context, uint type, IntPtr setting)
         {
             if (type == 0x8013 && setting != IntPtr.Zero)
             {
                 Setting value = (Setting)Marshal.PtrToStructure(setting, typeof(Setting));
-                state = (int)value.Data;
-                done.Set();
+                lock (Gate)
+                {
+                    if (displayFirst == -1) { displayFirst = (int)value.Data; }
+                    if (value.Data == 0) { displayOff++; }
+                }
+                FirstDisplay.Set();
             }
             return 0;
         };
         Recipient recipient = new Recipient { Routine = routine, Context = IntPtr.Zero };
+        // GUID_SESSION_DISPLAY_STATUS. Registering sends the current value at once.
         Guid guid = new Guid("2B84C20E-AD23-4ddf-93DB-05FFBD7EFCA5");
-        IntPtr handle;
-        if (PowerSettingRegisterNotification(ref guid, 2, ref recipient, out handle) != 0) { return -2; }
-        done.WaitOne(2000);
-        PowerSettingUnregisterNotification(handle);
+        if (PowerSettingRegisterNotification(ref guid, 2, ref recipient, out handle) != 0)
+        {
+            handle = IntPtr.Zero;
+            lock (Gate) { displayFirst = -2; }
+        }
+        else
+        {
+            FirstDisplay.WaitOne(2000);
+        }
+        poller = new Thread(Poll);
+        poller.IsBackground = true;
+        poller.Start();
+        FirstPoll.WaitOne(2000);
+    }
+    public static void Stop()
+    {
+        stopping = true;
+        poller.Join(2000);
+        if (handle != IntPtr.Zero) { PowerSettingUnregisterNotification(handle); }
         GC.KeepAlive(routine);
-        return state;
+    }
+    public static string Counts()
+    {
+        lock (Gate)
+        {
+            return "display_first=" + displayFirst + "\ndisplay_off=" + displayOff
+                + "\nlocked=" + locked + "\nlock_unknown=" + lockUnknown
+                + "\nmax_gap_ms=" + maxGapMs + "\n";
+        }
     }
 }
 '@
-$since = [DateTimeOffset]::FromUnixTimeSeconds(SINCE_UNIX_S).LocalDateTime
+function Write-Counts([int] $standby, [int] $continuous, [string] $marker) {
+  [Console]::Out.Write([PleatSessionWatch]::Counts() + "standby_entries=$standby`nlog_continuous=$continuous`n$marker`n")
+  [Console]::Out.Flush()
+}
+# Record ids, unlike times, do not move when the clock is set back.
+$first = (Get-WinEvent -LogName System -MaxEvents 1).RecordId
+[PleatSessionWatch]::Start()
+Write-Counts 0 1 'ready'
+[void][Console]::In.ReadToEnd()
+[PleatSessionWatch]::Stop()
+$oldest = (Get-WinEvent -LogName System -MaxEvents 1 -Oldest).RecordId
+$newest = (Get-WinEvent -LogName System -MaxEvents 1).RecordId
 try {
-  $standby = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 506; StartTime = $since }).Count
+  $standby = @(Get-WinEvent -LogName System -FilterXPath "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=506 and EventRecordID>$first]]").Count
 } catch {
   if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
   $standby = 0
 }
-'logonui=' + @(Get-Process | Where-Object { $_.ProcessName -eq 'LogonUI' }).Count
-'display=' + [PleatDisplayStatus]::Read()
-'standby_entries=' + $standby
+Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
 "#;
 
-    pub(super) fn session(since: std::time::SystemTime) -> SessionState {
-        let since = since
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let script = SESSION_SCRIPT.replace("SINCE_UNIX_S", &since.to_string());
-        output(
-            "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-Command", &script],
-        )
-        .map_or_else(
-            || SessionState::Unknown("the PowerShell session probe failed".to_owned()),
-            |text| session_state(&parse_key_values(&text)),
-        )
+    /// How long the watcher may take to start or to finish.
+    const WATCH_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// A running session watcher. Killed and reaped on drop.
+    #[derive(Debug)]
+    pub(crate) struct Watcher {
+        child: Child,
+        stdin: Option<ChildStdin>,
+        lines: Receiver<String>,
+    }
+
+    impl Watcher {
+        pub(crate) fn start() -> (Option<Self>, SessionState) {
+            let child = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", WATCH_SCRIPT])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn();
+            let Ok(mut child) = child else {
+                return (
+                    None,
+                    SessionState::Unknown("the session watcher did not start".to_owned()),
+                );
+            };
+            let (sender, lines) = mpsc::channel();
+            if let Some(stdout) = child.stdout.take() {
+                thread::spawn(move || {
+                    for line in BufReader::new(stdout).lines() {
+                        let Ok(line) = line else { break };
+                        if sender.send(line).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            let mut watcher = Self {
+                stdin: child.stdin.take(),
+                child,
+                lines,
+            };
+            match watcher.counts("ready") {
+                Some(state) => (Some(watcher), state),
+                None => (
+                    None,
+                    SessionState::Unknown("the session watcher did not start".to_owned()),
+                ),
+            }
+        }
+
+        pub(crate) fn finish(mut self) -> SessionState {
+            // Closing standard input tells the watcher to stop.
+            drop(self.stdin.take());
+            self.counts("done").unwrap_or_else(|| {
+                SessionState::Unknown("the session watcher stopped early".to_owned())
+            })
+        }
+
+        /// Reads lines until `marker` and returns the state of the counts
+        /// before it, or `None` when the watcher exits or times out first.
+        fn counts(&mut self, marker: &str) -> Option<SessionState> {
+            let deadline = Instant::now() + WATCH_TIMEOUT;
+            let mut text = String::new();
+            loop {
+                let line = self
+                    .lines
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .ok()?;
+                if line.trim() == marker {
+                    return Some(session_state(&parse_key_values(&text)));
+                }
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+    }
+
+    impl Drop for Watcher {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 
     /// Prints `key=value` lines. Numbers are concatenated as integers, so the
@@ -551,46 +764,88 @@ mod tests {
     }
 
     #[test]
-    fn session_state_needs_unlocked_session_display_on_and_no_standby() {
+    fn session_state_needs_unlocked_session_display_on_and_no_suspend() {
         let state = |text: &str| session_state(&parse_key_values(text));
-        let probe = |logonui: i32, display: i32, standby: i32| {
-            state(&format!(
-                "logonui={logonui}\r\ndisplay={display}\r\nstandby_entries={standby}\r\n"
-            ))
+        // display_first, display_off, locked, lock_unknown, max_gap_ms,
+        // standby_entries, log_continuous.
+        let counts = |values: [i64; 7]| {
+            let names = [
+                "display_first",
+                "display_off",
+                "locked",
+                "lock_unknown",
+                "max_gap_ms",
+                "standby_entries",
+                "log_continuous",
+            ];
+            let mut text = String::new();
+            for (name, value) in names.iter().zip(values) {
+                text.push_str(name);
+                text.push('=');
+                text.push_str(&value.to_string());
+                text.push_str("\r\n");
+            }
+            state(&text)
         };
-        assert_eq!(probe(0, 1, 0), SessionState::Active);
-        assert_eq!(probe(0, 2, 0), SessionState::Active);
-        assert_eq!(probe(1, 1, 0), SessionState::Locked);
-        assert_eq!(probe(1, 0, 1), SessionState::Locked);
-        assert_eq!(probe(0, 0, 0), SessionState::DisplayOff);
-        assert_eq!(probe(0, 1, 1), SessionState::Standby);
-        assert!(matches!(probe(0, -1, 0), SessionState::Unknown(_)));
-        assert!(matches!(probe(0, -2, 0), SessionState::Unknown(_)));
+        let unknown = |values| matches!(counts(values), SessionState::Unknown(_));
+        assert_eq!(counts([1, 0, 0, 0, 250, 0, 1]), SessionState::Active);
+        assert_eq!(counts([2, 0, 0, 0, 5_000, 0, 1]), SessionState::Active);
+        assert_eq!(counts([1, 0, 1, 0, 250, 0, 1]), SessionState::Locked);
+        assert_eq!(counts([0, 1, 3, 0, 250, 1, 1]), SessionState::Locked);
+        assert_eq!(counts([0, 1, 0, 0, 250, 0, 1]), SessionState::DisplayOff);
+        assert_eq!(counts([1, 1, 0, 0, 250, 0, 1]), SessionState::DisplayOff);
+        assert_eq!(counts([1, 0, 0, 0, 250, 1, 1]), SessionState::Standby);
+        assert_eq!(counts([1, 0, 0, 0, 5_001, 0, 1]), SessionState::Standby);
+        assert!(unknown([-1, 0, 0, 0, 250, 0, 1]));
+        assert!(unknown([-2, 0, 0, 0, 250, 0, 1]));
+        assert!(unknown([1, 0, 0, 1, 250, 0, 1]));
+        assert!(unknown([1, 0, 0, 0, 250, 0, 0]));
         assert!(matches!(
-            state("logonui=0\r\ndisplay=1\r\n"),
+            state("display_first=1\r\nlocked=0\r\n"),
             SessionState::Unknown(_)
         ));
         assert!(matches!(
-            state("logonui=0\r\ndisplay=on\r\nstandby_entries=0\r\n"),
+            state(&"display_first=on\r\n".repeat(7)),
             SessionState::Unknown(_)
         ));
     }
 
-    /// Runs the real Windows probe: it must compile and print every value,
-    /// whatever the state of this machine.
+    /// Whether the watcher itself failed, whatever the session.
+    #[cfg(windows)]
+    fn watcher_failed(state: &SessionState) -> bool {
+        matches!(
+            state,
+            SessionState::Unknown(reason)
+                if reason.starts_with("the session watcher")
+        )
+    }
+
+    /// Runs the real Windows watcher: it must start, print its counts and
+    /// stop. A machine without a desktop session, such as a CI runner, may
+    /// give any state, so the state itself is not checked.
     #[cfg(windows)]
     #[test]
-    fn windows_session_probe_prints_every_value() {
-        let state = detect_session(std::time::SystemTime::now());
-        assert!(
-            !matches!(
-                &state,
-                Some(SessionState::Unknown(reason))
-                    if reason == "the PowerShell session probe failed"
-                        || reason == "the session probe gave no counts"
-            ),
-            "{state:?}"
-        );
+    fn windows_session_watcher_starts_and_finishes() {
+        let Some((watch, before)) = watch_session() else {
+            panic!("no session watch on Windows");
+        };
+        assert!(!watcher_failed(&before), "{before:?}");
+        let after = watch.finish();
+        assert!(!watcher_failed(&after), "{after:?}");
+    }
+
+    /// Runs on an unlocked desktop with the display on, not in CI:
+    /// `cargo test -p pleat-bench -- --ignored interactive`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an unlocked desktop session with the display on"]
+    fn interactive_windows_session_is_active() {
+        let Some((watch, before)) = watch_session() else {
+            panic!("no session watch on Windows");
+        };
+        assert_eq!(before, SessionState::Active);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert_eq!(watch.finish(), SessionState::Active);
     }
 
     #[test]

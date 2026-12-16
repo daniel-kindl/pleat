@@ -26,7 +26,8 @@ usage: pleat-bench --app <program> [options]
   --ready-timeout-ms <ms>  time to the ready event before a run fails (default 30000)
   --mode-timeout-ms <ms>   extra time for a mode before a run fails (default 120000)
   --no-session-check       on Windows, do not require an unlocked session with
-                           the display on before and after the runs (not gate evidence)
+                           the display on from before the runs until after them
+                           (not gate evidence)
 
 Exit status: 0 all metrics measured and within limits, 1 a metric failed or is
 above its limit, 2 usage or setup error.";

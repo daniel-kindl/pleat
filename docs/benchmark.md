@@ -52,22 +52,26 @@ The manifest records the method.
 ## Windows session state
 
 On Windows, a locked session, a display that is off, or Modern Standby
-changes startup and idle CPU. A notebook with its lid closed, or one whose
-display turns off, enters Modern Standby and freezes every process. The
-harness therefore checks the session before the first run and after the last:
+changes startup and idle CPU. On the owner's notebook (2026-12-16), turning
+the display off put the machine into Modern Standby, and the harness and the
+measured program stopped until it resumed; other machines can behave
+differently. The harness therefore watches the session from before the first
+run until after the last, with a PowerShell process and a small C# helper
+that PowerShell compiles. The watch fails when:
 
-- no lock screen (`LogonUI`) runs;
-- the session display is on or dimmed (`GUID_SESSION_DISPLAY_STATUS`, read
-  by a small C# helper that PowerShell compiles);
-- the System log has no Modern Standby entry (Kernel-Power event 506) since
-  the harness started.
+- the session of the harness is locked at any poll (every 250 ms);
+- the session display is off at the start or turns off at any time
+  (`GUID_SESSION_DISPLAY_STATUS`; dimmed counts as on);
+- the System log has a Modern Standby entry (Kernel-Power event 506) after
+  the start, by record number, so a clock change does not hide one;
+- two polls are more than 5 s apart, which means the machine was suspended;
+- the state cannot be read, the System log lost records since the start, or
+  the watcher fails.
 
-If a check fails, or the state cannot be detected, the harness stops with exit
-status 2 and writes no report; after the runs, it discards their
-measurements. Open the lid, unlock, keep the display on, and run again. The
-manifest records the state in `session_state`. Limit: a display that turns off
-and on again during the runs without Modern Standby, as on some desktops, is
-not detected; set the display timeout longer than the run.
+Then the harness stops with exit status 2 and writes no report; after the
+runs, it discards their measurements. Open the lid, unlock, keep the display
+on, and run again. The manifest records the state in `session_state`. A lock
+shorter than one poll can be missed.
 
 `--no-session-check` skips the check, for machines without a desktop session
 such as CI runners. The report is then not gate evidence, on any platform.
