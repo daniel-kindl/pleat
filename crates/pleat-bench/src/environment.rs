@@ -456,14 +456,23 @@ public static class PleatSessionWatch
     private static int locked;
     private static int lockUnknown;
     private static int maxGapMs;
-    // WTSSessionInfoEx (25) of the current session (-1): SessionFlags is at
-    // byte 12 of WTSINFOEXW level 1; 0 locked, 1 unlocked.
+    // WTSSessionInfoEx (25) of the current session (-1). WTSINFOEXW is Level
+    // (4 bytes), then the level 1 data at byte 8, aligned for its
+    // LARGE_INTEGER fields: SessionId at 8, SessionState at 12, SessionFlags
+    // at 16 (0 locked, 1 unlocked). A SessionId that is not ours means the
+    // layout is wrong, so the state is unknown.
+    private static readonly int OwnSession = System.Diagnostics.Process.GetCurrentProcess().SessionId;
     private static int LockFlags()
     {
         IntPtr buffer;
         int bytes;
         if (!WTSQuerySessionInformationW(IntPtr.Zero, -1, 25, out buffer, out bytes)) { return -1; }
-        try { return Marshal.ReadInt32(buffer, 12); } finally { WTSFreeMemory(buffer); }
+        try
+        {
+            if (bytes < 20 || Marshal.ReadInt32(buffer, 0) != 1 || Marshal.ReadInt32(buffer, 8) != OwnSession) { return -1; }
+            return Marshal.ReadInt32(buffer, 16);
+        }
+        finally { WTSFreeMemory(buffer); }
     }
     // TickCount keeps counting while the machine sleeps, so a long gap
     // between polls shows that the process was frozen.
