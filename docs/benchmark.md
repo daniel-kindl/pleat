@@ -65,8 +65,8 @@ that PowerShell compiles. The watch fails when:
   (`GUID_SESSION_DISPLAY_STATUS`; dimmed counts as on);
 - the System log has a Modern Standby entry (Kernel-Power event 506) after
   the start, by record number, so a clock change does not hide one;
-- two polls are more than 5 s apart: the machine was probably suspended, but
-  a stalled poll also counts, so this is a rejection threshold;
+- two polls are more than 1 s apart: the machine was suspended or the watcher
+  stalled, and a lock in the gap could be missed, so the run is rejected;
 - the state cannot be read, the System log lost records since the start, or
   the watcher fails.
 

@@ -185,8 +185,10 @@ impl SessionState {
 }
 
 /// The longest gap, in milliseconds, between two polls of the session
-/// watcher (it polls every 250 ms) before the machine counts as suspended.
-pub const MAX_GAP_MS: i64 = 5_000;
+/// watcher (it polls every 250 ms). A longer gap means the machine was
+/// suspended or the watcher stalled; either way a lock in the gap could be
+/// missed, so the run is rejected. Unlocking takes longer than this.
+pub const MAX_GAP_MS: i64 = 1_000;
 
 /// The session state from the `key=value` counts of the Windows session
 /// watcher, from its start until it printed them:
@@ -454,7 +456,7 @@ mod platform {
     /// waits until its standard input closes, then prints the counts again,
     /// with the Modern Standby entries since the start, and `done`. Every
     /// error stops the script, so the state is unknown, not active.
-    const WATCH_SCRIPT: &str = r#"
+    pub(super) const WATCH_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -623,8 +625,13 @@ Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
 
     impl Watcher {
         pub(crate) fn start() -> (Option<Self>, SessionReading) {
+            Self::start_script(WATCH_SCRIPT)
+        }
+
+        /// Starts `script`, which tests change to inject faults.
+        pub(super) fn start_script(script: &str) -> (Option<Self>, SessionReading) {
             let child = Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", WATCH_SCRIPT])
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -851,13 +858,13 @@ mod tests {
         };
         let unknown = |values| matches!(counts(values), SessionState::Unknown(_));
         assert_eq!(counts([1, 0, 0, 0, 250, 0, 1]), SessionState::Active);
-        assert_eq!(counts([2, 0, 0, 0, 5_000, 0, 1]), SessionState::Active);
+        assert_eq!(counts([2, 0, 0, 0, 1_000, 0, 1]), SessionState::Active);
         assert_eq!(counts([1, 0, 1, 0, 250, 0, 1]), SessionState::Locked);
         assert_eq!(counts([0, 1, 3, 0, 250, 1, 1]), SessionState::Locked);
         assert_eq!(counts([0, 1, 0, 0, 250, 0, 1]), SessionState::DisplayOff);
         assert_eq!(counts([1, 1, 0, 0, 250, 0, 1]), SessionState::DisplayOff);
         assert_eq!(counts([1, 0, 0, 0, 250, 1, 1]), SessionState::Standby);
-        assert_eq!(counts([1, 0, 0, 0, 5_001, 0, 1]), SessionState::Standby);
+        assert_eq!(counts([1, 0, 0, 0, 1_001, 0, 1]), SessionState::Standby);
         assert!(unknown([-1, 0, 0, 0, 250, 0, 1]));
         assert!(unknown([-2, 0, 0, 0, 250, 0, 1]));
         assert!(unknown([1, 0, 0, 1, 250, 0, 1]));
@@ -894,6 +901,32 @@ mod tests {
         assert!(!watcher_failed(&before.state), "{before:?}");
         let after = watch.finish();
         assert!(!watcher_failed(&after.state), "{after:?}");
+    }
+
+    /// A watcher whose polls stall must count the lock state as unread,
+    /// never as unlocked: once when the first poll misses its 2 s wait, and
+    /// once when the final join times out. The 8 s stall ends after both.
+    #[cfg(windows)]
+    #[test]
+    fn windows_stalled_poll_counts_as_unread_lock_state() {
+        const POLL: &str = "int flags = LockFlags();";
+        assert_eq!(platform::WATCH_SCRIPT.matches(POLL).count(), 1);
+        let script = platform::WATCH_SCRIPT.replace(POLL, &format!("Thread.Sleep(8000); {POLL}"));
+        let (Some(watcher), before) = platform::Watcher::start_script(&script) else {
+            panic!("the watcher did not start");
+        };
+        assert!(
+            before.counts.contains("lock_unknown=1 "),
+            "{}",
+            before.counts
+        );
+        assert!(
+            matches!(before.state, SessionState::Unknown(_)),
+            "{before:?}"
+        );
+        let after = watcher.finish();
+        assert!(after.counts.contains("lock_unknown=2 "), "{}", after.counts);
+        assert!(matches!(after.state, SessionState::Unknown(_)), "{after:?}");
     }
 
     /// Runs on an unlocked desktop with the display on, not in CI:
