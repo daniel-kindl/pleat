@@ -52,10 +52,11 @@ The manifest records the method.
 ## Windows session state
 
 On Windows, a locked session, a display that is off, or Modern Standby
-changes startup and idle CPU. On the owner's notebook (2026-12-16), turning
-the display off put the machine into Modern Standby, and the harness and the
-measured program stopped until it resumed; other machines can behave
-differently. The harness therefore watches the session from before the first
+changes startup and idle CPU. On the owner's notebook (2026-12-16 and
+2026-12-17), turning the display off put the machine into Modern Standby and
+locked the session. Once, the harness and the measured program stopped until
+the machine resumed; another time they kept running. Other machines can
+behave differently. The harness therefore watches the session from before the first
 run until after the last, with a PowerShell process and a small C# helper
 that PowerShell compiles. The watch fails when:
 
