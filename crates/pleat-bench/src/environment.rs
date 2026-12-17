@@ -243,6 +243,28 @@ pub fn session_state(values: &BTreeMap<String, String>) -> SessionState {
     }
 }
 
+/// A session state with the watcher counts it came from, which messages
+/// show so that each detector can be checked on its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionReading {
+    /// The state.
+    pub state: SessionState,
+    /// The counts as `key=value` pairs separated by spaces; empty when the
+    /// watcher gave none.
+    pub counts: String,
+}
+
+impl SessionReading {
+    /// A state without counts.
+    #[must_use]
+    pub fn without_counts(state: SessionState) -> Self {
+        Self {
+            state,
+            counts: String::new(),
+        }
+    }
+}
+
 /// Watches the session from before the first run until after the last, so
 /// a lock, a display that turns off or a suspend in between is seen.
 #[derive(Debug)]
@@ -254,17 +276,23 @@ pub struct SessionWatch {
 impl SessionWatch {
     /// Stops watching and returns the state over the whole watch.
     #[must_use]
-    pub fn finish(self) -> SessionState {
+    pub fn finish(self) -> SessionReading {
         #[cfg(windows)]
         {
             self.watcher.map_or_else(
-                || SessionState::Unknown("the session watcher did not start".to_owned()),
+                || {
+                    SessionReading::without_counts(SessionState::Unknown(
+                        "the session watcher did not start".to_owned(),
+                    ))
+                },
                 platform::Watcher::finish,
             )
         }
         #[cfg(not(windows))]
         {
-            SessionState::Unknown("the session is watched only on Windows".to_owned())
+            SessionReading::without_counts(SessionState::Unknown(
+                "the session is watched only on Windows".to_owned(),
+            ))
         }
     }
 }
@@ -273,11 +301,11 @@ impl SessionWatch {
 /// start. `None` where the check does not apply: only Windows runs are
 /// checked (plan, Risks).
 #[must_use]
-pub fn watch_session() -> Option<(SessionWatch, SessionState)> {
+pub fn watch_session() -> Option<(SessionWatch, SessionReading)> {
     #[cfg(windows)]
     {
-        let (watcher, state) = platform::Watcher::start();
-        Some((SessionWatch { watcher }, state))
+        let (watcher, reading) = platform::Watcher::start();
+        Some((SessionWatch { watcher }, reading))
     }
     #[cfg(not(windows))]
     {
@@ -414,7 +442,10 @@ mod platform {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{Manifest, SessionState, or_unavailable, output, parse_key_values, session_state};
+    use super::{
+        Manifest, SessionReading, SessionState, or_unavailable, output, parse_key_values,
+        session_state,
+    };
 
     /// The session watcher. It compiles a helper with `Add-Type` (pleat
     /// itself has no unsafe code) that keeps the display status
@@ -476,23 +507,33 @@ public static class PleatSessionWatch
     }
     // TickCount keeps counting while the machine sleeps, so a long gap
     // between polls shows that the process was frozen.
+    private static int last;
+    private static void PollOnce()
+    {
+        int flags = LockFlags();
+        int now = Environment.TickCount;
+        int gap = unchecked(now - last);
+        last = now;
+        lock (Gate)
+        {
+            if (flags == 0) { locked++; } else if (flags != 1) { lockUnknown++; }
+            if (gap > maxGapMs) { maxGapMs = gap; }
+        }
+    }
     private static void Poll()
     {
-        int last = Environment.TickCount;
         while (!stopping)
         {
-            int flags = LockFlags();
-            int now = Environment.TickCount;
-            int gap = unchecked(now - last);
-            last = now;
-            lock (Gate)
-            {
-                if (flags == 0) { locked++; } else if (flags != 1) { lockUnknown++; }
-                if (gap > maxGapMs) { maxGapMs = gap; }
-            }
+            PollOnce();
             FirstPoll.Set();
             Thread.Sleep(250);
         }
+    }
+    // A poll that does not finish in time leaves the lock state unread, so
+    // it counts as unknown, never as unlocked.
+    private static void Unread()
+    {
+        lock (Gate) { lockUnknown++; }
     }
     public static void Start()
     {
@@ -522,15 +563,17 @@ public static class PleatSessionWatch
         {
             FirstDisplay.WaitOne(2000);
         }
+        last = Environment.TickCount;
         poller = new Thread(Poll);
         poller.IsBackground = true;
         poller.Start();
-        FirstPoll.WaitOne(2000);
+        if (!FirstPoll.WaitOne(2000)) { Unread(); }
     }
     public static void Stop()
     {
         stopping = true;
-        poller.Join(2000);
+        // The final poll covers a lock or a suspend in the last interval.
+        if (poller.Join(2000)) { PollOnce(); } else { Unread(); }
         if (handle != IntPtr.Zero) { PowerSettingUnregisterNotification(handle); }
         GC.KeepAlive(routine);
     }
@@ -555,14 +598,15 @@ $first = (Get-WinEvent -LogName System -MaxEvents 1).RecordId
 Write-Counts 0 1 'ready'
 [void][Console]::In.ReadToEnd()
 [PleatSessionWatch]::Stop()
-$oldest = (Get-WinEvent -LogName System -MaxEvents 1 -Oldest).RecordId
-$newest = (Get-WinEvent -LogName System -MaxEvents 1).RecordId
 try {
   $standby = @(Get-WinEvent -LogName System -FilterXPath "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=506 and EventRecordID>$first]]").Count
 } catch {
   if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
   $standby = 0
 }
+# Checked after the query, so records lost before or during it are seen.
+$oldest = (Get-WinEvent -LogName System -MaxEvents 1 -Oldest).RecordId
+$newest = (Get-WinEvent -LogName System -MaxEvents 1).RecordId
 Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
 "#;
 
@@ -578,7 +622,7 @@ Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
     }
 
     impl Watcher {
-        pub(crate) fn start() -> (Option<Self>, SessionState) {
+        pub(crate) fn start() -> (Option<Self>, SessionReading) {
             let child = Command::new("powershell.exe")
                 .args(["-NoProfile", "-NonInteractive", "-Command", WATCH_SCRIPT])
                 .stdin(Stdio::piped())
@@ -588,7 +632,9 @@ Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
             let Ok(mut child) = child else {
                 return (
                     None,
-                    SessionState::Unknown("the session watcher did not start".to_owned()),
+                    SessionReading::without_counts(SessionState::Unknown(
+                        "the session watcher did not start".to_owned(),
+                    )),
                 );
             };
             let (sender, lines) = mpsc::channel();
@@ -608,25 +654,29 @@ Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
                 lines,
             };
             match watcher.counts("ready") {
-                Some(state) => (Some(watcher), state),
+                Some(reading) => (Some(watcher), reading),
                 None => (
                     None,
-                    SessionState::Unknown("the session watcher did not start".to_owned()),
+                    SessionReading::without_counts(SessionState::Unknown(
+                        "the session watcher did not start".to_owned(),
+                    )),
                 ),
             }
         }
 
-        pub(crate) fn finish(mut self) -> SessionState {
+        pub(crate) fn finish(mut self) -> SessionReading {
             // Closing standard input tells the watcher to stop.
             drop(self.stdin.take());
             self.counts("done").unwrap_or_else(|| {
-                SessionState::Unknown("the session watcher stopped early".to_owned())
+                SessionReading::without_counts(SessionState::Unknown(
+                    "the session watcher stopped early".to_owned(),
+                ))
             })
         }
 
         /// Reads lines until `marker` and returns the state of the counts
         /// before it, or `None` when the watcher exits or times out first.
-        fn counts(&mut self, marker: &str) -> Option<SessionState> {
+        fn counts(&mut self, marker: &str) -> Option<SessionReading> {
             let deadline = Instant::now() + WATCH_TIMEOUT;
             let mut text = String::new();
             loop {
@@ -635,7 +685,10 @@ Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                     .ok()?;
                 if line.trim() == marker {
-                    return Some(session_state(&parse_key_values(&text)));
+                    return Some(SessionReading {
+                        state: session_state(&parse_key_values(&text)),
+                        counts: text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    });
                 }
                 text.push_str(&line);
                 text.push('\n');
@@ -838,9 +891,9 @@ mod tests {
         let Some((watch, before)) = watch_session() else {
             panic!("no session watch on Windows");
         };
-        assert!(!watcher_failed(&before), "{before:?}");
+        assert!(!watcher_failed(&before.state), "{before:?}");
         let after = watch.finish();
-        assert!(!watcher_failed(&after), "{after:?}");
+        assert!(!watcher_failed(&after.state), "{after:?}");
     }
 
     /// Runs on an unlocked desktop with the display on, not in CI:
@@ -852,9 +905,10 @@ mod tests {
         let Some((watch, before)) = watch_session() else {
             panic!("no session watch on Windows");
         };
-        assert_eq!(before, SessionState::Active);
+        assert_eq!(before.state, SessionState::Active, "{}", before.counts);
         std::thread::sleep(std::time::Duration::from_secs(1));
-        assert_eq!(watch.finish(), SessionState::Active);
+        let after = watch.finish();
+        assert_eq!(after.state, SessionState::Active, "{}", after.counts);
     }
 
     #[test]

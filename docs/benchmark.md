@@ -64,14 +64,16 @@ that PowerShell compiles. The watch fails when:
   (`GUID_SESSION_DISPLAY_STATUS`; dimmed counts as on);
 - the System log has a Modern Standby entry (Kernel-Power event 506) after
   the start, by record number, so a clock change does not hide one;
-- two polls are more than 5 s apart, which means the machine was suspended;
+- two polls are more than 5 s apart: the machine was probably suspended, but
+  a stalled poll also counts, so this is a rejection threshold;
 - the state cannot be read, the System log lost records since the start, or
   the watcher fails.
 
 Then the harness stops with exit status 2 and writes no report; after the
 runs, it discards their measurements. Open the lid, unlock, keep the display
-on, and run again. The manifest records the state in `session_state`. A lock
-shorter than one poll can be missed.
+on, and run again. The error lists the watcher counts, so each detector can be
+checked. The manifest records the state in `session_state`. A final poll runs
+after the last run; a lock shorter than one poll (250 ms) can be missed.
 
 `--no-session-check` skips the check, for machines without a desktop session
 such as CI runners. The report is then not gate evidence, on any platform.

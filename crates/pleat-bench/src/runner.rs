@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::environment::{self, SessionState, SessionWatch};
+use crate::environment::{self, SessionReading, SessionState, SessionWatch};
 use crate::events::{
     self, COUNT_ENV, DURATION_ENV, EVENTS_ENV, Event, FIXTURE_ENV, MODE_ENV, Mode,
 };
@@ -187,18 +187,23 @@ pub enum SessionCheck {
 }
 
 /// An error unless `state` is active. `during` is false before the runs.
-fn require_active(state: &SessionState, during: bool) -> Result<(), String> {
-    if *state == SessionState::Active {
+fn require_active(reading: &SessionReading, during: bool) -> Result<(), String> {
+    if reading.state == SessionState::Active {
         return Ok(());
     }
     Err(format!(
-        "session {} {} the runs: measurements need an unlocked session with the display on; open the lid, unlock and keep the display on, then run again, or give --no-session-check (not gate evidence){}",
-        state.describe(),
+        "session {} {} the runs: measurements need an unlocked session with the display on; open the lid, unlock and keep the display on, then run again, or give --no-session-check (not gate evidence){}{}",
+        reading.state.describe(),
         if during { "during" } else { "before" },
         if during {
             " (the measurements of this run are discarded)"
         } else {
             ""
+        },
+        if reading.counts.is_empty() {
+            String::new()
+        } else {
+            format!("; watcher counts: {}", reading.counts)
         }
     ))
 }
@@ -207,10 +212,12 @@ fn require_active(state: &SessionState, during: bool) -> Result<(), String> {
 fn start_session_watch(check: &SessionCheck) -> Result<Option<SessionWatch>, String> {
     match check {
         SessionCheck::Skip => Ok(None),
-        SessionCheck::Given { before, .. } => require_active(before, false).map(|()| None),
+        SessionCheck::Given { before, .. } => {
+            require_active(&SessionReading::without_counts(before.clone()), false).map(|()| None)
+        }
         SessionCheck::Detect => match environment::watch_session() {
             // Dropping the watch on the error stops the watcher.
-            Some((watch, state)) => require_active(&state, false).map(|()| Some(watch)),
+            Some((watch, reading)) => require_active(&reading, false).map(|()| Some(watch)),
             None => Ok(None),
         },
     }
@@ -229,7 +236,7 @@ fn finish_session_watch(
             "not checked".to_owned()
         }
         (SessionCheck::Given { after, .. }, _) => {
-            require_active(after, true)?;
+            require_active(&SessionReading::without_counts(after.clone()), true)?;
             reasons.push("the session state was given, not detected".to_owned());
             "given".to_owned()
         }
