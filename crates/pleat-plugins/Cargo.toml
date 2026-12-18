@@ -1,0 +1,19 @@
+[package]
+name = "pleat-plugins"
+description = "Plugin host of Pleat: the WASM runtime behind an internal trait (feasibility prototype)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
+wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
+
+[dev-dependencies]
+wat = "1.264.0"
+
+[lints]
+workspace = true
