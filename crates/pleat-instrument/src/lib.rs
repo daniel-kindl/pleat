@@ -128,10 +128,10 @@ pub struct Request {
     pub mode: Mode,
     /// The fixture, if given.
     pub fixture: Option<PathBuf>,
-    /// The keystroke count, if given.
-    pub count: Option<u64>,
-    /// The scroll duration, if given.
-    pub duration: Option<Duration>,
+    /// [`COUNT_ENV`] as given; [`count`](Self::count) parses it.
+    count: Option<String>,
+    /// [`DURATION_ENV`] as given; [`duration`](Self::duration) parses it.
+    duration: Option<String>,
 }
 
 impl Request {
@@ -163,23 +163,44 @@ impl Request {
                 Mode::parse(&value).ok_or(format!("{MODE_ENV}={value:?} is not a mode"))?
             }
         };
-        let number = |name: &str| {
-            var(name)
-                .map(|value| {
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| format!("{name}={value:?} is not a number"))
-                })
-                .transpose()
-        };
         Ok(Some(Self {
             events: PathBuf::from(events),
             mode,
             fixture: var(FIXTURE_ENV).map(PathBuf::from),
-            count: number(COUNT_ENV)?,
-            duration: number(DURATION_ENV)?.map(Duration::from_millis),
+            count: var(COUNT_ENV),
+            duration: var(DURATION_ENV),
         }))
     }
+
+    /// The keystroke count, if given. Parsed here, not when reading the
+    /// request, so a mode that does not use it ignores a bad value.
+    ///
+    /// # Errors
+    ///
+    /// A message naming [`COUNT_ENV`] when the value is not a number.
+    pub fn count(&self) -> Result<Option<u64>, String> {
+        number(COUNT_ENV, self.count.as_deref())
+    }
+
+    /// The scroll duration, if given. Parsed here, as [`count`](Self::count).
+    ///
+    /// # Errors
+    ///
+    /// A message naming [`DURATION_ENV`] when the value is not a number of
+    /// milliseconds.
+    pub fn duration(&self) -> Result<Option<Duration>, String> {
+        Ok(number(DURATION_ENV, self.duration.as_deref())?.map(Duration::from_millis))
+    }
+}
+
+fn number(name: &str, value: Option<&str>) -> Result<Option<u64>, String> {
+    value
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| format!("{name}={value:?} is not a number"))
+        })
+        .transpose()
 }
 
 /// Writes the event file. Each method writes one line and flushes it, so the

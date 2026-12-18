@@ -81,30 +81,24 @@ fn times_out_of_order_are_rejected_and_not_written() {
     let path = temp_file("order.events");
     let origin = Instant::now();
     let mut writer = ok(EventWriter::create(&path, origin + Duration::from_secs(1)));
-    assert!(
-        writer
-            .keystroke(origin + Duration::from_secs(2), origin)
-            .is_err()
-    );
-    assert!(writer.frame(origin).is_err());
-    assert!(
-        writer
-            .open(
-                origin + Duration::from_secs(1),
-                origin,
-                origin + Duration::from_secs(2)
-            )
-            .is_err()
-    );
-    assert!(
-        writer
-            .open(
-                origin + Duration::from_secs(1),
-                origin + Duration::from_secs(2),
-                origin
-            )
-            .is_err()
-    );
+    let invalid = |result: std::io::Result<()>| {
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+    };
+    invalid(writer.keystroke(origin + Duration::from_secs(2), origin));
+    invalid(writer.frame(origin));
+    invalid(writer.open(
+        origin + Duration::from_secs(1),
+        origin,
+        origin + Duration::from_secs(2),
+    ));
+    invalid(writer.open(
+        origin + Duration::from_secs(1),
+        origin + Duration::from_secs(2),
+        origin,
+    ));
     assert_eq!(lines(&path), [HEADER]);
 }
 
@@ -148,20 +142,32 @@ fn request_reads_the_launcher_variables() {
     assert_eq!(full.events, PathBuf::from("/tmp/e"));
     assert_eq!(full.mode, Mode::Scroll);
     assert_eq!(full.fixture, Some(PathBuf::from("/tmp/f.txt")));
-    assert_eq!(full.count, Some(1000));
-    assert_eq!(full.duration, Some(Duration::from_secs(30)));
+    assert_eq!(full.count(), Ok(Some(1000)));
+    assert_eq!(full.duration(), Ok(Some(Duration::from_secs(30))));
     let idle = ok(request(&[(EVENTS_ENV, "/tmp/e")])).unwrap_or_else(|| panic!("no request"));
     assert_eq!(idle.mode, Mode::Idle);
-    assert_eq!(
-        (idle.fixture, idle.count, idle.duration),
-        (None, None, None)
-    );
+    assert_eq!(idle.fixture, None);
+    assert_eq!((idle.count(), idle.duration()), (Ok(None), Ok(None)));
 }
 
 #[test]
 fn request_rejects_bad_values() {
     assert!(request(&[(EVENTS_ENV, "/tmp/e"), (MODE_ENV, "typing")]).is_err());
-    assert!(request(&[(EVENTS_ENV, "/tmp/e"), (COUNT_ENV, "-1")]).is_err());
-    assert!(request(&[(EVENTS_ENV, "/tmp/e"), (DURATION_ENV, "1.5")]).is_err());
     assert!(request(&[(EVENTS_ENV, "")]).is_err());
+}
+
+#[test]
+fn bad_numbers_fail_only_where_they_are_used() {
+    // An idle run reads neither number, so bad values do not stop it.
+    let idle = ok(request(&[
+        (EVENTS_ENV, "/tmp/e"),
+        (COUNT_ENV, "-1"),
+        (DURATION_ENV, "1.5"),
+    ]))
+    .unwrap_or_else(|| panic!("no request"));
+    assert_eq!(idle.mode, Mode::Idle);
+    let count = idle.count().err().unwrap_or_default();
+    assert!(count.contains(COUNT_ENV), "{count}");
+    let duration = idle.duration().err().unwrap_or_default();
+    assert!(duration.contains(DURATION_ENV), "{duration}");
 }

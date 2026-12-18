@@ -61,12 +61,14 @@ fn run() -> Result<(), String> {
     }
     let io_error = |error: io::Error| format!("{path}: {error}");
     let mut events = EventWriter::create(&request.events, start).map_err(io_error)?;
-    if fault("bad-clock") {
-        events
-            .write_event("ready", &[("wall_ns", 1)])
-            .map_err(io_error)?;
-    } else if !fault("no-ready") {
-        events.ready().map_err(io_error)?;
+    if !fault("no-ready") {
+        if fault("bad-clock") {
+            events
+                .write_event("ready", &[("wall_ns", 1)])
+                .map_err(io_error)?;
+        } else {
+            events.ready().map_err(io_error)?;
+        }
     }
     if fault("exit-early") {
         thread::sleep(Duration::from_millis(200));
@@ -78,7 +80,7 @@ fn run() -> Result<(), String> {
         _ if fault("hang") || fault("no-ready") => {}
         Mode::Idle => {}
         Mode::Keystrokes => {
-            let count = request.count.unwrap_or(1000).saturating_sub(short);
+            let count = request.count()?.unwrap_or(1000).saturating_sub(short);
             for index in 0..count {
                 let latency = BASE_LATENCY_NS + (index % 10) * 100_000;
                 events
@@ -88,7 +90,7 @@ fn run() -> Result<(), String> {
             events.done().map_err(io_error)?;
         }
         Mode::Scroll => {
-            let duration_ms = request.duration.map_or(30_000, |duration| {
+            let duration_ms = request.duration()?.map_or(30_000, |duration| {
                 u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
             });
             let mut frames = (duration_ms * 1_000_000 / FRAME_NS)
