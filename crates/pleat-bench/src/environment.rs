@@ -184,8 +184,8 @@ impl SessionState {
     }
 }
 
-/// The longest gap, in milliseconds, between two polls of the session
-/// watcher (it polls every 250 ms). A longer gap means the machine was
+/// The longest gap, in milliseconds, from the start of one lock read of the
+/// session watcher to the end of the next (it polls every 250 ms). A longer gap means the machine was
 /// suspended or the watcher stalled; either way a lock in the gap could be
 /// missed, so the run is rejected. Unlocking takes longer than this.
 pub const MAX_GAP_MS: i64 = 1_000;
@@ -509,13 +509,16 @@ public static class PleatSessionWatch
     }
     // TickCount keeps counting while the machine sleeps, so a long gap
     // between polls shows that the process was frozen.
-    private static int last;
+    // The gap runs from the start of the previous lock read to the end of
+    // this one: the longest time a lock could stay between two reads.
+    private static int lastStart;
     private static void PollOnce()
     {
+        int start = Environment.TickCount;
         int flags = LockFlags();
         int now = Environment.TickCount;
-        int gap = unchecked(now - last);
-        last = now;
+        int gap = unchecked(now - lastStart);
+        lastStart = start;
         lock (Gate)
         {
             if (flags == 0) { locked++; } else if (flags != 1) { lockUnknown++; }
@@ -565,7 +568,7 @@ public static class PleatSessionWatch
         {
             FirstDisplay.WaitOne(2000);
         }
-        last = Environment.TickCount;
+        lastStart = Environment.TickCount;
         poller = new Thread(Poll);
         poller.IsBackground = true;
         poller.Start();
@@ -927,6 +930,27 @@ mod tests {
         let after = watcher.finish();
         assert!(after.counts.contains("lock_unknown=2 "), "{}", after.counts);
         assert!(matches!(after.state, SessionState::Unknown(_)), "{after:?}");
+    }
+
+    /// The gap covers a delay after a lock read: with 400 ms after each read
+    /// and 250 ms between polls, the time from the start of one read to the
+    /// end of the next is over 1 s, although reads end only 650 ms apart.
+    #[cfg(windows)]
+    #[test]
+    fn windows_gap_spans_from_one_read_start_to_the_next_read_end() {
+        const POLL: &str = "int flags = LockFlags();";
+        let script = platform::WATCH_SCRIPT.replace(POLL, &format!("{POLL} Thread.Sleep(400);"));
+        let (Some(watcher), _) = platform::Watcher::start_script(&script) else {
+            panic!("the watcher did not start");
+        };
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let after = watcher.finish();
+        let gap = after
+            .counts
+            .split(' ')
+            .find_map(|pair| pair.strip_prefix("max_gap_ms="))
+            .and_then(|value| value.parse::<i64>().ok());
+        assert!(gap.is_some_and(|gap| gap > MAX_GAP_MS), "{}", after.counts);
     }
 
     /// Runs on an unlocked desktop with the display on, not in CI:
