@@ -6,8 +6,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use pleat_bench::environment::SessionState;
 use pleat_bench::report::{Protocol, Report, Status};
-use pleat_bench::runner::{self, Eviction, Group, Options};
+use pleat_bench::runner::{self, Eviction, Group, Options, SessionCheck};
 
 const TARGET: &str = env!("CARGO_BIN_EXE_pleat-bench-target");
 const LAUNCHER: &str = env!("CARGO_BIN_EXE_pleat-bench");
@@ -59,6 +60,10 @@ fn options(label: &str, groups: &[Group], fault: Option<&str>) -> Options {
         mode_timeout: Duration::from_secs(20),
         manifest_fields: vec![("candidate_commit".to_owned(), "abc1234".to_owned())],
         child_env,
+        session_check: SessionCheck::Given {
+            before: SessionState::Active,
+            after: SessionState::Active,
+        },
     }
 }
 
@@ -105,18 +110,19 @@ fn full_quick_run_reports_every_metric() {
     );
     assert!(metric(&report, "idle_cpu").value.is_some());
     assert_eq!(metric(&report, "distribution_size").status, Status::Skipped);
-    // Quick values, no eviction, the test target, no baseline commit and no
-    // distribution size.
+    // Quick values, no eviction, the test target, no baseline commit, no
+    // distribution size and a given session state.
     assert!(!report.gate_evidence);
     assert_eq!(
         report.not_gate_evidence_reasons.len(),
-        5,
+        6,
         "{:?}",
         report.not_gate_evidence_reasons
     );
     assert_eq!(report.manifest.candidate_commit, "abc1234");
     assert_eq!(report.manifest.baseline_commit, "unavailable");
     assert_eq!(report.manifest.cache_eviction, "none");
+    assert_eq!(report.manifest.session_state, "given");
     assert_eq!(report.manifest.fixture_hashes.len(), 3);
     assert_eq!(
         report
@@ -272,6 +278,8 @@ fn launcher_command_writes_a_report() {
             "size,startup,keystrokes",
         ])
         .args(["--fixtures", &fixtures, "--set", "display_mode=test"])
+        // GitHub's Windows runners have no unlocked desktop session.
+        .arg("--no-session-check")
         .arg("--out")
         .arg(&out)
         .status()
@@ -280,6 +288,7 @@ fn launcher_command_writes_a_report() {
     let text = std::fs::read_to_string(&out).unwrap_or_else(|error| panic!("{error}"));
     let report: Report = serde_json::from_str(&text).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.manifest.display_mode, "test");
+    assert_eq!(report.manifest.session_state, "not checked");
     assert_eq!(metric(&report, "cold_startup_p95").status, Status::Pass);
 }
 
@@ -305,4 +314,63 @@ fn launcher_rejects_bad_usage() {
         .status()
         .unwrap_or_else(|error| panic!("launcher: {error}"));
     assert_eq!(status.code(), Some(2));
+}
+
+fn session_error(before: SessionState, after: SessionState) -> String {
+    let mut options = options("session", &[Group::Size], None);
+    options.session_check = SessionCheck::Given { before, after };
+    match runner::run(&options) {
+        Ok(report) => panic!("run succeeded: {:?}", report.manifest.session_state),
+        Err(message) => message,
+    }
+}
+
+#[test]
+fn locked_session_or_display_off_fails_the_run() {
+    let locked = session_error(SessionState::Locked, SessionState::Active);
+    assert!(
+        locked.contains("session locked before the runs"),
+        "{locked}"
+    );
+    let off = session_error(SessionState::Active, SessionState::DisplayOff);
+    assert!(off.contains("session display off during the runs"), "{off}");
+    assert!(off.contains("discarded"), "{off}");
+    let unknown = session_error(
+        SessionState::Unknown("no probe".to_owned()),
+        SessionState::Active,
+    );
+    assert!(unknown.contains("--no-session-check"), "{unknown}");
+}
+
+#[test]
+fn skipped_session_check_is_not_gate_evidence() {
+    let mut options = options("session-skip", &[Group::Size], None);
+    options.session_check = SessionCheck::Skip;
+    let report = run(&options);
+    assert_eq!(report.manifest.session_state, "not checked");
+    assert!(
+        report
+            .not_gate_evidence_reasons
+            .iter()
+            .any(|reason| reason == "the session state was not checked"),
+        "{:?}",
+        report.not_gate_evidence_reasons
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn session_check_does_not_apply_outside_windows() {
+    let mut options = options("session-detect", &[Group::Size], None);
+    options.session_check = SessionCheck::Detect;
+    let report = run(&options);
+    assert_eq!(report.manifest.session_state, "not applicable");
+    assert!(
+        !report
+            .not_gate_evidence_reasons
+            .iter()
+            .any(|reason| reason.contains("session")),
+        "{:?}",
+        report.not_gate_evidence_reasons
+    );
 }

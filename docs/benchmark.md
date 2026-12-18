@@ -24,7 +24,8 @@ Options: `--only <groups>` (`size,startup,idle,keystrokes,scroll,open`),
 `--distribution <dir>` and `--archive <file>` for the distribution sizes,
 `--set <field>=<value>` for a manifest field that cannot be detected,
 `--fixtures <dir>`, `--out <file>`, `--quick` (short values for testing the
-harness, never gate evidence). `--help` lists them all.
+harness, never gate evidence), `--no-session-check` (see Windows session
+state). `--help` lists them all.
 
 To check the harness itself against the test target:
 
@@ -47,6 +48,39 @@ Cold startup and the 100 MB open evict the file cache before each run.
   says it is not gate evidence.
 
 The manifest records the method.
+
+## Windows session state
+
+On Windows, a locked session, a display that is off, or Modern Standby
+changes startup and idle CPU. On the owner's notebook (2026-12-16 and
+2026-12-17), turning the display off put the machine into Modern Standby and
+locked the session. Once, the harness and the measured program stopped until
+the machine resumed; another time they kept running. Other machines can
+behave differently. The harness therefore watches the session from before the first
+run until after the last, with a PowerShell process and a small C# helper
+that PowerShell compiles. The watch fails when:
+
+- the session of the harness is locked at any poll (every 250 ms);
+- the session display is off at the start or turns off at any time
+  (`GUID_SESSION_DISPLAY_STATUS`; dimmed counts as on);
+- the System log has a Modern Standby entry (Kernel-Power event 506) after
+  the start, by record number, so a clock change does not hide one;
+- more than 1 s passes from the start of one lock read to the end of the
+  next: the machine was suspended or the watcher stalled, and a lock in the
+  gap could be missed, so the run is rejected;
+- the state cannot be read, the System log lost records since the start, or
+  the watcher fails.
+
+Then the harness stops with exit status 2 and writes no report; after the
+runs, it discards their measurements. Open the lid, unlock, keep the display
+on, and run again. The error lists the watcher counts, so each detector can be
+checked. The manifest records the state in `session_state`. A final poll runs
+after the last run; a lock shorter than one poll (250 ms) can be missed.
+
+`--no-session-check` skips the check, for machines without a desktop session
+such as CI runners. The report is then not gate evidence, on any platform.
+Linux runs are not checked: by default `session_state` is `not applicable`
+and does not affect gate evidence.
 
 ## What is measured
 
@@ -94,8 +128,8 @@ sample takes about a second; the report records the sample count.
 
 A report is gate evidence (`gate_evidence: true`) only with the protocol
 values, real cache eviction, the `pleat` binary, every metric group, every
-gated metric measured (so `--distribution` is needed), both commits set and no
-failed metric. Otherwise `not_gate_evidence_reasons` says why. The reference
+gated metric measured (so `--distribution` is needed), both commits set, the
+Windows session state checked and no failed metric. Otherwise `not_gate_evidence_reasons` says why. The reference
 machine and the gating rules are in spec §5 and R-041.
 
 ## Environment manifest
@@ -105,7 +139,8 @@ Detected on Linux from `/etc/os-release`, `/proc`, `lspci`, `vulkaninfo`,
 variables; on Windows from `Get-CimInstance` and `powercfg`. A field that
 cannot be detected is `unavailable`; set it with `--set`. The candidate and
 baseline commits always come from `--set`, because the harness does not know
-which build it measures. Fixture hashes are checked against the fixture
+which build it measures. `session_state` is detected and cannot be set.
+Fixture hashes are checked against the fixture
 manifest before any run.
 
 ## Event file format `pleat-bench-events v1`

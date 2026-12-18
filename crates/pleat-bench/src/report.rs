@@ -34,6 +34,11 @@ pub struct Manifest {
     pub display_mode: String,
     /// Rust toolchain.
     pub toolchain: String,
+    /// Session state from before the first run until after the last, on
+    /// Windows: an unlocked session with the display on. `not applicable` elsewhere, `not checked`
+    /// with `--no-session-check`. Absent in reports from before the check.
+    #[serde(default)]
+    pub session_state: String,
     /// Commit of the measured candidate.
     pub candidate_commit: String,
     /// Commit of the accepted baseline.
@@ -255,6 +260,18 @@ mod tests {
         assert!(!report.failed());
         report.metrics[0].status = Status::Fail;
         assert!(report.failed());
+    }
+
+    #[test]
+    fn report_without_session_state_still_parses() {
+        let report = sample();
+        let mut json = serde_json::to_value(&report).unwrap_or_else(|error| panic!("{error}"));
+        json["manifest"]
+            .as_object_mut()
+            .and_then(|manifest| manifest.remove("session_state"))
+            .unwrap_or_else(|| panic!("no session_state"));
+        let back: Report = serde_json::from_value(json).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(back, report);
     }
 
     #[test]
