@@ -175,7 +175,12 @@ fn unknown_plugin_is_rejected() {
     let plugin = first
         .load(&sample())
         .unwrap_or_else(|error| panic!("{error}"));
+    // The second runtime has its own plugin at the same index, so only the
+    // runtime identity can reject the first runtime's id.
     let mut second = WasmiRuntime::new();
+    second
+        .load(&sample())
+        .unwrap_or_else(|error| panic!("{error}"));
     let mut buffer = abc();
     let error = run_on_selection(&mut buffer, &mut second, plugin);
     assert_eq!(error, Err(PluginError::UnknownPlugin));
