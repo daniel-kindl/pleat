@@ -11,16 +11,13 @@
 //! PID to the file named by `PLEAT_BENCH_TARGET_CHILD_PIDS`). Several faults
 //! are comma-separated, such as `exit-early,spawn-child`.
 
-use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use pleat_bench::events::{
-    COUNT_ENV, DURATION_ENV, EVENTS_ENV, FIXTURE_ENV, HEADER, MODE_ENV, Mode, format_event,
-};
+use pleat_bench::events::{EVENTS_ENV, FIXTURE_ENV, MODE_ENV, Mode};
+use pleat_instrument::{EventWriter, Request};
 
 /// Keystroke latency: 2.0 ms plus 0.1 ms times (index mod 10).
 const BASE_LATENCY_NS: u64 = 2_000_000;
@@ -41,35 +38,21 @@ fn env_number(name: &str, default: u64) -> Result<u64, String> {
     })
 }
 
-struct Events(File);
-
-impl Events {
-    fn write(&mut self, kind: &str, fields: &[(&str, u64)]) -> io::Result<()> {
-        self.0.write_all(format_event(kind, fields).as_bytes())?;
-        self.0.flush()
-    }
-}
-
-fn wall_ns() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX)
-        })
-}
-
 fn run() -> Result<(), String> {
     let start = Instant::now();
-    let path = env(EVENTS_ENV).ok_or(format!("{EVENTS_ENV} is not set"))?;
-    let mode_name = env(MODE_ENV).unwrap_or_else(|| "idle".to_owned());
-    let mode = Mode::parse(&mode_name).ok_or(format!("unknown mode {mode_name:?}"))?;
+    let request = Request::from_env()?.ok_or(format!("{EVENTS_ENV} is not set"))?;
+    let path = request.events.display().to_string();
+    let mode = request.mode;
     let faults = env("PLEAT_BENCH_TARGET_FAULT").unwrap_or_default();
     let fault = |name: &str| faults.split(',').any(|item| item == name);
     let alive = Duration::from_millis(env_number("PLEAT_BENCH_TARGET_ALIVE_MS", 600_000)?);
     if mode != Mode::Idle {
-        let fixture = env(FIXTURE_ENV).ok_or(format!("{FIXTURE_ENV} is not set"))?;
-        if !Path::new(&fixture).is_file() {
-            return Err(format!("fixture {fixture} does not exist"));
+        let fixture = request
+            .fixture
+            .as_ref()
+            .ok_or(format!("{FIXTURE_ENV} is not set"))?;
+        if !fixture.is_file() {
+            return Err(format!("fixture {} does not exist", fixture.display()));
         }
     }
 
@@ -77,16 +60,13 @@ fn run() -> Result<(), String> {
         spawn_child(&path)?;
     }
     let io_error = |error: io::Error| format!("{path}: {error}");
-    let mut events = Events(File::create(&path).map_err(io_error)?);
-    events
-        .0
-        .write_all(format!("{HEADER}\n").as_bytes())
-        .map_err(io_error)?;
-    if !fault("no-ready") {
-        let ready = if fault("bad-clock") { 1 } else { wall_ns() };
+    let mut events = EventWriter::create(&request.events, start).map_err(io_error)?;
+    if fault("bad-clock") {
         events
-            .write("ready", &[("wall_ns", ready)])
+            .write_event("ready", &[("wall_ns", 1)])
             .map_err(io_error)?;
+    } else if !fault("no-ready") {
+        events.ready().map_err(io_error)?;
     }
     if fault("exit-early") {
         thread::sleep(Duration::from_millis(200));
@@ -98,17 +78,19 @@ fn run() -> Result<(), String> {
         _ if fault("hang") || fault("no-ready") => {}
         Mode::Idle => {}
         Mode::Keystrokes => {
-            let count = env_number(COUNT_ENV, 1000)?.saturating_sub(short);
+            let count = request.count.unwrap_or(1000).saturating_sub(short);
             for index in 0..count {
                 let latency = BASE_LATENCY_NS + (index % 10) * 100_000;
                 events
-                    .write("keystroke", &[("latency_ns", latency)])
+                    .write_event("keystroke", &[("latency_ns", latency)])
                     .map_err(io_error)?;
             }
-            events.write("done", &[]).map_err(io_error)?;
+            events.done().map_err(io_error)?;
         }
         Mode::Scroll => {
-            let duration_ms = env_number(DURATION_ENV, 30_000)?;
+            let duration_ms = request.duration.map_or(30_000, |duration| {
+                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+            });
             let mut frames = (duration_ms * 1_000_000 / FRAME_NS)
                 .max(2)
                 .saturating_sub(short);
@@ -117,22 +99,22 @@ fn run() -> Result<(), String> {
             }
             for index in 0..frames {
                 events
-                    .write("frame", &[("present_ns", index * FRAME_NS)])
+                    .write_event("frame", &[("present_ns", index * FRAME_NS)])
                     .map_err(io_error)?;
             }
             thread::sleep(Duration::from_millis(duration_ms));
-            events.write("done", &[]).map_err(io_error)?;
+            events.done().map_err(io_error)?;
         }
         Mode::Open => {
             if short == 0 {
                 events
-                    .write(
+                    .write_event(
                         "open",
                         &[("viewport_ns", OPEN_VIEWPORT_NS), ("full_ns", OPEN_FULL_NS)],
                     )
                     .map_err(io_error)?;
             }
-            events.write("done", &[]).map_err(io_error)?;
+            events.done().map_err(io_error)?;
         }
     }
     if fault("exit-after-done") {

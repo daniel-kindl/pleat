@@ -1,0 +1,288 @@
+//! Benchmark instrumentation of Pleat: writes the event file that the
+//! benchmark harness `pleat-bench` reads (plan increment 4d, spec §5).
+//!
+//! # Event file, format `pleat-bench-events v1`
+//!
+//! The measured program appends one event per line to the file named by
+//! [`EVENTS_ENV`] and flushes after each line. The first line is the header
+//! [`HEADER`]. Each event line is a kind, then `key=value` fields separated by
+//! single spaces; every value is an unsigned decimal integer. A line without
+//! its final LF is incomplete and not read yet.
+//!
+//! Kinds and fields (all times in nanoseconds):
+//!
+//! - `ready wall_ns=<t>`: the first presented frame that accepts input.
+//!   `t` is the wall clock (`SystemTime` since the Unix epoch), the only clock
+//!   that the launcher and the program share.
+//! - `keystroke latency_ns=<d>`: input-event timestamp to presentation of the
+//!   frame showing the character, measured in the program.
+//! - `frame present_ns=<t>`: presentation time of one frame, on the program's
+//!   monotonic clock.
+//! - `open viewport_ns=<d> full_ns=<d>`: open command to the first presented,
+//!   editable viewport, and to the end of the full load.
+//! - `done`: the requested benchmark mode is complete.
+//!
+//! The launcher selects the mode with [`MODE_ENV`] and passes the fixture,
+//! count and duration with [`FIXTURE_ENV`], [`COUNT_ENV`] and
+//! [`DURATION_ENV`]; [`Request`] reads them.
+//!
+//! # Clock
+//!
+//! [`EventWriter`] takes every program time as an [`Instant`], the monotonic
+//! high-resolution clock of the standard library: `QueryPerformanceCounter` on
+//! Windows, `CLOCK_MONOTONIC` on Linux. A time from another clock, such as a
+//! presentation timestamp from the compositor or DXGI, must be converted to an
+//! `Instant` where it is read. This crate needs only `std`.
+
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Environment variable with the path of the event file.
+pub const EVENTS_ENV: &str = "PLEAT_BENCH_EVENTS";
+/// Environment variable with the benchmark mode, see [`Mode`].
+pub const MODE_ENV: &str = "PLEAT_BENCH_MODE";
+/// Environment variable with the fixture path for `keystrokes`, `scroll` and `open`.
+pub const FIXTURE_ENV: &str = "PLEAT_BENCH_FIXTURE";
+/// Environment variable with the keystroke count for `keystrokes`.
+pub const COUNT_ENV: &str = "PLEAT_BENCH_COUNT";
+/// Environment variable with the duration in milliseconds for `scroll`.
+pub const DURATION_ENV: &str = "PLEAT_BENCH_DURATION_MS";
+/// First line of every event file.
+pub const HEADER: &str = "pleat-bench-events v1";
+
+/// What the measured program does after `ready`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Stay idle until killed.
+    Idle,
+    /// Type `COUNT` characters into the fixture, one `keystroke` event each.
+    Keystrokes,
+    /// Scroll through the fixture for `DURATION_MS`, one `frame` event each.
+    Scroll,
+    /// Open the fixture and report one `open` event.
+    Open,
+}
+
+impl Mode {
+    /// Value of [`MODE_ENV`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Keystrokes => "keystrokes",
+            Self::Scroll => "scroll",
+            Self::Open => "open",
+        }
+    }
+
+    /// Parses a value of [`MODE_ENV`].
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Idle, Self::Keystrokes, Self::Scroll, Self::Open]
+            .into_iter()
+            .find(|mode| mode.as_str() == text)
+    }
+}
+
+impl fmt::Display for Mode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// Formats one event line, LF included.
+#[must_use]
+pub fn format_event(kind: &str, fields: &[(&str, u64)]) -> String {
+    let mut line = String::from(kind);
+    for (name, value) in fields {
+        line.push(' ');
+        line.push_str(name);
+        line.push('=');
+        line.push_str(&value.to_string());
+    }
+    line.push('\n');
+    line
+}
+
+/// The wall clock in nanoseconds since the Unix epoch; 0 before the epoch.
+#[must_use]
+pub fn wall_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, nanos)
+}
+
+fn nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// What the launcher asks the program to do, from its environment variables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    /// The event file.
+    pub events: PathBuf,
+    /// The mode; [`Mode::Idle`] when unset.
+    pub mode: Mode,
+    /// The fixture, if given.
+    pub fixture: Option<PathBuf>,
+    /// The keystroke count, if given.
+    pub count: Option<u64>,
+    /// The scroll duration, if given.
+    pub duration: Option<Duration>,
+}
+
+impl Request {
+    /// Reads the request from the process environment. `None` when
+    /// [`EVENTS_ENV`] is unset: the program is not being measured.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the variable when a value is empty or invalid.
+    pub fn from_env() -> Result<Option<Self>, String> {
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// Reads the request through `var`, which returns a variable's value.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_env`](Self::from_env).
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
+        let Some(events) = var(EVENTS_ENV) else {
+            return Ok(None);
+        };
+        if events.is_empty() {
+            return Err(format!("{EVENTS_ENV} is empty"));
+        }
+        let mode = match var(MODE_ENV) {
+            None => Mode::Idle,
+            Some(value) => {
+                Mode::parse(&value).ok_or(format!("{MODE_ENV}={value:?} is not a mode"))?
+            }
+        };
+        let number = |name: &str| {
+            var(name)
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| format!("{name}={value:?} is not a number"))
+                })
+                .transpose()
+        };
+        Ok(Some(Self {
+            events: PathBuf::from(events),
+            mode,
+            fixture: var(FIXTURE_ENV).map(PathBuf::from),
+            count: number(COUNT_ENV)?,
+            duration: number(DURATION_ENV)?.map(Duration::from_millis),
+        }))
+    }
+}
+
+/// Writes the event file. Each method writes one line and flushes it, so the
+/// launcher sees every event at once.
+#[derive(Debug)]
+pub struct EventWriter {
+    file: File,
+    origin: Instant,
+}
+
+impl EventWriter {
+    /// Creates the event file at `path`, replacing it, and writes the header.
+    /// `frame` times count from `origin`.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error from creating or writing the file.
+    pub fn create(path: &Path, origin: Instant) -> io::Result<Self> {
+        let mut file = File::create(path)?;
+        file.write_all(format!("{HEADER}\n").as_bytes())?;
+        file.flush()?;
+        Ok(Self { file, origin })
+    }
+
+    /// Writes one event with any field values. The typed methods below are
+    /// the normal way; tests use this one for chosen values.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error from writing or flushing.
+    pub fn write_event(&mut self, kind: &str, fields: &[(&str, u64)]) -> io::Result<()> {
+        self.file.write_all(format_event(kind, fields).as_bytes())?;
+        self.file.flush()
+    }
+
+    /// `ready`: call when the first frame that accepts input is presented.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error from writing or flushing.
+    pub fn ready(&mut self) -> io::Result<()> {
+        self.write_event("ready", &[("wall_ns", wall_ns())])
+    }
+
+    /// `keystroke`: the input event at `input`, its character presented at
+    /// `presented`.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] if `presented` is before `input`, then
+    /// nothing is written; otherwise an I/O error.
+    pub fn keystroke(&mut self, input: Instant, presented: Instant) -> io::Result<()> {
+        let latency = since(input, presented)?;
+        self.write_event("keystroke", &[("latency_ns", latency)])
+    }
+
+    /// `frame`: one frame presented at `presented`.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] if `presented` is before the origin,
+    /// then nothing is written; otherwise an I/O error.
+    pub fn frame(&mut self, presented: Instant) -> io::Result<()> {
+        let time = since(self.origin, presented)?;
+        self.write_event("frame", &[("present_ns", time)])
+    }
+
+    /// `open`: the open command at `start`, the first editable viewport
+    /// presented at `viewport`, the full load finished at `full`.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] if `viewport` or `full` is before
+    /// `start`, then nothing is written; otherwise an I/O error.
+    pub fn open(&mut self, start: Instant, viewport: Instant, full: Instant) -> io::Result<()> {
+        let viewport = since(start, viewport)?;
+        let full = since(start, full)?;
+        self.write_event("open", &[("viewport_ns", viewport), ("full_ns", full)])
+    }
+
+    /// `done`: the requested mode is complete.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error from writing or flushing.
+    pub fn done(&mut self) -> io::Result<()> {
+        self.write_event("done", &[])
+    }
+}
+
+/// Nanoseconds from `earlier` to `later`; an error if `later` is earlier, so
+/// a clock mistake never becomes a valid-looking zero.
+fn since(earlier: Instant, later: Instant) -> io::Result<u64> {
+    later
+        .checked_duration_since(earlier)
+        .map(nanos)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an event time is before the time it is measured from",
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests;

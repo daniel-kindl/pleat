@@ -149,6 +149,7 @@ name = "pleat-bench"
 version = "0.0.0"
 dependencies = [
  "pleat-fixtures",
+ "pleat-instrument",
  "serde",
  "serde_json",
  "sha2",
@@ -160,6 +161,10 @@ version = "0.0.0"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "pleat-instrument"
+version = "0.0.0"
 
 [[package]]
 name = "pleat-kernel"

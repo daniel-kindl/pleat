@@ -171,4 +171,7 @@ is read only when its LF is written. Times are nanoseconds.
 In `idle` mode the program writes `ready` and waits. In every mode the
 program keeps running until the launcher kills it; exiting on its own is a
 failed run. The editor writes these events through its benchmark
-hooks (plan increment 4d).
+hooks (plan increment 4d) with `EventWriter` from the `pleat-instrument` crate,
+which also defines the format; the test target uses the same writer. The writer
+takes program times as `Instant`s (QPC on Windows, `CLOCK_MONOTONIC` on Linux)
+and refuses an event time before the time it is measured from.
