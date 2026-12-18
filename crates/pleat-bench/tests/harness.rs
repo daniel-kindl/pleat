@@ -154,6 +154,19 @@ fn missing_ready_event_times_out() {
 }
 
 #[test]
+fn no_ready_wins_over_a_bad_clock() {
+    // `no-ready` suppresses every ready event, also the bad-clock one, so the
+    // run times out instead of failing on the clock.
+    let mut options = options(
+        "no-ready-bad-clock",
+        &[Group::Startup],
+        Some("no-ready,bad-clock"),
+    );
+    options.ready_timeout = Duration::from_millis(500);
+    assert_failed(&run(&options), "cold_startup_p95", "timeout");
+}
+
+#[test]
 fn premature_exit_fails_the_idle_metrics() {
     let report = run(&options("exit-early", &[Group::Idle], Some("exit-early")));
     assert_failed(&report, "idle_memory_max", "exited");

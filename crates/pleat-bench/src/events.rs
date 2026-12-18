@@ -1,77 +1,15 @@
-//! Instrumentation event file, format `pleat-bench-events v1`.
+//! Reads the instrumentation event file, format `pleat-bench-events v1`.
 //!
-//! The measured program appends one event per line to the file named by
-//! [`EVENTS_ENV`] and flushes after each line. The first line is the header
-//! [`HEADER`]. Each event line is a kind, then `key=value` fields separated by
-//! single spaces; every value is an unsigned decimal integer. A line without
-//! its final LF is incomplete and not read yet. Writing needs only `std`.
-//!
-//! Kinds and fields (all times in nanoseconds):
-//!
-//! - `ready wall_ns=<t>`: the first presented frame that accepts input.
-//!   `t` is the wall clock (`SystemTime` since the Unix epoch), the only clock
-//!   that the launcher and the program share.
-//! - `keystroke latency_ns=<d>`: input-event timestamp to presentation of the
-//!   frame showing the character, measured in the program.
-//! - `frame present_ns=<t>`: presentation time of one frame, on the program's
-//!   monotonic clock.
-//! - `open viewport_ns=<d> full_ns=<d>`: open command to the first presented,
-//!   editable viewport, and to the end of the full load.
-//! - `done`: the requested benchmark mode is complete.
-//!
-//! The launcher selects the mode with [`MODE_ENV`] and passes the fixture,
-//! count and duration with [`FIXTURE_ENV`], [`COUNT_ENV`] and
-//! [`DURATION_ENV`].
+//! The format, its constants and the writer are in `pleat_instrument`, which
+//! the measured program uses; this module re-exports the constants and parses
+//! the file.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Environment variable with the path of the event file.
-pub const EVENTS_ENV: &str = "PLEAT_BENCH_EVENTS";
-/// Environment variable with the benchmark mode, see [`Mode`].
-pub const MODE_ENV: &str = "PLEAT_BENCH_MODE";
-/// Environment variable with the fixture path for `keystrokes`, `scroll` and `open`.
-pub const FIXTURE_ENV: &str = "PLEAT_BENCH_FIXTURE";
-/// Environment variable with the keystroke count for `keystrokes`.
-pub const COUNT_ENV: &str = "PLEAT_BENCH_COUNT";
-/// Environment variable with the duration in milliseconds for `scroll`.
-pub const DURATION_ENV: &str = "PLEAT_BENCH_DURATION_MS";
-/// First line of every event file.
-pub const HEADER: &str = "pleat-bench-events v1";
-
-/// What the measured program does after `ready`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    /// Stay idle until killed.
-    Idle,
-    /// Type `COUNT` characters into the fixture, one `keystroke` event each.
-    Keystrokes,
-    /// Scroll through the fixture for `DURATION_MS`, one `frame` event each.
-    Scroll,
-    /// Open the fixture and report one `open` event.
-    Open,
-}
-
-impl Mode {
-    /// Value of [`MODE_ENV`].
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Keystrokes => "keystrokes",
-            Self::Scroll => "scroll",
-            Self::Open => "open",
-        }
-    }
-
-    /// Parses a value of [`MODE_ENV`].
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        [Self::Idle, Self::Keystrokes, Self::Scroll, Self::Open]
-            .into_iter()
-            .find(|mode| mode.as_str() == text)
-    }
-}
+pub use pleat_instrument::{
+    COUNT_ENV, DURATION_ENV, EVENTS_ENV, FIXTURE_ENV, HEADER, MODE_ENV, Mode, format_event,
+};
 
 /// One event line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,20 +44,6 @@ impl fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
-
-/// Formats one event line, LF included.
-#[must_use]
-pub fn format_event(kind: &str, fields: &[(&str, u64)]) -> String {
-    let mut line = String::from(kind);
-    for (name, value) in fields {
-        line.push(' ');
-        line.push_str(name);
-        line.push('=');
-        line.push_str(&value.to_string());
-    }
-    line.push('\n');
-    line
-}
 
 /// Parses the complete lines of an event file. An empty file or a file with
 /// only an incomplete first line has no events yet.
@@ -207,6 +131,34 @@ mod tests {
         assert_eq!(events[0].field("wall_ns"), Some(1_765_000_000_000_000_000));
         assert_eq!(events[3].field("full_ns"), Some(400_000_000));
         assert_eq!(events[4].fields.len(), 0);
+    }
+
+    /// The program's writer and the launcher's parser agree on every kind.
+    #[test]
+    fn writer_output_parses() {
+        use std::time::{Duration, Instant};
+
+        let path =
+            std::env::temp_dir().join(format!("pleat-bench-writer-{}.events", std::process::id()));
+        let origin = Instant::now();
+        let ms = Duration::from_millis;
+        let mut writer = pleat_instrument::EventWriter::create(&path, origin)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let written = writer
+            .ready()
+            .and_then(|()| writer.keystroke(origin, origin + ms(3)))
+            .and_then(|()| writer.frame(origin + ms(7)))
+            .and_then(|()| writer.open(origin, origin + ms(150), origin + ms(400)))
+            .and_then(|()| writer.done());
+        written.unwrap_or_else(|error| panic!("{error}"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{error}"));
+        let _ = std::fs::remove_file(&path);
+        let events = parse(&text).unwrap_or_else(|error| panic!("{error}"));
+        let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
+        assert_eq!(kinds, ["ready", "keystroke", "frame", "open", "done"]);
+        assert_eq!(events[1].field("latency_ns"), Some(3_000_000));
+        assert_eq!(events[2].field("present_ns"), Some(7_000_000));
+        assert_eq!(events[3].field("full_ns"), Some(400_000_000));
     }
 
     #[test]

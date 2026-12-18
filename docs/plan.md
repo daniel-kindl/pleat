@@ -109,6 +109,7 @@ Work: the presentation-timestamp mechanism chosen by the owner (see Risks), and 
 Verification: harness reports from the prototype on Linux CI (functional, not gated) and one local run on Bazzite.
 Needs OK: creating the GPUI fork under the owner's account (decision (a) is approved); `/dev/uinput` access on Bazzite; a size exception if the gate flags.
 Done when: the harness produces a full protocol report from the prototype on Bazzite.
+Built ahead of 4a (owner, 2026-12-18): the `pleat-instrument` crate with the event format, the launcher request parser and the event writer on the monotonic clock; `pleat-bench` and its test target use it. The hooks in the app and the presentation timestamps wait for 4a and the GPUI fork.
 
 ### 5. Feasibility run and report (R-048 gate)
 Depends on: 1, 2, 4a–4d
