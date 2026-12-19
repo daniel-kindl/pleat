@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, Pixels, Point, ScrollDelta,
-    ScrollEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, PaintQuad, Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
+    point, prelude::*, px, relative, rgb, rgba, size,
 };
 use pleat_kernel::{Buffer, Selection};
 
@@ -250,7 +250,12 @@ impl Editor {
         self.selection_changed(window, cx);
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
             self.selecting = false;
             return;
@@ -730,7 +735,8 @@ impl Element for TextElement {
                 window.paint_quad(caret);
             }
         });
-        self.editor.update(cx, |editor, _| editor.layout = Some(layout));
+        self.editor
+            .update(cx, |editor, _| editor.layout = Some(layout));
     }
 }
 

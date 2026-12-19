@@ -71,24 +71,25 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             return Err(error("a step after close".to_owned()));
         }
         let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
-        let step = match command {
-            "compositor" if !argument.is_empty() => Step::Compositor(argument.to_owned()),
-            "type" if !argument.is_empty() => Step::Type(argument.to_owned()),
-            "key" if !argument.is_empty() => Step::Key(argument.to_owned()),
-            "scroll" => Step::Scroll(
-                argument
-                    .parse()
-                    .map_err(|_| error(format!("scroll needs a line count, got {argument:?}")))?,
-            ),
-            "expect-top-line" => Step::ExpectTopLine(argument.parse().map_err(|_| {
-                error(format!("expect-top-line needs a line, got {argument:?}"))
-            })?),
-            "close" if argument.is_empty() => Step::Close,
-            "compositor" | "type" | "key" => {
-                return Err(error(format!("{command} needs an argument")));
-            }
-            _ => return Err(error(format!("unknown step {text:?}"))),
-        };
+        let step =
+            match command {
+                "compositor" if !argument.is_empty() => Step::Compositor(argument.to_owned()),
+                "type" if !argument.is_empty() => Step::Type(argument.to_owned()),
+                "key" if !argument.is_empty() => Step::Key(argument.to_owned()),
+                "scroll" => {
+                    Step::Scroll(argument.parse().map_err(|_| {
+                        error(format!("scroll needs a line count, got {argument:?}"))
+                    })?)
+                }
+                "expect-top-line" => Step::ExpectTopLine(argument.parse().map_err(|_| {
+                    error(format!("expect-top-line needs a line, got {argument:?}"))
+                })?),
+                "close" if argument.is_empty() => Step::Close,
+                "compositor" | "type" | "key" => {
+                    return Err(error(format!("{command} needs an argument")));
+                }
+                _ => return Err(error(format!("unknown step {text:?}"))),
+            };
         steps.push(step);
     }
     if steps.last() != Some(&Step::Close) {
@@ -125,7 +126,11 @@ mod tests {
         let cases = [
             ("jump 3\nclose", 1, "unknown step \"jump 3\""),
             ("scroll x\nclose", 1, "scroll needs a line count, got \"x\""),
-            ("expect-top-line -1\nclose", 1, "expect-top-line needs a line, got \"-1\""),
+            (
+                "expect-top-line -1\nclose",
+                1,
+                "expect-top-line needs a line, got \"-1\"",
+            ),
             ("type\nclose", 1, "type needs an argument"),
             ("close\nkey a", 2, "a step after close"),
             ("key a\n", 1, "the script must end with close"),

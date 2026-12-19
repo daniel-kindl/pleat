@@ -79,10 +79,8 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
             }
             Ok(()) => schedule(Rc::clone(&run), index + 1, window),
             Err(message) => {
-                *run.outcome.borrow_mut() = Some(Err(format!(
-                    "step {} ({step}): {message}",
-                    index + 1
-                )));
+                *run.outcome.borrow_mut() =
+                    Some(Err(format!("step {} ({step}): {message}", index + 1)));
                 cx.quit();
             }
         }
