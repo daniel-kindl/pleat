@@ -26,9 +26,13 @@ dbg_macro = "warn"
 todo = "warn"
 print_stdout = "warn"
 
-# Small, fast release binaries (spec R-041 budgets). The panic strategy is
-# left at the default until the architecture plan decides it.
+# Small release binaries (spec R-041 budgets). `opt-level = "s"` and
+# `panic = "abort"` follow the GPUI probe (owner decision, plan, Risks): the
+# default profile gave a 22.1 MB binary, over the 20 MB ceiling. With abort,
+# a panic runs the panic hook (R-040) and ends the process without unwinding.
 [profile.release]
+opt-level = "s"
+panic = "abort"
 lto = "fat"
 codegen-units = 1
 strip = true
