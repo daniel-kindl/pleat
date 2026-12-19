@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Checks that a headless display server and the Mesa lavapipe Vulkan driver
 # can present frames, the environment the GPUI smoke suite needs (R-003,
-# AC-003). Usage: display-check.sh xvfb|weston
+# AC-003). Usage: display-check.sh xvfb|weston [command [argument...]]
+# With a command, runs it on that display after the checks pass and exits with
+# its status, for example the smoke suite: display-check.sh weston
+# scripts/smoke.sh target/release/pleat.
 # Needs: Xvfb or weston, vulkaninfo and vkcube (vulkan-tools), lavapipe.
 # PLEAT_DISPLAY_SURFACE_ONLY=1 accepts a presentable Wayland surface instead
 # of presented frames where no Wayland cube exists (Ubuntu 22.04 only).
 set -euo pipefail
 
-mode=${1:?usage: display-check.sh xvfb|weston}
+mode=${1:?usage: display-check.sh xvfb|weston [command [argument...]]}
+shift
 
 # Load only lavapipe, so no check can pass on a hardware driver (AC-003).
 # Loaders before 1.3.207 (Ubuntu 22.04) read VK_ICD_FILENAMES. Newer Mesa
@@ -139,16 +143,28 @@ else
     exit 1
   fi
   echo "$mode: lavapipe offers a presentable Wayland surface (no Wayland cube to present frames)"
-  exit 0
+  cube=()
 fi
-if ! timeout 120 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
-  echo "vkcube failed under $mode" >&2
-  cat "$runtime/vkcube.log" "$runtime/server.log" >&2
-  exit 1
+if ((${#cube[@]} > 0)); then
+  if ! timeout 120 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
+    echo "vkcube failed under $mode" >&2
+    cat "$runtime/vkcube.log" "$runtime/server.log" >&2
+    exit 1
+  fi
+  if ! grep -q 'Selected GPU .*llvmpipe' "$runtime/vkcube.log"; then
+    echo "vkcube did not render on lavapipe:" >&2
+    cat "$runtime/vkcube.log" >&2
+    exit 1
+  fi
+  echo "$mode: presented 120 frames with lavapipe"
 fi
-if ! grep -q 'Selected GPU .*llvmpipe' "$runtime/vkcube.log"; then
-  echo "vkcube did not render on lavapipe:" >&2
-  cat "$runtime/vkcube.log" >&2
-  exit 1
+
+if (($# > 0)); then
+  status=0
+  "$@" || status=$?
+  if ((status != 0)); then
+    echo "$mode server log:" >&2
+    cat "$runtime/server.log" >&2
+  fi
+  exit "$status"
 fi
-echo "$mode: presented 120 frames with lavapipe"
