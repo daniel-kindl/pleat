@@ -96,6 +96,8 @@ struct Layout {
 struct LaidOutLine {
     /// The line number, counted from 0.
     line: usize,
+    /// Whether paint drew the line; false until then and after an error.
+    painted: bool,
     /// The byte range of the line without its line break.
     range: Range<usize>,
     shaped: ShapedLine,
@@ -154,13 +156,14 @@ impl Editor {
     }
 
     /// The first line drawn at the top of the text in the last frame,
-    /// counted from 0.
+    /// counted from 0. `None` if that line was not painted.
     pub fn painted_top_line(&self) -> Option<usize> {
         let layout = self.layout.as_ref()?;
         layout
             .lines
             .iter()
             .find(|line| line.origin.y + layout.line_height > layout.bounds.top())
+            .filter(|line| line.painted)
             .map(|line| line.line)
     }
 
@@ -738,6 +741,7 @@ impl Element for TextElement {
             }
             lines.push(LaidOutLine {
                 line,
+                painted: false,
                 range,
                 shaped,
                 origin,
@@ -786,7 +790,8 @@ impl Element for TextElement {
             for quad in prepainted.selection.drain(..) {
                 window.paint_quad(quad);
             }
-            for line in &layout.lines {
+            for line in &mut layout.lines {
+                line.painted = true;
                 if let Err(error) = line.shaped.paint(
                     line.origin,
                     layout.line_height,
@@ -795,6 +800,7 @@ impl Element for TextElement {
                     window,
                     cx,
                 ) {
+                    line.painted = false;
                     eprintln!("pleat: cannot paint a line: {error:#}");
                 }
             }
