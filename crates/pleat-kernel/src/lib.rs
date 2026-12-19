@@ -209,6 +209,74 @@ impl Buffer {
         self.len() == 0
     }
 
+    /// The number of lines. Lines end at LF, CRLF or CR (R-008). An empty
+    /// text has one line, and a final line break starts an empty last line.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.rope.len_lines()
+    }
+
+    /// The byte range of line `line` without its line break, or `None` if
+    /// there is no such line.
+    #[must_use]
+    pub fn line_range(&self, line: usize) -> Option<Range<usize>> {
+        if line >= self.rope.len_lines() {
+            return None;
+        }
+        let start = self.rope.line_to_byte(line);
+        let slice = self.rope.line(line);
+        let mut end = start + slice.len_bytes();
+        let ends_with = |end: usize, byte: u8| end > start && self.rope.byte(end - 1) == byte;
+        if ends_with(end, b'\n') {
+            end -= 1;
+            if ends_with(end, b'\r') {
+                end -= 1;
+            }
+        } else if ends_with(end, b'\r') {
+            end -= 1;
+        }
+        Some(start..end)
+    }
+
+    /// The line that holds `offset`. A line break belongs to the line it
+    /// ends; the end of the text belongs to the last line.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditError`] if the offset is past the text or inside a
+    /// character.
+    pub fn line_of(&self, offset: usize) -> Result<usize, EditError> {
+        self.check_offset(offset)?;
+        Ok(self.rope.byte_to_line(offset))
+    }
+
+    /// The text length in UTF-16 code units, as platform text input counts
+    /// it.
+    #[must_use]
+    pub fn len_utf16(&self) -> usize {
+        self.rope.len_utf16_cu()
+    }
+
+    /// The UTF-16 code unit offset of byte offset `offset`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditError`] if the offset is past the text or inside a
+    /// character.
+    pub fn offset_to_utf16(&self, offset: usize) -> Result<usize, EditError> {
+        self.check_offset(offset)?;
+        Ok(self.rope.char_to_utf16_cu(self.rope.byte_to_char(offset)))
+    }
+
+    /// The byte offset of UTF-16 code unit offset `utf16`. An offset past the
+    /// text gives the text length; one between the two halves of a surrogate
+    /// pair gives the start of that character.
+    #[must_use]
+    pub fn utf16_to_offset(&self, utf16: usize) -> usize {
+        let utf16 = utf16.min(self.rope.len_utf16_cu());
+        self.rope.char_to_byte(self.rope.utf16_cu_to_char(utf16))
+    }
+
     /// The document revision. It starts at 0 and rises by one with each
     /// change to the text.
     #[must_use]
