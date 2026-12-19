@@ -748,7 +748,8 @@ impl Element for TextElement {
                 bounds,
                 line_height,
                 lines,
-                caret: caret.as_ref().map(|quad| quad.bounds),
+                // Set in paint, only when the caret is painted.
+                caret: None,
             },
             selection: selection_quads,
             caret,
@@ -772,7 +773,7 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.editor.clone()),
             cx,
         );
-        let layout = std::mem::replace(
+        let mut layout = std::mem::replace(
             &mut prepainted.layout,
             Layout {
                 bounds,
@@ -781,7 +782,7 @@ impl Element for TextElement {
                 caret: None,
             },
         );
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        layout.caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for quad in prepainted.selection.drain(..) {
                 window.paint_quad(quad);
             }
@@ -797,11 +798,13 @@ impl Element for TextElement {
                     eprintln!("pleat: cannot paint a line: {error:#}");
                 }
             }
-            if focus_handle.is_focused(window)
-                && let Some(caret) = prepainted.caret.take()
-            {
-                window.paint_quad(caret);
-            }
+            let caret = prepainted
+                .caret
+                .take()
+                .filter(|_| focus_handle.is_focused(window))?;
+            let painted = caret.bounds;
+            window.paint_quad(caret);
+            Some(painted)
         });
         let scroll_x = prepainted.scroll_x;
         self.editor.update(cx, |editor, _| {
