@@ -89,9 +89,13 @@ struct Layout {
     bounds: Bounds<Pixels>,
     line_height: Pixels,
     lines: Vec<LaidOutLine>,
+    /// Where the caret was drawn, if its line was laid out.
+    caret: Option<Bounds<Pixels>>,
 }
 
 struct LaidOutLine {
+    /// The line number, counted from 0.
+    line: usize,
     /// The byte range of the line without its line break.
     range: Range<usize>,
     shaped: ShapedLine,
@@ -108,6 +112,10 @@ pub struct Editor {
     /// The first visible line, in lines from the top. Fractional while a
     /// pixel scroll is between lines.
     scroll_lines: f32,
+    /// How far the text is scrolled to the left.
+    scroll_x: Pixels,
+    /// Set when the caret moved: the next frame scrolls sideways to show it.
+    follow_caret_x: bool,
     layout: Option<Layout>,
     status: SharedString,
     selecting: bool,
@@ -122,6 +130,8 @@ impl Editor {
             focus_handle: cx.focus_handle(),
             marked_range: None,
             scroll_lines: 0.,
+            scroll_x: px(0.),
+            follow_caret_x: false,
             layout: None,
             status: SharedString::default(),
             selecting: false,
@@ -139,8 +149,31 @@ impl Editor {
     }
 
     /// The first visible line, counted from 0.
-    pub fn top_line(&self) -> usize {
+    fn top_line(&self) -> usize {
         floor_to_line(self.scroll_lines)
+    }
+
+    /// The first line drawn at the top of the text in the last frame,
+    /// counted from 0.
+    pub fn painted_top_line(&self) -> Option<usize> {
+        let layout = self.layout.as_ref()?;
+        layout
+            .lines
+            .iter()
+            .find(|line| line.origin.y + layout.line_height > layout.bounds.top())
+            .map(|line| line.line)
+    }
+
+    /// Whether the last frame drew the whole caret inside the text bounds.
+    pub fn caret_drawn_inside(&self) -> bool {
+        self.layout.as_ref().is_some_and(|layout| {
+            layout.caret.is_some_and(|caret| {
+                caret.left() >= layout.bounds.left()
+                    && caret.right() <= layout.bounds.right()
+                    && caret.top() >= layout.bounds.top()
+                    && caret.bottom() <= layout.bounds.bottom()
+            })
+        })
     }
 
     /// Where the text was laid out in the last frame.
@@ -273,6 +306,9 @@ impl Editor {
             ScrollDelta::Pixels(delta) => -f32::from(delta.y) / f32::from(window.line_height()),
         };
         self.scroll_to(self.scroll_lines + lines);
+        // The frame clamps the right end, where it knows the line widths.
+        let sideways = event.delta.pixel_delta(window.line_height()).x;
+        self.scroll_x = (self.scroll_x - sideways).max(px(0.));
         cx.notify();
     }
 
@@ -322,8 +358,10 @@ impl Editor {
         cx.notify();
     }
 
-    /// Scrolls the least distance that shows the caret's whole line.
+    /// Scrolls the least distance that shows the caret's whole line; the
+    /// next frame scrolls sideways to the caret.
     fn scroll_to_caret(&mut self) {
+        self.follow_caret_x = true;
         let Ok(line) = self.buffer.line_of(self.buffer.selection().head()) else {
             return;
         };
@@ -584,6 +622,8 @@ struct Prepainted {
     layout: Layout,
     selection: Vec<PaintQuad>,
     caret: Option<PaintQuad>,
+    /// The sideways scroll this frame used.
+    scroll_x: Pixels,
 }
 
 impl Element for TextElement {
@@ -631,9 +671,9 @@ impl Element for TextElement {
         let selection = buffer.selection();
         let caret_line = buffer.line_of(selection.head()).ok();
 
-        let mut lines = Vec::new();
-        let mut selection_quads = Vec::new();
-        let mut caret = None;
+        // Shape the visible lines first: the sideways scroll depends on the
+        // caret's position and the line widths.
+        let mut shaped_lines = Vec::new();
         for (row, line) in (top..buffer.line_count()).take(rows).enumerate() {
             let Some(range) = buffer.line_range(line) else {
                 break;
@@ -643,11 +683,32 @@ impl Element for TextElement {
             let shaped = window
                 .text_system()
                 .shape_line(text, font_size, &runs, None);
+            shaped_lines.push((row, line, range, shaped));
+        }
+        let caret_width = px(2.);
+        let caret_x = shaped_lines
+            .iter()
+            .find(|(_, line, _, _)| caret_line == Some(*line))
+            .map(|(_, _, range, shaped)| shaped.x_for_index(selection.head() - range.start));
+        let widest = shaped_lines
+            .iter()
+            .map(|(_, _, _, shaped)| shaped.width)
+            .fold(px(0.), Pixels::max);
+        let scroll_x = horizontal_scroll(
+            editor.scroll_x,
+            editor.follow_caret_x.then_some(caret_x).flatten(),
+            widest + caret_width,
+            bounds.size.width - caret_width,
+        );
+
+        let mut lines = Vec::new();
+        let mut selection_quads = Vec::new();
+        let mut caret = None;
+        for (row, line, range, shaped) in shaped_lines {
             let origin = point(
-                bounds.left(),
+                bounds.left() - scroll_x,
                 bounds.top() + line_height * line_to_f32(row) - offset_y,
             );
-
             let start = selection.start().max(range.start);
             let end = selection.end().min(range.end);
             if !selection.is_empty() && start <= end && selection.start() <= range.end {
@@ -668,11 +729,15 @@ impl Element for TextElement {
             if caret_line == Some(line) {
                 let x = shaped.x_for_index(selection.head() - range.start);
                 caret = Some(fill(
-                    Bounds::new(point(origin.x + x, origin.y), size(px(2.), line_height)),
+                    Bounds::new(
+                        point(origin.x + x, origin.y),
+                        size(caret_width, line_height),
+                    ),
                     rgb(0x0020_40c0),
                 ));
             }
             lines.push(LaidOutLine {
+                line,
                 range,
                 shaped,
                 origin,
@@ -683,9 +748,11 @@ impl Element for TextElement {
                 bounds,
                 line_height,
                 lines,
+                caret: caret.as_ref().map(|quad| quad.bounds),
             },
             selection: selection_quads,
             caret,
+            scroll_x,
         }
     }
 
@@ -711,6 +778,7 @@ impl Element for TextElement {
                 bounds,
                 line_height: px(0.),
                 lines: Vec::new(),
+                caret: None,
             },
         );
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -735,8 +803,12 @@ impl Element for TextElement {
                 window.paint_quad(caret);
             }
         });
-        self.editor
-            .update(cx, |editor, _| editor.layout = Some(layout));
+        let scroll_x = prepainted.scroll_x;
+        self.editor.update(cx, |editor, _| {
+            editor.layout = Some(layout);
+            editor.scroll_x = scroll_x;
+            editor.follow_caret_x = false;
+        });
     }
 }
 
@@ -775,6 +847,26 @@ fn text_runs(
     .collect()
 }
 
+/// The sideways scroll of a frame: `current`, moved the least distance that
+/// shows the caret at `caret_x` when it follows the caret, and kept between 0
+/// and the end of the widest line.
+fn horizontal_scroll(
+    current: Pixels,
+    caret_x: Option<Pixels>,
+    content_width: Pixels,
+    view_width: Pixels,
+) -> Pixels {
+    let mut scroll = current;
+    if let Some(x) = caret_x {
+        if x < scroll {
+            scroll = x;
+        } else if x > scroll + view_width {
+            scroll = x - view_width;
+        }
+    }
+    scroll.min(content_width - view_width).max(px(0.))
+}
+
 /// The whole lines in `lines`, for a non-negative, finite line position.
 fn floor_to_line(lines: f32) -> usize {
     #[expect(
@@ -793,4 +885,42 @@ fn line_to_f32(line: usize) -> f32 {
     )]
     let line = line as f32;
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::px;
+
+    use super::horizontal_scroll;
+
+    #[test]
+    fn sideways_scroll_follows_the_caret_by_the_least_distance() {
+        // A 1000 px line in a 300 px view.
+        let (content, view) = (px(1000.), px(300.));
+        assert_eq!(
+            horizontal_scroll(px(0.), Some(px(950.)), content, view),
+            px(650.)
+        );
+        assert_eq!(
+            horizontal_scroll(px(650.), Some(px(700.)), content, view),
+            px(650.)
+        );
+        assert_eq!(
+            horizontal_scroll(px(650.), Some(px(100.)), content, view),
+            px(100.)
+        );
+        assert_eq!(
+            horizontal_scroll(px(650.), Some(px(0.)), content, view),
+            px(0.)
+        );
+    }
+
+    #[test]
+    fn sideways_scroll_stays_between_zero_and_the_widest_line() {
+        let (content, view) = (px(1000.), px(300.));
+        assert_eq!(horizontal_scroll(px(5000.), None, content, view), px(700.));
+        assert_eq!(horizontal_scroll(px(-20.), None, content, view), px(0.));
+        // Text narrower than the view never scrolls.
+        assert_eq!(horizontal_scroll(px(50.), None, px(200.), view), px(0.));
+    }
 }

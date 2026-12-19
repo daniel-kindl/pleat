@@ -54,22 +54,32 @@ fn main() -> ExitCode {
             open_window(buffer, path, steps, app_outcome, cx);
         });
 
-    if !smoke_run {
-        return ExitCode::SUCCESS;
-    }
-    match outcome.borrow_mut().take() {
-        Some(Ok(compositor)) => {
-            eprintln!("smoke: passed ({compositor})");
+    match outcome_report(smoke_run, outcome.borrow_mut().take()) {
+        Ok(Some(message)) => {
+            eprintln!("{message}");
             ExitCode::SUCCESS
         }
-        Some(Err(message)) => {
-            eprintln!("smoke: FAIL: {message}");
+        Ok(None) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
             ExitCode::FAILURE
         }
-        None => {
-            eprintln!("smoke: FAIL: pleat quit before the script ended");
-            ExitCode::FAILURE
-        }
+    }
+}
+
+/// What pleat reports when the app ends: a message on success, if any, or a
+/// failure. A failure to open the window fails every run; a smoke run fails
+/// unless its script reached the end.
+fn outcome_report(
+    smoke_run: bool,
+    outcome: Option<Result<String, String>>,
+) -> Result<Option<String>, String> {
+    match (smoke_run, outcome) {
+        (true, Some(Ok(compositor))) => Ok(Some(format!("smoke: passed ({compositor})"))),
+        (true, Some(Err(message))) => Err(format!("smoke: FAIL: {message}")),
+        (true, None) => Err("smoke: FAIL: pleat quit before the script ended".to_owned()),
+        (false, Some(Err(message))) => Err(format!("pleat: {message}")),
+        (false, _) => Ok(None),
     }
 }
 
@@ -101,11 +111,41 @@ fn open_window(
             Err(error) => Err(error),
         };
         if let Err(error) = result {
-            eprintln!("pleat: cannot open the window: {error:#}");
             *outcome.borrow_mut() = Some(Err(format!("cannot open the window: {error:#}")));
             cx.update(|cx| cx.quit());
         }
     })
     .detach();
     cx.activate(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outcome_report;
+
+    #[test]
+    fn a_window_that_did_not_open_fails_every_run() {
+        let failed = || Some(Err("cannot open the window: no display".to_owned()));
+        assert_eq!(
+            outcome_report(false, failed()),
+            Err("pleat: cannot open the window: no display".to_owned())
+        );
+        assert_eq!(
+            outcome_report(true, failed()),
+            Err("smoke: FAIL: cannot open the window: no display".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_smoke_run_passes_only_at_the_end_of_its_script() {
+        assert_eq!(
+            outcome_report(true, Some(Ok("X11".to_owned()))),
+            Ok(Some("smoke: passed (X11)".to_owned()))
+        );
+        assert_eq!(
+            outcome_report(true, None),
+            Err("smoke: FAIL: pleat quit before the script ended".to_owned())
+        );
+        assert_eq!(outcome_report(false, None), Ok(None));
+    }
 }

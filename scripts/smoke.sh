@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Automated smoke suite of the prototype (plan increment 4a, R-003, AC-003,
 # R-048). Opens a generated file in the pleat binary, drives
-# tests/smoke/basic.script through the binary's in-process driver
+# the scripts in tests/smoke through the binary's in-process driver
 # (PLEAT_SMOKE_SCRIPT) on the real platform window, and checks the saved
 # bytes and a clean exit.
 # Usage: scripts/smoke.sh <pleat binary>
@@ -30,6 +30,33 @@ case "$(uname -s)" in
     ;;
 esac
 
+# Runs one script on a file and checks the exit status, the driver's report
+# and the saved bytes. Usage: run_case <name> <input> <expected> <script>
+run_case() {
+  local name=$1 input=$2 expected=$3 script=$4 status=0
+  {
+    printf 'compositor %s\n' "$compositor"
+    cat "$script"
+  } >"$work/$name.script"
+  PLEAT_SMOKE_SCRIPT=$work/$name.script timeout 180 "$binary" "$input" \
+    >"$work/$name.log" 2>&1 || status=$?
+  cat "$work/$name.log"
+  if ((status != 0)); then
+    echo "smoke: FAIL ($name): pleat exited with status $status" >&2
+    exit 1
+  fi
+  if ! grep -q -x "smoke: passed ($compositor)" "$work/$name.log"; then
+    echo "smoke: FAIL ($name): the driver did not report success" >&2
+    exit 1
+  fi
+  if ! cmp -s "$expected" "$input"; then
+    echo "smoke: FAIL ($name): the saved file differs from the expected bytes:" >&2
+    diff "$expected" "$input" | head -20 >&2 || true
+    exit 1
+  fi
+  echo "smoke: ok ($compositor, $name): saved bytes match"
+}
+
 # 200 lines, so the view can scroll 50 lines down.
 for i in $(seq -w 1 200); do
   printf 'line %s of the smoke file\n' "$i"
@@ -38,26 +65,10 @@ done >"$work/smoke.txt"
   printf 'Hello, pleat!?\n'
   cat "$work/smoke.txt"
 } >"$work/expected.txt"
-{
-  printf 'compositor %s\n' "$compositor"
-  cat "$here/../tests/smoke/basic.script"
-} >"$work/smoke.script"
+run_case basic "$work/smoke.txt" "$work/expected.txt" "$here/../tests/smoke/basic.script"
 
-status=0
-PLEAT_SMOKE_SCRIPT=$work/smoke.script timeout 180 "$binary" "$work/smoke.txt" \
-  >"$work/out.log" 2>&1 || status=$?
-cat "$work/out.log"
-if ((status != 0)); then
-  echo "smoke: FAIL: pleat exited with status $status" >&2
-  exit 1
-fi
-if ! grep -q -x "smoke: passed ($compositor)" "$work/out.log"; then
-  echo "smoke: FAIL: the driver did not report success" >&2
-  exit 1
-fi
-if ! cmp -s "$work/expected.txt" "$work/smoke.txt"; then
-  echo "smoke: FAIL: the saved file differs from the expected bytes:" >&2
-  diff "$work/expected.txt" "$work/smoke.txt" | head -20 >&2 || true
-  exit 1
-fi
-echo "smoke: ok ($compositor): saved bytes match"
+# One line far wider than the window.
+long=$(printf '%0600d' 0 | tr 0 x)
+printf '%s\n' "$long" >"$work/long.txt"
+printf '%s!\n' "$long" >"$work/long-expected.txt"
+run_case long-line "$work/long.txt" "$work/long-expected.txt" "$here/../tests/smoke/long-line.script"

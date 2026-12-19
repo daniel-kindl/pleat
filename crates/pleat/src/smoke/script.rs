@@ -8,7 +8,10 @@
 //!   `shift-left`.
 //! - `scroll <lines>`: scrolls the mouse wheel over the text by this many
 //!   lines; positive scrolls down.
-//! - `expect-top-line <line>`: the first visible line, counted from 0.
+//! - `expect-top-line <line>`: the first line drawn at the top of the text
+//!   in the last frame, counted from 0.
+//! - `expect-caret-visible`: the last frame drew the whole caret inside the
+//!   text bounds.
 //! - `close`: closes the window. It must be the last step.
 //!
 //! Empty lines and lines that start with `#` are ignored.
@@ -23,6 +26,7 @@ pub enum Step {
     Key(String),
     Scroll(i32),
     ExpectTopLine(usize),
+    ExpectCaretVisible,
     Close,
 }
 
@@ -34,6 +38,7 @@ impl fmt::Display for Step {
             Self::Key(keystroke) => write!(formatter, "key {keystroke}"),
             Self::Scroll(lines) => write!(formatter, "scroll {lines}"),
             Self::ExpectTopLine(line) => write!(formatter, "expect-top-line {line}"),
+            Self::ExpectCaretVisible => write!(formatter, "expect-caret-visible"),
             Self::Close => write!(formatter, "close"),
         }
     }
@@ -84,6 +89,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
                 "expect-top-line" => Step::ExpectTopLine(argument.parse().map_err(|_| {
                     error(format!("expect-top-line needs a line, got {argument:?}"))
                 })?),
+                "expect-caret-visible" if argument.is_empty() => Step::ExpectCaretVisible,
                 "close" if argument.is_empty() => Step::Close,
                 "compositor" | "type" | "key" => {
                     return Err(error(format!("{command} needs an argument")));
@@ -107,7 +113,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -116,6 +122,7 @@ mod tests {
                 Step::Key("ctrl-s".to_owned()),
                 Step::Scroll(-3),
                 Step::ExpectTopLine(50),
+                Step::ExpectCaretVisible,
                 Step::Close,
             ])
         );
@@ -132,6 +139,11 @@ mod tests {
                 "expect-top-line needs a line, got \"-1\"",
             ),
             ("type\nclose", 1, "type needs an argument"),
+            (
+                "expect-caret-visible 1\nclose",
+                1,
+                "unknown step \"expect-caret-visible 1\"",
+            ),
             ("close\nkey a", 2, "a step after close"),
             ("key a\n", 1, "the script must end with close"),
             ("", 0, "the script must end with close"),
@@ -149,9 +161,14 @@ mod tests {
     }
 
     #[test]
-    fn the_checked_in_smoke_script_parses() {
-        let source = include_str!("../../../../tests/smoke/basic.script");
-        let steps = parse(source).unwrap_or_else(|error| panic!("{error}"));
-        assert!(steps.contains(&Step::Key("ctrl-s".to_owned())));
+    fn the_checked_in_smoke_scripts_parse() {
+        let sources = [
+            include_str!("../../../../tests/smoke/basic.script"),
+            include_str!("../../../../tests/smoke/long-line.script"),
+        ];
+        for source in sources {
+            let steps = parse(source).unwrap_or_else(|error| panic!("{error}"));
+            assert!(steps.contains(&Step::Key("ctrl-s".to_owned())));
+        }
     }
 }

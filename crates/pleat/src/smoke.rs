@@ -147,9 +147,18 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             );
         }
         Step::ExpectTopLine(expected) => {
-            let actual = run.editor.read(cx).top_line();
+            let actual = run
+                .editor
+                .read(cx)
+                .painted_top_line()
+                .ok_or("no line was drawn")?;
             if actual != *expected {
-                return Err(format!("the top line is {actual}"));
+                return Err(format!("the top line drawn is {actual}"));
+            }
+        }
+        Step::ExpectCaretVisible => {
+            if !run.editor.read(cx).caret_drawn_inside() {
+                return Err("the caret was not drawn inside the text".to_owned());
             }
         }
         Step::Close => window.remove_window(),
