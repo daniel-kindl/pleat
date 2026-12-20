@@ -1,7 +1,7 @@
-//! The text view of the prototype (plan increments 4a and 4b): one file over
-//! the kernel, with typing, a caret and a selection, bidirectional text,
-//! scrolling, the clipboard, and open and save through the platform's file
-//! dialog.
+//! The text view of the prototype (plan increments 4a, 4b and 4c): one file
+//! over the kernel, with typing, a caret and a selection, bidirectional text,
+//! scrolling, the clipboard, open and save through the platform's file
+//! dialog, and the sample plugin's command.
 //!
 //! The kernel owns the text and the selection. This view lays out only the
 //! visible lines and keeps the scroll position.
@@ -18,6 +18,7 @@ use gpui::{
     UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use pleat_kernel::{Buffer, Selection};
+use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
 
@@ -44,6 +45,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        RunPlugin,
         Close,
     ]
 );
@@ -72,6 +74,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", Copy, None),
         KeyBinding::new("ctrl-x", Cut, None),
         KeyBinding::new("ctrl-v", Paste, None),
+        KeyBinding::new("f5", RunPlugin, None),
         KeyBinding::new("ctrl-w", Close, None),
     ]);
 }
@@ -155,7 +158,14 @@ pub struct Editor {
     /// driver.
     mouse_downs: u64,
     mouse_ups: u64,
+    /// The sample plugin, loaded by its first run, with the runtime that
+    /// holds it: the Wasmi engine is created only then (R-013).
+    plugin: Option<(WasmiRuntime, PluginId)>,
 }
+
+/// The file name of the compiled sample plugin, which the prototype loads
+/// from the folder of its own binary (plan increment 4c).
+const SAMPLE_PLUGIN: &str = "uppercase.wasm";
 
 impl Editor {
     /// A view over `buffer`, saved to `path`.
@@ -175,6 +185,7 @@ impl Editor {
             painted_viewport: Size::default(),
             mouse_downs: 0,
             mouse_ups: 0,
+            plugin: None,
         }
     }
 
@@ -468,6 +479,35 @@ impl Editor {
         let range = self.buffer.selection().range();
         self.replace(range, &text);
         self.text_changed(window, cx);
+    }
+
+    /// Runs the sample plugin on the selection. Without a selection, or when
+    /// the plugin fails, the text stays as it is and the status line says
+    /// why.
+    fn run_plugin(&mut self, _: &RunPlugin, window: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.selection().is_empty() {
+            self.report("Select text to run the plugin".to_owned(), cx);
+            return;
+        }
+        let (mut runtime, plugin) = match self.plugin.take() {
+            Some(loaded) => loaded,
+            None => match load_sample_plugin() {
+                Ok(loaded) => loaded,
+                Err(message) => {
+                    self.report(message, cx);
+                    return;
+                }
+            },
+        };
+        let result = run_on_selection(&mut self.buffer, &mut runtime, plugin);
+        self.plugin = Some((runtime, plugin));
+        match result {
+            Ok(()) => {
+                self.text_changed(window, cx);
+                self.status = "Ran the sample plugin".into();
+            }
+            Err(error) => self.report(format!("The sample plugin failed: {error}"), cx),
+        }
     }
 
     fn on_mouse_down(
@@ -803,6 +843,7 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::copy))
                     .on_action(cx.listener(Self::cut))
                     .on_action(cx.listener(Self::paste))
+                    .on_action(cx.listener(Self::run_plugin))
                     .on_action(|_: &Close, window, _| window.remove_window())
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1228,6 +1269,20 @@ fn line_to_f32(line: usize) -> f32 {
     )]
     let line = line as f32;
     line
+}
+
+/// Loads the sample plugin from the folder of the running binary.
+fn load_sample_plugin() -> Result<(WasmiRuntime, PluginId), String> {
+    let path = std::env::current_exe()
+        .map_err(|error| format!("Cannot find the sample plugin: {error}"))?
+        .with_file_name(SAMPLE_PLUGIN);
+    let wasm = std::fs::read(&path)
+        .map_err(|error| format!("Cannot read the sample plugin {}: {error}", path.display()))?;
+    let mut runtime = WasmiRuntime::new();
+    let plugin = runtime
+        .load(&wasm)
+        .map_err(|error| format!("Cannot load the sample plugin {}: {error}", path.display()))?;
+    Ok((runtime, plugin))
 }
 
 #[cfg(test)]

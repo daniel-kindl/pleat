@@ -321,6 +321,7 @@ mod tests {
             include_str!("../../../../tests/smoke/resize.script"),
             include_str!("../../../../tests/smoke/ime.script"),
             include_str!("../../../../tests/smoke/open-missing.script"),
+            include_str!("../../../../tests/smoke/plugin.script"),
         ];
         for source in sources {
             let steps = parse(source).unwrap_or_else(|error| panic!("{error}"));

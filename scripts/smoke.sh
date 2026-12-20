@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Automated smoke suite of the prototype (plan increments 4a and 4b, R-003,
+# Automated smoke suite of the prototype (plan increments 4a to 4c, R-003,
 # AC-003, R-048). Opens a generated file in the pleat binary, drives
 # the scripts in tests/smoke through the binary's in-process driver
 # (PLEAT_SMOKE_SCRIPT) on the real platform window, and checks the saved
 # bytes and a clean exit. It replaces the contents of the system clipboard.
 # Usage: scripts/smoke.sh <pleat binary>
+# The compiled sample plugin uppercase.wasm must be next to the binary:
+# cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
 # target/release/pleat. The driver checks that GPUI uses the expected backend:
@@ -13,6 +15,10 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
+if [[ ! -f $(dirname "$binary")/uppercase.wasm ]]; then
+  echo "smoke: FAIL: no uppercase.wasm next to $binary (see the usage above)" >&2
+  exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -156,6 +162,12 @@ else
   printf 'hello worldfrom outside\n' >"$work/external-expected.txt"
   run_case clipboard-external "$work/external.txt" "$work/external-expected.txt" "$here/../tests/smoke/clipboard-external.script"
 fi
+
+# The sample plugin uppercases the selected line, Arabic kept (checklist
+# item 10).
+printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin.txt"
+printf 'ABC \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 DEF\nxyz\n' >"$work/plugin-expected.txt"
+run_case plugin "$work/plugin.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
 
 # Opening a missing file keeps the document and its path.
 printf 'keep\n' >"$work/open-missing.txt"
