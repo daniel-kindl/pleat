@@ -136,9 +136,26 @@ needed.
 - **Keystroke latency:** p95 48 ms is about three refreshes at 60 Hz. The
   quick in-program runs of increment 4d on the same notebook gave 47.6–48.6
   ms, so the OS input path adds no measurable latency. The cause lies in what
-  both paths share: GPUI's input handling, its vsync-paced draw on Windows,
-  the swap chain queue or DWM composition. These are not measured separately
-  yet.
+  both paths share. A split measurement of 300 in-program keystrokes on the
+  notebook (2026-12-20; scratch branch `exp/windows-latency-split` at 2da3ea4,
+  which adds paint timestamps and is not merged) shows where it goes:
+
+  | Part | Median | p95 | Max |
+  | --- | --- | --- | --- |
+  | input to paint of the frame with the character | 9.1 ms | 16.9 ms | 17.9 ms |
+  | paint to presentation (DXGI frame statistics) | 30.8 ms | 31.6 ms | 46.8 ms |
+  | total | 39.6 ms | 47.7 ms | 64.5 ms |
+
+  - **Input to paint:** spread evenly over one 60 Hz refresh. GPUI on Windows
+    draws only on the next vsync tick.
+  - **Paint to presentation:** almost always two refreshes (296 of 300 between
+    28 and 32 ms). That is the swap chain and DWM composition path.
+  - **What it means:** the composed path alone is about 31 ms. So even a draw
+    right at input would leave the p95 near 33 ms at 60 Hz, twice the 16 ms
+    budget. Unless that path gets shorter, the Windows budget is out of reach
+    at 60 Hz. Options are a GPUI change, such as a waitable swap chain with a
+    lower frame latency or a direct flip where the hardware allows it,
+    measured first, or a budget that depends on the refresh rate.
 - **Idle CPU:** idle CPU varied from 0.0 % to 2.5 % over earlier quick runs.
   The bare GPUI probe of increment 4a also used about 1.2 %. The cause is open.
 
@@ -148,8 +165,9 @@ needed.
    installation and on the notebook.
 2. Boot the reference machine into Windows for its numeric run. Rerun the
    notebook from an elevated shell with RAMMap eviction.
-3. Record a disposition for each FAIL above: Windows keystroke latency, idle
-   CPU and cold startup.
+3. Record a disposition for each FAIL above: Windows keystroke latency and
+   idle CPU. For the latency, the split measurement above shows the composed
+   presentation path alone is about two refreshes at 60 Hz.
 4. Decide the R-048 clipboard question for Wayland. The smoke suite checks
    paste from another application on a desktop Wayland session, but not on
    headless Weston. Copying out of pleat on Wayland is checked only by hand
