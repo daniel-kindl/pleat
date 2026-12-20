@@ -6,9 +6,9 @@ input devices. The automated smoke suite covers part of the same ground in CI;
 it does not replace this checklist.
 
 Status: written ahead of increment 4b. Steps name only what the spec fixes,
-plus the prototype details that increment 4b filled in for items 1 to 9: the
-key bindings, the bidi caret model and the dialog commands. Increment 4c fills
-in item 10, where "(4c)" still marks the open details. No run is recorded yet.
+plus the prototype details that increments 4b and 4c filled in: the key
+bindings, the bidi caret model, the dialog commands and, for item 10, the
+plugin command. No run is recorded yet.
 
 ## Prototype keys
 
@@ -29,6 +29,7 @@ and Windows:
 | Ctrl+O | Open a file through the platform's open dialog |
 | Ctrl+S | Save; without a file name, as Ctrl+Shift+S |
 | Ctrl+Shift+S | Save as, through the platform's save dialog |
+| F5 | Run the sample plugin on the selection (item 10) |
 | Ctrl+W | Close the window |
 
 There are no Up and Down keys and no word movement yet.
@@ -300,22 +301,30 @@ audit is not part of this checklist; it belongs to AC-001 (increment 15).
 
 ### 10. Sample plugin
 
-Increment 4c adds the plugin and fills in this item: the command's gesture,
-how the compiled sample `.wasm` is placed for the prototype, and the expected
-results for steps 3 and 4. Run on Bazzite in 4c, and everywhere in
-increment 5.
+The sample plugin (`crates/pleat-plugins/samples/uppercase.wat`) turns the
+ASCII letters `a`–`z` of its input into `A`–`Z` and keeps every other byte.
+F5 runs it on the selection. The prototype loads it from `uppercase.wasm` in
+the folder of its own binary, on the first F5. Compile it there with
+`cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm`.
+Run on Bazzite in 4c, and everywhere in increment 5.
 
 Steps:
-1. In a fresh `ascii.txt`, type `abc`, select it, and run the sample plugin's
-   command (4c).
+1. In a fresh `ascii.txt`, type `abc`, select it, and press F5.
 2. Undo.
-3. Run the command with no selection (4c).
-4. Run it on a selection of line 3 of `unicode.txt` (4c).
+3. Press F5 with no selection.
+4. Open `unicode.txt`, click on line 3 (`abc مرحبا def`), press Home, then
+   Shift+End, and press F5.
+5. Move `uppercase.wasm` away, restart the prototype, select text and press
+   F5. Put it back.
 
 Required:
 - Step 1 turns the selection into `ABC`; undo restores `abc`.
-- Steps 3 and 4 give the result that 4c records, and never a crash, a hang or
-  a partial edit.
+- Step 3 leaves the text and the caret as they are; the status line says
+  `Select text to run the plugin`.
+- Step 4 gives `ABC مرحبا DEF`: the Arabic word is unchanged and still drawn
+  right to left.
+- Step 5 leaves the text as it is; the status line names the missing file.
+- No step crashes, hangs or leaves a partial edit.
 
 ## Run record
 

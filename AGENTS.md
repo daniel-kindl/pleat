@@ -50,7 +50,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   scripts/smoke.sh target/release/pleat`. It drives the scripts in
   `tests/smoke/` through the binary's in-process driver
   (`PLEAT_SMOKE_SCRIPT`, steps in `crates/pleat/src/smoke/script.rs`) and
-  checks the saved bytes. It replaces the system clipboard; on a desktop
+  checks the saved bytes. It needs the compiled sample plugin next to the
+  binary: `cargo run --locked -p pleat-plugins --example sample-wasm --
+  target/release/uppercase.wasm`. It replaces the system clipboard; on a desktop
   session, do not use the keyboard or mouse while it runs. The clipboard
   cases need real input on Wayland: on headless Weston, `xdotool` clicks
   Weston's window on Xvfb once (`wait-for-click`). Pasting from another

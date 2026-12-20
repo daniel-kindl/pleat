@@ -107,6 +107,7 @@ Work: Wasmi behind a minimal internal trait, engine created lazily; a sample mod
 Verification: `cargo test` green; the smoke suite runs the plugin command; the checklist's plugin item run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the prototype runs the sample plugin and the result is asserted.
+Findings (2026-12-20): F5 runs the sample plugin on the selection. The prototype loads `uppercase.wasm` from the folder of its own binary on the first F5, and creates the Wasmi engine then (R-013); the `sample-wasm` example of `pleat-plugins` compiles it from the WAT, so `wat` stays a dev dependency. Without a selection, F5 changes nothing and says so in the status line; a missing or failing plugin leaves the text unchanged and names the cause. Wasmi adds 0.88 MB to the Linux binary (+5.8 %), so the size gate flags 4c (Risks).
 
 ### 4d. Instrumentation and benchmark hooks
 Depends on: 4a, 1, 2
