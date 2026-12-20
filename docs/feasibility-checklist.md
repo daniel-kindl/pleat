@@ -339,13 +339,14 @@ never a PASS.
 ## Agent pre-runs
 
 An agent pre-run drives the checklist with OS-injected input: a uinput
-keyboard and pointer on Linux. It is not a run of this checklist, which needs
+keyboard and pointer on Linux, `SendInput` on Windows. It is not a run of this checklist, which needs
 a person with real input devices (item 3). It finds defects before the
 owner's run and fills no cell of the run record.
 
 | Date | Installation | Prototype commit | Result |
 | --- | --- | --- | --- |
 | 2026-12-20 | Bazzite 45.20261207, KDE Plasma Wayland, DP-1 1920x1080 at 144 Hz, scale 1, US layout | 2c5c97e | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no input method runs in the session and Mozc is not installed |
+| 2026-12-20 | The owner's notebook: Windows 11 Pro 26300, AMD Radeon Graphics (driver 31.0.12016.9), 1920x1080 at 60 Hz, scale 150 %, US layout, AC power | 9086fa0 | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no Japanese IME is installed |
 
 Findings of the Bazzite pre-run:
 
@@ -365,3 +366,21 @@ Findings of the Bazzite pre-run:
   (`xdg-desktop-portal-kde`).
 - Not performed: item 2 at a second scaling (the session uses scale 1 only),
   item 3 step 5 (the US layout has no dead key or AltGr character).
+
+Findings of the notebook pre-run:
+
+- **Emoji:** line 2 shows `👩‍💻` as one color glyph, unlike Bazzite.
+- **Clipboard:** copy out gave exactly `hello`; pastes matched byte for
+  byte. A copy of several lines puts CRLF on the clipboard, and a paste of
+  CRLF text inserts LF.
+- **Dialog:** Ctrl+O and Ctrl+Shift+S open the Windows common file dialog.
+- **Window size:** the smallest window is 198x56, the title bar only. It does
+  not crash there.
+- **Unsaved edit:** closing with an unsaved edit discards it without a
+  prompt, as on Bazzite.
+- **Scrolling:** one large wheel delta scrolls past the last line to an empty
+  view; the scroll position is not clamped.
+- **Status line:** the missing-plugin message wraps to two lines and makes the
+  status bar taller.
+- Not performed: item 2 at a second scaling (display settings stay as they
+  are), item 3 step 5 (the US layout has no dead key or AltGr character).
