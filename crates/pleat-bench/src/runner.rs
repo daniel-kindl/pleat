@@ -312,27 +312,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
     }
 
     manifest.session_state = finish_session_watch(&options.session_check, watch, &mut reasons)?;
-    if options.protocol != Protocol::spec() {
-        reasons.push("protocol values differ from the spec".to_owned());
-    }
-    if options.eviction == Eviction::None {
-        reasons.push("no cache eviction: cold runs are warm".to_owned());
-    }
-    if options.app.file_stem().and_then(|stem| stem.to_str()) != Some("pleat") {
-        reasons.push("the measured program is not the pleat binary".to_owned());
-    }
-    if options.groups.len() != Group::ALL.len() {
-        reasons.push("not every metric group ran".to_owned());
-    }
-    if metrics
-        .iter()
-        .any(|metric| metric.status == Status::Skipped && metric.limit.is_some())
-    {
-        reasons.push("a gated metric was not measured".to_owned());
-    }
-    if metrics.iter().any(|metric| metric.status == Status::Failed) {
-        reasons.push("a metric has a failed run".to_owned());
-    }
+    reasons.extend(evidence_reasons(options, &metrics));
     Ok(Report {
         format: REPORT_FORMAT.to_owned(),
         app: options.app.display().to_string(),
@@ -960,9 +940,66 @@ fn directory_bytes(path: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
+/// Why the runs of `options` with these `metrics` are not gate evidence,
+/// beyond the commits and the session state.
+fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if options.protocol != Protocol::spec() {
+        reasons.push("protocol values differ from the spec".to_owned());
+    }
+    if options.eviction == Eviction::None {
+        reasons.push("no cache eviction: cold runs are warm".to_owned());
+    }
+    if options.app.file_stem().and_then(|stem| stem.to_str()) != Some("pleat") {
+        reasons.push("the measured program is not the pleat binary".to_owned());
+    }
+    if options.groups.len() != Group::ALL.len() {
+        reasons.push("not every metric group ran".to_owned());
+    }
+    if metrics
+        .iter()
+        .any(|metric| metric.status == Status::Skipped && metric.limit.is_some())
+    {
+        reasons.push("a gated metric was not measured".to_owned());
+    }
+    if metrics.iter().any(|metric| metric.status == Status::Failed) {
+        reasons.push("a metric has a failed run".to_owned());
+    }
+    // The launcher sends no input: the program injects its keystrokes
+    // itself, so the OS and compositor input path is not in the latency.
+    // OS-level injection (uinput, SendInput) is not built yet (plan 4d).
+    if options.groups.contains(&Group::Keystrokes) {
+        reasons.push("keystrokes are injected in the program, not through the OS".to_owned());
+    }
+    reasons
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_program_keystrokes_are_not_gate_evidence() {
+        let options = Options {
+            app: PathBuf::from("target/release/pleat"),
+            protocol: Protocol::spec(),
+            groups: Group::ALL.into_iter().collect(),
+            fixtures: PathBuf::from("target/fixtures"),
+            eviction: Eviction::Vmtouch,
+            distribution: None,
+            archive: None,
+            work_dir: PathBuf::from("target/bench"),
+            ready_timeout: Duration::from_secs(1),
+            mode_timeout: Duration::from_secs(1),
+            manifest_fields: Vec::new(),
+            child_env: Vec::new(),
+            session_check: SessionCheck::Detect,
+        };
+        assert_eq!(
+            evidence_reasons(&options, &[]),
+            ["keystrokes are injected in the program, not through the OS"]
+        );
+    }
 
     #[test]
     fn limits_decide_the_status() {

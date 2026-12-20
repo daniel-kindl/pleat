@@ -127,7 +127,7 @@ impl State {
             }
         } else {
             self.ready = true;
-            self.events.ready()
+            self.events.ready_at(presented.presented_at)
         };
         if let Err(error) = written {
             fail(&format!("cannot write an event: {error}"));

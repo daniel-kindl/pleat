@@ -77,6 +77,28 @@ fn ready_carries_the_wall_clock() {
 }
 
 #[test]
+fn ready_at_dates_back_to_the_presentation() {
+    let path = temp_file("ready-at.events");
+    let mut writer = ok(EventWriter::create(&path, Instant::now()));
+    let delay = Duration::from_millis(200);
+    let presented = Instant::now();
+    let presented_wall = crate::wall_ns();
+    std::thread::sleep(delay);
+    ok(writer.ready_at(presented));
+    let line = &lines(&path)[1];
+    let wall: u64 = ok(line
+        .strip_prefix("ready wall_ns=")
+        .unwrap_or_else(|| panic!("{line}"))
+        .parse());
+    // The 200 ms between the presentation and the event are not in it.
+    let slack = 50_000_000;
+    assert!(
+        wall.abs_diff(presented_wall) < slack,
+        "{wall} {presented_wall}"
+    );
+}
+
+#[test]
 fn times_out_of_order_are_rejected_and_not_written() {
     let path = temp_file("order.events");
     let origin = Instant::now();
