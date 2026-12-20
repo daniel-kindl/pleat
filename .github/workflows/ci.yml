@@ -117,8 +117,9 @@ jobs:
         run: scripts/smoke.sh target/release/pleat.exe
 
       # The Linux smoke jobs run this binary, built once on the glibc 2.35
-      # base (plan increment 4a), with the sample plugin next to it (4c), so
-      # they need no Rust toolchain.
+      # base (plan increment 4a), with the sample plugin next to it (4c) and
+      # the benchmark harness and fixture generator (4d), so they need no
+      # Rust toolchain.
       - name: Upload the Linux binary for the smoke suite
         if: ${{ runner.os == 'Linux' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,6 +128,8 @@ jobs:
           path: |
             target/release/pleat
             target/release/uppercase.wasm
+            target/release/pleat-bench
+            target/release/pleat-fixtures
           if-no-files-found: error
           retention-days: 7
 
@@ -232,6 +235,18 @@ jobs:
           chmod +x bin/pleat
           scripts/display-check.sh "$DISPLAY_MODE" scripts/smoke.sh bin/pleat
 
+      # Plan increment 4d: every benchmark hook writes its events (Weston),
+      # or pleat refuses the benchmark without presentation feedback (X11).
+      # The quick protocol on lavapipe is not gate evidence.
+      - name: Check the benchmark hooks
+        env:
+          DISPLAY_MODE: ${{ matrix.display }}
+          PLEAT_DISPLAY_SURFACE_ONLY: ${{ matrix.os == 'ubuntu-22.04' && '1' || '' }}
+        run: |
+          chmod +x bin/pleat bin/pleat-bench bin/pleat-fixtures
+          bin/pleat-fixtures
+          scripts/display-check.sh "$DISPLAY_MODE" scripts/bench-hooks.sh bin/pleat bin/pleat-bench
+
   smoke-container:
     name: smoke (${{ matrix.name }}, weston)
     needs: rust
@@ -245,13 +260,13 @@ jobs:
           # The tags follow updates within the release, as users' systems do.
           - name: fedora-45
             image: registry.fedoraproject.org/fedora:45
-            packages: weston xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers vulkan-tools libxkbcommon-x11
+            packages: weston xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 python3
           # Bazzite is a multi-GB desktop image without Weston; Weston and
           # Xvfb come from the Fedora repositories, which the image keeps
           # enabled.
           - name: bazzite-45
             image: ghcr.io/ublue-os/bazzite:stable-45
-            packages: weston xorg-x11-server-Xvfb xdotool
+            packages: weston xorg-x11-server-Xvfb xdotool python3
     defaults:
       run:
         shell: bash
@@ -280,12 +295,12 @@ jobs:
           podman image ls "$IMAGE"
           df -h / "$HOME"
 
-      - name: Run the smoke suite
+      - name: Run the smoke suite and check the benchmark hooks
         env:
           IMAGE: ${{ matrix.image }}
           PACKAGES: ${{ matrix.packages }}
         run: |
-          chmod +x bin/pleat
+          chmod +x bin/pleat bin/pleat-bench bin/pleat-fixtures
           podman run --rm -v "$PWD:/repo:ro" -e PACKAGES "$IMAGE" bash -c '
             set -euo pipefail
             grep -E "^(NAME|VERSION)=" /etc/os-release
@@ -302,6 +317,12 @@ jobs:
             done
             cd /repo
             scripts/display-check.sh weston scripts/smoke.sh bin/pleat
+            # The benchmark hooks (4d). The repository is read-only here, so
+            # the fixtures go to a scratch folder.
+            mkdir /work
+            cd /work
+            /repo/bin/pleat-fixtures
+            /repo/scripts/display-check.sh weston /repo/scripts/bench-hooks.sh /repo/bin/pleat /repo/bin/pleat-bench
           '
 
   validate:

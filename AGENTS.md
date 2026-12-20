@@ -74,7 +74,13 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Benchmarks: `target/release/pleat-bench --app <program>`; see
   [docs/benchmark.md](docs/benchmark.md). Harness check against the test
   target: `target/release/pleat-bench --app target/release/pleat-bench-target
-  --quick --evict none`.
+  --quick --evict none`. The editor's hooks, after the fixtures, on Weston:
+  `scripts/display-check.sh weston scripts/bench-hooks.sh target/release/pleat
+  target/release/pleat-bench` (functional only; on X11 it checks that pleat
+  refuses the benchmark).
+- GPUI comes from the fork `daniel-kindl/gpui` (branch `pleat-0.3.0`), pinned
+  by commit in the root `Cargo.toml`. Change GPUI there and repin; never
+  force-push the branch.
 
 CI (`.github/workflows/ci.yml`) runs all of these on Linux (ubuntu-22.04, the
 glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.

@@ -86,7 +86,8 @@ impl Bench {
             events: self.events,
             presented: VecDeque::new(),
             ready: false,
-            scrolling: false,
+            scroll: None,
+            last_presented: 0,
         }));
         let feedback = Rc::clone(&state);
         window.on_frame_presented(move |presented| feedback.borrow_mut().presented(presented));
@@ -106,17 +107,23 @@ struct State {
     /// Presented frames not yet matched, oldest first.
     presented: VecDeque<FramePresented>,
     ready: bool,
-    /// In `scroll` mode: every presented frame is a `frame` event.
-    scrolling: bool,
+    /// In `scroll` mode: the first and the last scrolled frame. Each of them
+    /// that is presented is a `frame` event; the last is `u64::MAX` while
+    /// the scrolling goes on.
+    scroll: Option<(u64, u64)>,
+    /// The latest frame the platform reported presented.
+    last_presented: u64,
 }
 
 impl State {
     fn presented(&mut self, presented: FramePresented) {
+        self.last_presented = self.last_presented.max(presented.frame);
         let written = if self.ready {
-            if self.scrolling {
-                self.events.frame(presented.presented_at)
-            } else {
-                Ok(())
+            match self.scroll {
+                Some((first, last)) if (first..=last).contains(&presented.frame) => {
+                    self.events.frame(presented.presented_at)
+                }
+                _ => Ok(()),
             }
         } else {
             self.ready = true;
@@ -218,7 +225,10 @@ async fn scroll(
     duration: Duration,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
-    state.borrow_mut().scrolling = true;
+    let first = window
+        .update(cx, |_, window, _| window.frames_drawn() + 1)
+        .map_err(|error| format!("the window is gone: {error}"))?;
+    state.borrow_mut().scroll = Some((first, u64::MAX));
     let start = Instant::now();
     while start.elapsed() < duration {
         let drawn = window
@@ -238,8 +248,17 @@ async fn scroll(
         })
         .await?;
     }
-    let mut state = state.borrow_mut();
-    state.scrolling = false;
+    // The presentation lags the drawing by a few frames: wait for the last
+    // scrolled frame, or the frames would not span the scrolling time.
+    let last = window
+        .update(cx, |_, window, _| window.frames_drawn())
+        .map_err(|error| format!("the window is gone: {error}"))?;
+    state.borrow_mut().scroll = Some((first, last));
+    poll(cx, "the last scrolled frame", |_| {
+        (state.borrow().last_presented >= last).then_some(())
+    })
+    .await?;
+    state.borrow_mut().scroll = None;
     Ok(())
 }
 
@@ -315,4 +334,52 @@ async fn poll<T>(
 fn fail(message: &str) -> ! {
     eprintln!("pleat: benchmark: {message}");
     std::process::exit(2);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+    use std::path::Path;
+
+    fn present(state: &mut State, frame: u64) {
+        state.presented(FramePresented {
+            frame,
+            presented_at: Instant::now(),
+        });
+    }
+
+    fn frame_events(path: &Path) -> io::Result<usize> {
+        Ok(std::fs::read_to_string(path)?
+            .lines()
+            .filter(|line| line.starts_with("frame "))
+            .count())
+    }
+
+    #[test]
+    fn scroll_writes_only_scrolled_frames_also_presented_after_it_ends() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("pleat-bench-scroll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("events");
+        let mut state = State {
+            events: EventWriter::create(&path, Instant::now())?,
+            presented: VecDeque::new(),
+            ready: true,
+            scroll: Some((5, u64::MAX)),
+            last_presented: 0,
+        };
+        present(&mut state, 4); // drawn before the scrolling
+        present(&mut state, 5);
+        present(&mut state, 6);
+        state.scroll = Some((5, 8));
+        present(&mut state, 7); // drawn while scrolling, presented after
+        present(&mut state, 8);
+        present(&mut state, 9); // drawn after the scrolling
+        assert_eq!(state.last_presented, 9);
+        drop(state);
+        let frames = frame_events(&path)?;
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(frames, 4);
+        Ok(())
+    }
 }
