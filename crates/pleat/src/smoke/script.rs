@@ -31,8 +31,8 @@
 //!   which Wayland requires before a client may take the clipboard.
 //! - `expect-marked-pieces <count>`: the last frame underlined the composed
 //!   text in this many pieces.
-//! - `open <path>`: opens the file at `path` as if the Open dialog had
-//!   picked it.
+//! - `open <path>`: opens the file at `path`, relative to the open file's
+//!   folder, as if the Open dialog had picked it.
 //! - `close`: closes the window. It must be the last step.
 //!
 //! Empty lines and lines that start with `#` are ignored.

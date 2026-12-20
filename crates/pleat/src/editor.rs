@@ -391,6 +391,11 @@ impl Editor {
         .detach();
     }
 
+    /// The file the text is saved to, if any.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match read_file(&path) {
             Ok(buffer) => {

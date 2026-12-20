@@ -11,7 +11,7 @@ mod script;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -208,7 +208,11 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
         }
         Step::Open(path) => run.editor.update(cx, |editor, cx| {
-            editor.open_path(path.into(), window, cx);
+            // Inside the open file's folder, so the step never touches a
+            // file elsewhere.
+            let folder = editor.path().and_then(Path::parent).map(Path::to_path_buf);
+            let path = folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path));
+            editor.open_path(path, window, cx);
         }),
         Step::Close => window.remove_window(),
     }
