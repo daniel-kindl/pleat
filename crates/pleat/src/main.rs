@@ -3,6 +3,7 @@
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
 //! text view over the kernel. Usage: `pleat [FILE]`.
 
+mod caret;
 mod editor;
 mod smoke;
 

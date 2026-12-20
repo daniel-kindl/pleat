@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Automated smoke suite of the prototype (plan increment 4a, R-003, AC-003,
-# R-048). Opens a generated file in the pleat binary, drives
+# Automated smoke suite of the prototype (plan increments 4a and 4b, R-003,
+# AC-003, R-048). Opens a generated file in the pleat binary, drives
 # the scripts in tests/smoke through the binary's in-process driver
 # (PLEAT_SMOKE_SCRIPT) on the real platform window, and checks the saved
-# bytes and a clean exit.
+# bytes and a clean exit. It replaces the contents of the system clipboard.
 # Usage: scripts/smoke.sh <pleat binary>
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
@@ -65,6 +65,7 @@ done >"$work/smoke.txt"
   printf 'Hello, pleat!?\n'
   cat "$work/smoke.txt"
 } >"$work/expected.txt"
+cp "$work/smoke.txt" "$work/resize.txt"
 run_case basic "$work/smoke.txt" "$work/expected.txt" "$here/../tests/smoke/basic.script"
 
 # One line far wider than the window.
@@ -72,3 +73,58 @@ long=$(printf '%0600d' 0 | tr 0 x)
 printf '%s\n' "$long" >"$work/long.txt"
 printf '%s!\n' "$long" >"$work/long-expected.txt"
 run_case long-line "$work/long.txt" "$work/long-expected.txt" "$here/../tests/smoke/long-line.script"
+
+# Bidi caret, click and selection (checklist item 5). The Hebrew and Arabic
+# words are written as UTF-8 bytes: printf's \u needs a UTF-8 locale.
+printf 'abc \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/hebrew.txt"
+printf 'abc X\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/hebrew-expected.txt"
+run_case bidi-hebrew "$work/hebrew.txt" "$work/hebrew-expected.txt" "$here/../tests/smoke/bidi-hebrew.script"
+printf '\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 abc\n' >"$work/arabic.txt"
+printf '\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 Xabc\n' >"$work/arabic-expected.txt"
+run_case bidi-arabic "$work/arabic.txt" "$work/arabic-expected.txt" "$here/../tests/smoke/bidi-arabic.script"
+
+# Copy, cut and paste inside pleat (checklist item 6). A Wayland client
+# takes the clipboard only with the serial of a real key or pointer press,
+# which injected keys do not have; checklist item 6 covers copying on
+# Wayland by hand.
+if [[ $compositor == Wayland ]]; then
+  echo "smoke: not checked (Wayland, clipboard): copying needs real input on Wayland"
+else
+  printf 'hello world\n' >"$work/clipboard.txt"
+  printf 'worldhellohello \n' >"$work/clipboard-expected.txt"
+  run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
+fi
+
+# Paste from another application: the platform's clipboard tool puts the
+# text there first. Headless Weston has no tool that can take the clipboard
+# without input focus, so on Wayland the case runs only where wl-copy is
+# installed; checklist item 6 covers the Wayland clipboard by hand. xclip
+# and wl-copy stay in the background to serve the clipboard: their output
+# goes to /dev/null, so they do not hold the caller's pipes open.
+external=no
+case $compositor in
+  Windows)
+    powershell.exe -NoProfile -Command "Set-Clipboard -Value 'from outside'"
+    external=yes
+    ;;
+  X11)
+    printf 'from outside' | xclip -selection clipboard -i >/dev/null 2>&1
+    external=yes
+    ;;
+  Wayland)
+    if command -v wl-copy >/dev/null; then
+      printf 'from outside' | timeout 10 wl-copy >/dev/null 2>&1 && external=yes
+    fi
+    ;;
+esac
+if [[ $external == yes ]]; then
+  printf 'hello world\n' >"$work/external.txt"
+  printf 'hello worldfrom outside\n' >"$work/external-expected.txt"
+  run_case clipboard-external "$work/external.txt" "$work/external-expected.txt" "$here/../tests/smoke/clipboard-external.script"
+else
+  echo "smoke: not checked ($compositor, clipboard-external): no wl-copy to set the clipboard"
+fi
+
+# Resize keeps the text, the caret and the selection (checklist item 7).
+cp "$work/resize.txt" "$work/resize-expected.txt"
+run_case resize "$work/resize.txt" "$work/resize-expected.txt" "$here/../tests/smoke/resize.script"

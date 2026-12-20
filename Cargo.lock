@@ -3729,6 +3729,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "pleat-kernel",
+ "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]

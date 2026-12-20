@@ -1,0 +1,462 @@
+//! Where the caret and the selection are drawn on a shaped line.
+//!
+//! GPUI's `x_for_index` and `closest_index_for_x` assume that glyphs run left
+//! to right in byte order. Bidirectional text breaks that: inside a
+//! right-to-left run every offset would land on the run's left edge. This
+//! module maps logical offsets to visual positions from the shaped glyphs
+//! themselves.
+//!
+//! The caret model (checklist item 5): arrow keys move logically, one
+//! grapheme at a time. The caret at an offset is drawn at the leading edge of
+//! the grapheme that starts there: its left edge when that grapheme is
+//! left-to-right, its right edge when it is right-to-left. At the end of the
+//! line it is drawn at the trailing edge of the last grapheme. So at a
+//! direction boundary the caret sits next to the text that typing inserts
+//! after.
+//!
+//! A line's paragraph direction comes from its first strong character
+//! (Unicode Bidirectional Algorithm P2 and P3). The platform shapers differ
+//! here: cosmic-text on Linux follows P2 and P3, DirectWrite on Windows lays
+//! every paragraph out left to right. So a right-to-left line is shaped
+//! inside a right-to-left isolate ([`shaping_text`]), which gives the same
+//! visual order on both, and the view aligns it to the right.
+
+use std::ops::Range;
+
+use gpui::{Pixels, px};
+use unicode_bidi::{Direction, Level, ParagraphBidiInfo, get_base_direction};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Starts a right-to-left isolate (U+2067 RIGHT-TO-LEFT ISOLATE).
+const ISOLATE_START: char = '\u{2067}';
+/// Ends it (U+2069 POP DIRECTIONAL ISOLATE).
+const ISOLATE_END: char = '\u{2069}';
+
+/// The text to shape for a line, and how many bytes precede the line's own
+/// text in it: a right-to-left line inside a right-to-left isolate, any
+/// other line as it is.
+pub fn shaping_text(text: &str) -> (String, usize) {
+    if get_base_direction(text) == Direction::Rtl {
+        (
+            format!("{ISOLATE_START}{text}{ISOLATE_END}"),
+            ISOLATE_START.len_utf8(),
+        )
+    } else {
+        (text.to_owned(), 0)
+    }
+}
+
+/// One grapheme of a line, where it was drawn.
+#[derive(Clone, Debug, PartialEq)]
+struct Grapheme {
+    bytes: Range<usize>,
+    left: Pixels,
+    right: Pixels,
+    right_to_left: bool,
+}
+
+/// The visual geometry of one shaped line.
+#[derive(Clone, Debug, Default)]
+pub struct LineGeometry {
+    /// In logical order.
+    graphemes: Vec<Grapheme>,
+    width: Pixels,
+    right_to_left: bool,
+}
+
+impl LineGeometry {
+    /// The geometry of `text`, from its glyphs: each glyph's byte index (the
+    /// start of its shaping cluster) in `text` and its x position, in any
+    /// order. The shaper laid `text` out with the paragraph direction of its
+    /// first strong character, as [`shaping_text`] arranges.
+    pub fn new(
+        text: &str,
+        glyphs: impl IntoIterator<Item = (usize, Pixels)>,
+        width: Pixels,
+    ) -> Self {
+        let clusters = shaping_clusters(glyphs, width);
+        let bidi = ParagraphBidiInfo::new(text, None);
+        let right_to_left = bidi.paragraph_level.is_rtl();
+        let bounds: Vec<Range<usize>> = text
+            .grapheme_indices(true)
+            .map(|(start, grapheme)| start..start + grapheme.len())
+            .collect();
+
+        let mut graphemes = Vec::with_capacity(bounds.len());
+        let mut index = 0;
+        while index < bounds.len() {
+            let bytes = bounds[index].clone();
+            let rtl = bidi.levels.get(bytes.start).is_some_and(Level::is_rtl);
+            let inside: Vec<&Cluster> = clusters
+                .iter()
+                .filter(|cluster| bytes.contains(&cluster.index))
+                .collect();
+            if let (Some(left), Some(right)) = (
+                inside
+                    .iter()
+                    .map(|cluster| cluster.left)
+                    .reduce(Pixels::min),
+                inside
+                    .iter()
+                    .map(|cluster| cluster.right)
+                    .reduce(Pixels::max),
+            ) {
+                graphemes.push(Grapheme {
+                    bytes,
+                    left,
+                    right,
+                    right_to_left: rtl,
+                });
+                index += 1;
+                continue;
+            }
+            // No glyph starts in this grapheme: it shares a cluster with the
+            // graphemes before it, as in a ligature. Split that cluster
+            // evenly between all the graphemes it covers.
+            let Some(cluster) = clusters
+                .iter()
+                .filter(|cluster| cluster.index < bytes.start)
+                .max_by_key(|cluster| cluster.index)
+            else {
+                graphemes.push(Grapheme {
+                    bytes,
+                    left: px(0.),
+                    right: px(0.),
+                    right_to_left: rtl,
+                });
+                index += 1;
+                continue;
+            };
+            let first = graphemes
+                .iter()
+                .rposition(|grapheme: &Grapheme| grapheme.bytes.start <= cluster.index)
+                .unwrap_or(0);
+            let end = bounds[index..]
+                .iter()
+                .position(|range| clusters.iter().any(|c| range.contains(&c.index)))
+                .map_or(bounds.len(), |found| index + found);
+            let shared: Vec<Range<usize>> = graphemes
+                .drain(first..)
+                .map(|grapheme| grapheme.bytes)
+                .chain(bounds[index..end].iter().cloned())
+                .collect();
+            let count = shared.len();
+            let step = (cluster.right - cluster.left) / count_to_f32(count);
+            for (position, bytes) in shared.into_iter().enumerate() {
+                let rtl = bidi.levels.get(bytes.start).is_some_and(Level::is_rtl);
+                // Logical position `position` counted from the cluster's
+                // leading side.
+                let slot = if rtl { count - 1 - position } else { position };
+                let left = cluster.left + step * count_to_f32(slot);
+                graphemes.push(Grapheme {
+                    bytes,
+                    left,
+                    right: left + step,
+                    right_to_left: rtl,
+                });
+            }
+            index = end;
+        }
+        Self {
+            graphemes,
+            width,
+            right_to_left,
+        }
+    }
+
+    /// Whether the paragraph runs right to left.
+    pub fn right_to_left(&self) -> bool {
+        self.right_to_left
+    }
+
+    /// The caret's x for the logical byte `offset` of the line.
+    pub fn caret_x(&self, offset: usize) -> Pixels {
+        if let Some(grapheme) = self
+            .graphemes
+            .iter()
+            .find(|grapheme| grapheme.bytes.start >= offset)
+        {
+            return grapheme.leading_edge();
+        }
+        self.graphemes.last().map_or_else(
+            || {
+                if self.right_to_left {
+                    self.width
+                } else {
+                    px(0.)
+                }
+            },
+            Grapheme::trailing_edge,
+        )
+    }
+
+    /// The logical offset whose caret is drawn closest to `x`.
+    pub fn offset_for_x(&self, x: Pixels) -> usize {
+        self.offsets()
+            .min_by(|&a, &b| {
+                let distance = |offset| (self.caret_x(offset) - x).abs();
+                distance(a)
+                    .partial_cmp(&distance(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(0)
+    }
+
+    /// The horizontal pieces, left to right, that show the selected logical
+    /// `range` of the line. A range across a direction boundary can show as
+    /// several pieces.
+    pub fn selection_pieces(&self, range: Range<usize>) -> Vec<Range<Pixels>> {
+        let mut spans: Vec<Range<Pixels>> = self
+            .graphemes
+            .iter()
+            .filter(|grapheme| {
+                grapheme.bytes.start >= range.start && grapheme.bytes.end <= range.end
+            })
+            .map(|grapheme| grapheme.left..grapheme.right)
+            .collect();
+        spans.sort_by(|a, b| {
+            a.start
+                .partial_cmp(&b.start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut pieces: Vec<Range<Pixels>> = Vec::new();
+        for span in spans {
+            match pieces.last_mut() {
+                Some(last) if span.start <= last.end + px(0.5) => {
+                    last.end = last.end.max(span.end);
+                }
+                _ => pieces.push(span),
+            }
+        }
+        pieces
+    }
+
+    /// Every caret offset of the line: the grapheme starts and the end.
+    fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.graphemes
+            .iter()
+            .map(|grapheme| grapheme.bytes.start)
+            .chain(std::iter::once(
+                self.graphemes
+                    .last()
+                    .map_or(0, |grapheme| grapheme.bytes.end),
+            ))
+    }
+}
+
+impl Grapheme {
+    fn leading_edge(&self) -> Pixels {
+        if self.right_to_left {
+            self.right
+        } else {
+            self.left
+        }
+    }
+
+    fn trailing_edge(&self) -> Pixels {
+        if self.right_to_left {
+            self.left
+        } else {
+            self.right
+        }
+    }
+}
+
+/// A shaping cluster: the glyphs that share one byte index.
+#[derive(Debug)]
+struct Cluster {
+    index: usize,
+    left: Pixels,
+    right: Pixels,
+}
+
+/// The clusters of the glyphs, each from its leftmost glyph to the next
+/// cluster to its right, or to the end of the line.
+fn shaping_clusters(
+    glyphs: impl IntoIterator<Item = (usize, Pixels)>,
+    width: Pixels,
+) -> Vec<Cluster> {
+    let mut clusters: Vec<Cluster> = Vec::new();
+    for (index, x) in glyphs {
+        match clusters.iter_mut().find(|cluster| cluster.index == index) {
+            Some(cluster) => cluster.left = cluster.left.min(x),
+            None => clusters.push(Cluster {
+                index,
+                left: x,
+                right: width,
+            }),
+        }
+    }
+    clusters.sort_by(|a, b| {
+        a.left
+            .partial_cmp(&b.left)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for position in 1..clusters.len() {
+        clusters[position - 1].right = clusters[position].left;
+    }
+    clusters
+}
+
+fn count_to_f32(count: usize) -> f32 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a cluster covers a handful of graphemes"
+    )]
+    let count = count as f32;
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyphs(list: &[(usize, f32)]) -> Vec<(usize, Pixels)> {
+        list.iter().map(|&(index, x)| (index, px(x))).collect()
+    }
+
+    /// `abc مرحبا def` as cosmic-text shaped it on Linux: the Arabic word is
+    /// drawn right to left, the beh as a base and a mark.
+    fn arabic_inside_latin() -> LineGeometry {
+        LineGeometry::new(
+            "abc مرحبا def",
+            glyphs(&[
+                (0, 0.0),
+                (1, 8.4),
+                (2, 17.6),
+                (3, 26.2),
+                (12, 30.4),
+                (10, 36.2),
+                (10, 34.8),
+                (8, 39.9),
+                (6, 48.1),
+                (4, 54.1),
+                (14, 62.0),
+                (15, 66.2),
+                (16, 75.4),
+                (17, 84.1),
+            ]),
+            px(89.7),
+        )
+    }
+
+    #[test]
+    fn caret_moves_right_to_left_inside_a_right_to_left_word() {
+        let line = arabic_inside_latin();
+        let xs: Vec<f32> = [3, 4, 6, 8, 10, 12, 14, 15]
+            .iter()
+            .map(|&offset| f32::from(line.caret_x(offset)))
+            .collect();
+        // Before the space, then the Arabic word's right edge, then leftwards
+        // through it, then after the word at the space before `def`.
+        assert_eq!(xs, [26.2, 62.0, 54.1, 48.1, 39.9, 34.8, 62.0, 66.2]);
+    }
+
+    #[test]
+    fn caret_at_the_end_of_a_line_follows_its_last_grapheme() {
+        let line = arabic_inside_latin();
+        assert_eq!(line.caret_x(18), px(89.7));
+        let empty = LineGeometry::new("", [], px(0.));
+        assert_eq!(empty.caret_x(0), px(0.));
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_starts_at_the_right() {
+        // `مرحبا abc` on Linux: an Arabic paragraph with `abc` on its left.
+        let line = LineGeometry::new(
+            "مرحبا abc",
+            glyphs(&[
+                (0, 54.1),
+                (2, 48.1),
+                (4, 39.9),
+                (6, 34.8),
+                (6, 36.2),
+                (8, 30.4),
+                (10, 26.2),
+                (13, 17.6),
+                (12, 8.4),
+                (11, 0.0),
+            ]),
+            px(62.0),
+        );
+        assert!(line.right_to_left());
+        let xs: Vec<f32> = [0, 2, 10, 11, 12, 14]
+            .iter()
+            .map(|&offset| f32::from(line.caret_x(offset)))
+            .collect();
+        assert_eq!(xs, [62.0, 54.1, 30.4, 0.0, 8.4, 26.2]);
+    }
+
+    #[test]
+    fn only_a_right_to_left_line_is_shaped_inside_an_isolate() {
+        assert_eq!(
+            shaping_text("مرحبا abc"),
+            ("\u{2067}مرحبا abc\u{2069}".to_owned(), 3)
+        );
+        assert_eq!(shaping_text("abc مرحبا"), ("abc مرحبا".to_owned(), 0));
+        assert_eq!(shaping_text("123 "), ("123 ".to_owned(), 0));
+        assert!(!LineGeometry::new("abc مرحبا", [], px(0.)).right_to_left());
+    }
+
+    #[test]
+    fn one_step_crosses_a_combining_mark_and_a_zwj_emoji() {
+        let accent = LineGeometry::new("e\u{301}x", glyphs(&[(0, 0.0), (3, 8.4)]), px(16.6));
+        assert_eq!(accent.offsets().collect::<Vec<_>>(), [0, 3, 4]);
+        assert_eq!(accent.caret_x(3), px(8.4));
+        let emoji = LineGeometry::new("👩\u{200d}💻x", glyphs(&[(0, 0.0), (11, 18.7)]), px(26.9));
+        assert_eq!(emoji.offsets().collect::<Vec<_>>(), [0, 11, 12]);
+        assert_eq!(emoji.caret_x(11), px(18.7));
+    }
+
+    #[test]
+    fn a_grapheme_drawn_as_several_glyphs_spans_all_of_them() {
+        // An emoji sequence that a font without the ZWJ glyph draws as two.
+        let line = LineGeometry::new(
+            "👩\u{200d}💻x",
+            glyphs(&[(0, 0.0), (7, 10.0), (11, 20.0)]),
+            px(28.0),
+        );
+        assert_eq!(line.caret_x(11), px(20.));
+        assert_eq!(line.selection_pieces(0..11), [px(0.)..px(20.)]);
+    }
+
+    #[test]
+    fn graphemes_inside_a_ligature_split_it_evenly() {
+        // `ffi` drawn as one ligature glyph, then `x`.
+        let ligature = LineGeometry::new("ffix", glyphs(&[(0, 0.0), (3, 30.0)]), px(40.0));
+        let xs: Vec<f32> = (0..=4)
+            .map(|offset| f32::from(ligature.caret_x(offset)))
+            .collect();
+        assert_eq!(xs, [0.0, 10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn a_right_to_left_ligature_splits_from_its_right_edge() {
+        // Lam-alef drawn as one glyph from x 10 to 30, after `a`.
+        let line = LineGeometry::new("aلا", glyphs(&[(0, 0.0), (1, 10.0)]), px(30.0));
+        assert_eq!(line.caret_x(1), px(30.));
+        assert_eq!(line.caret_x(3), px(20.));
+        assert_eq!(line.caret_x(5), px(10.));
+    }
+
+    #[test]
+    fn a_click_finds_the_offset_whose_caret_is_closest() {
+        let line = arabic_inside_latin();
+        assert_eq!(line.offset_for_x(px(0.)), 0);
+        assert_eq!(line.offset_for_x(px(40.)), 10);
+        assert_eq!(line.offset_for_x(px(55.)), 6);
+        assert_eq!(line.offset_for_x(px(200.)), 18);
+    }
+
+    #[test]
+    fn a_selection_across_a_direction_boundary_shows_two_pieces() {
+        let line = arabic_inside_latin();
+        // `c مر`: `c` and the space on the left, the first two Arabic letters
+        // at the right end of the Arabic word.
+        assert_eq!(
+            line.selection_pieces(2..8),
+            [px(17.6)..px(30.4), px(48.1)..px(62.0)]
+        );
+        assert_eq!(line.selection_pieces(0..18), [px(0.)..px(89.7)]);
+    }
+}

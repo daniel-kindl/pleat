@@ -10,13 +10,14 @@
 mod script;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Entity, Keystroke, Modifiers, MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent,
-    Window, point,
+    App, Bounds, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, Window, point, px, size,
 };
 
 use crate::editor::Editor;
@@ -52,6 +53,8 @@ pub fn start(steps: Vec<Step>, editor: Entity<Editor>, outcome: Outcome, window:
         editor,
         outcome,
         compositor: RefCell::new(None),
+        carets: RefCell::new(HashMap::new()),
+        resizing: RefCell::new(None),
     });
     schedule(run, 0, window);
 }
@@ -61,6 +64,19 @@ struct Run {
     editor: Entity<Editor>,
     outcome: Outcome,
     compositor: RefCell<Option<String>>,
+    /// Where the `caret` steps saw the caret drawn, by name.
+    carets: RefCell<HashMap<String, Bounds<Pixels>>>,
+    /// The size a `resize` step waits for, and the editor's paint count
+    /// when it asked for it.
+    resizing: RefCell<Option<(Size<Pixels>, u64)>>,
+}
+
+/// What the driver does after a step.
+enum Flow {
+    /// Go on with the next step on the next frame.
+    Next,
+    /// Run the same step again on the next frame.
+    Again,
 }
 
 fn schedule(run: Rc<Run>, index: usize, window: &Window) {
@@ -69,7 +85,7 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
             return;
         };
         match perform(&run, step, window, cx) {
-            Ok(()) if *step == Step::Close => {
+            Ok(Flow::Next) if *step == Step::Close => {
                 let compositor = run
                     .compositor
                     .borrow()
@@ -77,7 +93,11 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
                     .unwrap_or_else(|| "compositor not checked".to_owned());
                 *run.outcome.borrow_mut() = Some(Ok(compositor));
             }
-            Ok(()) => schedule(Rc::clone(&run), index + 1, window),
+            Ok(Flow::Next) => schedule(Rc::clone(&run), index + 1, window),
+            Ok(Flow::Again) => {
+                window.refresh();
+                schedule(Rc::clone(&run), index, window);
+            }
             Err(message) => {
                 *run.outcome.borrow_mut() =
                     Some(Err(format!("step {} ({step}): {message}", index + 1)));
@@ -87,7 +107,7 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     });
 }
 
-fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<(), String> {
+fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<Flow, String> {
     match step {
         Step::Compositor(expected) => {
             let actual = compositor_name(cx);
@@ -161,9 +181,146 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
                 return Err("the caret was not drawn inside the text".to_owned());
             }
         }
+        Step::Caret(_)
+        | Step::ExpectLeft(..)
+        | Step::ExpectSame(..)
+        | Step::ExpectCaretAtRightEdge
+        | Step::Click(_) => perform_caret_step(run, step, window, cx)?,
+        Step::ExpectSelection(anchor, head) => {
+            let actual = run.editor.read(cx).selection();
+            if actual != (*anchor, *head) {
+                return Err(format!(
+                    "the selection is anchor {}, head {}",
+                    actual.0, actual.1
+                ));
+            }
+        }
+        Step::ExpectSelectionPieces(expected) => {
+            let actual = run.editor.read(cx).painted_selection_pieces();
+            if actual != *expected {
+                return Err(format!("the selection was drawn as {actual} pieces"));
+            }
+        }
+        Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
         Step::Close => window.remove_window(),
     }
+    Ok(Flow::Next)
+}
+
+/// The steps that record, compare and click caret positions.
+fn perform_caret_step(
+    run: &Run,
+    step: &Step,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), String> {
+    match step {
+        Step::Caret(name) => {
+            let caret = painted_caret(run, cx)?;
+            run.carets.borrow_mut().insert(name.clone(), caret);
+        }
+        Step::ExpectLeft(a, b) => {
+            let (a_x, b_x) = (recorded_x(run, a)?, recorded_x(run, b)?);
+            if a_x >= b_x - px(0.5) {
+                return Err(format!(
+                    "caret {a} was drawn at x {a_x:?}, not left of caret {b} at {b_x:?}"
+                ));
+            }
+        }
+        Step::ExpectSame(a, b) => {
+            let (a_x, b_x) = (recorded_x(run, a)?, recorded_x(run, b)?);
+            if (a_x - b_x).abs() > px(0.5) {
+                return Err(format!(
+                    "caret {a} was drawn at x {a_x:?}, caret {b} at {b_x:?}"
+                ));
+            }
+        }
+        Step::ExpectCaretAtRightEdge => {
+            let caret = painted_caret(run, cx)?;
+            let bounds = run
+                .editor
+                .read(cx)
+                .text_bounds()
+                .ok_or("the text is not laid out yet")?;
+            if caret.right() < bounds.right() - px(1.) {
+                return Err(format!(
+                    "the caret ends at x {:?}, the text at {:?}",
+                    caret.right(),
+                    bounds.right()
+                ));
+            }
+        }
+        Step::Click(name) => {
+            let caret = *run
+                .carets
+                .borrow()
+                .get(name)
+                .ok_or_else(|| format!("no caret named {name}"))?;
+            let position = point(caret.left(), caret.center().y);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+                cx,
+            );
+        }
+        _ => unreachable!("not a caret step: {step}"),
+    }
     Ok(())
+}
+
+/// Asks for the new size once, then waits until the window has it and the
+/// editor painted a frame after the request at that size.
+fn resize(run: &Run, width: u32, height: u32, window: &mut Window, cx: &App) -> Flow {
+    let painted = run.editor.read(cx).paint_count();
+    let mut resizing = run.resizing.borrow_mut();
+    let Some((target, asked_at)) = *resizing else {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "window sizes in a script are a few thousand pixels at most"
+        )]
+        let target = size(px(width as f32), px(height as f32));
+        window.resize(target);
+        *resizing = Some((target, painted));
+        return Flow::Again;
+    };
+    let viewport = window.viewport_size();
+    let reached = (viewport.width - target.width).abs() <= px(1.)
+        && (viewport.height - target.height).abs() <= px(1.);
+    if reached && painted > asked_at + 1 {
+        *resizing = None;
+        Flow::Next
+    } else {
+        Flow::Again
+    }
+}
+
+/// Where the last frame drew the caret.
+fn painted_caret(run: &Run, cx: &App) -> Result<Bounds<Pixels>, String> {
+    run.editor
+        .read(cx)
+        .painted_caret()
+        .ok_or_else(|| "the last frame drew no caret".to_owned())
+}
+
+fn recorded_x(run: &Run, name: &str) -> Result<Pixels, String> {
+    run.carets
+        .borrow()
+        .get(name)
+        .map(Bounds::left)
+        .ok_or_else(|| format!("no caret named {name}"))
 }
 
 /// The name of the window system backend. GPUI names none on Windows.

@@ -1,0 +1,65 @@
+# Bidi caret on a Hebrew word between Latin words (plan increment 4b,
+# checklist item 5). scripts/smoke.sh opens a file with the line
+# `abc שלום def`. Arrow keys move logically, one grapheme at a time; the
+# caret is drawn at the leading edge of the grapheme after it (the caret
+# model in crates/pleat/src/caret.rs). Each check reads where the last frame
+# drew the caret, so it holds for any font.
+
+key home
+caret o0
+key right
+caret o1
+key right
+caret o2
+key right
+caret o3
+key right
+caret o4
+key right
+caret o6
+key right
+caret o8
+key right
+caret o10
+key right
+caret o12
+key right
+caret o13
+
+# Left to right on screen: a b c, the space, then the Hebrew word from its
+# last letter to its first, then the space after it and d.
+expect-left o0 o1
+expect-left o1 o2
+expect-left o2 o3
+expect-left o3 o10
+expect-left o10 o8
+expect-left o8 o6
+expect-left o6 o4
+expect-same o4 o12
+expect-left o12 o13
+
+# A click where the caret was drawn puts it back at that logical offset.
+click o8
+expect-selection 8 8
+
+# A selection from `c` into the Hebrew word shows as two pieces.
+key home
+key right
+key right
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+expect-selection 2 8
+expect-selection-pieces 2
+
+# Typing at the direction boundary inserts at the logical offset.
+key home
+key right
+key right
+key right
+key right
+type X
+
+key ctrl-s
+close

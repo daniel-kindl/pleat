@@ -1,5 +1,7 @@
-//! The text view of the prototype (plan increment 4a): one file over the
-//! kernel, with typing, a caret and a selection, scrolling and save.
+//! The text view of the prototype (plan increments 4a and 4b): one file over
+//! the kernel, with typing, a caret and a selection, bidirectional text,
+//! scrolling, the clipboard, and open and save through the platform's file
+//! dialog.
 //!
 //! The kernel owns the text and the selection. This view lays out only the
 //! visible lines and keeps the scroll position.
@@ -9,13 +11,15 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, PaintQuad, Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
-    point, prelude::*, px, relative, rgb, rgba, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, PathPromptOptions, Pixels, Point,
+    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use pleat_kernel::{Buffer, Selection};
+
+use crate::caret::{LineGeometry, shaping_text};
 
 actions!(
     editor,
@@ -35,6 +39,11 @@ actions!(
         Undo,
         Redo,
         Save,
+        SaveAs,
+        Open,
+        Copy,
+        Cut,
+        Paste,
         Close,
     ]
 );
@@ -58,6 +67,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-z", Redo, None),
         KeyBinding::new("ctrl-y", Redo, None),
         KeyBinding::new("ctrl-s", Save, None),
+        KeyBinding::new("ctrl-shift-s", SaveAs, None),
+        KeyBinding::new("ctrl-o", Open, None),
+        KeyBinding::new("ctrl-c", Copy, None),
+        KeyBinding::new("ctrl-x", Cut, None),
+        KeyBinding::new("ctrl-v", Paste, None),
         KeyBinding::new("ctrl-w", Close, None),
     ]);
 }
@@ -91,6 +105,8 @@ struct Layout {
     lines: Vec<LaidOutLine>,
     /// Where the caret was drawn, if its line was laid out.
     caret: Option<Bounds<Pixels>>,
+    /// How many pieces of the selection were drawn.
+    selection_pieces: usize,
 }
 
 struct LaidOutLine {
@@ -101,6 +117,8 @@ struct LaidOutLine {
     /// The byte range of the line without its line break.
     range: Range<usize>,
     shaped: ShapedLine,
+    /// Where each offset of the line is drawn, relative to `origin`.
+    geometry: LineGeometry,
     origin: Point<Pixels>,
 }
 
@@ -121,6 +139,8 @@ pub struct Editor {
     layout: Option<Layout>,
     status: SharedString,
     selecting: bool,
+    /// How many frames painted the text, for the smoke driver.
+    paint_count: u64,
 }
 
 impl Editor {
@@ -137,6 +157,7 @@ impl Editor {
             layout: None,
             status: SharedString::default(),
             selecting: false,
+            paint_count: 0,
         }
     }
 
@@ -182,6 +203,29 @@ impl Editor {
     /// Where the text was laid out in the last frame.
     pub fn text_bounds(&self) -> Option<Bounds<Pixels>> {
         self.layout.as_ref().map(|layout| layout.bounds)
+    }
+
+    /// Where the last frame drew the caret.
+    pub fn painted_caret(&self) -> Option<Bounds<Pixels>> {
+        self.layout.as_ref().and_then(|layout| layout.caret)
+    }
+
+    /// How many pieces of the selection the last frame drew.
+    pub fn painted_selection_pieces(&self) -> usize {
+        self.layout
+            .as_ref()
+            .map_or(0, |layout| layout.selection_pieces)
+    }
+
+    /// The selection's anchor and head, as byte offsets.
+    pub fn selection(&self) -> (usize, usize) {
+        let selection = self.buffer.selection();
+        (selection.anchor(), selection.head())
+    }
+
+    /// How many frames painted the text.
+    pub fn paint_count(&self) -> u64 {
+        self.paint_count
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -252,19 +296,139 @@ impl Editor {
         }
     }
 
-    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
-        self.status = match &self.path {
-            // A plain write; atomic save comes with R-011.
-            Some(path) => match std::fs::write(path, self.buffer.text()) {
-                Ok(()) => format!("Saved {}", path.display()).into(),
-                Err(error) => {
-                    eprintln!("pleat: cannot save {}: {error}", path.display());
-                    format!("Cannot save: {error}").into()
+    fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        match self.path.clone() {
+            Some(path) => self.write_to(path, window, cx),
+            None => self.save_as(&SaveAs, window, cx),
+        }
+    }
+
+    /// Asks for a file name in the platform's save dialog, then saves there.
+    fn save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self.path.as_deref().and_then(Path::parent).map_or_else(
+            || std::env::current_dir().unwrap_or_default(),
+            Path::to_path_buf,
+        );
+        let name = self
+            .path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned());
+        let chosen = cx.prompt_for_new_path(&directory, name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            this.update_in(cx, |editor, window, cx| match chosen {
+                Ok(Ok(Some(path))) => editor.write_to(path, window, cx),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    editor.report(format!("Cannot show the save dialog: {error:#}"), cx);
                 }
-            },
-            None => "No file name: start pleat with a file path".into(),
-        };
+                Err(_) => editor.report("The save dialog closed without an answer".to_owned(), cx),
+            })
+        })
+        .detach();
+    }
+
+    /// Asks for a file in the platform's open dialog, then opens it in place
+    /// of the current one. Unsaved changes are discarded (the prototype has
+    /// no prompt; R-048 leaves it open).
+    fn open(window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            this.update_in(cx, |editor, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        editor.open_path(path, window, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    editor.report(format!("Cannot show the open dialog: {error:#}"), cx);
+                }
+                Err(_) => editor.report("The open dialog closed without an answer".to_owned(), cx),
+            })
+        })
+        .detach();
+    }
+
+    fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        match load(&path) {
+            Ok(buffer) => {
+                self.buffer = buffer;
+                self.path = Some(path);
+                self.scroll_lines = 0.;
+                self.scroll_x = px(0.);
+                self.layout = None;
+                window.set_window_title(&self.title());
+                self.text_changed(window, cx);
+                self.status = format!("Opened {}", self.path_display()).into();
+            }
+            Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
+        }
+    }
+
+    /// Writes the text to `path` and makes it the file's path. A plain write;
+    /// atomic save comes with R-011.
+    fn write_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        match std::fs::write(&path, self.buffer.text()) {
+            Ok(()) => {
+                self.status = format!("Saved {}", path.display()).into();
+                self.path = Some(path);
+                window.set_window_title(&self.title());
+                cx.notify();
+            }
+            Err(error) => self.report(format!("Cannot save {}: {error}", path.display()), cx),
+        }
+    }
+
+    fn path_display(&self) -> String {
+        self.path
+            .as_deref()
+            .map_or_else(String::new, |path| path.display().to_string())
+    }
+
+    /// Shows a failure in the status line and on standard error.
+    fn report(&mut self, message: String, cx: &mut Context<Self>) {
+        eprintln!("pleat: {message}");
+        self.status = message.into();
         cx.notify();
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let range = self.buffer.selection().range();
+        if let Some(text) = self
+            .buffer
+            .slice(range)
+            .ok()
+            .filter(|text| !text.is_empty())
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        let range = self.buffer.selection().range();
+        if range.is_empty() {
+            return;
+        }
+        self.copy(&Copy, window, cx);
+        self.replace(range, "");
+        self.text_changed(window, cx);
+    }
+
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let range = self.buffer.selection().range();
+        self.replace(range, &text);
+        self.text_changed(window, cx);
     }
 
     fn on_mouse_down(
@@ -387,7 +551,7 @@ impl Editor {
             .iter()
             .find(|line| position.y < line.origin.y + layout.line_height)
             .or_else(|| layout.lines.last())?;
-        let index = line.shaped.closest_index_for_x(position.x - line.origin.x);
+        let index = line.geometry.offset_for_x(position.x - line.origin.x);
         Some(line.range.start + index)
     }
 
@@ -524,13 +688,18 @@ impl EntityInputHandler for Editor {
             .lines
             .iter()
             .find(|line| line.range.start <= range.start && range.start <= line.range.end)?;
-        let start = line.shaped.x_for_index(range.start - line.range.start);
-        let end = line
-            .shaped
-            .x_for_index(range.end.min(line.range.end) - line.range.start);
+        let start = range.start - line.range.start;
+        let end = range.end.min(line.range.end) - line.range.start;
+        let pieces = line.geometry.selection_pieces(start..end);
+        let (left, right) = if let (Some(first), Some(last)) = (pieces.first(), pieces.last()) {
+            (first.start, last.end)
+        } else {
+            let x = line.geometry.caret_x(start);
+            (x, x)
+        };
         Some(Bounds::from_corners(
-            point(line.origin.x + start, line.origin.y),
-            point(line.origin.x + end, line.origin.y + layout.line_height),
+            point(line.origin.x + left, line.origin.y),
+            point(line.origin.x + right, line.origin.y + layout.line_height),
         ))
     }
 
@@ -584,6 +753,11 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::undo))
                     .on_action(cx.listener(Self::redo))
                     .on_action(cx.listener(Self::save))
+                    .on_action(cx.listener(Self::save_as))
+                    .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
+                    .on_action(cx.listener(Self::copy))
+                    .on_action(cx.listener(Self::cut))
+                    .on_action(cx.listener(Self::paste))
                     .on_action(|_: &Close, window, _| window.remove_window())
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -681,56 +855,57 @@ impl Element for TextElement {
             let Some(range) = buffer.line_range(line) else {
                 break;
             };
-            let text: SharedString = buffer.slice(range.clone()).unwrap_or_default().into();
-            let runs = text_runs(&text, &range, editor.marked_range.as_ref(), &style);
-            let shaped = window
-                .text_system()
-                .shape_line(text, font_size, &runs, None);
-            shaped_lines.push((row, line, range, shaped));
+            let text = buffer.slice(range.clone()).unwrap_or_default();
+            let (shaped, geometry) = shape_line(
+                &text,
+                &range,
+                editor.marked_range.as_ref(),
+                &style,
+                font_size,
+                window,
+            );
+            shaped_lines.push((row, line, range, shaped, geometry));
         }
         let caret_width = px(2.);
+        let view_width = bounds.size.width - caret_width;
+        let align =
+            |shaped: &ShapedLine, geometry: &LineGeometry| alignment(view_width, shaped, geometry);
         let caret_x = shaped_lines
             .iter()
-            .find(|(_, line, _, _)| caret_line == Some(*line))
-            .map(|(_, _, range, shaped)| shaped.x_for_index(selection.head() - range.start));
+            .find(|(_, line, ..)| caret_line == Some(*line))
+            .map(|(_, _, range, shaped, geometry)| {
+                align(shaped, geometry) + geometry.caret_x(selection.head() - range.start)
+            });
         let widest = shaped_lines
             .iter()
-            .map(|(_, _, _, shaped)| shaped.width)
+            .map(|(_, _, _, shaped, _)| shaped.width)
             .fold(px(0.), Pixels::max);
         let scroll_x = horizontal_scroll(
             editor.scroll_x,
             editor.follow_caret_x.then_some(caret_x).flatten(),
             widest + caret_width,
-            bounds.size.width - caret_width,
+            view_width,
         );
 
         let mut lines = Vec::new();
         let mut selection_quads = Vec::new();
         let mut caret = None;
-        for (row, line, range, shaped) in shaped_lines {
+        for (row, line, range, shaped, geometry) in shaped_lines {
             let origin = point(
-                bounds.left() - scroll_x,
+                bounds.left() - scroll_x + align(&shaped, &geometry),
                 bounds.top() + line_height * line_to_f32(row) - offset_y,
             );
-            let start = selection.start().max(range.start);
-            let end = selection.end().min(range.end);
-            if !selection.is_empty() && start <= end && selection.start() <= range.end {
-                let left = shaped.x_for_index(start - range.start);
-                let mut right = shaped.x_for_index(end - range.start);
-                if selection.end() > range.end {
-                    // The selection covers the line break: show a space.
-                    right += font_size / 2.;
-                }
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(origin.x + left, origin.y),
-                        point(origin.x + right, origin.y + line_height),
-                    ),
-                    rgba(0x3366_ff40),
-                ));
-            }
+            selection_quads.extend(selection_quads_for_line(
+                &geometry,
+                shaped.width,
+                &range,
+                selection,
+                origin,
+                line_height,
+                font_size,
+            ));
             if caret_line == Some(line) {
-                let x = shaped.x_for_index(selection.head() - range.start);
+                let x = geometry.caret_x(selection.head() - range.start);
                 caret = Some(fill(
                     Bounds::new(
                         point(origin.x + x, origin.y),
@@ -744,6 +919,7 @@ impl Element for TextElement {
                 painted: false,
                 range,
                 shaped,
+                geometry,
                 origin,
             });
         }
@@ -752,8 +928,9 @@ impl Element for TextElement {
                 bounds,
                 line_height,
                 lines,
-                // Set in paint, only when the caret is painted.
+                // Set in paint, only when they are painted.
                 caret: None,
+                selection_pieces: 0,
             },
             selection: selection_quads,
             caret,
@@ -784,11 +961,13 @@ impl Element for TextElement {
                 line_height: px(0.),
                 lines: Vec::new(),
                 caret: None,
+                selection_pieces: 0,
             },
         );
         layout.caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for quad in prepainted.selection.drain(..) {
                 window.paint_quad(quad);
+                layout.selection_pieces += 1;
             }
             for line in &mut layout.lines {
                 line.painted = true;
@@ -817,13 +996,88 @@ impl Element for TextElement {
             editor.layout = Some(layout);
             editor.scroll_x = scroll_x;
             editor.follow_caret_x = false;
+            editor.paint_count += 1;
         });
     }
 }
 
-/// One run for the line, with the composed input method text underlined.
-fn text_runs(
+/// Shapes one line's `text`, a right-to-left line inside an isolate
+/// ([`shaping_text`]), and maps its glyphs back to `text`.
+fn shape_line(
     text: &str,
+    range: &Range<usize>,
+    marked: Option<&Range<usize>>,
+    style: &gpui::TextStyle,
+    font_size: Pixels,
+    window: &Window,
+) -> (ShapedLine, LineGeometry) {
+    let (shaping, prefix) = shaping_text(text);
+    let runs = text_runs(shaping.len(), prefix, range, marked, style);
+    let shaped = window
+        .text_system()
+        .shape_line(shaping.into(), font_size, &runs, None);
+    let glyphs = shaped.runs.iter().flat_map(|run| {
+        run.glyphs.iter().filter_map(|glyph| {
+            let index = glyph.index.checked_sub(prefix)?;
+            (index < text.len()).then_some((index, glyph.position.x))
+        })
+    });
+    let geometry = LineGeometry::new(text, glyphs, shaped.width);
+    (shaped, geometry)
+}
+
+/// The quads that show the part of `selection` on one line, whose text
+/// spans `range` and starts at `origin`.
+fn selection_quads_for_line(
+    geometry: &LineGeometry,
+    width: Pixels,
+    range: &Range<usize>,
+    selection: Selection,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    font_size: Pixels,
+) -> Vec<PaintQuad> {
+    let start = selection.start().max(range.start);
+    let end = selection.end().min(range.end);
+    if selection.is_empty() || start > end || selection.start() > range.end {
+        return Vec::new();
+    }
+    let mut pieces = geometry.selection_pieces(start - range.start..end - range.start);
+    if selection.end() > range.end {
+        // The selection covers the line break: show a space at the line's
+        // end.
+        pieces.push(width..width + font_size / 2.);
+    }
+    pieces
+        .into_iter()
+        .map(|piece| {
+            fill(
+                Bounds::from_corners(
+                    point(origin.x + piece.start, origin.y),
+                    point(origin.x + piece.end, origin.y + line_height),
+                ),
+                rgba(0x3366_ff40),
+            )
+        })
+        .collect()
+}
+
+/// How far right a line starts: a right-to-left line at the right edge of
+/// the view, or at the left when it is wider than the view.
+fn alignment(view_width: Pixels, shaped: &ShapedLine, geometry: &LineGeometry) -> Pixels {
+    if geometry.right_to_left() {
+        (view_width - shaped.width).max(px(0.))
+    } else {
+        px(0.)
+    }
+}
+
+/// The runs for a line shaped as `len` bytes, whose own text starts after
+/// `prefix` bytes ([`shaping_text`]), with the composed input method text
+/// underlined.
+fn text_runs(
+    len: usize,
+    prefix: usize,
     range: &Range<usize>,
     marked: Option<&Range<usize>>,
     style: &gpui::TextStyle,
@@ -837,10 +1091,10 @@ fn text_runs(
         strikethrough: None,
     };
     let Some(marked) = marked else {
-        return vec![run(text.len(), None)];
+        return vec![run(len, None)];
     };
-    let start = marked.start.clamp(range.start, range.end) - range.start;
-    let end = marked.end.clamp(range.start, range.end) - range.start;
+    let start = marked.start.clamp(range.start, range.end) - range.start + prefix;
+    let end = marked.end.clamp(range.start, range.end) - range.start + prefix;
     let underline = UnderlineStyle {
         color: Some(style.color),
         thickness: px(1.),
@@ -849,7 +1103,7 @@ fn text_runs(
     [
         run(start, None),
         run(end - start, Some(underline)),
-        run(text.len() - end, None),
+        run(len - end, None),
     ]
     .into_iter()
     .filter(|run| run.len > 0)

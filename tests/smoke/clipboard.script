@@ -1,0 +1,30 @@
+# Copy, cut and paste through the platform clipboard (plan increment 4b,
+# checklist item 6). scripts/smoke.sh opens a file with the line
+# `hello world`.
+
+# Copy `hello` and paste it at the end: `hello worldhello`.
+key home
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+key ctrl-c
+key end
+key ctrl-v
+
+# Cut `hello ` and paste it at the end: `worldhellohello `.
+key home
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+key ctrl-x
+expect-selection 0 0
+key end
+key ctrl-v
+
+key ctrl-s
+close

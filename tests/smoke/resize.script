@@ -1,0 +1,33 @@
+# Resize keeps the text, the caret and the selection (plan increment 4b,
+# checklist item 7). scripts/smoke.sh opens the 200-line smoke file.
+# `resize` waits until the window has the new size and drew a frame at it.
+
+key right
+key right
+key right
+key shift-right
+key shift-right
+key shift-right
+key shift-right
+expect-selection 3 7
+
+resize 320 200
+expect-selection 3 7
+expect-caret-visible
+expect-top-line 0
+
+resize 1000 700
+expect-selection 3 7
+expect-caret-visible
+expect-top-line 0
+
+resize 160 120
+expect-selection 3 7
+expect-top-line 0
+
+resize 800 600
+expect-selection 3 7
+expect-caret-visible
+
+key ctrl-s
+close
