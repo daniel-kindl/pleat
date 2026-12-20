@@ -94,6 +94,11 @@ Work: IME composition, bidi display and caret, clipboard, resize, open/save via 
 Verification: smoke suite green in CI; the checklist, without the plugin item, run once on Bazzite.
 Needs OK: owner approval of a size exception if the gate flags.
 Done when: the smoke suite includes these checks and the checklist has one recorded run.
+Findings (2026-12-20):
+- Bidi: GPUI 0.3.0 shapes bidirectional text in visual order on both platforms (cosmic-text on Linux, DirectWrite on Windows), but its `x_for_index` and `closest_index_for_x` assume glyphs in byte order. The caret, clicks and selection use pleat's own model over the shaped glyphs (`crates/pleat/src/caret.rs`, recorded in checklist item 5). The paragraph direction differs: cosmic-text takes it from the first strong character, DirectWrite lays every paragraph out left to right. Pleat shapes a right-to-left line inside a right-to-left isolate (U+2067 … U+2069), which gives the same visual order on both, and aligns it to the right. No GPUI patch needed.
+- Clipboard in the smoke suite: a Wayland client may take the clipboard only with the serial of a real key or pointer press, which injected keys lack, and the compositor offers the clipboard only to the window with keyboard focus, which headless Weston never gives. The clipboard cases run on X11 (Xvfb, with `xclip`) and Windows; on Wayland the suite prints `not checked`, and checklist item 6 covers the Wayland clipboard by hand.
+- Native file dialog: open (Ctrl+O) and save as (Ctrl+Shift+S) use GPUI's platform prompts (the XDG desktop portal on Linux). Headless environments have no portal, so only checklist item 8 covers them; a failed dialog shows in the status line.
+- IME: the 4a input handler already takes composition; the preedit is underlined. Only checklist item 4 covers it. The reference machine has IBus with Anthy, not Mozc, which item 4 names.
 
 ### 4c. Wasmi sample plugin execution
 Depends on: 4a; its checklist run needs the checklist from 4b

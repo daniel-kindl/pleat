@@ -47,10 +47,14 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   surface. With a command, it runs the command on that display.
 - Smoke suite (AC-003, R-048): `scripts/smoke.sh <pleat binary>` on the
   current display; headless: `scripts/display-check.sh xvfb|weston
-  scripts/smoke.sh target/release/pleat`. It drives
-  `tests/smoke/basic.script` through the binary's in-process driver
+  scripts/smoke.sh target/release/pleat`. It drives the scripts in
+  `tests/smoke/` through the binary's in-process driver
   (`PLEAT_SMOKE_SCRIPT`, steps in `crates/pleat/src/smoke/script.rs`) and
-  checks the saved bytes. CI runs it in `.github/workflows/ci.yml` on Ubuntu
+  checks the saved bytes. It replaces the system clipboard; on a desktop
+  session, do not use the keyboard or mouse while it runs. The clipboard
+  cases run on X11 (with `xclip`) and Windows only: on Wayland, injected
+  keys carry no input serial and the window gets no keyboard focus headless,
+  so the suite prints `not checked` for them. CI runs it in `.github/workflows/ci.yml` on Ubuntu
   22.04 and 24.04 (Xvfb and Weston), Fedora 45 and Bazzite 45 containers
   (Weston), all with the binary built on ubuntu-22.04, and on the Windows
   runner. Locally, in a container:
