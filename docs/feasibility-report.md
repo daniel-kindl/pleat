@@ -64,7 +64,7 @@ on the desktop session with injected uinput keys (item 6).
 | --- | --- |
 | Bazzite 45 on the reference machine | NOT RUN. Agent pre-run 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no input method in the session) |
 | Windows on the reference machine (dual boot) | NOT RUN |
-| Owner's Windows 11 notebook | NOT RUN. Agent pre-run 2026-12-20 at 9086fa0: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no Japanese IME installed) |
+| Owner's Windows 11 notebook | NOT RUN. Agent pre-run 2026-12-20/21 at 9086fa0: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no Japanese IME installed) |
 
 The pre-runs and their findings are in the checklist's
 [Agent pre-runs](feasibility-checklist.md#agent-pre-runs). Among them: the

@@ -346,7 +346,7 @@ owner's run and fills no cell of the run record.
 | Date | Installation | Prototype commit | Result |
 | --- | --- | --- | --- |
 | 2026-12-20 | Bazzite 45.20261207, KDE Plasma Wayland, DP-1 1920x1080 at 144 Hz, scale 1, US layout | 2c5c97e | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no input method runs in the session and Mozc is not installed |
-| 2026-12-20 | The owner's notebook: Windows 11 Pro 26300, AMD Radeon Graphics (driver 31.0.12016.9), 1920x1080 at 60 Hz, scale 150 %, US layout, AC power | 9086fa0 | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no Japanese IME is installed |
+| 2026-12-20/21 (around midnight) | The owner's notebook: Windows 11 Pro 26300, AMD Radeon Graphics (driver 31.0.12016.9), 1920x1080 at 60 Hz, scale 150 %, US layout, AC power | 9086fa0 | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no Japanese IME is installed |
 
 Findings of the Bazzite pre-run:
 
