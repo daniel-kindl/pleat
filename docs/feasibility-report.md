@@ -26,9 +26,11 @@ Not complete. The gate is not met yet:
   two GPUI fork changes. Every other metric passes. Idle CPU, which failed at
   1.08 %, now passes at 0.21 %.
 
-If a ceiling fails on a reference installation, the owner records a
-disposition in the specification (optimize, change the budget or change
-scope) before shell feature work starts.
+If a ceiling fails on a reference installation, or a platform requirement
+fails on any installation the gate covers (a functional failure on the
+notebook included), the owner records a disposition in the specification
+(optimize, change the budget or change scope) before shell feature work
+starts.
 
 ## Smoke suite
 
@@ -90,7 +92,8 @@ nearest-rank percentiles. The distribution is a folder with the binary and
 | Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | not run | over the ceiling: 20.16 ms |
 | Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | not run | 16.66 ms |
 | Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not run | 151 ms (full load 120) |
-| Gate evidence | | yes | | yes (the protocol held; the notebook is not a gate installation) |
+| Harness gate evidence (protocol held) | | yes | | yes |
+| Reference installation for the numeric gate | | yes | yes | no |
 
 Every run verified the `fixtures-v1` files against their manifest, with the
 same SHA-256 hashes:
@@ -155,28 +158,32 @@ An earlier run of 203e78b without cache eviction is superseded by these.
   - A frame waited for the next vsync tick after the input: 0 to 17 ms.
     Drawing right after input removed that wait.
 - **What is left:** at 60 Hz, the frame still waits for DWM to compose it at
-  the next refresh. One refresh is 16.7 ms, so a p95 under 16 ms is out of
-  reach on this display without bypassing composition. The reference machine's
-  Windows display runs at 144 Hz. There the same frame path would be about
-  7 ms plus the drawing, but that is not measured.
+  the next refresh, and one refresh is 16.7 ms. Whether a p95 under 16 ms is
+  reachable on this display is not established; no measured change got there.
+  The reference machine's Windows display runs at 144 Hz, where one refresh is
+  6.9 ms. That is not measured.
 
 The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches-increment-5).
 
 ## Open items for the owner
 
 1. **Reference machine, Windows:** boot into Windows and run the numeric
-   protocol. The machine needs Rust 1.100.1, Git for Windows, the repository
-   and RAMMap. From an elevated PowerShell in the repository:
+   protocol on `main`, which must include PRs #30 and #31 (the GPUI fork
+   changes above). The machine needs Rust 1.100.1, Git for Windows, the
+   repository and RAMMap. The baseline is the commit before `main`'s head.
+   From an elevated PowerShell in the repository:
 
    ```powershell
+   git checkout main
    git pull --ff-only
+   $baseline = git rev-parse --short HEAD~1
    cargo build --workspace --release --locked
    cargo run --release --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
    cargo run --release --locked -p pleat-fixtures
    New-Item -ItemType Directory -Force target\dist\pleat | Out-Null
    Copy-Item target\release\pleat.exe, target\release\uppercase.wasm target\dist\pleat
    Compress-Archive -Force target\dist\pleat\* target\dist\pleat.zip
-   target\release\pleat-bench.exe --app target\release\pleat.exe --input os --distribution target\dist\pleat --archive target\dist\pleat.zip --set candidate_commit=$(git rev-parse --short HEAD) --set baseline_commit=<previous main commit> --evict-command "C:\path\to\RAMMap64.exe -accepteula -Es" --out target\bench\reference-windows.json
+   target\release\pleat-bench.exe --app target\release\pleat.exe --input os --distribution target\dist\pleat --archive target\dist\pleat.zip --set candidate_commit=$(git rev-parse --short HEAD) --set baseline_commit=$baseline --evict-command "C:\path\to\RAMMap64.exe -accepteula -Es" --out target\bench\reference-windows.json
    ```
 
    Leave the machine untouched while it types about 1,000 keys into the pleat
@@ -186,9 +193,8 @@ The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches
    or IBus with Mozc on Bazzite (Mozc is not installed; the session runs no
    input method), and the Microsoft IME on Windows.
 3. **Disposition:** if Windows keystroke latency also fails on the reference
-   machine, record a disposition. The notebook shows that a 16 ms p95 is not
-   reachable at 60 Hz with DWM composition. Changing the budget is the owner's
-   decision.
+   machine, record a disposition. On the notebook at 60 Hz, the changes so far
+   reached 20.2 ms. Changing the budget is the owner's decision.
 4. **Emoji:** the Bazzite pre-run showed the emoji of `unicode.txt` as an
    empty gap. The checklist does not require the emoji, but the editor shows
    nothing for it. It needs a decision on whether the prototype must draw
