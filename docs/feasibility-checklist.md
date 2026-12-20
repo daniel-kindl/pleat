@@ -311,7 +311,8 @@ Run on Bazzite in 4c, and everywhere in increment 5.
 Steps:
 1. In a fresh `ascii.txt`, type `abc`, select it, and press F5.
 2. Undo.
-3. Press F5 with no selection.
+3. Press End, so nothing is selected (undo restores the selection), and press
+   F5.
 4. Open `unicode.txt`, click on line 3 (`abc مرحبا def`), press Home, then
    Shift+End, and press F5.
 5. Move `uppercase.wasm` away, restart the prototype, select text and press
