@@ -197,6 +197,6 @@ The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches
    machine, record a disposition. On the notebook at 60 Hz, the changes so far
    reached 20.2 ms. Changing the budget is the owner's decision.
 4. **Emoji:** the Bazzite pre-run showed the emoji of `unicode.txt` as an
-   empty gap; the notebook draws it. The checklist does not require the emoji, but the editor shows
-   nothing for it. It needs a decision on whether the prototype must draw
-   color emoji.
+   empty gap; the notebook draws it. The checklist does not require the
+   emoji, but on Bazzite the editor shows nothing for it. It needs a decision
+   on whether the prototype must draw color emoji.
