@@ -10,23 +10,27 @@ installations. No PASS here is without a recorded run.
 
 Not complete. The gate is not met yet:
 
-- **Passed:** every numeric check on the Bazzite reference installation (gate
-  evidence), and the smoke suite on every R-003 environment.
-- **Failed on the Windows 11 notebook:**
-  - keystroke-to-display p95: 48 ms (max 16 ms)
-  - idle CPU: 0.95 % (max 0.5 %)
-
-  Cache eviction does not touch these two metrics. The run as a whole is not
-  gate evidence because it had no cache eviction. For the same reason, cold
-  startup (389 ms p95 with a warm cache, max 300 ms) and the 100 MB open are
-  not established on the notebook.
+- **Passed:**
+  - every numeric check on the Bazzite reference installation (gate evidence)
+  - the smoke suite on every R-003 environment
 - **Not run:**
-  - the manual checklist on all three installations
-  - the numeric run on the reference machine's Windows installation
-  - a notebook run with cache eviction
+  - the numeric run on the reference machine's Windows installation. It needs
+    a reboot into Windows, which only the owner can do (see Open items).
+  - the manual checklist by a person, on all three installations. An agent
+    pre-run on Bazzite found no failed required result (see Manual
+    checklist).
+- **Windows 11 notebook:** R-041 and R-048 gate the numbers on the two
+  reference installations only. The notebook's numbers are findings: they
+  show what the Windows installation of the reference machine will likely
+  face. Keystroke-to-display p95 is 20.2 ms there (max 16 ms) at 60 Hz, after
+  two GPUI fork changes. Every other metric passes. Idle CPU, which failed at
+  1.08 %, now passes at 0.21 %.
 
-Each FAIL needs the owner's disposition in the specification (optimize,
-change the budget or change scope) before shell feature work starts.
+If a ceiling fails on a reference installation, or a platform requirement
+fails on any installation the gate covers (a functional failure on the
+notebook included), the owner records a disposition in the specification
+(optimize, change the budget or change scope) before shell feature work
+starts.
 
 ## Smoke suite
 
@@ -49,7 +53,8 @@ a missing file, resize, save, clean shutdown). CI rows: main CI run
 
 Headless Weston has no data-control protocol, so no other client can set the
 clipboard there. A desktop Wayland session needs real input before pleat may
-copy. Checklist item 6 covers both by hand.
+copy. The Bazzite pre-run of the checklist showed that copy out of pleat works
+on the desktop session with injected uinput keys (item 6).
 
 ## Manual checklist
 
@@ -57,9 +62,15 @@ copy. Checklist item 6 covers both by hand.
 
 | Installation | Result |
 | --- | --- |
-| Bazzite 45 on the reference machine | NOT RUN |
+| Bazzite 45 on the reference machine | NOT RUN. Agent pre-run 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no input method in the session) |
 | Windows on the reference machine (dual boot) | NOT RUN |
 | Owner's Windows 11 notebook | NOT RUN |
+
+The pre-run and its findings are in the checklist's
+[Agent pre-runs](feasibility-checklist.md#agent-pre-runs). Among them: the
+emoji of `unicode.txt` line 2 shows as an empty gap on Bazzite (Noto Color
+Emoji, COLRv1). An agent pre-run is not a checklist run; the run record
+stays empty.
 
 ## Numeric gates
 
@@ -69,21 +80,22 @@ the OS (`--input os`), 30 s of scrolling, 20 opens of the 100 MB fixture,
 nearest-rank percentiles. The distribution is a folder with the binary and
 `uppercase.wasm`, because the packaged layout comes in increment 6.
 
-| Metric | Max | Bazzite (reference machine) | Windows 11 notebook |
-| --- | --- | --- | --- |
-| Core binary size | 20 MB | PASS 16.16 MB | PASS 7.40 MB |
-| Distribution size | 50 MB | PASS 16.16 MB | PASS 7.40 MB |
-| Distribution archive | reported | 6.94 MB (tar.gz) | 3.33 MB (zip) |
-| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not established: 389 ms (median 262) with a warm cache |
-| Warm startup p95 | reported | 183 ms | 369 ms |
-| Idle memory max | 60 MB | PASS 57.7 MB (PSS) | PASS 7.5 MB (private working set) |
-| Idle CPU | 0.5 % of one core | PASS 0.00 % | FAIL 0.95 % |
-| Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | FAIL 48.2 ms |
-| Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | PASS 16.66 ms |
-| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not established: 150 ms (full load 110) with a warm cache |
-| Gate evidence | | yes | no: no cache eviction |
+| Metric | Max | Bazzite (reference machine) | Windows on the reference machine | Windows 11 notebook (finding) |
+| --- | --- | --- | --- | --- |
+| Core binary size | 20 MB | PASS 16.16 MB | not run | 7.41 MB |
+| Distribution size | 50 MB | PASS 16.16 MB | not run | 7.41 MB |
+| Distribution archive | reported | 6.94 MB (tar.gz) | not run | 3.23 MB (zip) |
+| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not run | 234 ms (median 220) |
+| Warm startup p95 | reported | 183 ms | not run | 236 ms |
+| Idle memory max | 60 MB | PASS 57.7 MB (PSS) | not run | 7.4 MB (private working set) |
+| Idle CPU | 0.5 % of one core | PASS 0.00 % | not run | 0.21 % |
+| Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | not run | over the ceiling: 20.16 ms |
+| Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | not run | 16.66 ms |
+| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not run | 151 ms (full load 120) |
+| Harness gate evidence (protocol held) | | yes | | yes |
+| Reference installation for the numeric gate | | yes | yes | no |
 
-Both runs verified the `fixtures-v1` files against their manifest, with the
+Every run verified the `fixtures-v1` files against their manifest, with the
 same SHA-256 hashes:
 
 | Fixture | SHA-256 |
@@ -92,7 +104,8 @@ same SHA-256 hashes:
 | `fixtures-v1-100k-lines.txt` | `f107422aeca7fcecbd35f22124d6c7ceaa3fb4a5219aa97f9b8f30be2a700b23` |
 | `fixtures-v1-100mb.txt` | `680d1bdd8c6d753bff20df09163ce6b6d3ba84f7602c4b50ba6c3623d11c930f` |
 
-The Windows installation of the reference machine is not measured yet.
+The Windows installation of the reference machine is not measured yet. Its
+display runs at 144 Hz, where one refresh is 6.9 ms instead of 16.7 ms.
 
 ### Bazzite run
 
@@ -111,10 +124,10 @@ The Windows installation of the reference machine is not measured yet.
 
 Idle memory has the least headroom of the Linux budgets: 2.3 MB.
 
-### Windows 11 notebook run
+### Windows 11 notebook runs
 
-2026-12-20, `pleat-bench --input os --evict none`, candidate 203e78b, baseline
-2bd9757.
+All runs 2026-12-20, `pleat-bench --input os`, elevated, with
+`--evict-command "C:\Bench\bin\Sysinternals\RAMMap64.exe -accepteula -Es"`.
 
 | Field | Value |
 | --- | --- |
@@ -123,56 +136,66 @@ Idle memory has the least headroom of the Linux budgets: 2.3 MB.
 | GPU and driver | AMD Radeon integrated graphics, 31.0.12016.9 |
 | Compositor | DWM |
 | Display | 1920x1080 at 60 Hz |
-| Power profile | Balanced (AC or battery not recorded) |
+| Power | Balanced, on AC |
 | Session | active from before the first run until after the last |
-| Cache eviction | none: the shell was not elevated, which RAMMap needs |
 | Toolchain | rustc 1.100.1 |
 
-The run is not gate evidence because the shell was not elevated. A rerun from
-an elevated shell with
-`--evict-command "C:\Bench\bin\Sysinternals\RAMMap64.exe -accepteula -Es"` is
-needed.
+| Candidate | Change | Idle CPU | Keystroke p95 | Cold startup p95 |
+| --- | --- | --- | --- | --- |
+| 2c5c97e | before the fork changes | FAIL 1.083 % | FAIL 48.28 ms | 273 ms |
+| 4e651fe (PR #30) | frames on demand, no DirectComposition | 0.310 % | 32.14 ms | 231 ms |
+| 61e2f0a (PR #31) | draw right after input | 0.206 % | 20.16 ms | 234 ms |
 
-- **Keystroke latency:** p95 48 ms is about three refreshes at 60 Hz. The
-  quick in-program runs of increment 4d on the same notebook gave 47.6–48.6
-  ms, so the latency persists without the OS input path. A split measurement of 300 in-program keystrokes on the
-  notebook (2026-12-20; scratch branch `exp/windows-latency-split` at 2da3ea4,
-  which adds paint timestamps and is not merged) shows where it goes:
+An earlier run of 203e78b without cache eviction is superseded by these.
 
-  | Part | Median | p95 | Max |
-  | --- | --- | --- | --- |
-  | input to the editor's paint of the frame with the character | 9.1 ms | 16.9 ms | 17.9 ms |
-  | that paint to presentation (DXGI frame statistics) | 30.8 ms | 31.6 ms | 46.8 ms |
-  | total | 39.6 ms | 47.7 ms | 64.5 ms |
+- **Idle CPU:** GPUI's vsync thread repainted every window at every vsync.
+  Repainting only windows that want a frame removed the cost.
+- **Keystroke latency:** two changes cut it:
+  - The DirectComposition swap chain reached the screen one vsync later than
+    a window swap chain. A split measurement of 300 in-program keystrokes
+    (scratch branch `exp/windows-latency-split`) put paint-to-presentation at
+    two refreshes with it (median 30.7 ms) and one without (13.9 ms).
+  - A frame waited for the next vsync tick after the input: 0 to 17 ms.
+    Drawing right after input removed that wait.
+- **What is left:** at 60 Hz, the frame still waits for DWM to compose it at
+  the next refresh, and one refresh is 16.7 ms. Whether a p95 under 16 ms is
+  reachable on this display is not established; no measured change got there.
+  The reference machine's Windows display runs at 144 Hz, where one refresh is
+  6.9 ms. That is not measured.
 
-  - **Input to paint:** ranges from 1 to 18 ms, about one 60 Hz refresh. That
-    is consistent with drawing paced by the refresh.
-  - **Paint to presentation:** almost always about two refreshes (296 of 300
-    between 28 and 32 ms). The paint timestamp is taken when the editor paints,
-    before GPUI finishes the frame. So this part includes the rest of the
-    rendering, the submission, the swap chain and DWM composition. They are not
-    separated.
-  - **What it means:** this part alone is about 31 ms, nearly twice the 16 ms
-    budget, wherever in it the time goes. If it cannot get shorter, the
-    Windows budget is out of reach at 60 Hz. The options are:
-    - measure the parts inside it, then try a GPUI change, such as a waitable
-      swap chain with a lower frame latency, or a direct flip where the
-      hardware allows it;
-    - make the budget depend on the refresh rate.
-- **Idle CPU:** idle CPU varied from 0.0 % to 2.5 % over earlier quick runs.
-  The bare GPUI probe of increment 4a also used about 1.2 %. The cause is open.
+The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches-increment-5).
 
 ## Open items for the owner
 
-1. Run the manual checklist on Bazzite, on the reference machine's Windows
-   installation and on the notebook.
-2. Boot the reference machine into Windows for its numeric run. Rerun the
-   notebook from an elevated shell with RAMMap eviction.
-3. Record a disposition for each FAIL above: Windows keystroke latency and
-   idle CPU. For the latency, the split measurement above shows that the
-   time from the editor's paint to presentation is about two refreshes at
-   60 Hz.
-4. Decide the R-048 clipboard question for Wayland. The smoke suite checks
-   paste from another application on a desktop Wayland session, but not on
-   headless Weston. Copying out of pleat on Wayland is checked only by hand
-   (checklist item 6).
+1. **Reference machine, Windows:** boot into Windows and run the numeric
+   protocol on `main`, which must include PRs #30 and #31 (the GPUI fork
+   changes above). The machine needs Rust 1.100.1, Git for Windows, the
+   repository and RAMMap. The baseline is the commit before `main`'s head.
+   From an elevated PowerShell in the repository:
+
+   ```powershell
+   git checkout main
+   git pull --ff-only
+   $baseline = git rev-parse --short HEAD~1
+   cargo build --workspace --release --locked
+   cargo run --release --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
+   cargo run --release --locked -p pleat-fixtures
+   New-Item -ItemType Directory -Force target\dist\pleat | Out-Null
+   Copy-Item target\release\pleat.exe, target\release\uppercase.wasm target\dist\pleat
+   Compress-Archive -Force target\dist\pleat\* target\dist\pleat.zip
+   target\release\pleat-bench.exe --app target\release\pleat.exe --input os --distribution target\dist\pleat --archive target\dist\pleat.zip --set candidate_commit=$(git rev-parse --short HEAD) --set baseline_commit=$baseline --evict-command "C:\path\to\RAMMap64.exe -accepteula -Es" --out target\bench\reference-windows.json
+   ```
+
+   Leave the machine untouched while it types about 1,000 keys into the pleat
+   window, and keep the display on.
+2. **Manual checklist:** run it by hand on Bazzite, on the reference machine's
+   Windows and on the notebook. Item 4 needs a Japanese input method: Fcitx 5
+   or IBus with Mozc on Bazzite (Mozc is not installed; the session runs no
+   input method), and the Microsoft IME on Windows.
+3. **Disposition:** if Windows keystroke latency also fails on the reference
+   machine, record a disposition. On the notebook at 60 Hz, the changes so far
+   reached 20.2 ms. Changing the budget is the owner's decision.
+4. **Emoji:** the Bazzite pre-run showed the emoji of `unicode.txt` as an
+   empty gap. The checklist does not require the emoji, but the editor shows
+   nothing for it. It needs a decision on whether the prototype must draw
+   color emoji.

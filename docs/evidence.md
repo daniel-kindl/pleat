@@ -55,4 +55,4 @@ whole criterion is checked.
 | AC-044 | Foundation | evidence matrix | NOT RUN | | |
 | AC-045 | Initial | build and SDK E2E | NOT RUN | | |
 | AC-046 | Initial | token differential tests and plugin E2E | NOT RUN | | |
-| AC-048 | Foundation | feasibility report [feasibility-report.md](feasibility-report.md) (in progress: manual checklist and Windows reference runs open, Windows notebook FAILs) | NOT RUN | | |
+| AC-048 | Foundation | feasibility report [feasibility-report.md](feasibility-report.md) (in progress: manual checklist and the Windows reference run open; notebook keystroke latency over the ceiling at 60 Hz) | NOT RUN | | |

@@ -86,7 +86,12 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   and removes the uinput keyboard without typing.
 - GPUI comes from the fork `daniel-kindl/gpui` (branch `pleat-0.3.0`), pinned
   by commit in the root `Cargo.toml`. Change GPUI there and repin; never
-  force-push the branch.
+  force-push the branch. Pleat's gates do not build the fork's own tests, and
+  its Windows crates do not build from Linux. Before you repin a fork change
+  to a Windows crate, run `cargo test -p <crate> --lib` and
+  `cargo clippy -p <crate> --all-targets -- -D warnings` in the fork on
+  Windows (the notebook). Fork test modules must not `use super::*`: it
+  imports `gpui::test`, which shadows `#[test]`.
 
 CI (`.github/workflows/ci.yml`) runs all of these on Linux (ubuntu-22.04, the
 glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
