@@ -1,0 +1,23 @@
+# Smoke suite of the prototype (plan increment 4a): launch, scroll, type,
+# select, save and close through the real platform window. scripts/smoke.sh
+# runs it, adds the compositor check first and compares the saved bytes.
+# Steps: see crates/pleat/src/smoke.rs.
+
+# The file opens with its first line at the top.
+expect-top-line 0
+scroll 50
+expect-top-line 50
+
+# Typing goes through the platform text input path. Backspace deletes the
+# whole emoji cluster (woman, ZWJ, laptop); shift-left selects by grapheme,
+# and typing replaces the selection. The caret's line scrolls into view.
+type Hello, pleat! é👩‍💻
+key backspace
+key shift-left
+key shift-left
+type ?
+expect-top-line 0
+key enter
+
+key ctrl-s
+close

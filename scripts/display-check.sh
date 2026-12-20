@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Checks that a headless display server and the Mesa lavapipe Vulkan driver
 # can present frames, the environment the GPUI smoke suite needs (R-003,
-# AC-003). Usage: display-check.sh xvfb|weston
-# Needs: Xvfb or weston, vulkaninfo and vkcube (vulkan-tools), lavapipe.
+# AC-003). Usage: display-check.sh xvfb|weston [command [argument...]]
+# With a command, runs it on that display after the checks pass and exits with
+# its status, for example the smoke suite: display-check.sh weston
+# scripts/smoke.sh target/release/pleat.
+# Needs: Xvfb, weston for the weston mode, vulkaninfo and vkcube (vulkan-tools), lavapipe.
 # PLEAT_DISPLAY_SURFACE_ONLY=1 accepts a presentable Wayland surface instead
 # of presented frames where no Wayland cube exists (Ubuntu 22.04 only).
 set -euo pipefail
 
-mode=${1:?usage: display-check.sh xvfb|weston}
+mode=${1:?usage: display-check.sh xvfb|weston [command [argument...]]}
+shift
 
 # Load only lavapipe, so no check can pass on a hardware driver (AC-003).
 # Loaders before 1.3.207 (Ubuntu 22.04) read VK_ICD_FILENAMES. Newer Mesa
@@ -28,12 +32,14 @@ export VK_DRIVER_FILES=$lvp_icd VK_ICD_FILENAMES=$lvp_icd
 runtime=$(mktemp -d)
 chmod 700 "$runtime"
 server_pid=
+xvfb_pid=
 
 stop_server() {
-  if [[ -n $server_pid ]]; then
-    kill "$server_pid" 2>/dev/null || true
-    wait "$server_pid" 2>/dev/null || true
-  fi
+  local pid
+  for pid in $server_pid $xvfb_pid; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   rm -rf "$runtime"
 }
 trap stop_server EXIT
@@ -56,28 +62,39 @@ wait_ready() {
   return 1
 }
 
+# Starts Xvfb on a free display and sets DISPLAY.
+start_xvfb() {
+  # -displayfd picks a free display and writes its number when ready.
+  Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp \
+    3>"$runtime/display" >"$runtime/server.log" 2>&1 &
+  server_pid=$!
+  wait_ready test -s "$runtime/display"
+  DISPLAY=:$(<"$runtime/display")
+  export DISPLAY
+}
+
 case $mode in
   xvfb)
-    # -displayfd picks a free display and writes its number when ready.
-    Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp \
-      3>"$runtime/display" >"$runtime/server.log" 2>&1 &
-    server_pid=$!
-    wait_ready test -s "$runtime/display"
-    DISPLAY=:$(<"$runtime/display")
-    export DISPLAY
+    start_xvfb
     unset WAYLAND_DISPLAY
     wsi=xcb
     ;;
   weston)
+    # Weston's headless backend offers no wl_seat, and GPUI does not start
+    # without one. So Weston runs with its x11 backend on Xvfb: a real Weston
+    # compositor with a seat, on a machine without a display (owner decision,
+    # 2026-12-19; plan, increment 4a).
+    start_xvfb
+    xvfb_pid=$server_pid
     # A private runtime directory, so the socket cannot collide.
     export XDG_RUNTIME_DIR=$runtime
     # Weston 9 (Ubuntu 22.04) names the backend by its module and takes
     # --use-pixman; Weston 12 and later take short names and --renderer.
     weston_major=$(weston --version | awk '{split($2, v, "."); print v[1]}')
     if ((weston_major >= 12)); then
-      backend=(--backend=headless --renderer=pixman)
+      backend=(--backend=x11 --renderer=pixman)
     else
-      backend=(--backend=headless-backend.so --use-pixman)
+      backend=(--backend=x11-backend.so --use-pixman)
     fi
     weston --no-config "${backend[@]}" --socket=wayland-99 \
       --width=1280 --height=800 >"$runtime/server.log" 2>&1 &
@@ -139,16 +156,28 @@ else
     exit 1
   fi
   echo "$mode: lavapipe offers a presentable Wayland surface (no Wayland cube to present frames)"
-  exit 0
+  cube=()
 fi
-if ! timeout 120 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
-  echo "vkcube failed under $mode" >&2
-  cat "$runtime/vkcube.log" "$runtime/server.log" >&2
-  exit 1
+if ((${#cube[@]} > 0)); then
+  if ! timeout 120 "${cube[@]}" --c 120 >"$runtime/vkcube.log" 2>&1; then
+    echo "vkcube failed under $mode" >&2
+    cat "$runtime/vkcube.log" "$runtime/server.log" >&2
+    exit 1
+  fi
+  if ! grep -q 'Selected GPU .*llvmpipe' "$runtime/vkcube.log"; then
+    echo "vkcube did not render on lavapipe:" >&2
+    cat "$runtime/vkcube.log" >&2
+    exit 1
+  fi
+  echo "$mode: presented 120 frames with lavapipe"
 fi
-if ! grep -q 'Selected GPU .*llvmpipe' "$runtime/vkcube.log"; then
-  echo "vkcube did not render on lavapipe:" >&2
-  cat "$runtime/vkcube.log" >&2
-  exit 1
+
+if (($# > 0)); then
+  status=0
+  "$@" || status=$?
+  if ((status != 0)); then
+    echo "$mode server log:" >&2
+    cat "$runtime/server.log" >&2
+  fi
+  exit "$status"
 fi
-echo "$mode: presented 120 frames with lavapipe"

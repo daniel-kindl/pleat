@@ -2,6 +2,9 @@
 
 [graph]
 all-features = true
+# The platforms that are built (plan, Risks: GPUI probe). Add a target when it
+# is built.
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
 [advisories]
 version = 2
@@ -25,6 +28,14 @@ allow = [
 confidence-threshold = 0.9
 # The allowlist is policy, not an inventory: unused entries are expected.
 unused-allowed-license = "allow"
+# MPL-2.0 crates of the GPUI dependency tree, each reviewed in
+# docs/dependencies.md (owner approval 2026-12-15). MPL-2.0 is per file: the
+# crates ship unmodified with their notice. Scoped to the crate, so the
+# allowlist stays strict.
+exceptions = [
+  { crate = "option-ext", allow = ["MPL-2.0"] },
+  { crate = "dwrote", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

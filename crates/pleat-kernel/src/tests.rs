@@ -371,3 +371,64 @@ fn an_edit_that_keeps_the_text_records_nothing_but_moves_the_caret() {
     assert_eq!(buffer.selection(), Selection::caret(3));
     assert!(buffer.can_redo());
 }
+
+#[test]
+fn lines_split_at_lf_crlf_and_cr() {
+    let buffer = Buffer::from_text("ab\ncd\r\nef\rgh");
+    assert_eq!(buffer.line_count(), 4);
+    assert_eq!(buffer.line_range(0), Some(0..2));
+    assert_eq!(buffer.line_range(1), Some(3..5));
+    assert_eq!(buffer.line_range(2), Some(7..9));
+    assert_eq!(buffer.line_range(3), Some(10..12));
+    assert_eq!(buffer.line_range(4), None);
+}
+
+#[test]
+fn a_final_line_break_starts_an_empty_last_line() {
+    let buffer = Buffer::from_text("ab\r\n");
+    assert_eq!(buffer.line_count(), 2);
+    assert_eq!(buffer.line_range(0), Some(0..2));
+    assert_eq!(buffer.line_range(1), Some(4..4));
+    let empty = Buffer::new();
+    assert_eq!(empty.line_count(), 1);
+    assert_eq!(empty.line_range(0), Some(0..0));
+}
+
+#[test]
+fn line_of_finds_the_line_that_holds_an_offset() {
+    let buffer = Buffer::from_text("ab\r\ncd\n");
+    let lines: Vec<usize> = (0..=buffer.len())
+        .map(|offset| ok(buffer.line_of(offset)))
+        .collect();
+    // The line break belongs to the line it ends.
+    assert_eq!(lines, [0, 0, 0, 0, 1, 1, 1, 2]);
+    assert_eq!(
+        buffer.line_of(8),
+        Err(EditError::OutOfBounds { offset: 8, len: 7 })
+    );
+}
+
+#[test]
+fn utf16_offsets_convert_both_ways() {
+    // e + combining acute (3 bytes, 2 units), a CJK character (3 bytes,
+    // 1 unit), an emoji outside the BMP (4 bytes, 2 units).
+    let buffer = Buffer::from_text("e\u{301}\u{6F22}\u{1F600}z");
+    let pairs = [(0, 0), (1, 1), (3, 2), (6, 3), (10, 5), (11, 6)];
+    for (offset, utf16) in pairs {
+        assert_eq!(ok(buffer.offset_to_utf16(offset)), utf16);
+        assert_eq!(buffer.utf16_to_offset(utf16), offset);
+    }
+    assert_eq!(
+        buffer.offset_to_utf16(7),
+        Err(EditError::NotCharBoundary { offset: 7 })
+    );
+}
+
+#[test]
+fn utf16_to_offset_clamps_and_rounds_down_inside_a_pair() {
+    let buffer = Buffer::from_text("a\u{1F600}");
+    // Unit 2 is the low surrogate: the offset of the emoji's start.
+    assert_eq!(buffer.utf16_to_offset(2), 1);
+    assert_eq!(buffer.utf16_to_offset(99), buffer.len());
+    assert_eq!(buffer.len_utf16(), 3);
+}

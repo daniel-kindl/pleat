@@ -13,7 +13,7 @@ whole criterion is checked.
 | --- | --- | --- | --- | --- | --- |
 | AC-001 | Initial | portability E2E and write audit | NOT RUN | | |
 | AC-002 | Initial | distribution E2E | NOT RUN | | |
-| AC-003 | Initial | CI matrix and release checklist | NOT RUN | | |
+| AC-003 | Initial | smoke suite `scripts/smoke.sh` on the CI matrix (from increment 4a; release artifacts and the Windows 11 notebook run per release candidate come later) and release checklist | NOT RUN | | |
 | AC-004 | Initial | UI E2E, token contrast check, screenshot review | NOT RUN | | |
 | AC-005 | Initial | unit and property tests | NOT RUN | | |
 | AC-006 | Foundation | property and contract tests | NOT RUN | | |

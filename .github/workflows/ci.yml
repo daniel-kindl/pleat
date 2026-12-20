@@ -1,7 +1,7 @@
 name: ci
 
-# Format, lint, test, release build and gates on Linux and Windows.
-# This workflow does not tag, release or publish.
+# Format, lint, test, release build, gates and the smoke suite on Linux and
+# Windows. This workflow does not tag, release or publish.
 
 on:
   pull_request:
@@ -52,6 +52,17 @@ jobs:
           rustup toolchain install
           rustc --version
 
+      # GPUI links these system libraries (R-003); the build needs their
+      # headers.
+      - name: Install the GPUI build packages
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            pkg-config libvulkan-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev \
+            libfreetype-dev
+
       - name: Check the format
         run: cargo fmt --all --check
 
@@ -92,6 +103,23 @@ jobs:
 
       - name: Check the dynamic dependencies
         run: scripts/check-linkage.sh "target/release/pleat${{ runner.os == 'Windows' && '.exe' || '' }}"
+
+      # AC-003: the Windows Server runner has no GPU, so Direct3D 11 renders
+      # with WARP. Extra coverage, not Windows 11 evidence.
+      - name: Run the smoke suite
+        if: ${{ runner.os == 'Windows' }}
+        run: scripts/smoke.sh target/release/pleat.exe
+
+      # The Linux smoke jobs run this binary, built once on the glibc 2.35
+      # base (plan increment 4a).
+      - name: Upload the Linux binary for the smoke suite
+        if: ${{ runner.os == 'Linux' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pleat-linux
+          path: target/release/pleat
+          if-no-files-found: error
+          retention-days: 7
 
       # R-042: compare with the base branch, built with the same toolchain.
       - name: Build the base branch for the size baseline
@@ -143,6 +171,128 @@ jobs:
           fi
           git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER"
           scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA" "$AUTHOR"
+
+  # Smoke suite on the Linux matrix of R-003 (AC-003, R-048), with the binary
+  # of the rust job. Xvfb and Weston render with Mesa lavapipe only; Weston
+  # runs on Xvfb, see scripts/display-check.sh. It runs when the size gate
+  # fails too, so a pending performance exception does not hide its result.
+  smoke:
+    name: smoke (${{ matrix.os }}, ${{ matrix.display }})
+    needs: rust
+    if: ${{ !cancelled() && github.event_name != 'pull_request_review' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        display: [xvfb, weston]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Display servers, lavapipe, the Vulkan tools, a font and the runtime
+      # libraries of R-003.
+      - name: Install the display packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            xvfb weston mesa-vulkan-drivers vulkan-tools fonts-dejavu-core \
+            libvulkan1 libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb1 libx11-xcb1 libfontconfig1 libfreetype6
+
+      - name: Download the Linux binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pleat-linux
+          path: bin
+
+      # Ubuntu 22.04 has no Wayland cube: display-check.sh accepts a
+      # presentable surface there, and the smoke suite presents frames.
+      - name: Run the smoke suite
+        env:
+          DISPLAY_MODE: ${{ matrix.display }}
+          PLEAT_DISPLAY_SURFACE_ONLY: ${{ matrix.os == 'ubuntu-22.04' && '1' || '' }}
+        run: |
+          chmod +x bin/pleat
+          scripts/display-check.sh "$DISPLAY_MODE" scripts/smoke.sh bin/pleat
+
+  smoke-container:
+    name: smoke (${{ matrix.name }}, weston)
+    needs: rust
+    if: ${{ !cancelled() && github.event_name != 'pull_request_review' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The tags follow updates within the release, as users' systems do.
+          - name: fedora-45
+            image: registry.fedoraproject.org/fedora:45
+            packages: weston xorg-x11-server-Xvfb mesa-vulkan-drivers vulkan-tools libxkbcommon-x11
+          # Bazzite is a multi-GB desktop image without Weston; Weston and
+          # Xvfb come from the Fedora repositories, which the image keeps
+          # enabled.
+          - name: bazzite-45
+            image: ghcr.io/ublue-os/bazzite:stable-45
+            packages: weston xorg-x11-server-Xvfb
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the Linux binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pleat-linux
+          path: bin
+
+      # Podman, not Docker: the Bazzite image has more layers than Docker's
+      # overlay2 driver accepts ("max depth exceeded"). It needs about 11 GB
+      # unpacked; the log records the free space.
+      - name: Pull the image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          podman --version
+          df -h / "$HOME"
+          podman pull -q "$IMAGE"
+          podman image ls "$IMAGE"
+          df -h / "$HOME"
+
+      - name: Run the smoke suite
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          chmod +x bin/pleat
+          podman run --rm -v "$PWD:/repo:ro" -e PACKAGES "$IMAGE" bash -c '
+            set -euo pipefail
+            grep -E "^(NAME|VERSION)=" /etc/os-release
+            read -ra packages <<<"$PACKAGES"
+            dnf -y -q install -- "${packages[@]}"
+            rpm -q weston mesa-vulkan-drivers
+            # The x86-64 R-003 runtime libraries of the pleat binary.
+            # Multilib images also carry i686 copies, which do not count.
+            libraries=$(ldconfig -p)
+            for library in libvulkan.so.1 libwayland-client.so.0 libxkbcommon.so.0 \
+              libxkbcommon-x11.so.0 libxcb.so.1 libX11-xcb.so.1 libfontconfig.so.1 \
+              libfreetype.so.6; do
+              grep -q -F "$library (libc6,x86-64)" <<<"$libraries" || { echo "missing x86-64 $library" >&2; exit 1; }
+            done
+            cd /repo
+            scripts/display-check.sh weston scripts/smoke.sh bin/pleat
+          '
 
   validate:
     name: validate

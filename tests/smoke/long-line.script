@@ -1,0 +1,15 @@
+# A line wider than the window (review of increment 4a): the view scrolls
+# sideways to keep the caret visible, also while typing at the line's end.
+# scripts/smoke.sh opens a file with one 600-character line.
+
+expect-caret-visible
+key end
+expect-caret-visible
+type !
+expect-caret-visible
+key home
+expect-caret-visible
+expect-top-line 0
+
+key ctrl-s
+close

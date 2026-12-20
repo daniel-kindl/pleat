@@ -34,16 +34,31 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `scripts/check-abi.sh`. Needs gcc or clang, and clang for wasm32. The ABI
   contract is [docs/abi/v1.md](docs/abi/v1.md); a change to a layout there
   needs the header, the golden payloads and the checker changed with it.
-- Headless display check: `scripts/display-check.sh xvfb|weston` checks that
-  Xvfb or headless Weston and Mesa lavapipe present Vulkan frames; it loads
-  only the lavapipe driver. Ubuntu 22.04 has no Wayland cube, so its Weston
-  job sets `PLEAT_DISPLAY_SURFACE_ONLY=1` and checks only for a presentable
-  Wayland surface. CI runs it
-  in `.github/workflows/display.yml` (Ubuntu 22.04 and 24.04, Fedora 45 and
-  Bazzite 45 containers). Locally, run it in a container:
-  `podman run --rm --security-opt label=disable -v "$PWD/scripts:/scripts:ro"
+- Linux build dependencies: GPUI needs the headers of the R-003 system
+  libraries (Vulkan, Wayland, xkbcommon, xcb, fontconfig, freetype). CI
+  installs them on ubuntu-22.04; on an image-based host, build in an Ubuntu
+  22.04 container with those `-dev` packages.
+- Headless display check: `scripts/display-check.sh xvfb|weston [command...]`
+  checks that Xvfb or Weston and Mesa lavapipe present Vulkan frames; it loads
+  only the lavapipe driver. Weston runs with its x11 backend on Xvfb, because
+  headless Weston offers no `wl_seat` and GPUI does not start without one.
+  Ubuntu 22.04 has no Wayland cube, so its Weston run sets
+  `PLEAT_DISPLAY_SURFACE_ONLY=1` and checks only for a presentable Wayland
+  surface. With a command, it runs the command on that display.
+- Smoke suite (AC-003, R-048): `scripts/smoke.sh <pleat binary>` on the
+  current display; headless: `scripts/display-check.sh xvfb|weston
+  scripts/smoke.sh target/release/pleat`. It drives
+  `tests/smoke/basic.script` through the binary's in-process driver
+  (`PLEAT_SMOKE_SCRIPT`, steps in `crates/pleat/src/smoke/script.rs`) and
+  checks the saved bytes. CI runs it in `.github/workflows/ci.yml` on Ubuntu
+  22.04 and 24.04 (Xvfb and Weston), Fedora 45 and Bazzite 45 containers
+  (Weston), all with the binary built on ubuntu-22.04, and on the Windows
+  runner. Locally, in a container:
+  `podman run --rm --security-opt label=disable -v "$PWD:/repo:ro"
   registry.fedoraproject.org/fedora:45 bash -c 'dnf -y -q install weston
-  mesa-vulkan-drivers vulkan-tools && /scripts/display-check.sh weston'`.
+  xorg-x11-server-Xvfb mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 &&
+  cd /repo && scripts/display-check.sh weston scripts/smoke.sh
+  target/release/pleat'`.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
