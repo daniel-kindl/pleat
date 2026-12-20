@@ -865,7 +865,6 @@ impl Runner<'_> {
                 })?;
             check_acknowledgement(&events, typed, input)?;
         }
-        drop(injector);
         let events = launch.wait_until("done", self.options.mode_timeout, |events| {
             events.iter().any(|event| event.kind == "done")
         })?;
