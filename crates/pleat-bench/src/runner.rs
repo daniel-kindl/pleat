@@ -18,6 +18,7 @@ use crate::events::{
 use crate::report::{Metric, Protocol, REPORT_FORMAT, Report, Status, UNAVAILABLE};
 use crate::sampler;
 use crate::stats;
+use pleat_instrument::{INPUT_ENV, Input};
 
 /// Fixture for keystrokes (10,000 lines).
 pub const KEYSTROKE_FIXTURE: &str = "fixtures-v1-10k-lines.txt";
@@ -27,6 +28,9 @@ pub const SCROLL_FIXTURE: &str = "fixtures-v1-100k-lines.txt";
 pub const OPEN_FIXTURE: &str = "fixtures-v1-100mb.txt";
 
 const POLL: Duration = Duration::from_millis(2);
+/// How long the launcher waits for the event of a key it typed through the
+/// OS before it stops typing and fails the run.
+const KEY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Time after `done` in which the program must not exit.
 const EXIT_GRACE: Duration = Duration::from_millis(200);
 const NS_PER_MS: f64 = 1_000_000.0;
@@ -166,6 +170,8 @@ pub struct Options {
     pub child_env: Vec<(String, String)>,
     /// How the session state is checked over the runs.
     pub session_check: SessionCheck,
+    /// Who types the keystrokes: the program, or the launcher through the OS.
+    pub input: Input,
 }
 
 /// How the launcher checks the session state from before the first run until
@@ -534,6 +540,7 @@ impl Runner<'_> {
             .env(EVENTS_ENV, &events)
             .env(MODE_ENV, mode.as_str())
             .env(COUNT_ENV, protocol.keystrokes.to_string())
+            .env(INPUT_ENV, self.options.input.as_str())
             .env(DURATION_ENV, (protocol.scroll_s * 1000).to_string())
             .envs(
                 self.options
@@ -810,24 +817,59 @@ impl Runner<'_> {
 
     fn keystrokes(&mut self) -> Metric {
         let expected = self.options.protocol.keystrokes;
-        let result = self
-            .mode_run(Mode::Keystrokes, KEYSTROKE_FIXTURE, Duration::ZERO)
-            .and_then(|events| Self::values(&events, "keystroke", "latency_ns"))
-            .and_then(|latencies| {
-                if latencies.len() == usize::try_from(expected).unwrap_or(usize::MAX) {
-                    Ok(latencies)
-                } else {
-                    Err(format!(
-                        "{} keystroke events, expected {expected}",
-                        latencies.len()
-                    ))
-                }
-            });
+        let latencies = match self.options.input {
+            Input::Program => self
+                .mode_run(Mode::Keystrokes, KEYSTROKE_FIXTURE, Duration::ZERO)
+                .and_then(|events| Self::values(&events, "keystroke", "latency_ns")),
+            Input::Os => self.os_keystrokes(u64::from(expected)),
+        };
+        let result = latencies.and_then(|latencies| {
+            if latencies.len() == usize::try_from(expected).unwrap_or(usize::MAX) {
+                Ok(latencies)
+            } else {
+                Err(format!(
+                    "{} keystroke events, expected {expected}",
+                    latencies.len()
+                ))
+            }
+        });
         metric(
             "keystroke_to_display_p95",
             "ms",
             Limit::Maximum(16.0),
             percentiles_ms(&result).0,
+        )
+    }
+
+    /// Types `expected` keys through the OS into the program, each after the
+    /// previous one is presented, and gives their latencies.
+    fn os_keystrokes(&mut self, expected: u64) -> Result<Vec<u64>, String> {
+        // Created before the launch, so the compositor has the keyboard by
+        // the time the program is armed.
+        let mut injector = pleat_os::Injector::new()?;
+        let fixture = self.fixture(KEYSTROKE_FIXTURE);
+        let mut launch = self.launch(Mode::Keystrokes, Some(&fixture))?;
+        launch.wait_ready(self.options.ready_timeout)?;
+        launch.wait_until("armed", self.options.ready_timeout, |events| {
+            events.iter().any(|event| event.kind == "armed")
+        })?;
+        let mut inputs = Vec::new();
+        for typed in 1..=expected {
+            inputs.push(injector.type_key()?);
+            // A missing event stops the typing: the keys would go elsewhere.
+            launch.wait_until("the presentation of a typed key", KEY_TIMEOUT, |events| {
+                keystroke_count(events) >= typed
+            })?;
+        }
+        drop(injector);
+        let events = launch.wait_until("done", self.options.mode_timeout, |events| {
+            events.iter().any(|event| event.kind == "done")
+        })?;
+        thread::sleep(EXIT_GRACE);
+        launch.alive()?;
+        os_latencies(
+            &inputs,
+            &Self::values(&events, "keystroke", "present_mono_ns")?,
         )
     }
 
@@ -940,6 +982,36 @@ fn directory_bytes(path: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
+fn keystroke_count(events: &[Event]) -> u64 {
+    events
+        .iter()
+        .filter(|event| event.kind == "keystroke")
+        .count()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+/// Pairs each OS input time with the presentation of its key, both on the
+/// shared monotonic clock.
+fn os_latencies(inputs: &[u64], presented: &[u64]) -> Result<Vec<u64>, String> {
+    if inputs.len() != presented.len() {
+        return Err(format!(
+            "{} keys typed, {} presented",
+            inputs.len(),
+            presented.len()
+        ));
+    }
+    inputs
+        .iter()
+        .zip(presented)
+        .map(|(&input, &shown)| {
+            shown
+                .checked_sub(input)
+                .ok_or_else(|| "a key was presented before it was typed".to_owned())
+        })
+        .collect()
+}
+
 /// Why the runs of `options` with these `metrics` are not gate evidence,
 /// beyond the commits and the session state.
 fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
@@ -965,10 +1037,9 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     if metrics.iter().any(|metric| metric.status == Status::Failed) {
         reasons.push("a metric has a failed run".to_owned());
     }
-    // The launcher sends no input: the program injects its keystrokes
-    // itself, so the OS and compositor input path is not in the latency.
-    // OS-level injection (uinput, SendInput) is not built yet (plan 4d).
-    if options.groups.contains(&Group::Keystrokes) {
+    // With program input, the program injects its keystrokes itself, so the
+    // OS and compositor input path is not in the latency.
+    if options.groups.contains(&Group::Keystrokes) && options.input == Input::Program {
         reasons.push("keystrokes are injected in the program, not through the OS".to_owned());
     }
     reasons
@@ -980,7 +1051,7 @@ mod tests {
 
     #[test]
     fn in_program_keystrokes_are_not_gate_evidence() {
-        let options = Options {
+        let mut options = Options {
             app: PathBuf::from("target/release/pleat"),
             protocol: Protocol::spec(),
             groups: Group::ALL.into_iter().collect(),
@@ -994,11 +1065,21 @@ mod tests {
             manifest_fields: Vec::new(),
             child_env: Vec::new(),
             session_check: SessionCheck::Detect,
+            input: Input::Program,
         };
         assert_eq!(
             evidence_reasons(&options, &[]),
             ["keystrokes are injected in the program, not through the OS"]
         );
+        options.input = Input::Os;
+        assert_eq!(evidence_reasons(&options, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn os_latencies_pair_inputs_with_presentations() {
+        assert_eq!(os_latencies(&[100, 500], &[150, 520]), Ok(vec![50, 20]));
+        assert!(os_latencies(&[100], &[]).is_err());
+        assert!(os_latencies(&[100], &[90]).is_err());
     }
 
     #[test]

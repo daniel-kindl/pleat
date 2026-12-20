@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyWindowHandle, App, AsyncApp, Entity, Focusable, FramePresented, Keystroke, Modifiers, Window,
 };
-use pleat_instrument::{EventWriter, Mode, Request};
+use pleat_instrument::{EventWriter, Input, Mode, Request};
 
 use crate::editor::{self, Editor};
 
@@ -175,8 +175,13 @@ async fn run(
         Mode::Idle => return Ok(()),
         Mode::Keystrokes => {
             let count = request.count()?.unwrap_or(1000);
-            for _ in 0..count {
-                keystroke(state, editor, window, cx).await?;
+            match request.input {
+                Input::Program => {
+                    for _ in 0..count {
+                        keystroke(state, editor, window, cx).await?;
+                    }
+                }
+                Input::Os => os_keystrokes(state, editor, window, count, cx).await?,
             }
         }
         Mode::Scroll => {
@@ -193,6 +198,53 @@ async fn run(
         .events
         .done()
         .map_err(|error| format!("cannot write an event: {error}"))
+}
+
+/// Writes a `keystroke` event for each of `count` keys that the launcher
+/// types through the OS. It types the next key only after the event of the
+/// previous one, so a window that loses the keyboard focus gets at most one
+/// key less; pleat then fails the run, so the launcher stops typing.
+async fn os_keystrokes(
+    state: &Rc<RefCell<State>>,
+    editor: &Entity<Editor>,
+    window: AnyWindowHandle,
+    count: u64,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let focused = |cx: &mut AsyncApp| {
+        window
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap_or(false)
+    };
+    poll(cx, "the keyboard focus", |cx| focused(cx).then_some(()))
+        .await
+        .map_err(|_| "the window did not get the keyboard focus".to_owned())?;
+    let mut key = cx.update(|cx| editor.read(cx).content_key());
+    state.borrow_mut().presented.clear();
+    state
+        .borrow_mut()
+        .events
+        .armed()
+        .map_err(|error| format!("cannot write an event: {error}"))?;
+    for _ in 0..count {
+        let typed = poll(cx, "a typed key", |cx| {
+            if !focused(cx) {
+                fail("the window lost the keyboard focus");
+            }
+            let now = cx.update(|cx| editor.read(cx).content_key());
+            (now != key).then_some(now)
+        })
+        .await?;
+        let presented = presented_after(state, editor, typed, cx).await?;
+        key = typed;
+        let mut state = state.borrow_mut();
+        state.presented.clear();
+        state
+            .events
+            .keystroke_presented(presented)
+            .map_err(|error| format!("cannot write an event: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Types one character and writes its `keystroke` event.

@@ -1,0 +1,162 @@
+//! Linux: `clock_gettime` and a uinput virtual keyboard.
+
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::time::Duration;
+
+/// `_IOW('U', 100, int)` and `_IOW('U', 101, int)` from `linux/uinput.h`.
+const UI_SET_EVBIT: libc::Ioctl = 0x4004_5564;
+const UI_SET_KEYBIT: libc::Ioctl = 0x4004_5565;
+/// `_IOW('U', 3, struct uinput_setup)`: 92 bytes on every Linux target.
+const UI_DEV_SETUP: libc::Ioctl = 0x405c_5503;
+/// `_IO('U', 1)` and `_IO('U', 2)`.
+const UI_DEV_CREATE: libc::Ioctl = 0x5501;
+const UI_DEV_DESTROY: libc::Ioctl = 0x5502;
+const EV_SYN: u16 = 0;
+const EV_KEY: u16 = 1;
+const SYN_REPORT: u16 = 0;
+const KEY_X: u16 = 45;
+const BUS_USB: u16 = 3;
+/// A new input device reaches the compositor through udev and libinput,
+/// which takes a moment; keys before that are lost.
+const SETTLE: Duration = Duration::from_secs(1);
+
+const _: () = assert!(std::mem::size_of::<libc::uinput_setup>() == 92);
+/// The 64-bit layout of `struct input_event`, which [`event`] writes.
+const _: () = assert!(std::mem::size_of::<libc::input_event>() == 24);
+
+pub fn mono_now_ns() -> Option<u64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: `time` is a valid, writable `timespec` for the whole call.
+    let status = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut time) };
+    if status != 0 {
+        return None;
+    }
+    let seconds = u64::try_from(time.tv_sec).ok()?;
+    let nanos = u64::try_from(time.tv_nsec).ok()?;
+    seconds.checked_mul(1_000_000_000)?.checked_add(nanos)
+}
+
+pub struct Injector {
+    device: File,
+}
+
+impl Injector {
+    pub fn new() -> Result<Self, String> {
+        let device = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open("/dev/uinput")
+            .map_err(|error| format!("/dev/uinput: {error}"))?;
+        let fd = device.as_raw_fd();
+        ioctl_int(fd, UI_SET_EVBIT, EV_KEY, "UI_SET_EVBIT")?;
+        ioctl_int(fd, UI_SET_KEYBIT, KEY_X, "UI_SET_KEYBIT")?;
+        let mut setup = libc::uinput_setup {
+            id: libc::input_id {
+                bustype: BUS_USB,
+                vendor: 0x1209,
+                product: 0x0001,
+                version: 1,
+            },
+            name: [0; libc::UINPUT_MAX_NAME_SIZE],
+            ff_effects_max: 0,
+        };
+        for (slot, byte) in setup.name.iter_mut().zip(b"pleat-bench keyboard") {
+            *slot = libc::c_char::from_ne_bytes([*byte]);
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: `fd` is the open uinput device and `setup` a valid
+        // `uinput_setup` that outlives the call, as UI_DEV_SETUP expects.
+        let status = unsafe { libc::ioctl(fd, UI_DEV_SETUP, &raw const setup) };
+        check(status, "UI_DEV_SETUP")?;
+        #[allow(unsafe_code)]
+        // SAFETY: `fd` is the open uinput device; UI_DEV_CREATE takes no
+        // argument.
+        let status = unsafe { libc::ioctl(fd, UI_DEV_CREATE) };
+        check(status, "UI_DEV_CREATE")?;
+        std::thread::sleep(SETTLE);
+        Ok(Self { device })
+    }
+
+    pub fn type_key(&mut self) -> Result<u64, String> {
+        let press = [event(EV_KEY, KEY_X, 1), event(EV_SYN, SYN_REPORT, 0)].concat();
+        let release = [event(EV_KEY, KEY_X, 0), event(EV_SYN, SYN_REPORT, 0)].concat();
+        let input = mono_now_ns().ok_or("the monotonic clock cannot be read")?;
+        self.device
+            .write_all(&press)
+            .and_then(|()| self.device.write_all(&release))
+            .map_err(|error| format!("/dev/uinput: {error}"))?;
+        Ok(input)
+    }
+}
+
+impl Drop for Injector {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        // SAFETY: `device` is still open; UI_DEV_DESTROY takes no argument.
+        // A failure leaves the device to be removed when the file closes.
+        let _ = unsafe { libc::ioctl(self.device.as_raw_fd(), UI_DEV_DESTROY) };
+    }
+}
+
+fn ioctl_int(fd: libc::c_int, request: libc::Ioctl, value: u16, name: &str) -> Result<(), String> {
+    #[allow(unsafe_code)]
+    // SAFETY: `fd` is the open uinput device; these requests take an int by
+    // value.
+    let status = unsafe { libc::ioctl(fd, request, libc::c_int::from(value)) };
+    check(status, name)
+}
+
+fn check(status: libc::c_int, name: &str) -> Result<(), String> {
+    if status < 0 {
+        Err(format!(
+            "/dev/uinput {name}: {}",
+            std::io::Error::last_os_error()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// One `struct input_event` in its 64-bit layout: a zero time, which the
+/// kernel fills in, then type, code and value.
+fn event(kind: u16, code: u16, value: i32) -> Vec<u8> {
+    let mut bytes = vec![0; 16];
+    bytes.extend_from_slice(&kind.to_ne_bytes());
+    bytes.extend_from_slice(&code.to_ne_bytes());
+    bytes.extend_from_slice(&value.to_ne_bytes());
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EV_KEY, Injector, KEY_X, event};
+
+    /// Creates the virtual keyboard and removes it, without typing. Needs
+    /// write access to `/dev/uinput`, so it runs only on request:
+    /// `cargo test -p pleat-os -- --ignored`.
+    #[test]
+    #[ignore = "needs /dev/uinput"]
+    fn creates_and_removes_the_keyboard_without_typing() {
+        match Injector::new() {
+            Ok(injector) => drop(injector),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    #[test]
+    fn event_has_the_kernel_layout() {
+        let bytes = event(EV_KEY, KEY_X, 1);
+        assert_eq!(bytes.len(), std::mem::size_of::<libc::input_event>());
+        assert_eq!(&bytes[..16], &[0; 16]);
+        assert_eq!(&bytes[16..18], &EV_KEY.to_ne_bytes());
+        assert_eq!(&bytes[18..20], &KEY_X.to_ne_bytes());
+        assert_eq!(&bytes[20..], &1_i32.to_ne_bytes());
+    }
+}

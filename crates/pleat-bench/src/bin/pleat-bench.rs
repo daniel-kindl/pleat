@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use pleat_bench::report::{Protocol, Report, Status};
 use pleat_bench::runner::{self, Eviction, Group, Options, SessionCheck};
+use pleat_instrument::Input;
 
 const USAGE: &str = "\
 usage: pleat-bench --app <program> [options]
@@ -23,6 +24,10 @@ usage: pleat-bench --app <program> [options]
   --archive <file>         distribution archive, for the reported archive size
   --set <field>=<value>    manifest field, such as candidate_commit or display_mode
   --quick                  short protocol values for testing the harness (not gate evidence)
+  --input <who>            who types the keystrokes: program (default; not gate
+                           evidence) or os (uinput on Linux, SendInput on
+                           Windows: the keys go to the focused window, so do
+                           not touch the machine during the run)
   --ready-timeout-ms <ms>  time to the ready event before a run fails (default 30000)
   --mode-timeout-ms <ms>   extra time for a mode before a run fails (default 120000)
   --no-session-check       on Windows, do not require an unlocked session with
@@ -137,6 +142,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
         manifest_fields: Vec::new(),
         child_env: Vec::new(),
         session_check: SessionCheck::Detect,
+        input: Input::Program,
     };
     let mut eviction_given = false;
     while let Some(arg) = args.next() {
@@ -185,6 +191,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
                     .push((name.to_owned(), field.to_owned()));
             }
             "--quick" => options.protocol = Protocol::quick(),
+            "--input" => {
+                let name = value("--input")?;
+                options.input =
+                    Input::parse(&name).ok_or_else(|| format!("unknown input {name:?}"))?;
+            }
             "--no-session-check" => options.session_check = SessionCheck::Skip,
             "--ready-timeout-ms" => {
                 options.ready_timeout =
