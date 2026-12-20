@@ -15,10 +15,11 @@ Not complete. The gate is not met yet:
 - **Failed on the Windows 11 notebook:**
   - keystroke-to-display p95: 48 ms (max 16 ms)
   - idle CPU: 0.95 % (max 0.5 %)
-  - cold startup p95: 389 ms (max 300 ms)
 
-  This run is not gate evidence because it had no cache eviction. A cold
-  start without eviction is warm, so the startup FAIL stands anyway.
+  Cache eviction does not touch these two metrics. The run as a whole is not
+  gate evidence because it had no cache eviction. For the same reason, cold
+  startup (389 ms p95 with a warm cache, max 300 ms) and the 100 MB open are
+  not established on the notebook.
 - **Not run:**
   - the manual checklist on all three installations
   - the numeric run on the reference machine's Windows installation
@@ -73,14 +74,23 @@ nearest-rank percentiles. The distribution is a folder with the binary and
 | Core binary size | 20 MB | PASS 16.16 MB | PASS 7.40 MB |
 | Distribution size | 50 MB | PASS 16.16 MB | PASS 7.40 MB |
 | Distribution archive | reported | 6.94 MB (tar.gz) | 3.33 MB (zip) |
-| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | FAIL 389 ms (median 262), warm cache |
+| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not established: 389 ms (median 262) with a warm cache |
 | Warm startup p95 | reported | 183 ms | 369 ms |
 | Idle memory max | 60 MB | PASS 57.7 MB (PSS) | PASS 7.5 MB (private working set) |
 | Idle CPU | 0.5 % of one core | PASS 0.00 % | FAIL 0.95 % |
 | Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | FAIL 48.2 ms |
 | Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | PASS 16.66 ms |
-| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | PASS 150 ms (full load 110) |
+| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not established: 150 ms (full load 110) with a warm cache |
 | Gate evidence | | yes | no: no cache eviction |
+
+Both runs verified the `fixtures-v1` files against their manifest, with the
+same SHA-256 hashes:
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `fixtures-v1-10k-lines.txt` | `88da8b354810b750baa54ed3525a323146eda952f35d7cd250ed5a3aa65408e1` |
+| `fixtures-v1-100k-lines.txt` | `f107422aeca7fcecbd35f22124d6c7ceaa3fb4a5219aa97f9b8f30be2a700b23` |
+| `fixtures-v1-100mb.txt` | `680d1bdd8c6d753bff20df09163ce6b6d3ba84f7602c4b50ba6c3623d11c930f` |
 
 The Windows installation of the reference machine is not measured yet.
 
@@ -113,7 +123,7 @@ Idle memory has the least headroom of the Linux budgets: 2.3 MB.
 | GPU and driver | AMD Radeon integrated graphics, 31.0.12016.9 |
 | Compositor | DWM |
 | Display | 1920x1080 at 60 Hz |
-| Power profile | Balanced, on AC |
+| Power profile | Balanced (AC or battery not recorded) |
 | Session | active from before the first run until after the last |
 | Cache eviction | none: the shell was not elevated, which RAMMap needs |
 | Toolchain | rustc 1.100.1 |
@@ -123,11 +133,12 @@ an elevated shell with
 `--evict-command "C:\Bench\bin\Sysinternals\RAMMap64.exe -accepteula -Es"` is
 needed.
 
-- **Keystroke latency:** p95 48 ms is about three refreshes at 60 Hz. It was
-  the same with in-program input (47.6–48.6 ms over five quick runs), so the
-  input path is not the cause. The candidates are GPUI's vsync-paced draw on
-  Windows, the swap chain queue and DWM composition. They are not measured
-  separately yet.
+- **Keystroke latency:** p95 48 ms is about three refreshes at 60 Hz. The
+  quick in-program runs of increment 4d on the same notebook gave 47.6–48.6
+  ms, so the OS input path adds no measurable latency. The cause lies in what
+  both paths share: GPUI's input handling, its vsync-paced draw on Windows,
+  the swap chain queue or DWM composition. These are not measured separately
+  yet.
 - **Idle CPU:** idle CPU varied from 0.0 % to 2.5 % over earlier quick runs.
   The bare GPUI probe of increment 4a also used about 1.2 %. The cause is open.
 
