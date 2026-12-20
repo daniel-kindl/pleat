@@ -74,38 +74,44 @@ impl LineGeometry {
         glyphs: impl IntoIterator<Item = (usize, Pixels)>,
         width: Pixels,
     ) -> Self {
+        // Sorted by byte index; each line costs O(n log n) per frame.
         let clusters = shaping_clusters(glyphs, width);
         let bidi = ParagraphBidiInfo::new(text, None);
         let right_to_left = bidi.paragraph_level.is_rtl();
+        let rtl_at = |offset: usize| bidi.levels.get(offset).is_some_and(Level::is_rtl);
         let bounds: Vec<Range<usize>> = text
             .grapheme_indices(true)
             .map(|(start, grapheme)| start..start + grapheme.len())
             .collect();
+        // Whether a glyph cluster starts inside the grapheme.
+        let has_cluster = |range: &Range<usize>| {
+            let first = clusters.partition_point(|cluster| cluster.index < range.start);
+            clusters
+                .get(first)
+                .is_some_and(|cluster| cluster.index < range.end)
+        };
 
-        let mut graphemes = Vec::with_capacity(bounds.len());
+        let mut graphemes: Vec<Grapheme> = Vec::with_capacity(bounds.len());
         let mut index = 0;
         while index < bounds.len() {
             let bytes = bounds[index].clone();
-            let rtl = bidi.levels.get(bytes.start).is_some_and(Level::is_rtl);
-            let inside: Vec<&Cluster> = clusters
+            let first = clusters.partition_point(|cluster| cluster.index < bytes.start);
+            let inside = clusters[first..]
                 .iter()
-                .filter(|cluster| bytes.contains(&cluster.index))
-                .collect();
-            if let (Some(left), Some(right)) = (
-                inside
-                    .iter()
-                    .map(|cluster| cluster.left)
-                    .reduce(Pixels::min),
-                inside
-                    .iter()
-                    .map(|cluster| cluster.right)
-                    .reduce(Pixels::max),
-            ) {
+                .take_while(|cluster| cluster.index < bytes.end);
+            let edges = inside.fold(None, |edges: Option<(Pixels, Pixels)>, cluster| {
+                Some(
+                    edges.map_or((cluster.left, cluster.right), |(left, right)| {
+                        (left.min(cluster.left), right.max(cluster.right))
+                    }),
+                )
+            });
+            if let Some((left, right)) = edges {
                 graphemes.push(Grapheme {
+                    right_to_left: rtl_at(bytes.start),
                     bytes,
                     left,
                     right,
-                    right_to_left: rtl,
                 });
                 index += 1;
                 continue;
@@ -113,37 +119,33 @@ impl LineGeometry {
             // No glyph starts in this grapheme: it shares a cluster with the
             // graphemes before it, as in a ligature. Split that cluster
             // evenly between all the graphemes it covers.
-            let Some(cluster) = clusters
-                .iter()
-                .filter(|cluster| cluster.index < bytes.start)
-                .max_by_key(|cluster| cluster.index)
-            else {
+            let Some(cluster) = first.checked_sub(1).map(|before| &clusters[before]) else {
                 graphemes.push(Grapheme {
+                    right_to_left: rtl_at(bytes.start),
                     bytes,
                     left: px(0.),
                     right: px(0.),
-                    right_to_left: rtl,
                 });
                 index += 1;
                 continue;
             };
-            let first = graphemes
+            let shared_from = graphemes
                 .iter()
-                .rposition(|grapheme: &Grapheme| grapheme.bytes.start <= cluster.index)
+                .rposition(|grapheme| grapheme.bytes.start <= cluster.index)
                 .unwrap_or(0);
             let end = bounds[index..]
                 .iter()
-                .position(|range| clusters.iter().any(|c| range.contains(&c.index)))
+                .position(has_cluster)
                 .map_or(bounds.len(), |found| index + found);
             let shared: Vec<Range<usize>> = graphemes
-                .drain(first..)
+                .drain(shared_from..)
                 .map(|grapheme| grapheme.bytes)
                 .chain(bounds[index..end].iter().cloned())
                 .collect();
             let count = shared.len();
             let step = (cluster.right - cluster.left) / count_to_f32(count);
             for (position, bytes) in shared.into_iter().enumerate() {
-                let rtl = bidi.levels.get(bytes.start).is_some_and(Level::is_rtl);
+                let rtl = rtl_at(bytes.start);
                 // Logical position `position` counted from the cluster's
                 // leading side.
                 let slot = if rtl { count - 1 - position } else { position };
@@ -171,13 +173,36 @@ impl LineGeometry {
 
     /// The caret's x for the logical byte `offset` of the line.
     pub fn caret_x(&self, offset: usize) -> Pixels {
-        if let Some(grapheme) = self
+        let index = self
             .graphemes
-            .iter()
-            .find(|grapheme| grapheme.bytes.start >= offset)
-        {
+            .partition_point(|grapheme| grapheme.bytes.start < offset);
+        if let Some(grapheme) = self.graphemes.get(index) {
             return grapheme.leading_edge();
         }
+        self.end_x()
+    }
+
+    /// The logical offset whose caret is drawn closest to `x`.
+    pub fn offset_for_x(&self, x: Pixels) -> usize {
+        let end = self
+            .graphemes
+            .last()
+            .map_or(0, |grapheme| grapheme.bytes.end);
+        self.graphemes
+            .iter()
+            .map(|grapheme| (grapheme.bytes.start, grapheme.leading_edge()))
+            .chain(std::iter::once((end, self.end_x())))
+            .min_by(|(_, a), (_, b)| {
+                (*a - x)
+                    .abs()
+                    .partial_cmp(&(*b - x).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map_or(0, |(offset, _)| offset)
+    }
+
+    /// The caret's x at the end of the line.
+    fn end_x(&self) -> Pixels {
         self.graphemes.last().map_or_else(
             || {
                 if self.right_to_left {
@@ -188,18 +213,6 @@ impl LineGeometry {
             },
             Grapheme::trailing_edge,
         )
-    }
-
-    /// The logical offset whose caret is drawn closest to `x`.
-    pub fn offset_for_x(&self, x: Pixels) -> usize {
-        self.offsets()
-            .min_by(|&a, &b| {
-                let distance = |offset| (self.caret_x(offset) - x).abs();
-                distance(a)
-                    .partial_cmp(&distance(b))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap_or(0)
     }
 
     /// The horizontal pieces, left to right, that show the selected logical
@@ -230,18 +243,6 @@ impl LineGeometry {
         }
         pieces
     }
-
-    /// Every caret offset of the line: the grapheme starts and the end.
-    fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
-        self.graphemes
-            .iter()
-            .map(|grapheme| grapheme.bytes.start)
-            .chain(std::iter::once(
-                self.graphemes
-                    .last()
-                    .map_or(0, |grapheme| grapheme.bytes.end),
-            ))
-    }
 }
 
 impl Grapheme {
@@ -270,30 +271,36 @@ struct Cluster {
     right: Pixels,
 }
 
-/// The clusters of the glyphs, each from its leftmost glyph to the next
-/// cluster to its right, or to the end of the line.
+/// The clusters of the glyphs, sorted by byte index, each from its leftmost
+/// glyph to the next cluster to its right, or to the end of the line.
 fn shaping_clusters(
     glyphs: impl IntoIterator<Item = (usize, Pixels)>,
     width: Pixels,
 ) -> Vec<Cluster> {
-    let mut clusters: Vec<Cluster> = Vec::new();
-    for (index, x) in glyphs {
-        match clusters.iter_mut().find(|cluster| cluster.index == index) {
-            Some(cluster) => cluster.left = cluster.left.min(x),
-            None => clusters.push(Cluster {
-                index,
-                left: x,
-                right: width,
-            }),
-        }
-    }
-    clusters.sort_by(|a, b| {
-        a.left
-            .partial_cmp(&b.left)
+    let mut glyphs: Vec<(usize, Pixels)> = glyphs.into_iter().collect();
+    glyphs.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    // The first glyph of each index is its leftmost.
+    glyphs.dedup_by_key(|glyph| glyph.0);
+    let mut clusters: Vec<Cluster> = glyphs
+        .into_iter()
+        .map(|(index, left)| Cluster {
+            index,
+            left,
+            right: width,
+        })
+        .collect();
+    let mut visual: Vec<usize> = (0..clusters.len()).collect();
+    visual.sort_by(|&a, &b| {
+        clusters[a]
+            .left
+            .partial_cmp(&clusters[b].left)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    for position in 1..clusters.len() {
-        clusters[position - 1].right = clusters[position].left;
+    for pair in visual.windows(2) {
+        clusters[pair[0]].right = clusters[pair[1]].left;
     }
     clusters
 }
@@ -310,6 +317,13 @@ fn count_to_f32(count: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn starts(line: &LineGeometry) -> Vec<usize> {
+        line.graphemes
+            .iter()
+            .map(|grapheme| grapheme.bytes.start)
+            .collect()
+    }
 
     fn glyphs(list: &[(usize, f32)]) -> Vec<(usize, Pixels)> {
         list.iter().map(|&(index, x)| (index, px(x))).collect()
@@ -401,10 +415,10 @@ mod tests {
     #[test]
     fn one_step_crosses_a_combining_mark_and_a_zwj_emoji() {
         let accent = LineGeometry::new("e\u{301}x", glyphs(&[(0, 0.0), (3, 8.4)]), px(16.6));
-        assert_eq!(accent.offsets().collect::<Vec<_>>(), [0, 3, 4]);
+        assert_eq!(starts(&accent), [0, 3]);
         assert_eq!(accent.caret_x(3), px(8.4));
         let emoji = LineGeometry::new("👩\u{200d}💻x", glyphs(&[(0, 0.0), (11, 18.7)]), px(26.9));
-        assert_eq!(emoji.offsets().collect::<Vec<_>>(), [0, 11, 12]);
+        assert_eq!(starts(&emoji), [0, 11]);
         assert_eq!(emoji.caret_x(11), px(18.7));
     }
 
