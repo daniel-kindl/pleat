@@ -18,8 +18,9 @@
 //! (Unicode Bidirectional Algorithm P2 and P3). The platform shapers differ
 //! here: cosmic-text on Linux follows P2 and P3, DirectWrite on Windows lays
 //! every paragraph out left to right. So a right-to-left line is shaped
-//! inside a right-to-left isolate ([`shaping_text`]), which gives the same
-//! visual order on both, and the view aligns it to the right.
+//! inside a right-to-left embedding ([`shaping_text`]), which gives the same
+//! visual order on both, and the view aligns it to the right. Not an isolate:
+//! GPUI's DirectWrite path ignores U+2067 and U+2069.
 
 use std::ops::Range;
 
@@ -27,19 +28,19 @@ use gpui::{Pixels, px};
 use unicode_bidi::{Direction, Level, ParagraphBidiInfo, get_base_direction};
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Starts a right-to-left isolate (U+2067 RIGHT-TO-LEFT ISOLATE).
-const ISOLATE_START: char = '\u{2067}';
-/// Ends it (U+2069 POP DIRECTIONAL ISOLATE).
-const ISOLATE_END: char = '\u{2069}';
+/// Starts a right-to-left embedding (U+202B RIGHT-TO-LEFT EMBEDDING).
+const EMBEDDING_START: char = '\u{202b}';
+/// Ends it (U+202C POP DIRECTIONAL FORMATTING).
+const EMBEDDING_END: char = '\u{202c}';
 
 /// The text to shape for a line, and how many bytes precede the line's own
-/// text in it: a right-to-left line inside a right-to-left isolate, any
+/// text in it: a right-to-left line inside a right-to-left embedding, any
 /// other line as it is.
 pub fn shaping_text(text: &str) -> (String, usize) {
     if get_base_direction(text) == Direction::Rtl {
         (
-            format!("{ISOLATE_START}{text}{ISOLATE_END}"),
-            ISOLATE_START.len_utf8(),
+            format!("{EMBEDDING_START}{text}{EMBEDDING_END}"),
+            EMBEDDING_START.len_utf8(),
         )
     } else {
         (text.to_owned(), 0)
@@ -65,13 +66,14 @@ pub struct LineGeometry {
 }
 
 impl LineGeometry {
-    /// The geometry of `text`, from its glyphs: each glyph's byte index (the
-    /// start of its shaping cluster) in `text` and its x position, in any
-    /// order. The shaper laid `text` out with the paragraph direction of its
-    /// first strong character, as [`shaping_text`] arranges.
+    /// The geometry of `text`, from its glyphs in any order: each glyph's
+    /// byte index in `text` (the start of its shaping cluster), or `None` for
+    /// a glyph of text around it, such as a directional control, and its x
+    /// position. The shaper laid `text` out with the paragraph direction of
+    /// its first strong character, as [`shaping_text`] arranges.
     pub fn new(
         text: &str,
-        glyphs: impl IntoIterator<Item = (usize, Pixels)>,
+        glyphs: impl IntoIterator<Item = (Option<usize>, Pixels)>,
         width: Pixels,
     ) -> Self {
         // Sorted by byte index; each line costs O(n log n) per frame.
@@ -164,6 +166,22 @@ impl LineGeometry {
             width,
             right_to_left,
         }
+    }
+
+    /// From the left edge of the leftmost grapheme to the right edge of the
+    /// rightmost one; empty at 0 for an empty line.
+    pub fn extent(&self) -> Range<Pixels> {
+        let left = self
+            .graphemes
+            .iter()
+            .map(|grapheme| grapheme.left)
+            .reduce(Pixels::min);
+        let right = self
+            .graphemes
+            .iter()
+            .map(|grapheme| grapheme.right)
+            .reduce(Pixels::max);
+        left.unwrap_or_default()..right.unwrap_or_default()
     }
 
     /// Whether the paragraph runs right to left.
@@ -271,20 +289,29 @@ struct Cluster {
     right: Pixels,
 }
 
-/// The clusters of the glyphs, sorted by byte index, each from its leftmost
-/// glyph to the next cluster to its right, or to the end of the line.
+/// The clusters of the glyphs of the line's text, sorted by byte index, each
+/// from its leftmost glyph to the next glyph to its right, or to the end of
+/// the line. Glyphs without an index bound their neighbours but form no
+/// cluster.
 fn shaping_clusters(
-    glyphs: impl IntoIterator<Item = (usize, Pixels)>,
+    glyphs: impl IntoIterator<Item = (Option<usize>, Pixels)>,
     width: Pixels,
 ) -> Vec<Cluster> {
-    let mut glyphs: Vec<(usize, Pixels)> = glyphs.into_iter().collect();
-    glyphs.sort_by(|a, b| {
+    let mut outside = Vec::new();
+    let mut inside = Vec::new();
+    for (index, x) in glyphs {
+        match index {
+            Some(index) => inside.push((index, x)),
+            None => outside.push(x),
+        }
+    }
+    inside.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
     });
     // The first glyph of each index is its leftmost.
-    glyphs.dedup_by_key(|glyph| glyph.0);
-    let mut clusters: Vec<Cluster> = glyphs
+    inside.dedup_by_key(|glyph| glyph.0);
+    let mut clusters: Vec<Cluster> = inside
         .into_iter()
         .map(|(index, left)| Cluster {
             index,
@@ -292,15 +319,19 @@ fn shaping_clusters(
             right: width,
         })
         .collect();
-    let mut visual: Vec<usize> = (0..clusters.len()).collect();
-    visual.sort_by(|&a, &b| {
-        clusters[a]
-            .left
-            .partial_cmp(&clusters[b].left)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    for pair in visual.windows(2) {
-        clusters[pair[0]].right = clusters[pair[1]].left;
+    // Every left edge, in visual order: a cluster ends where the next one,
+    // or the next glyph outside the text, starts.
+    let mut edges: Vec<(Pixels, Option<usize>)> = clusters
+        .iter()
+        .enumerate()
+        .map(|(position, cluster)| (cluster.left, Some(position)))
+        .chain(outside.into_iter().map(|x| (x, None)))
+        .collect();
+    edges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    for pair in edges.windows(2) {
+        if let (_, Some(position)) = pair[0] {
+            clusters[position].right = pair[1].0;
+        }
     }
     clusters
 }
@@ -325,8 +356,10 @@ mod tests {
             .collect()
     }
 
-    fn glyphs(list: &[(usize, f32)]) -> Vec<(usize, Pixels)> {
-        list.iter().map(|&(index, x)| (index, px(x))).collect()
+    fn glyphs(list: &[(usize, f32)]) -> Vec<(Option<usize>, Pixels)> {
+        list.iter()
+            .map(|&(index, x)| (Some(index), px(x)))
+            .collect()
     }
 
     /// `abc مرحبا def` as cosmic-text shaped it on Linux: the Arabic word is
@@ -402,10 +435,23 @@ mod tests {
     }
 
     #[test]
-    fn only_a_right_to_left_line_is_shaped_inside_an_isolate() {
+    fn glyphs_outside_the_text_bound_it_but_hold_no_offset() {
+        // `مرحبا` inside an embedding whose controls a shaper drew 10 px
+        // wide each, at both ends.
+        let mut list = glyphs(&[(0, 50.0), (2, 40.0), (4, 30.0), (6, 20.0), (8, 10.0)]);
+        list.extend([(None, px(0.)), (None, px(60.))]);
+        let line = LineGeometry::new("مرحبا", list, px(70.));
+        assert_eq!(line.caret_x(0), px(60.));
+        assert_eq!(line.caret_x(10), px(10.));
+        assert_eq!(line.extent(), px(10.)..px(60.));
+        assert_eq!(line.offset_for_x(px(69.)), 0);
+    }
+
+    #[test]
+    fn only_a_right_to_left_line_is_shaped_inside_an_embedding() {
         assert_eq!(
             shaping_text("مرحبا abc"),
-            ("\u{2067}مرحبا abc\u{2069}".to_owned(), 3)
+            ("\u{202b}مرحبا abc\u{202c}".to_owned(), 3)
         );
         assert_eq!(shaping_text("abc مرحبا"), ("abc مرحبا".to_owned(), 0));
         assert_eq!(shaping_text("123 "), ("123 ".to_owned(), 0));

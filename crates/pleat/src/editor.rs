@@ -868,13 +868,11 @@ impl Element for TextElement {
         }
         let caret_width = px(2.);
         let view_width = bounds.size.width - caret_width;
-        let align =
-            |shaped: &ShapedLine, geometry: &LineGeometry| alignment(view_width, shaped, geometry);
         let caret_x = shaped_lines
             .iter()
             .find(|(_, line, ..)| caret_line == Some(*line))
-            .map(|(_, _, range, shaped, geometry)| {
-                align(shaped, geometry) + geometry.caret_x(selection.head() - range.start)
+            .map(|(_, _, range, _, geometry)| {
+                alignment(view_width, geometry) + geometry.caret_x(selection.head() - range.start)
             });
         let widest = shaped_lines
             .iter()
@@ -892,7 +890,7 @@ impl Element for TextElement {
         let mut caret = None;
         for (row, line, range, shaped, geometry) in shaped_lines {
             let origin = point(
-                bounds.left() - scroll_x + align(&shaped, &geometry),
+                bounds.left() - scroll_x + alignment(view_width, &geometry),
                 bounds.top() + line_height * line_to_f32(row) - offset_y,
             );
             selection_quads.extend(selection_quads_for_line(
@@ -1001,7 +999,7 @@ impl Element for TextElement {
     }
 }
 
-/// Shapes one line's `text`, a right-to-left line inside an isolate
+/// Shapes one line's `text`, a right-to-left line inside an embedding
 /// ([`shaping_text`]), and maps its glyphs back to `text`.
 fn shape_line(
     text: &str,
@@ -1017,9 +1015,12 @@ fn shape_line(
         .text_system()
         .shape_line(shaping.into(), font_size, &runs, None);
     let glyphs = shaped.runs.iter().flat_map(|run| {
-        run.glyphs.iter().filter_map(|glyph| {
-            let index = glyph.index.checked_sub(prefix)?;
-            (index < text.len()).then_some((index, glyph.position.x))
+        run.glyphs.iter().map(|glyph| {
+            let index = glyph
+                .index
+                .checked_sub(prefix)
+                .filter(|&index| index < text.len());
+            (index, glyph.position.x)
         })
     });
     let geometry = LineGeometry::new(text, glyphs, shaped.width);
@@ -1062,11 +1063,14 @@ fn selection_quads_for_line(
         .collect()
 }
 
-/// How far right a line starts: a right-to-left line at the right edge of
-/// the view, or at the left when it is wider than the view.
-fn alignment(view_width: Pixels, shaped: &ShapedLine, geometry: &LineGeometry) -> Pixels {
+/// How far right a line starts: a right-to-left line with its text at the
+/// right edge of the view, or at the left when it is wider than the view.
+/// The text's own extent counts, not the shaped width, which includes the
+/// directional controls around it ([`shaping_text`]).
+fn alignment(view_width: Pixels, geometry: &LineGeometry) -> Pixels {
     if geometry.right_to_left() {
-        (view_width - shaped.width).max(px(0.))
+        let extent = geometry.extent();
+        (view_width - extent.end).max(-extent.start)
     } else {
         px(0.)
     }
