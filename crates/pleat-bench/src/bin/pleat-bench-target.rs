@@ -122,8 +122,10 @@ fn run() -> Result<(), String> {
     if fault("exit-after-done") {
         return Ok(());
     }
-    while start.elapsed() < alive {
-        thread::sleep(Duration::from_millis(100));
+    // One sleep, no polling: a wakeup every 100 ms showed up as idle CPU
+    // above 0.5 % on Windows runners, where process times are coarse.
+    if let Some(rest) = alive.checked_sub(start.elapsed()) {
+        thread::sleep(rest);
     }
     Ok(())
 }
