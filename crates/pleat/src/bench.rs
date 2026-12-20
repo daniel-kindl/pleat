@@ -311,6 +311,24 @@ async fn keystroke(
         .map_err(|error| format!("the window is gone: {error}"))?
         .ok_or("the keystroke did not change the text")?;
     let presented = presented_after(state, editor, key, cx).await?;
+    let painted = cx
+        .update(|cx| editor.read(cx).painted_at)
+        .unwrap_or(presented);
+    let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
+    state
+        .borrow_mut()
+        .events
+        .write_event(
+            "split",
+            &[
+                ("paint_ns", nanos(painted.saturating_duration_since(input))),
+                (
+                    "show_ns",
+                    nanos(presented.saturating_duration_since(painted)),
+                ),
+            ],
+        )
+        .map_err(|error| format!("cannot write an event: {error}"))?;
     state
         .borrow_mut()
         .events

@@ -166,6 +166,8 @@ pub struct Editor {
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
+    /// Experiment: when the content key last changed in paint.
+    pub painted_at: Option<std::time::Instant>,
 }
 
 /// The file name of the compiled sample plugin, which the prototype loads
@@ -193,6 +195,7 @@ impl Editor {
             plugin: None,
             documents_opened: 0,
             painted_content: ((u64::MAX, u64::MAX), 0),
+            painted_at: None,
         }
     }
 
@@ -1135,6 +1138,7 @@ impl Element for TextElement {
             let key = editor.content_key();
             if editor.painted_content.0 != key {
                 editor.painted_content = (key, frame);
+                editor.painted_at = Some(std::time::Instant::now());
             }
             editor.painted_viewport = viewport;
             editor.layout = Some(layout);
