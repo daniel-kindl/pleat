@@ -161,7 +161,8 @@ case $compositor in
     external=no
     if [[ -z ${PLEAT_WESTON_X_DISPLAY:-} ]] && command -v wl-copy >/dev/null &&
       printf 'from outside' | timeout 5 wl-copy >/dev/null 2>&1 &&
-      [[ $(timeout 5 wl-paste --no-newline 2>/dev/null) == 'from outside' ]]; then
+      pasted=$(timeout 5 wl-paste --no-newline 2>/dev/null) &&
+      [[ $pasted == 'from outside' ]]; then
       external=yes
     fi
     ;;
