@@ -207,6 +207,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
                 ));
             }
         }
+        Step::Open(path) => run.editor.update(cx, |editor, cx| {
+            editor.open_path(path.into(), window, cx);
+        }),
         Step::Close => window.remove_window(),
     }
     Ok(Flow::Next)

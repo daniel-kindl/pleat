@@ -391,7 +391,7 @@ impl Editor {
         .detach();
     }
 
-    fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match read_file(&path) {
             Ok(buffer) => {
                 self.buffer = buffer;

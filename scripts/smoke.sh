@@ -128,7 +128,12 @@ printf 'hello world\n' >"$work/clipboard.txt"
 printf 'worldhellohello \n' >"$work/clipboard-expected.txt"
 if [[ $compositor != Wayland ]]; then
   run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
-elif [[ -n ${PLEAT_WESTON_X_DISPLAY:-} ]] && command -v xdotool >/dev/null; then
+elif [[ -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
+  # On headless Weston the case is required: fail without xdotool.
+  if ! command -v xdotool >/dev/null; then
+    echo "smoke: FAIL (Wayland, clipboard): xdotool is not installed" >&2
+    exit 1
+  fi
   click=yes run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
 else
   echo "smoke: not checked (Wayland, clipboard): copying needs real input on Wayland"
@@ -151,6 +156,11 @@ else
   printf 'hello worldfrom outside\n' >"$work/external-expected.txt"
   run_case clipboard-external "$work/external.txt" "$work/external-expected.txt" "$here/../tests/smoke/clipboard-external.script"
 fi
+
+# Opening a missing file keeps the document and its path.
+printf 'keep\n' >"$work/open-missing.txt"
+printf 'Xkeep\n' >"$work/open-missing-expected.txt"
+run_case open-missing "$work/open-missing.txt" "$work/open-missing-expected.txt" "$here/../tests/smoke/open-missing.script"
 
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.

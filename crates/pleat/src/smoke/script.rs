@@ -31,6 +31,8 @@
 //!   which Wayland requires before a client may take the clipboard.
 //! - `expect-marked-pieces <count>`: the last frame underlined the composed
 //!   text in this many pieces.
+//! - `open <path>`: opens the file at `path` as if the Open dialog had
+//!   picked it.
 //! - `close`: closes the window. It must be the last step.
 //!
 //! Empty lines and lines that start with `#` are ignored.
@@ -58,6 +60,7 @@ pub enum Step {
     Commit,
     WaitForClick,
     ExpectMarkedPieces(usize),
+    Open(String),
     Close,
 }
 
@@ -85,6 +88,7 @@ impl fmt::Display for Step {
             Self::Compose(text) => write!(formatter, "compose {text}"),
             Self::Commit => write!(formatter, "commit"),
             Self::WaitForClick => write!(formatter, "wait-for-click"),
+            Self::Open(path) => write!(formatter, "open {path}"),
             Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
             Self::Close => write!(formatter, "close"),
         }
@@ -127,6 +131,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             "compositor" if !argument.is_empty() => Step::Compositor(argument.to_owned()),
             "type" if !argument.is_empty() => Step::Type(argument.to_owned()),
             "compose" if !argument.is_empty() => Step::Compose(argument.to_owned()),
+            "open" if !argument.is_empty() => Step::Open(argument.to_owned()),
             "commit" if argument.is_empty() => Step::Commit,
             "wait-for-click" if argument.is_empty() => Step::WaitForClick,
             "expect-marked-pieces" => Step::ExpectMarkedPieces(argument.parse().map_err(|_| {
@@ -192,7 +197,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             "caret" | "click" => {
                 return Err(error(format!("{command} needs one caret name")));
             }
-            "compositor" | "type" | "key" | "compose" => {
+            "compositor" | "type" | "key" | "compose" | "open" => {
                 return Err(error(format!("{command} needs an argument")));
             }
             _ => return Err(error(format!("unknown step {text:?}"))),
@@ -228,7 +233,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -250,6 +255,7 @@ mod tests {
                 Step::ExpectMarkedPieces(2),
                 Step::Commit,
                 Step::WaitForClick,
+                Step::Open("missing/file.txt".to_owned()),
                 Step::Close,
             ])
         );
@@ -314,6 +320,7 @@ mod tests {
             include_str!("../../../../tests/smoke/clipboard-external.script"),
             include_str!("../../../../tests/smoke/resize.script"),
             include_str!("../../../../tests/smoke/ime.script"),
+            include_str!("../../../../tests/smoke/open-missing.script"),
         ];
         for source in sources {
             let steps = parse(source).unwrap_or_else(|error| panic!("{error}"));

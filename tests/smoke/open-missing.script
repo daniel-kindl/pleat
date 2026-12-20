@@ -1,0 +1,8 @@
+# Opening a file that is gone keeps the document and its path (plan
+# increment 4b): the edit after it is saved to the file scripts/smoke.sh
+# opened. `open` stands in for the Open dialog, which no tool can drive.
+
+open no-such-folder/missing.txt
+type X
+key ctrl-s
+close

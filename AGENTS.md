@@ -61,7 +61,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   runner. Locally, in a container:
   `podman run --rm --security-opt label=disable -v "$PWD:/repo:ro"
   registry.fedoraproject.org/fedora:45 bash -c 'dnf -y -q install weston
-  xorg-x11-server-Xvfb mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 &&
+  xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 &&
   cd /repo && scripts/display-check.sh weston scripts/smoke.sh
   target/release/pleat'`.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
