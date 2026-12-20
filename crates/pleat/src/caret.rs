@@ -238,14 +238,13 @@ impl LineGeometry {
 
     /// The horizontal pieces, left to right, that show the selected logical
     /// `range` of the line. A range across a direction boundary can show as
-    /// several pieces.
+    /// several pieces. A grapheme that the range covers only in part, as
+    /// when an input method composes a combining mark, shows whole.
     pub fn selection_pieces(&self, range: Range<usize>) -> Vec<Range<Pixels>> {
         let mut spans: Vec<Range<Pixels>> = self
             .graphemes
             .iter()
-            .filter(|grapheme| {
-                grapheme.bytes.start >= range.start && grapheme.bytes.end <= range.end
-            })
+            .filter(|grapheme| grapheme.bytes.start < range.end && grapheme.bytes.end > range.start)
             .map(|grapheme| grapheme.left..grapheme.right)
             .collect();
         spans.sort_by(|a, b| {
@@ -575,6 +574,15 @@ mod tests {
         assert_eq!(shaping_text("abc مرحبا"), ("abc مرحبا".to_owned(), 0));
         assert_eq!(shaping_text("123 "), ("123 ".to_owned(), 0));
         assert!(!LineGeometry::new("abc مرحبا", [], px(0.)).right_to_left());
+    }
+
+    #[test]
+    fn a_composed_combining_mark_shows_its_whole_grapheme() {
+        // An input method composes U+0301 after `e`: bytes 1..3 of the
+        // grapheme 0..3.
+        let line = LineGeometry::new("e\u{301}x", glyphs(&[(0, 0.0), (3, 8.4)]), px(16.6));
+        assert_eq!(line.selection_pieces(1..3), [px(0.)..px(8.4)]);
+        assert_eq!(line.selection_pieces(3..3), []);
     }
 
     #[test]
