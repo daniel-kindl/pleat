@@ -96,33 +96,22 @@ else
 fi
 
 # Paste from another application: the platform's clipboard tool puts the
-# text there first. Headless Weston has no tool that can take the clipboard
-# without input focus, so on Wayland the case runs only where wl-copy is
-# installed; checklist item 6 covers the Wayland clipboard by hand. xclip
-# and wl-copy stay in the background to serve the clipboard: their output
-# goes to /dev/null, so they do not hold the caller's pipes open.
-external=no
+# text there first. xclip stays in the background to serve the clipboard;
+# its output goes to /dev/null, so it does not hold the caller's pipes open.
+# On Wayland the compositor offers the clipboard only to the window with
+# keyboard focus, which headless Weston never gives and a desktop session
+# gives only while nothing else takes it; checklist item 6 covers the
+# Wayland clipboard by hand.
 case $compositor in
-  Windows)
-    powershell.exe -NoProfile -Command "Set-Clipboard -Value 'from outside'"
-    external=yes
-    ;;
-  X11)
-    printf 'from outside' | xclip -selection clipboard -i >/dev/null 2>&1
-    external=yes
-    ;;
-  Wayland)
-    if command -v wl-copy >/dev/null; then
-      printf 'from outside' | timeout 10 wl-copy >/dev/null 2>&1 && external=yes
-    fi
-    ;;
+  Windows) powershell.exe -NoProfile -Command "Set-Clipboard -Value 'from outside'" ;;
+  X11) printf 'from outside' | xclip -selection clipboard -i >/dev/null 2>&1 ;;
 esac
-if [[ $external == yes ]]; then
+if [[ $compositor == Wayland ]]; then
+  echo "smoke: not checked (Wayland, clipboard-external): the clipboard needs keyboard focus on Wayland"
+else
   printf 'hello world\n' >"$work/external.txt"
   printf 'hello worldfrom outside\n' >"$work/external-expected.txt"
   run_case clipboard-external "$work/external.txt" "$work/external-expected.txt" "$here/../tests/smoke/clipboard-external.script"
-else
-  echo "smoke: not checked ($compositor, clipboard-external): no wl-copy to set the clipboard"
 fi
 
 # Resize keeps the text, the caret and the selection (checklist item 7).

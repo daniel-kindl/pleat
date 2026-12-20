@@ -196,13 +196,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # Display servers, lavapipe, the Vulkan tools, a font and the runtime
+      # Display servers, lavapipe, the Vulkan tools, a font with Hebrew and
+      # Arabic, xclip for the clipboard case on X11, and the runtime
       # libraries of R-003.
       - name: Install the display packages
         run: |
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            xvfb weston mesa-vulkan-drivers vulkan-tools fonts-dejavu-core \
+            xvfb weston xclip mesa-vulkan-drivers vulkan-tools fonts-dejavu-core \
             libvulkan1 libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 \
             libxcb1 libx11-xcb1 libfontconfig1 libfreetype6
 
