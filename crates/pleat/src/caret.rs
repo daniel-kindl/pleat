@@ -328,9 +328,18 @@ fn shaping_clusters(
         .chain(outside.into_iter().map(|x| (x, None)))
         .collect();
     edges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for pair in edges.windows(2) {
-        if let (_, Some(position)) = pair[0] {
-            clusters[position].right = pair[1].0;
+    for (at, &(left, cluster)) in edges.iter().enumerate() {
+        let Some(position) = cluster else {
+            continue;
+        };
+        // A zero-width glyph outside the text, such as a directional
+        // control, can sit at the cluster's own left edge: it does not end
+        // the cluster.
+        if let Some(&(right, _)) = edges[at + 1..]
+            .iter()
+            .find(|&&(x, next)| next.is_some() || x > left)
+        {
+            clusters[position].right = right;
         }
     }
     clusters
@@ -445,6 +454,38 @@ mod tests {
         assert_eq!(line.caret_x(10), px(10.));
         assert_eq!(line.extent(), px(10.)..px(60.));
         assert_eq!(line.offset_for_x(px(69.)), 0);
+    }
+
+    #[test]
+    fn a_zero_width_control_at_a_cluster_edge_does_not_end_it() {
+        // `مرحبا abc` inside an embedding as cosmic-text shaped it: the
+        // closing control (shaped index 17) has no width and sits at the left
+        // edge of the space (13), the opening one (0) at the right end.
+        let shaped = [
+            (0, 66.4),
+            (3, 58.4),
+            (5, 50.1),
+            (7, 40.8),
+            (9, 36.3),
+            (11, 31.7),
+            (13, 27.0),
+            (17, 27.0),
+            (16, 18.7),
+            (15, 9.2),
+            (14, 0.0),
+        ];
+        let text = "مرحبا abc";
+        let list = shaped.iter().map(|&(index, x): &(usize, f32)| {
+            let index = index.checked_sub(3).filter(|&index| index < text.len());
+            (index, px(x))
+        });
+        let line = LineGeometry::new(text, list, px(66.4));
+        // The space after the Arabic word: its right edge, at the word.
+        assert_eq!(line.caret_x(10), px(31.7));
+        // The end of the line, after `c`: the space's left edge.
+        assert_eq!(line.caret_x(14), px(27.0));
+        assert_eq!(line.caret_x(0), px(66.4));
+        assert_eq!(line.extent(), px(0.)..px(66.4));
     }
 
     #[test]
