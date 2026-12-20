@@ -64,12 +64,13 @@ on the desktop session with injected uinput keys (item 6).
 | --- | --- |
 | Bazzite 45 on the reference machine | NOT RUN. Agent pre-run 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no input method in the session) |
 | Windows on the reference machine (dual boot) | NOT RUN |
-| Owner's Windows 11 notebook | NOT RUN |
+| Owner's Windows 11 notebook | NOT RUN. Agent pre-run 2026-12-20/21 at 9086fa0: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no Japanese IME installed) |
 
-The pre-run and its findings are in the checklist's
+The pre-runs and their findings are in the checklist's
 [Agent pre-runs](feasibility-checklist.md#agent-pre-runs). Among them: the
 emoji of `unicode.txt` line 2 shows as an empty gap on Bazzite (Noto Color
-Emoji, COLRv1). An agent pre-run is not a checklist run; the run record
+Emoji, COLRv1); the notebook draws it as one color glyph. On the notebook, a
+large wheel delta can leave only the empty last line of the fixture in view. An agent pre-run is not a checklist run; the run record
 stays empty.
 
 ## Numeric gates
@@ -196,6 +197,6 @@ The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches
    machine, record a disposition. On the notebook at 60 Hz, the changes so far
    reached 20.2 ms. Changing the budget is the owner's decision.
 4. **Emoji:** the Bazzite pre-run showed the emoji of `unicode.txt` as an
-   empty gap. The checklist does not require the emoji, but the editor shows
-   nothing for it. It needs a decision on whether the prototype must draw
-   color emoji.
+   empty gap; the notebook draws it. The checklist does not require the
+   emoji, but on Bazzite the editor shows nothing for it. It needs a decision
+   on whether the prototype must draw color emoji.
