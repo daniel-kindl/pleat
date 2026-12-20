@@ -95,7 +95,7 @@ pub fn load(path: &Path) -> io::Result<Buffer> {
 
 /// Reads an existing file into a buffer: a missing file is an error, as when
 /// the file picked in the Open dialog is gone before it is read.
-fn read_file(path: &Path) -> io::Result<Buffer> {
+pub fn read_file(path: &Path) -> io::Result<Buffer> {
     let bytes = std::fs::read(path)?;
     let text = String::from_utf8(bytes).map_err(|_| {
         io::Error::new(
@@ -161,6 +161,11 @@ pub struct Editor {
     /// The sample plugin, loaded by its first run, with the runtime that
     /// holds it: the Wasmi engine is created only then (R-013).
     plugin: Option<(WasmiRuntime, PluginId)>,
+    /// How many documents this view has opened, for [`Self::content_key`].
+    documents_opened: u64,
+    /// The content key of the last painted frame, and the first frame that
+    /// showed it, as GPUI numbers frames: for the benchmark hooks.
+    painted_content: ((u64, u64), u64),
 }
 
 /// The file name of the compiled sample plugin, which the prototype loads
@@ -186,6 +191,8 @@ impl Editor {
             mouse_downs: 0,
             mouse_ups: 0,
             plugin: None,
+            documents_opened: 0,
+            painted_content: ((u64::MAX, u64::MAX), 0),
         }
     }
 
@@ -409,18 +416,50 @@ impl Editor {
 
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match read_file(&path) {
-            Ok(buffer) => {
-                self.buffer = buffer;
-                self.path = Some(path);
-                self.scroll_lines = 0.;
-                self.scroll_x = px(0.);
-                self.layout = None;
-                window.set_window_title(&self.title());
-                self.text_changed(window, cx);
-                self.status = format!("Opened {}", self.path_display()).into();
-            }
+            Ok(buffer) => self.show_document(buffer, path, window, cx),
             Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
         }
+    }
+
+    /// Shows `buffer`, read from `path`, in place of the current document.
+    pub fn show_document(
+        &mut self,
+        buffer: Buffer,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.buffer = buffer;
+        self.path = Some(path);
+        self.documents_opened += 1;
+        self.scroll_lines = 0.;
+        self.scroll_x = px(0.);
+        self.layout = None;
+        window.set_window_title(&self.title());
+        self.text_changed(window, cx);
+        self.status = format!("Opened {}", self.path_display()).into();
+    }
+
+    /// Identifies what the view shows: the document and its revision. Each
+    /// edit and each opened document gives a new key.
+    pub fn content_key(&self) -> (u64, u64) {
+        (self.documents_opened, self.buffer.revision())
+    }
+
+    /// The first frame that showed the content with `key`, as GPUI numbers
+    /// frames, if the last painted frame shows it.
+    pub fn frame_showing(&self, key: (u64, u64)) -> Option<u64> {
+        let (painted, frame) = self.painted_content;
+        (painted == key).then_some(frame)
+    }
+
+    /// Scrolls by `lines`, down when positive; past the last line, back to
+    /// the top. The benchmark's programmatic scrolling.
+    pub fn scroll_round(&mut self, lines: f32, cx: &mut Context<Self>) {
+        let last = line_to_f32(self.buffer.line_count().saturating_sub(1));
+        let next = self.scroll_lines + lines;
+        self.scroll_lines = if next > last { 0. } else { next.max(0.) };
+        cx.notify();
     }
 
     /// Writes the text to `path` and makes it the file's path. A plain write;
@@ -1090,7 +1129,13 @@ impl Element for TextElement {
         });
         let scroll_x = prepainted.scroll_x;
         let viewport = window.viewport_size();
+        // This paint ends up in the window's next frame.
+        let frame = window.frames_drawn() + 1;
         self.editor.update(cx, |editor, _| {
+            let key = editor.content_key();
+            if editor.painted_content.0 != key {
+                editor.painted_content = (key, frame);
+            }
             editor.painted_viewport = viewport;
             editor.layout = Some(layout);
             editor.scroll_x = scroll_x;

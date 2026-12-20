@@ -45,3 +45,5 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Pleat's GPUI fork (plan increment 4d, owner decision 2026-12-15).
+allow-git = ["https://github.com/daniel-kindl/gpui"]
