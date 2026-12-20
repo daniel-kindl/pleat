@@ -855,11 +855,15 @@ impl Runner<'_> {
         })?;
         let mut inputs = Vec::new();
         for typed in 1..=expected {
-            inputs.push(injector.type_key()?);
-            // A missing event stops the typing: the keys would go elsewhere.
-            launch.wait_until("the presentation of a typed key", KEY_TIMEOUT, |events| {
-                keystroke_count(events) >= typed
-            })?;
+            let input = injector.type_key()?;
+            inputs.push(input);
+            // A missing, surplus or early event stops the typing: the next
+            // key could go to another window.
+            let events =
+                launch.wait_until("the presentation of a typed key", KEY_TIMEOUT, |events| {
+                    keystroke_count(events) >= typed
+                })?;
+            check_acknowledgement(&events, typed, input)?;
         }
         drop(injector);
         let events = launch.wait_until("done", self.options.mode_timeout, |events| {
@@ -991,6 +995,26 @@ fn keystroke_count(events: &[Event]) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// Checks the events after the launcher typed key number `typed` at `input`:
+/// exactly one `keystroke` event per typed key, the last one presented after
+/// the key was typed.
+fn check_acknowledgement(events: &[Event], typed: u64, input: u64) -> Result<(), String> {
+    let count = keystroke_count(events);
+    if count != typed {
+        return Err(format!("{count} keystroke events after {typed} typed keys"));
+    }
+    let presented = events
+        .iter()
+        .rev()
+        .find(|event| event.kind == "keystroke")
+        .and_then(|event| event.field("present_mono_ns"))
+        .ok_or("a keystroke event has no present_mono_ns")?;
+    if presented < input {
+        return Err("a key was presented before it was typed".to_owned());
+    }
+    Ok(())
+}
+
 /// Pairs each OS input time with the presentation of its key, both on the
 /// shared monotonic clock.
 fn os_latencies(inputs: &[u64], presented: &[u64]) -> Result<Vec<u64>, String> {
@@ -1073,6 +1097,23 @@ mod tests {
         );
         options.input = Input::Os;
         assert_eq!(evidence_reasons(&options, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_typed_key_needs_one_later_acknowledgement() {
+        let parse = |text: &str| {
+            crate::events::parse(&format!("pleat-bench-events v1\n{text}"))
+                .unwrap_or_else(|error| panic!("{error}"))
+        };
+        let one = parse("ready wall_ns=1\narmed\nkeystroke present_mono_ns=150\n");
+        assert_eq!(check_acknowledgement(&one, 1, 100), Ok(()));
+        // Presented before it was typed: an earlier change, not this key.
+        assert!(check_acknowledgement(&one, 1, 200).is_err());
+        // Two events for one key, as from a repeat: stop typing.
+        let two = parse("keystroke present_mono_ns=150\nkeystroke present_mono_ns=160\n");
+        assert!(check_acknowledgement(&two, 1, 100).is_err());
+        let wrong = parse("keystroke latency_ns=5\n");
+        assert!(check_acknowledgement(&wrong, 1, 100).is_err());
     }
 
     #[test]

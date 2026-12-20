@@ -236,6 +236,11 @@ async fn os_keystrokes(
         })
         .await?;
         let presented = presented_after(state, editor, typed, cx).await?;
+        // The launcher types the next key on this event: never acknowledge a
+        // key once another window has the focus.
+        if !focused(cx) {
+            fail("the window lost the keyboard focus");
+        }
         key = typed;
         let mut state = state.borrow_mut();
         state.presented.clear();

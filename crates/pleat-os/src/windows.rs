@@ -41,6 +41,14 @@ impl Injector {
         // and outlives the call.
         let sent = unsafe { SendInput(count, inputs.as_ptr(), size) };
         if sent != count {
+            if sent == 1 {
+                // Only the press went through: release X, or it stays down.
+                let release = [key(KEYEVENTF_KEYUP)];
+                #[allow(unsafe_code)]
+                // SAFETY: `release` holds one valid INPUT value of `size`
+                // bytes and outlives the call.
+                let _ = unsafe { SendInput(1, release.as_ptr(), size) };
+            }
             return Err(format!(
                 "SendInput took {sent} of {count} events: {}",
                 std::io::Error::last_os_error()
