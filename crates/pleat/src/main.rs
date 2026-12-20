@@ -114,6 +114,8 @@ fn open_window(
     let opening = cx.open_window(options, |window, cx| {
         let editor = cx.new(|cx| Editor::new(buffer, path, cx));
         window.set_window_title(&editor.read(cx).title());
+        // Focus before the first frame, so that frame accepts input.
+        window.focus(&editor.focus_handle(cx), cx);
         if let Some(bench) = bench {
             bench.start(editor.clone(), window, cx);
         }
@@ -121,8 +123,7 @@ fn open_window(
     });
     cx.spawn(async move |cx| {
         let result = match opening.await {
-            Ok(handle) => handle.update(cx, |editor, window, cx| {
-                window.focus(&editor.focus_handle(cx), cx);
+            Ok(handle) => handle.update(cx, |_, window, cx| {
                 if let Some(steps) = steps {
                     smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
                 }

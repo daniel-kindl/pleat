@@ -19,7 +19,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, App, AsyncApp, Entity, FramePresented, Keystroke, Modifiers, Window};
+use gpui::{
+    AnyWindowHandle, App, AsyncApp, Entity, Focusable, FramePresented, Keystroke, Modifiers, Window,
+};
 use pleat_instrument::{EventWriter, Mode, Request};
 
 use crate::editor::{self, Editor};
@@ -69,8 +71,9 @@ impl Bench {
     }
 
     /// Starts the run on the window of `editor`. Call it while the window is
-    /// built, so its first frame is `ready`. A failure ends the process with
-    /// status 2, which the harness counts as a failed run.
+    /// built, after focusing the editor, so its first frame is `ready`: that
+    /// frame accepts input. A failure ends the process with status 2, which
+    /// the harness counts as a failed run.
     pub fn start(self, editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
         let compositor = cx.compositor_name();
         let has_feedback = compositor == "Wayland" || cfg!(target_os = "windows");
@@ -80,12 +83,16 @@ impl Bench {
                  run it on Wayland or Windows"
             ));
         }
+        if !editor.read(cx).focus_handle(cx).is_focused(window) {
+            fail("the editor has no focus when the benchmark starts");
+        }
         let mode = self.request.mode;
         let request = self.request;
         let state = Rc::new(RefCell::new(State {
             events: self.events,
             presented: VecDeque::new(),
             ready: false,
+            ready_from: window.frames_drawn() + 1,
             scroll: None,
             last_presented: 0,
         }));
@@ -107,6 +114,9 @@ struct State {
     /// Presented frames not yet matched, oldest first.
     presented: VecDeque<FramePresented>,
     ready: bool,
+    /// The first frame that can be `ready`: drawn after the run started,
+    /// with the editor focused.
+    ready_from: u64,
     /// In `scroll` mode: the first and the last scrolled frame. Each of them
     /// that is presented is a `frame` event; the last is `u64::MAX` while
     /// the scrolling goes on.
@@ -125,9 +135,11 @@ impl State {
                 }
                 _ => Ok(()),
             }
-        } else {
+        } else if presented.frame >= self.ready_from {
             self.ready = true;
             self.events.ready_at(presented.presented_at)
+        } else {
+            Ok(())
         };
         if let Err(error) = written {
             fail(&format!("cannot write an event: {error}"));
@@ -357,6 +369,35 @@ mod tests {
     }
 
     #[test]
+    fn ready_is_the_first_frame_drawn_after_the_start() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("pleat-bench-ready-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("events");
+        let mut state = State {
+            events: EventWriter::create(&path, Instant::now())?,
+            presented: VecDeque::new(),
+            ready: false,
+            ready_from: 3,
+            scroll: None,
+            last_presented: 0,
+        };
+        present(&mut state, 2); // drawn before the editor had focus
+        assert!(!state.ready);
+        present(&mut state, 3);
+        assert!(state.ready);
+        drop(state);
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("ready "))
+                .count(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
     fn scroll_writes_only_scrolled_frames_also_presented_after_it_ends() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("pleat-bench-scroll-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
@@ -365,6 +406,7 @@ mod tests {
             events: EventWriter::create(&path, Instant::now())?,
             presented: VecDeque::new(),
             ready: true,
+            ready_from: 1,
             scroll: Some((5, u64::MAX)),
             last_presented: 0,
         };
