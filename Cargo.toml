@@ -40,3 +40,26 @@ strip = true
 # SHA-256 of the 100 MB fixture is slow unoptimized; tests hash it.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Pleat's GPUI fork (plan increment 4d, owner decision 2026-12-15): GPUI
+# 0.3.0 at v0.3.0 plus small patches, pinned to one commit. Every gpui crate
+# comes from the fork, so no crate mixes the fork and crates.io.
+[patch.crates-io]
+gpui = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui-macros = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_derive_refineable = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_http_client = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform_apple = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform_ios = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform_linux = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform_macos = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform_web = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_platform_windows = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_refineable = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_renderer_d3d11 = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_renderer_wgpu = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_scheduler = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_shared_string = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_sum_tree = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }
+gpui_util = { git = "https://github.com/daniel-kindl/gpui", rev = "59f68fade03bd915c8d7a8a22bb8075f318fe351" }

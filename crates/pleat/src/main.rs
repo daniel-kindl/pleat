@@ -1,8 +1,10 @@
 //! Pleat desktop text editor.
 //!
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
-//! text view over the kernel. Usage: `pleat [FILE]`.
+//! text view over the kernel. Usage: `pleat [FILE]`. Under the benchmark
+//! harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks of [`bench`] run.
 
+mod bench;
 mod caret;
 mod editor;
 mod smoke;
@@ -11,17 +13,29 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{App, Bounds, Focusable, QuitMode, WindowBounds, WindowOptions, prelude::*, px, size};
 
 use crate::editor::Editor;
 
 fn main() -> ExitCode {
+    let process_start = Instant::now();
     let mut arguments = std::env::args_os().skip(1);
-    let path = arguments.next().map(PathBuf::from);
+    let mut path = arguments.next().map(PathBuf::from);
     if arguments.next().is_some() {
         eprintln!("usage: pleat [FILE]");
         return ExitCode::from(2);
+    }
+    let bench = match bench::Bench::from_env(process_start) {
+        Ok(bench) => bench,
+        Err(error) => {
+            eprintln!("pleat: benchmark: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(bench) = &bench {
+        path = bench.startup_file().or(path);
     }
     let buffer = match path.as_deref().map(editor::load).transpose() {
         Ok(buffer) => buffer.unwrap_or_default(),
@@ -52,7 +66,7 @@ fn main() -> ExitCode {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
-            open_window(buffer, path, steps, app_outcome, cx);
+            open_window(buffer, path, steps, bench, app_outcome, cx);
         });
 
     match outcome_report(smoke_run, outcome.borrow_mut().take()) {
@@ -88,6 +102,7 @@ fn open_window(
     buffer: pleat_kernel::Buffer,
     path: Option<PathBuf>,
     steps: Option<Vec<smoke::Step>>,
+    bench: Option<bench::Bench>,
     outcome: smoke::Outcome,
     cx: &mut App,
 ) {
@@ -99,12 +114,16 @@ fn open_window(
     let opening = cx.open_window(options, |window, cx| {
         let editor = cx.new(|cx| Editor::new(buffer, path, cx));
         window.set_window_title(&editor.read(cx).title());
+        // Focus before the first frame, so that frame accepts input.
+        window.focus(&editor.focus_handle(cx), cx);
+        if let Some(bench) = bench {
+            bench.start(editor.clone(), window, cx);
+        }
         editor
     });
     cx.spawn(async move |cx| {
         let result = match opening.await {
-            Ok(handle) => handle.update(cx, |editor, window, cx| {
-                window.focus(&editor.focus_handle(cx), cx);
+            Ok(handle) => handle.update(cx, |_, window, cx| {
                 if let Some(steps) = steps {
                     smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
                 }

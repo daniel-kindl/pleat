@@ -245,6 +245,18 @@ impl EventWriter {
         self.write_event("ready", &[("wall_ns", wall_ns())])
     }
 
+    /// `ready` for a frame presented at `presented`, which may be a while
+    /// ago: the platform reports presentation after the fact, so the wall
+    /// time is taken back by the time since then.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error from writing or flushing.
+    pub fn ready_at(&mut self, presented: Instant) -> io::Result<()> {
+        let ago = nanos(Instant::now().saturating_duration_since(presented));
+        self.write_event("ready", &[("wall_ns", wall_ns().saturating_sub(ago))])
+    }
+
     /// `keystroke`: the input event at `input`, its character presented at
     /// `presented`.
     ///

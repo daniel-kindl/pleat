@@ -34,6 +34,34 @@ cargo build --release --locked -p pleat-bench
 target/release/pleat-bench --app target/release/pleat-bench-target --quick --evict none
 ```
 
+## The editor's benchmark hooks
+
+`pleat` itself is a benchmark program: when `PLEAT_BENCH_EVENTS` is set, it
+runs the mode the launcher asks for and writes the events below (plan
+increment 4d, `crates/pleat/src/bench.rs`). In `keystrokes` and `scroll` it
+opens the fixture at startup.
+
+- Presentation times come from the GPUI fork (see
+  [dependencies.md](dependencies.md)): Wayland `wp_presentation` feedback and
+  DXGI frame statistics on Windows. X11 has none, so on X11 pleat refuses the
+  benchmark with exit status 2.
+- `keystrokes` types `x` in the process: it dispatches the key to the window
+  and takes the input time just before. The OS and compositor input path is
+  not in the latency, so a report from it is not gate evidence. OS-level
+  injection (uinput, SendInput) is not built yet.
+- `scroll` scrolls three lines each drawn frame and wraps to the top at the
+  end; `open` opens the fixture through the same path as Ctrl+O.
+
+`scripts/bench-hooks.sh <pleat> <pleat-bench>` checks the hooks with the quick
+protocol: every metric of the startup, idle, keystrokes, scroll and open groups
+must get a value; a value above its limit does not fail it. On X11 it checks
+the refusal instead. It needs the fixtures in `target/fixtures` of the working
+folder and `python3`. CI runs it on Weston and Xvfb:
+
+```sh
+scripts/display-check.sh weston scripts/bench-hooks.sh target/release/pleat target/release/pleat-bench
+```
+
 ## Cache eviction for cold runs
 
 Cold startup and the 100 MB open evict the file cache before each run.

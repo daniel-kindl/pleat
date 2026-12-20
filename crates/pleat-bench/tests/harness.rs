@@ -111,11 +111,11 @@ fn full_quick_run_reports_every_metric() {
     assert!(metric(&report, "idle_cpu").value.is_some());
     assert_eq!(metric(&report, "distribution_size").status, Status::Skipped);
     // Quick values, no eviction, the test target, no baseline commit, no
-    // distribution size and a given session state.
+    // distribution size, a given session state and in-program keystrokes.
     assert!(!report.gate_evidence);
     assert_eq!(
         report.not_gate_evidence_reasons.len(),
-        6,
+        7,
         "{:?}",
         report.not_gate_evidence_reasons
     );
