@@ -211,14 +211,28 @@ async fn os_keystrokes(
     count: u64,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
-    let focused = |cx: &mut AsyncApp| {
+    let active = |cx: &mut AsyncApp| {
         window
             .update(cx, |_, window, _| window.is_window_active())
             .unwrap_or(false)
     };
-    poll(cx, "the keyboard focus", |cx| focused(cx).then_some(()))
+    poll(cx, "the keyboard focus", |cx| active(cx).then_some(()))
         .await
         .map_err(|_| "the window did not get the keyboard focus".to_owned())?;
+    // From here on, any loss of the focus ends the run, also a loss that the
+    // window regains before the next check.
+    let guard = FocusGuard::default();
+    let observer = guard.clone();
+    let _subscription = window
+        .update(cx, |_, window, cx| {
+            editor.update(cx, |_, cx| {
+                cx.observe_window_activation(window, move |_, window, _| {
+                    observer.observe(window.is_window_active());
+                })
+            })
+        })
+        .map_err(|error| format!("the window is gone: {error}"))?;
+    let focused = |cx: &mut AsyncApp| guard.holds(active(cx));
     let mut key = cx.update(|cx| editor.read(cx).content_key());
     state.borrow_mut().presented.clear();
     state
@@ -250,6 +264,25 @@ async fn os_keystrokes(
             .map_err(|error| format!("cannot write an event: {error}"))?;
     }
     Ok(())
+}
+
+/// Whether the window kept the keyboard focus since it was armed. Once lost,
+/// the focus counts as lost for the rest of the run.
+#[derive(Clone, Default)]
+struct FocusGuard {
+    lost: Rc<std::cell::Cell<bool>>,
+}
+
+impl FocusGuard {
+    fn observe(&self, active: bool) {
+        if !active {
+            self.lost.set(true);
+        }
+    }
+
+    fn holds(&self, active_now: bool) -> bool {
+        active_now && !self.lost.get()
+    }
 }
 
 /// Types one character and writes its `keystroke` event.
@@ -423,6 +456,18 @@ mod tests {
             .lines()
             .filter(|line| line.starts_with("frame "))
             .count())
+    }
+
+    #[test]
+    fn a_focus_loss_counts_even_when_the_focus_returns() {
+        let guard = FocusGuard::default();
+        assert!(guard.holds(true));
+        assert!(!guard.holds(false));
+        guard.observe(true);
+        assert!(guard.holds(true));
+        guard.observe(false);
+        guard.observe(true);
+        assert!(!guard.holds(true));
     }
 
     #[test]
