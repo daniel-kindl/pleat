@@ -335,3 +335,33 @@ never a PASS.
 | Date | Installation and OS build | Prototype commit | Tester | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | | | | | | | | | |
+
+## Agent pre-runs
+
+An agent pre-run drives the checklist with OS-injected input: a uinput
+keyboard and pointer on Linux. It is not a run of this checklist, which needs
+a person with real input devices (item 3). It finds defects before the
+owner's run and fills no cell of the run record.
+
+| Date | Installation | Prototype commit | Result |
+| --- | --- | --- | --- |
+| 2026-12-20 | Bazzite 45.20261207, KDE Plasma Wayland, DP-1 1920x1080 at 144 Hz, scale 1, US layout | 2c5c97e | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no input method runs in the session and Mozc is not installed |
+
+Findings of the Bazzite pre-run:
+
+- **Emoji:** line 2 of `unicode.txt` shows no glyph for `👩‍💻`, only an
+  empty gap; the caret still crosses it in one step. The installed emoji font
+  is Noto Color Emoji in COLRv1 format. Item 2 does not require the emoji,
+  but the editor shows nothing for it.
+- **Clipboard:** copy out of pleat works on the desktop Wayland session:
+  Ctrl+C with injected input put exactly `hello` on the clipboard, read back
+  with `wl-paste`. Paste from another application also matched byte for
+  byte, the emoji included.
+- **Window size:** the window can be made 1 pixel wide (1x29 with the title
+  bar); it does not crash there.
+- **Unsaved edit:** closing with an unsaved edit discards it without a
+  prompt.
+- **Dialog:** Ctrl+O and Ctrl+Shift+S open the KDE portal file chooser
+  (`xdg-desktop-portal-kde`).
+- Not performed: item 2 at a second scaling (the session uses scale 1 only),
+  item 3 step 5 (the US layout has no dead key or AltGr character).

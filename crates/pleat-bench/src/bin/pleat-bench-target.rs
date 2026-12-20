@@ -122,8 +122,11 @@ fn run() -> Result<(), String> {
     if fault("exit-after-done") {
         return Ok(());
     }
-    while start.elapsed() < alive {
-        thread::sleep(Duration::from_millis(100));
+    // One sleep, no polling. Windows charges process time in ticks of about
+    // 15.6 ms; with a wakeup every 100 ms, the quick protocol's short idle
+    // window sometimes caught one tick (about 0.62 %, over the 0.5 % limit).
+    if let Some(rest) = alive.checked_sub(start.elapsed()) {
+        thread::sleep(rest);
     }
     Ok(())
 }

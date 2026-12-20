@@ -356,3 +356,23 @@ Removal:
 - Risk: the fork misses upstream security and platform fixes until pleat
   moves to a newer GPUI. Renovate does not update a git pin, so each GPUI
   release needs a manual check of its fixes.
+
+## Later patches (increment 5)
+
+Added to branch `pleat-0.3.0` for the Windows notebook findings of the
+feasibility gate ([feasibility-report.md](feasibility-report.md)). The fork's
+`RELEASE_NOTES.md` lists them.
+
+- **Frames on demand (Windows).** The vsync thread used to repaint every window
+  at every vsync, which cost about 1 % of a core at idle. It now repaints a
+  window only when the window wants a frame. Windows implements
+  `schedule_frame` and `frame_waker`, as macOS does. Pleat PR #30.
+- **No DirectComposition by default (Windows).** A DirectComposition swap chain
+  reached the screen one vsync later. `GPUI_DISABLE_DIRECT_COMPOSITION=0`
+  turns it back on; transparent and blurred window backgrounds need it.
+  Pleat PR #30.
+- **Draw right after input (Windows).** A window draws as soon as handled
+  input asks for a frame, instead of at the next vsync tick. Pleat PR #31.
+- **GPUI frame requests.** A frame request that cannot run (another window is
+  drawing, or the app is busy) keeps its demand and asks the platform again.
+  Tests in `gpui/src/window.rs`. Pleat PRs #30 and #31.
