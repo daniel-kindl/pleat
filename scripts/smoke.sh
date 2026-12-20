@@ -152,6 +152,7 @@ else
   run_case clipboard-external "$work/external.txt" "$work/external-expected.txt" "$here/../tests/smoke/clipboard-external.script"
 fi
 
-# Resize keeps the text, the caret and the selection (checklist item 7).
-cp "$work/resize.txt" "$work/resize-expected.txt"
+# Resize keeps the text, the caret and the selection (checklist item 7). The
+# script replaces the selection, bytes 3 to 7 of the first line, with R.
+sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"
 run_case resize "$work/resize.txt" "$work/resize-expected.txt" "$here/../tests/smoke/resize.script"

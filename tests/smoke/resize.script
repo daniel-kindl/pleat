@@ -29,5 +29,8 @@ resize 800 600
 expect-selection 3 7
 expect-caret-visible
 
+# An edit after the resizes must reach the saved file.
+type R
+expect-selection 4 4
 key ctrl-s
 close

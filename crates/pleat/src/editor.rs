@@ -76,19 +76,24 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Reads the file at `path` into a buffer. A missing file gives an empty
-/// buffer; save creates it.
+/// Reads the file named at startup into a buffer. A missing file gives an
+/// empty buffer; save creates it.
 ///
 /// # Errors
 ///
 /// Fails if the file cannot be read or is not UTF-8 (other encodings come
 /// with R-008).
 pub fn load(path: &Path) -> io::Result<Buffer> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Buffer::new()),
-        Err(error) => return Err(error),
-    };
+    match read_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Buffer::new()),
+        result => result,
+    }
+}
+
+/// Reads an existing file into a buffer: a missing file is an error, as when
+/// the file picked in the Open dialog is gone before it is read.
+fn read_file(path: &Path) -> io::Result<Buffer> {
+    let bytes = std::fs::read(path)?;
     let text = String::from_utf8(bytes).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -387,7 +392,7 @@ impl Editor {
     }
 
     fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        match load(&path) {
+        match read_file(&path) {
             Ok(buffer) => {
                 self.buffer = buffer;
                 self.path = Some(path);
@@ -1224,7 +1229,24 @@ fn line_to_f32(line: usize) -> f32 {
 mod tests {
     use gpui::px;
 
-    use super::horizontal_scroll;
+    use std::io;
+
+    use super::{horizontal_scroll, load, read_file};
+
+    #[test]
+    fn only_the_startup_file_may_be_missing() {
+        let missing = std::env::temp_dir().join("pleat-test-no-such-file.txt");
+        assert_eq!(
+            load(&missing).map(|buffer| buffer.text()).ok(),
+            Some(String::new())
+        );
+        assert_eq!(
+            read_file(&missing)
+                .map(|_| ())
+                .map_err(|error| error.kind()),
+            Err(io::ErrorKind::NotFound)
+        );
+    }
 
     #[test]
     fn sideways_scroll_follows_the_caret_by_the_least_distance() {

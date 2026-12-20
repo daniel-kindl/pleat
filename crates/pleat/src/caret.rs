@@ -80,7 +80,10 @@ impl LineGeometry {
         let bidi = ParagraphBidiInfo::new(text, None);
         let right_to_left = bidi.paragraph_level.is_rtl();
         let rtl_at = |offset: usize| bidi.levels.get(offset).is_some_and(Level::is_rtl);
-        let clusters = shaping_clusters(glyphs, width, rtl_at);
+        let visual = visual_ranks(&bidi);
+        let clusters = shaping_clusters(glyphs, width, |index| {
+            visual.get(index).copied().unwrap_or(usize::MAX)
+        });
         let bounds: Vec<Range<usize>> = text
             .grapheme_indices(true)
             .map(|(start, grapheme)| start..start + grapheme.len())
@@ -296,7 +299,7 @@ struct Cluster {
 fn shaping_clusters(
     glyphs: impl IntoIterator<Item = (Option<usize>, Pixels)>,
     width: Pixels,
-    right_to_left: impl Fn(usize) -> bool,
+    visual_rank: impl Fn(usize) -> usize,
 ) -> Vec<Cluster> {
     let mut outside = Vec::new();
     let mut inside = Vec::new();
@@ -329,23 +332,16 @@ fn shaping_clusters(
         .chain(outside.into_iter().map(|x| (x, None)))
         .collect();
     // Clusters that start at the same x, such as a zero-width character and
-    // the letter after it, follow in visual order: logical order in
-    // left-to-right text, reversed in right-to-left text. Only the last one
-    // keeps the width.
-    let visual_rank = |edge: &(Pixels, Option<usize>)| {
-        edge.1.map_or(i128::MAX, |position| {
-            let index = i128::try_from(clusters[position].index).unwrap_or(i128::MAX);
-            if right_to_left(clusters[position].index) {
-                -index
-            } else {
-                index
-            }
-        })
+    // the letter after it, follow in visual order, across bidi runs too.
+    // Only the last one keeps the width. Glyphs outside the text go last.
+    let rank = |edge: &(Pixels, Option<usize>)| {
+        edge.1
+            .map_or(usize::MAX, |position| visual_rank(clusters[position].index))
     };
     edges.sort_by(|a, b| {
         a.0.partial_cmp(&b.0)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| visual_rank(a).cmp(&visual_rank(b)))
+            .then_with(|| rank(a).cmp(&rank(b)))
     });
     for (at, &(left, cluster)) in edges.iter().enumerate() {
         let Some(position) = cluster else {
@@ -362,6 +358,30 @@ fn shaping_clusters(
         }
     }
     clusters
+}
+
+/// The visual position of each byte of the paragraph, left to right: bidi
+/// runs in display order, a right-to-left run's bytes reversed.
+fn visual_ranks(bidi: &ParagraphBidiInfo<'_>) -> Vec<usize> {
+    let mut ranks = vec![0; bidi.text.len()];
+    if bidi.text.is_empty() {
+        return ranks;
+    }
+    let (levels, runs) = bidi.visual_runs(0..bidi.text.len());
+    let mut next = 0;
+    for run in runs {
+        let right_to_left = levels.get(run.start).is_some_and(Level::is_rtl);
+        let mut place = |byte: usize| {
+            ranks[byte] = next;
+            next += 1;
+        };
+        if right_to_left {
+            run.rev().for_each(&mut place);
+        } else {
+            run.for_each(&mut place);
+        }
+    }
+    ranks
 }
 
 fn count_to_f32(count: usize) -> f32 {
@@ -530,6 +550,20 @@ mod tests {
         assert_eq!(ltr.caret_x(1), px(10.));
         assert_eq!(ltr.caret_x(4), px(10.));
         assert_eq!(ltr.selection_pieces(4..5), [px(10.)..px(20.)]);
+    }
+
+    #[test]
+    fn a_zero_width_character_before_a_right_to_left_run_keeps_no_width() {
+        // `a`, U+200E LEFT-TO-RIGHT MARK, `אב`: the mark ends the
+        // left-to-right run and starts at x 10, as `ב` does, drawn left of `א`.
+        let line = LineGeometry::new(
+            "a\u{200e}אב",
+            glyphs(&[(0, 0.0), (1, 10.0), (4, 20.0), (6, 10.0)]),
+            px(30.),
+        );
+        assert_eq!(line.selection_pieces(1..4), [px(10.)..px(10.)]);
+        assert_eq!(line.selection_pieces(6..8), [px(10.)..px(20.)]);
+        assert_eq!(line.caret_x(6), px(20.));
     }
 
     #[test]
