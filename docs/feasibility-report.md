@@ -70,7 +70,7 @@ The pre-runs and their findings are in the checklist's
 [Agent pre-runs](feasibility-checklist.md#agent-pre-runs). Among them: the
 emoji of `unicode.txt` line 2 shows as an empty gap on Bazzite (Noto Color
 Emoji, COLRv1); the notebook draws it as one color glyph. On the notebook, a
-large wheel delta scrolls past the last line. An agent pre-run is not a checklist run; the run record
+large wheel delta can leave only the empty last line of the fixture in view. An agent pre-run is not a checklist run; the run record
 stays empty.
 
 ## Numeric gates

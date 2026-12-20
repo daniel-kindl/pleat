@@ -378,8 +378,10 @@ Findings of the notebook pre-run:
   not crash there.
 - **Unsaved edit:** closing with an unsaved edit discards it without a
   prompt, as on Bazzite.
-- **Scrolling:** one large wheel delta scrolls past the last line to an empty
-  view; the scroll position is not clamped.
+- **Scrolling:** one large wheel delta scrolls until the last line is at the
+  top of the view. In the fixture that line is empty (after the final LF), so
+  the view shows no text. The scroll limit allows this by design
+  (`scroll_to` in `crates/pleat/src/editor.rs`).
 - **Status line:** the missing-plugin message wraps to two lines and makes the
   status bar taller.
 - Not performed: item 2 at a second scaling (display settings stay as they
