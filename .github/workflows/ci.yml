@@ -101,6 +101,12 @@ jobs:
       - name: Build the release binary
         run: cargo build --workspace --release --locked
 
+      # Plan increment 4c: the prototype loads the compiled sample plugin
+      # from its own folder. The example compiles the WAT with the `wat` dev
+      # dependency, so the release binary has no WAT parser.
+      - name: Compile the sample plugin
+        run: cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
+
       - name: Check the dynamic dependencies
         run: scripts/check-linkage.sh "target/release/pleat${{ runner.os == 'Windows' && '.exe' || '' }}"
 
@@ -111,13 +117,16 @@ jobs:
         run: scripts/smoke.sh target/release/pleat.exe
 
       # The Linux smoke jobs run this binary, built once on the glibc 2.35
-      # base (plan increment 4a).
+      # base (plan increment 4a), with the sample plugin next to it (4c), so
+      # they need no Rust toolchain.
       - name: Upload the Linux binary for the smoke suite
         if: ${{ runner.os == 'Linux' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pleat-linux
-          path: target/release/pleat
+          path: |
+            target/release/pleat
+            target/release/uppercase.wasm
           if-no-files-found: error
           retention-days: 7
 

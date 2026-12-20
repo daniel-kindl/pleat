@@ -15,5 +15,6 @@ workspace = true
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
+pleat-plugins = { path = "../pleat-plugins", version = "0.0.0" }
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.13.3"

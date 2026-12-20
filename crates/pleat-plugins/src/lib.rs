@@ -29,7 +29,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pleat_kernel::Buffer;
-use wasmi::{Engine, Instance, Linker, Memory, Module, Store, TypedFunc};
+use wasmi::{Engine, Instance, Memory, Module, Store, TypedFunc};
 
 /// Why a plugin could not load or run. The buffer is unchanged after each.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,8 +200,7 @@ impl Runtime for WasmiRuntime {
             )));
         }
         let mut store = Store::new(&engine, ());
-        let instance: Instance = Linker::<()>::new(&engine)
-            .instantiate_and_start(&mut store, &module)
+        let instance = Instance::new(&mut store, &module, &[])
             .map_err(|error| PluginError::Load(error.to_string()))?;
         let memory = instance
             .get_memory(&store, "memory")
