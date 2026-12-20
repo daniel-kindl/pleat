@@ -1,0 +1,55 @@
+# Bidi caret in an Arabic paragraph with embedded Latin (plan increment 4b,
+# checklist item 5). scripts/smoke.sh opens a file with the line
+# `مرحبا abc`. The paragraph runs right to left and starts at the right edge
+# of the text; `abc` reads left to right at its left end. Same caret model
+# as bidi-hebrew.script.
+
+key home
+caret o0
+expect-caret-at-right-edge
+key right
+caret o2
+key right
+caret o4
+key right
+caret o6
+key right
+caret o8
+key right
+caret o10
+key right
+caret o11
+key right
+caret o12
+key right
+caret o13
+key right
+caret o14
+
+# Left to right on screen: a b c and the line end, the space, then the
+# Arabic word from its last letter to its first.
+expect-left o11 o12
+expect-left o12 o13
+expect-left o13 o14
+expect-left o14 o10
+expect-left o10 o8
+expect-left o8 o6
+expect-left o6 o4
+expect-left o4 o2
+expect-left o2 o0
+
+click o4
+expect-selection 4 4
+
+# Typing before `abc` inserts at that logical offset.
+key home
+key right
+key right
+key right
+key right
+key right
+key right
+type X
+
+key ctrl-s
+close

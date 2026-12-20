@@ -12,6 +12,27 @@
 //!   in the last frame, counted from 0.
 //! - `expect-caret-visible`: the last frame drew the whole caret inside the
 //!   text bounds.
+//! - `caret <name>`: records where the last frame drew the caret.
+//! - `expect-left <a> <b>`: caret `a` was drawn left of caret `b`.
+//! - `expect-same <a> <b>`: carets `a` and `b` were drawn at the same x.
+//! - `expect-caret-at-right-edge`: the last frame drew the caret at the
+//!   right edge of the text bounds.
+//! - `click <name>`: clicks where caret `name` was drawn.
+//! - `expect-selection <anchor> <head>`: the selection, as byte offsets.
+//! - `expect-selection-pieces <count>`: the last frame drew the selection as
+//!   this many pieces.
+//! - `resize <width> <height>`: resizes the window's content, in logical
+//!   pixels, and waits until a frame was drawn at that size.
+//! - `compose <text>`: an input method composes `text` at the selection,
+//!   through the window's text input handler, as marked text.
+//! - `commit`: the input method commits the composed text as it is.
+//! - `wait-for-click`: prints `smoke: waiting for a click` and waits until
+//!   the text receives a mouse press from outside the driver: real input,
+//!   which Wayland requires before a client may take the clipboard.
+//! - `expect-marked-pieces <count>`: the last frame underlined the composed
+//!   text in this many pieces.
+//! - `open <path>`: opens the file at `path`, relative to the open file's
+//!   folder, as if the Open dialog had picked it.
 //! - `close`: closes the window. It must be the last step.
 //!
 //! Empty lines and lines that start with `#` are ignored.
@@ -27,6 +48,19 @@ pub enum Step {
     Scroll(i32),
     ExpectTopLine(usize),
     ExpectCaretVisible,
+    Caret(String),
+    ExpectLeft(String, String),
+    ExpectSame(String, String),
+    ExpectCaretAtRightEdge,
+    Click(String),
+    ExpectSelection(usize, usize),
+    ExpectSelectionPieces(usize),
+    Resize(u32, u32),
+    Compose(String),
+    Commit,
+    WaitForClick,
+    ExpectMarkedPieces(usize),
+    Open(String),
     Close,
 }
 
@@ -39,6 +73,23 @@ impl fmt::Display for Step {
             Self::Scroll(lines) => write!(formatter, "scroll {lines}"),
             Self::ExpectTopLine(line) => write!(formatter, "expect-top-line {line}"),
             Self::ExpectCaretVisible => write!(formatter, "expect-caret-visible"),
+            Self::Caret(name) => write!(formatter, "caret {name}"),
+            Self::ExpectLeft(a, b) => write!(formatter, "expect-left {a} {b}"),
+            Self::ExpectSame(a, b) => write!(formatter, "expect-same {a} {b}"),
+            Self::ExpectCaretAtRightEdge => write!(formatter, "expect-caret-at-right-edge"),
+            Self::Click(name) => write!(formatter, "click {name}"),
+            Self::ExpectSelection(anchor, head) => {
+                write!(formatter, "expect-selection {anchor} {head}")
+            }
+            Self::ExpectSelectionPieces(count) => {
+                write!(formatter, "expect-selection-pieces {count}")
+            }
+            Self::Resize(width, height) => write!(formatter, "resize {width} {height}"),
+            Self::Compose(text) => write!(formatter, "compose {text}"),
+            Self::Commit => write!(formatter, "commit"),
+            Self::WaitForClick => write!(formatter, "wait-for-click"),
+            Self::Open(path) => write!(formatter, "open {path}"),
+            Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
             Self::Close => write!(formatter, "close"),
         }
     }
@@ -76,26 +127,81 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             return Err(error("a step after close".to_owned()));
         }
         let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
-        let step =
-            match command {
-                "compositor" if !argument.is_empty() => Step::Compositor(argument.to_owned()),
-                "type" if !argument.is_empty() => Step::Type(argument.to_owned()),
-                "key" if !argument.is_empty() => Step::Key(argument.to_owned()),
-                "scroll" => {
-                    Step::Scroll(argument.parse().map_err(|_| {
-                        error(format!("scroll needs a line count, got {argument:?}"))
-                    })?)
-                }
-                "expect-top-line" => Step::ExpectTopLine(argument.parse().map_err(|_| {
+        let step = match command {
+            "compositor" if !argument.is_empty() => Step::Compositor(argument.to_owned()),
+            "type" if !argument.is_empty() => Step::Type(argument.to_owned()),
+            "compose" if !argument.is_empty() => Step::Compose(argument.to_owned()),
+            "open" if !argument.is_empty() => Step::Open(argument.to_owned()),
+            "commit" if argument.is_empty() => Step::Commit,
+            "wait-for-click" if argument.is_empty() => Step::WaitForClick,
+            "expect-marked-pieces" => Step::ExpectMarkedPieces(argument.parse().map_err(|_| {
+                error(format!(
+                    "expect-marked-pieces needs a count, got {argument:?}"
+                ))
+            })?),
+            "key" if !argument.is_empty() => Step::Key(argument.to_owned()),
+            "scroll" => Step::Scroll(
+                argument
+                    .parse()
+                    .map_err(|_| error(format!("scroll needs a line count, got {argument:?}")))?,
+            ),
+            "expect-top-line" => {
+                Step::ExpectTopLine(argument.parse().map_err(|_| {
                     error(format!("expect-top-line needs a line, got {argument:?}"))
-                })?),
-                "expect-caret-visible" if argument.is_empty() => Step::ExpectCaretVisible,
-                "close" if argument.is_empty() => Step::Close,
-                "compositor" | "type" | "key" => {
-                    return Err(error(format!("{command} needs an argument")));
+                })?)
+            }
+            "expect-caret-visible" if argument.is_empty() => Step::ExpectCaretVisible,
+            "caret" if is_name(argument) => Step::Caret(argument.to_owned()),
+            "click" if is_name(argument) => Step::Click(argument.to_owned()),
+            "expect-left" | "expect-same" => {
+                let (a, b) = two(argument)
+                    .filter(|(a, b)| is_name(a) && is_name(b))
+                    .ok_or_else(|| error(format!("{command} needs two caret names")))?;
+                let (a, b) = (a.to_owned(), b.to_owned());
+                if command == "expect-left" {
+                    Step::ExpectLeft(a, b)
+                } else {
+                    Step::ExpectSame(a, b)
                 }
-                _ => return Err(error(format!("unknown step {text:?}"))),
-            };
+            }
+            "expect-caret-at-right-edge" if argument.is_empty() => Step::ExpectCaretAtRightEdge,
+            "expect-selection" => {
+                let (anchor, head) = two(argument)
+                    .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+                    .ok_or_else(|| {
+                        error(format!(
+                            "expect-selection needs two offsets, got {argument:?}"
+                        ))
+                    })?;
+                Step::ExpectSelection(anchor, head)
+            }
+            "expect-selection-pieces" => {
+                Step::ExpectSelectionPieces(argument.parse().map_err(|_| {
+                    error(format!(
+                        "expect-selection-pieces needs a count, got {argument:?}"
+                    ))
+                })?)
+            }
+            "resize" => {
+                let (width, height) = two(argument)
+                    .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+                    .filter(|&(width, height)| width > 0 && height > 0)
+                    .ok_or_else(|| {
+                        error(format!(
+                            "resize needs a width and a height, got {argument:?}"
+                        ))
+                    })?;
+                Step::Resize(width, height)
+            }
+            "close" if argument.is_empty() => Step::Close,
+            "caret" | "click" => {
+                return Err(error(format!("{command} needs one caret name")));
+            }
+            "compositor" | "type" | "key" | "compose" | "open" => {
+                return Err(error(format!("{command} needs an argument")));
+            }
+            _ => return Err(error(format!("unknown step {text:?}"))),
+        };
         steps.push(step);
     }
     if steps.last() != Some(&Step::Close) {
@@ -107,13 +213,27 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     Ok(steps)
 }
 
+/// A caret name: letters, digits, `-` and `_`.
+fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+}
+
+/// Two arguments separated by one space.
+fn two(argument: &str) -> Option<(&str, &str)> {
+    let (a, b) = argument.split_once(' ')?;
+    (!a.is_empty() && !b.is_empty() && !b.contains(' ')).then_some((a, b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ParseError, Step, parse};
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -123,6 +243,19 @@ mod tests {
                 Step::Scroll(-3),
                 Step::ExpectTopLine(50),
                 Step::ExpectCaretVisible,
+                Step::Caret("o4".to_owned()),
+                Step::ExpectLeft("o0".to_owned(), "o4".to_owned()),
+                Step::ExpectSame("o4".to_owned(), "o12".to_owned()),
+                Step::ExpectCaretAtRightEdge,
+                Step::Click("o_8".to_owned()),
+                Step::ExpectSelection(2, 8),
+                Step::ExpectSelectionPieces(2),
+                Step::Resize(320, 200),
+                Step::Compose("Xק".to_owned()),
+                Step::ExpectMarkedPieces(2),
+                Step::Commit,
+                Step::WaitForClick,
+                Step::Open("missing/file.txt".to_owned()),
                 Step::Close,
             ])
         );
@@ -143,6 +276,22 @@ mod tests {
                 "expect-caret-visible 1\nclose",
                 1,
                 "unknown step \"expect-caret-visible 1\"",
+            ),
+            ("caret a b\nclose", 1, "caret needs one caret name"),
+            (
+                "expect-left a\nclose",
+                1,
+                "expect-left needs two caret names",
+            ),
+            (
+                "expect-selection 1 x\nclose",
+                1,
+                "expect-selection needs two offsets, got \"1 x\"",
+            ),
+            (
+                "resize 0 10\nclose",
+                1,
+                "resize needs a width and a height, got \"0 10\"",
             ),
             ("close\nkey a", 2, "a step after close"),
             ("key a\n", 1, "the script must end with close"),
@@ -165,6 +314,13 @@ mod tests {
         let sources = [
             include_str!("../../../../tests/smoke/basic.script"),
             include_str!("../../../../tests/smoke/long-line.script"),
+            include_str!("../../../../tests/smoke/bidi-hebrew.script"),
+            include_str!("../../../../tests/smoke/bidi-arabic.script"),
+            include_str!("../../../../tests/smoke/clipboard.script"),
+            include_str!("../../../../tests/smoke/clipboard-external.script"),
+            include_str!("../../../../tests/smoke/resize.script"),
+            include_str!("../../../../tests/smoke/ime.script"),
+            include_str!("../../../../tests/smoke/open-missing.script"),
         ];
         for source in sources {
             let steps = parse(source).unwrap_or_else(|error| panic!("{error}"));

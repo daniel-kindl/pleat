@@ -5,11 +5,33 @@ AC-048; plan, increments 4b, 4c and 5). A person runs it by hand with real
 input devices. The automated smoke suite covers part of the same ground in CI;
 it does not replace this checklist.
 
-Status: written ahead of increment 4b, before the prototype exists. Steps name
-only what the spec fixes. Where a step needs a prototype detail, such as a key
-binding, a menu entry, the bidi caret model or how the plugin command is
-invoked, it says "(4b)" or "(4c)". Increment 4b fills in items 1 to 9 before
-its recorded run; increment 4c fills in item 10. No run is recorded yet.
+Status: written ahead of increment 4b. Steps name only what the spec fixes,
+plus the prototype details that increment 4b filled in for items 1 to 9: the
+key bindings, the bidi caret model and the dialog commands. Increment 4c fills
+in item 10, where "(4c)" still marks the open details. No run is recorded yet.
+
+## Prototype keys
+
+The prototype has no menu; every command is a key binding, the same on Linux
+and Windows:
+
+| Keys | Command |
+| --- | --- |
+| Left, Right | Move one grapheme in logical order |
+| Shift+Left, Shift+Right | Extend the selection one grapheme |
+| Home, End | Move to the start or the end of the line |
+| Shift+Home, Shift+End | Extend the selection to the start or the end of the line |
+| Ctrl+A | Select all |
+| Backspace, Delete | Delete the selection, or else one grapheme |
+| Enter | Insert a line break (LF) |
+| Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y | Undo; redo |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
+| Ctrl+O | Open a file through the platform's open dialog |
+| Ctrl+S | Save; without a file name, as Ctrl+Shift+S |
+| Ctrl+Shift+S | Save as, through the platform's save dialog |
+| Ctrl+W | Close the window |
+
+There are no Up and Down keys and no word movement yet.
 
 ## Where it runs
 
@@ -91,8 +113,8 @@ each scaling.
 
 ### 3. Real OS keyboard input
 
-Uses a physical keyboard, not injected events. Navigation and selection keys
-are the prototype's (4b).
+Uses a physical keyboard, not injected events. Navigation and selection keys:
+see Prototype keys.
 
 Steps:
 1. Open a fresh `ascii.txt`. Type `The quick brown fox` at the end of the
@@ -148,7 +170,39 @@ movement (R-008, AC-008). It fixes neither whether arrow keys move logically
 or visually nor the caret's side at a direction boundary, where one logical
 offset has two visual positions. Increment 4b records its model here: for
 each of lines 3 to 5, the visual caret position for each logical offset,
-including the boundary affinity, and the key behavior. Model: (4b).
+including the boundary affinity, and the key behavior.
+
+Model (increment 4b, `crates/pleat/src/caret.rs`):
+
+- Keys move logically: Right goes to the next logical offset, one grapheme
+  further, whichever way the text runs on screen; Left goes back. Shift
+  selects the logical range between the anchor and the caret.
+- The caret at an offset is drawn at the leading edge of the grapheme that
+  starts there: its left edge in left-to-right text, its right edge in
+  right-to-left text. At the end of the line it is drawn at the trailing edge
+  of the last grapheme. So at a direction boundary the caret stands beside
+  the text that typing will extend.
+- A line's paragraph direction comes from its first strong character (Unicode
+  Bidirectional Algorithm P2 and P3). A right-to-left paragraph is aligned to
+  the right edge of the view.
+- A click puts the caret at the offset whose caret position is closest.
+
+Visual positions, from left to right on screen, with `|` for the caret:
+
+- Line 3, `abc مرحبا def`: on screen `abc ابحرم def`. Offsets 0 to 3: before
+  `a`, `b`, `c` and the space. Offset 4 (before `م`): at the right end of
+  the Arabic word. Offsets 6, 8, 10, 12: one letter further left each, the
+  last one between `ا` and `ب`. Offset 14 (the space after the word): at the
+  right end of the Arabic word again, the same place as offset 4. Offsets
+  15 to 17: before `d`, `e`, `f`; 18: after `f`. No offset draws the caret
+  between the first space and `ا`.
+- Line 4, `abc שלום def`: the same with the Hebrew word: offsets 4 (before
+  `ש`) and 12 (the space after the word) both at the right end of the word,
+  6, 8, 10 one letter further left each.
+- Line 5, `مرحبا abc`: on screen `abc ابحرم`, ending at the right edge of the
+  view. Offset 0: the right end of the line. 2, 4, 6, 8: one letter further
+  left each. 10 (the space): between the space and `ا`. 11 (before `a`): the
+  left end of the line. 12, 13: before `b` and `c`. 14 (the end): after `c`.
 
 Steps, on lines 3 to 5 of `unicode.txt`:
 1. Look at the line layout.
@@ -177,7 +231,7 @@ Required:
 
 ### 6. Clipboard
 
-Copy, cut and paste keys are the prototype's (4b).
+Copy, cut and paste: Ctrl+C, Ctrl+X, Ctrl+V.
 
 Steps:
 1. Open a fresh `ascii.txt`, select `hello` and copy it. Paste it into
@@ -211,7 +265,7 @@ keeps the caret visible.
 
 ### 8. Native file dialog
 
-The open and save-as commands are the prototype's (4b).
+Open: Ctrl+O. Save as: Ctrl+Shift+S.
 
 Steps:
 1. Open `ascii.txt` through the open dialog.

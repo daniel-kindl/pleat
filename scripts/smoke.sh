@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Automated smoke suite of the prototype (plan increment 4a, R-003, AC-003,
-# R-048). Opens a generated file in the pleat binary, drives
+# Automated smoke suite of the prototype (plan increments 4a and 4b, R-003,
+# AC-003, R-048). Opens a generated file in the pleat binary, drives
 # the scripts in tests/smoke through the binary's in-process driver
 # (PLEAT_SMOKE_SCRIPT) on the real platform window, and checks the saved
-# bytes and a clean exit.
+# bytes and a clean exit. It replaces the contents of the system clipboard.
 # Usage: scripts/smoke.sh <pleat binary>
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
@@ -30,16 +30,46 @@ case "$(uname -s)" in
     ;;
 esac
 
+# Clicks the middle of Weston's output once the driver waits for a click
+# (the wait-for-click step). The 900x650 window covers that point wherever
+# Weston places it on the 1280x800 output of display-check.sh. The pointer
+# first moves outside Weston's window on the larger X screen, so that it
+# enters the window: Weston gives pointer focus only then. Usage:
+# click_when_waiting <log>
+click_when_waiting() {
+  local i
+  for i in $(seq 1 300); do
+    if grep -q -x 'smoke: waiting for a click' "$1" 2>/dev/null; then
+      DISPLAY=$PLEAT_WESTON_X_DISPLAY xdotool mousemove 1350 880 sleep 0.3 \
+        mousemove 640 400 sleep 0.3 click 1
+      return
+    fi
+    sleep 0.2
+  done
+}
+
 # Runs one script on a file and checks the exit status, the driver's report
-# and the saved bytes. Usage: run_case <name> <input> <expected> <script>
+# and the saved bytes. With click=yes, the script waits for one real click
+# first. Usage: [click=yes] run_case <name> <input> <expected> <script>
 run_case() {
-  local name=$1 input=$2 expected=$3 script=$4 status=0
+  local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
   {
     printf 'compositor %s\n' "$compositor"
+    if [[ ${click:-} == yes ]]; then
+      printf 'wait-for-click\n'
+    fi
     cat "$script"
   } >"$work/$name.script"
+  : >"$work/$name.log"
+  if [[ ${click:-} == yes ]]; then
+    click_when_waiting "$work/$name.log" &
+    clicker=$!
+  fi
   PLEAT_SMOKE_SCRIPT=$work/$name.script timeout 180 "$binary" "$input" \
     >"$work/$name.log" 2>&1 || status=$?
+  if [[ -n $clicker ]]; then
+    wait "$clicker" || true
+  fi
   cat "$work/$name.log"
   if ((status != 0)); then
     echo "smoke: FAIL ($name): pleat exited with status $status" >&2
@@ -65,6 +95,7 @@ done >"$work/smoke.txt"
   printf 'Hello, pleat!?\n'
   cat "$work/smoke.txt"
 } >"$work/expected.txt"
+cp "$work/smoke.txt" "$work/resize.txt"
 run_case basic "$work/smoke.txt" "$work/expected.txt" "$here/../tests/smoke/basic.script"
 
 # One line far wider than the window.
@@ -72,3 +103,66 @@ long=$(printf '%0600d' 0 | tr 0 x)
 printf '%s\n' "$long" >"$work/long.txt"
 printf '%s!\n' "$long" >"$work/long-expected.txt"
 run_case long-line "$work/long.txt" "$work/long-expected.txt" "$here/../tests/smoke/long-line.script"
+
+# Bidi caret, click and selection (checklist item 5). The Hebrew and Arabic
+# words are written as UTF-8 bytes: printf's \u needs a UTF-8 locale.
+printf 'abc \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/hebrew.txt"
+printf 'abc X\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/hebrew-expected.txt"
+run_case bidi-hebrew "$work/hebrew.txt" "$work/hebrew-expected.txt" "$here/../tests/smoke/bidi-hebrew.script"
+printf '\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 abc\n' >"$work/arabic.txt"
+printf '\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 Xabc\n' >"$work/arabic-expected.txt"
+run_case bidi-arabic "$work/arabic.txt" "$work/arabic-expected.txt" "$here/../tests/smoke/bidi-arabic.script"
+
+# Input method composition in mixed-direction text (checklist item 4).
+printf 'abc \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime.txt"
+printf 'abc X\xd7\xa7\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime-expected.txt"
+run_case ime "$work/ime.txt" "$work/ime-expected.txt" "$here/../tests/smoke/ime.script"
+
+# Copy, cut and paste inside pleat (checklist item 6). A Wayland client
+# takes the clipboard only with the serial of a real key or pointer press,
+# which injected keys do not have, and gets it only with keyboard focus. On
+# headless Weston (display-check.sh), xdotool clicks Weston's window on Xvfb
+# once, which Weston passes on as a real pointer press. On another Wayland
+# session the case is not checked; checklist item 6 covers it by hand.
+printf 'hello world\n' >"$work/clipboard.txt"
+printf 'worldhellohello \n' >"$work/clipboard-expected.txt"
+if [[ $compositor != Wayland ]]; then
+  run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
+elif [[ -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
+  # On headless Weston the case is required: fail without xdotool.
+  if ! command -v xdotool >/dev/null; then
+    echo "smoke: FAIL (Wayland, clipboard): xdotool is not installed" >&2
+    exit 1
+  fi
+  click=yes run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
+else
+  echo "smoke: not checked (Wayland, clipboard): copying needs real input on Wayland"
+fi
+
+# Paste from another application: the platform's clipboard tool puts the
+# text there first. xclip stays in the background to serve the clipboard;
+# its output goes to /dev/null, so it does not hold the caller's pipes open.
+# On Wayland another client may take the clipboard only with real input of
+# its own, which no tool here can give it; checklist item 6 covers pasting
+# from another application on Wayland by hand.
+case $compositor in
+  Windows) powershell.exe -NoProfile -Command "Set-Clipboard -Value 'from outside'" ;;
+  X11) printf 'from outside' | xclip -selection clipboard -i >/dev/null 2>&1 ;;
+esac
+if [[ $compositor == Wayland ]]; then
+  echo "smoke: not checked (Wayland, clipboard-external): no other client can take the clipboard here"
+else
+  printf 'hello world\n' >"$work/external.txt"
+  printf 'hello worldfrom outside\n' >"$work/external-expected.txt"
+  run_case clipboard-external "$work/external.txt" "$work/external-expected.txt" "$here/../tests/smoke/clipboard-external.script"
+fi
+
+# Opening a missing file keeps the document and its path.
+printf 'keep\n' >"$work/open-missing.txt"
+printf 'Xkeep\n' >"$work/open-missing-expected.txt"
+run_case open-missing "$work/open-missing.txt" "$work/open-missing-expected.txt" "$here/../tests/smoke/open-missing.script"
+
+# Resize keeps the text, the caret and the selection (checklist item 7). The
+# script replaces the selection, bytes 3 to 7 of the first line, with R.
+sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"
+run_case resize "$work/resize.txt" "$work/resize-expected.txt" "$here/../tests/smoke/resize.script"

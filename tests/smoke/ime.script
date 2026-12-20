@@ -1,0 +1,20 @@
+# Input method composition in mixed-direction text (plan increment 4b,
+# checklist item 4, review of 4b). scripts/smoke.sh opens a file with the
+# line `abc שלום def`. `compose` and `commit` call the window's text input
+# handler as a platform input method does; a real IME is checklist item 4.
+
+# Compose `Xק` at the direction boundary after `abc `: `X` joins the Latin
+# text on the left, `ק` the Hebrew word at its right end, so the underline
+# of the composed text shows as two pieces.
+key home
+key right
+key right
+key right
+key right
+compose Xק
+expect-marked-pieces 2
+commit
+expect-marked-pieces 0
+
+key ctrl-s
+close

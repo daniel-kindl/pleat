@@ -1,0 +1,9 @@
+# Paste from another application (plan increment 4b, checklist item 6).
+# scripts/smoke.sh puts `from outside` on the system clipboard with the
+# platform's own tool, then opens a file with the line `hello world`.
+
+key end
+key ctrl-v
+
+key ctrl-s
+close
