@@ -14,8 +14,8 @@ use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, PathPromptOptions, Pixels, Point,
-    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Size, Style, TextRun, UTF16Selection,
+    Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use pleat_kernel::{Buffer, Selection};
 
@@ -107,6 +107,9 @@ struct Layout {
     caret: Option<Bounds<Pixels>>,
     /// How many pieces of the selection were drawn.
     selection_pieces: usize,
+    /// How many pieces of the composed input method text's underline were
+    /// drawn.
+    marked_pieces: usize,
 }
 
 struct LaidOutLine {
@@ -141,6 +144,8 @@ pub struct Editor {
     selecting: bool,
     /// How many frames painted the text, for the smoke driver.
     paint_count: u64,
+    /// The window's content size when the text was last painted.
+    painted_viewport: Size<Pixels>,
 }
 
 impl Editor {
@@ -158,6 +163,7 @@ impl Editor {
             status: SharedString::default(),
             selecting: false,
             paint_count: 0,
+            painted_viewport: Size::default(),
         }
     }
 
@@ -217,6 +223,13 @@ impl Editor {
             .map_or(0, |layout| layout.selection_pieces)
     }
 
+    /// How many pieces of the composed text's underline the last frame drew.
+    pub fn painted_marked_pieces(&self) -> usize {
+        self.layout
+            .as_ref()
+            .map_or(0, |layout| layout.marked_pieces)
+    }
+
     /// The selection's anchor and head, as byte offsets.
     pub fn selection(&self) -> (usize, usize) {
         let selection = self.buffer.selection();
@@ -226,6 +239,11 @@ impl Editor {
     /// How many frames painted the text.
     pub fn paint_count(&self) -> u64 {
         self.paint_count
+    }
+
+    /// The window's content size when the text was last painted.
+    pub fn painted_viewport(&self) -> Size<Pixels> {
+        self.painted_viewport
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -798,6 +816,8 @@ struct TextElement {
 struct Prepainted {
     layout: Layout,
     selection: Vec<PaintQuad>,
+    /// The underline of the composed input method text.
+    marked: Vec<PaintQuad>,
     caret: Option<PaintQuad>,
     /// The sideways scroll this frame used.
     scroll_x: Pixels,
@@ -856,14 +876,7 @@ impl Element for TextElement {
                 break;
             };
             let text = buffer.slice(range.clone()).unwrap_or_default();
-            let (shaped, geometry) = shape_line(
-                &text,
-                &range,
-                editor.marked_range.as_ref(),
-                &style,
-                font_size,
-                window,
-            );
+            let (shaped, geometry) = shape_line(&text, &style, font_size, window);
             shaped_lines.push((row, line, range, shaped, geometry));
         }
         let caret_width = px(2.);
@@ -887,6 +900,7 @@ impl Element for TextElement {
 
         let mut lines = Vec::new();
         let mut selection_quads = Vec::new();
+        let mut marked_quads = Vec::new();
         let mut caret = None;
         for (row, line, range, shaped, geometry) in shaped_lines {
             let origin = point(
@@ -902,6 +916,15 @@ impl Element for TextElement {
                 line_height,
                 font_size,
             ));
+            if let Some(marked) = &editor.marked_range {
+                marked_quads.extend(marked_quads_for_line(
+                    &geometry,
+                    &range,
+                    marked,
+                    origin,
+                    line_height,
+                ));
+            }
             if caret_line == Some(line) {
                 let x = geometry.caret_x(selection.head() - range.start);
                 caret = Some(fill(
@@ -929,8 +952,10 @@ impl Element for TextElement {
                 // Set in paint, only when they are painted.
                 caret: None,
                 selection_pieces: 0,
+                marked_pieces: 0,
             },
             selection: selection_quads,
+            marked: marked_quads,
             caret,
             scroll_x,
         }
@@ -960,6 +985,7 @@ impl Element for TextElement {
                 lines: Vec::new(),
                 caret: None,
                 selection_pieces: 0,
+                marked_pieces: 0,
             },
         );
         layout.caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -981,6 +1007,10 @@ impl Element for TextElement {
                     eprintln!("pleat: cannot paint a line: {error:#}");
                 }
             }
+            for quad in prepainted.marked.drain(..) {
+                window.paint_quad(quad);
+                layout.marked_pieces += 1;
+            }
             let caret = prepainted
                 .caret
                 .take()
@@ -990,7 +1020,9 @@ impl Element for TextElement {
             Some(painted)
         });
         let scroll_x = prepainted.scroll_x;
+        let viewport = window.viewport_size();
         self.editor.update(cx, |editor, _| {
+            editor.painted_viewport = viewport;
             editor.layout = Some(layout);
             editor.scroll_x = scroll_x;
             editor.follow_caret_x = false;
@@ -1003,14 +1035,12 @@ impl Element for TextElement {
 /// ([`shaping_text`]), and maps its glyphs back to `text`.
 fn shape_line(
     text: &str,
-    range: &Range<usize>,
-    marked: Option<&Range<usize>>,
     style: &gpui::TextStyle,
     font_size: Pixels,
     window: &Window,
 ) -> (ShapedLine, LineGeometry) {
     let (shaping, prefix) = shaping_text(text);
-    let runs = text_runs(shaping.len(), prefix, range, marked, style);
+    let runs = [text_run(shaping.len(), style)];
     let shaped = window
         .text_system()
         .shape_line(shaping.into(), font_size, &runs, None);
@@ -1045,9 +1075,14 @@ fn selection_quads_for_line(
     }
     let mut pieces = geometry.selection_pieces(start - range.start..end - range.start);
     if selection.end() > range.end {
-        // The selection covers the line break: show a space at the line's
-        // end.
-        pieces.push(width..width + font_size / 2.);
+        // The selection covers the line break: show a space after the line's
+        // trailing end, on the left of a right-to-left paragraph.
+        if geometry.right_to_left() {
+            let start = geometry.extent().start;
+            pieces.push(start - font_size / 2.0..start);
+        } else {
+            pieces.push(width..width + font_size / 2.);
+        }
     }
     pieces
         .into_iter()
@@ -1058,6 +1093,42 @@ fn selection_quads_for_line(
                     point(origin.x + piece.end, origin.y + line_height),
                 ),
                 rgba(0x3366_ff40),
+            )
+        })
+        .collect()
+}
+
+/// The underline of the composed text `marked` on one line, whose text spans
+/// `range` and starts at `origin`: one quad for each visual piece.
+fn marked_quads_for_line(
+    geometry: &LineGeometry,
+    range: &Range<usize>,
+    marked: &Range<usize>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+) -> Vec<PaintQuad> {
+    let start = marked.start.max(range.start);
+    let end = marked.end.min(range.end);
+    if start >= end {
+        return Vec::new();
+    }
+    let thickness = px(1.);
+    geometry
+        .selection_pieces(start - range.start..end - range.start)
+        .into_iter()
+        .map(|piece| {
+            fill(
+                Bounds::from_corners(
+                    point(
+                        origin.x + piece.start,
+                        origin.y + line_height - thickness * 3.,
+                    ),
+                    point(
+                        origin.x + piece.end,
+                        origin.y + line_height - thickness * 2.,
+                    ),
+                ),
+                rgb(0x0020_2020),
             )
         })
         .collect()
@@ -1076,42 +1147,19 @@ fn alignment(view_width: Pixels, geometry: &LineGeometry) -> Pixels {
     }
 }
 
-/// The runs for a line shaped as `len` bytes, whose own text starts after
-/// `prefix` bytes ([`shaping_text`]), with the composed input method text
-/// underlined.
-fn text_runs(
-    len: usize,
-    prefix: usize,
-    range: &Range<usize>,
-    marked: Option<&Range<usize>>,
-    style: &gpui::TextStyle,
-) -> Vec<TextRun> {
-    let run = |len: usize, underline: Option<UnderlineStyle>| TextRun {
+/// One run in the view's font for `len` bytes of shaped text. The
+/// composed input method text gets its underline from the caret model, not
+/// from a run: GPUI draws run decorations in byte order, which bidi
+/// reordering breaks.
+fn text_run(len: usize, style: &gpui::TextStyle) -> TextRun {
+    TextRun {
         len,
         font: style.font(),
         color: style.color,
         background_color: None,
-        underline,
+        underline: None,
         strikethrough: None,
-    };
-    let Some(marked) = marked else {
-        return vec![run(len, None)];
-    };
-    let start = marked.start.clamp(range.start, range.end) - range.start + prefix;
-    let end = marked.end.clamp(range.start, range.end) - range.start + prefix;
-    let underline = UnderlineStyle {
-        color: Some(style.color),
-        thickness: px(1.),
-        wavy: false,
-    };
-    [
-        run(start, None),
-        run(end - start, Some(underline)),
-        run(len - end, None),
-    ]
-    .into_iter()
-    .filter(|run| run.len > 0)
-    .collect()
+    }
 }
 
 /// The sideways scroll of a frame: `current`, moved the least distance that

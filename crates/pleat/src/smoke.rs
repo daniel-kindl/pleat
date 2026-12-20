@@ -16,8 +16,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, Window, point, px, size,
+    App, Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, Window,
+    point, px, size,
 };
 
 use crate::editor::Editor;
@@ -136,36 +137,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
                 return Err("no key binding handled it".to_owned());
             }
         }
-        Step::Scroll(lines) => {
-            let bounds = run
-                .editor
-                .read(cx)
-                .text_bounds()
-                .ok_or("the text is not laid out yet")?;
-            let position = bounds.center();
-            // Scroll targets the element under the mouse, so move it there.
-            window.dispatch_event(
-                PlatformInput::MouseMove(MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers: Modifiers::default(),
-                }),
-                cx,
-            );
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a script scrolls by a few hundred lines at most"
-            )]
-            let delta = -(*lines as f32);
-            window.dispatch_event(
-                PlatformInput::Scroll(ScrollEvent {
-                    position,
-                    delta: ScrollDelta::Lines(point(0., delta)),
-                    ..ScrollEvent::default()
-                }),
-                cx,
-            );
-        }
+        Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => {
             let actual = run
                 .editor
@@ -202,9 +174,56 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
         }
         Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
+        Step::Compose(text) => run.editor.update(cx, |editor, cx| {
+            editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+        }),
+        Step::Commit => run
+            .editor
+            .update(cx, |editor, cx| editor.unmark_text(window, cx)),
+        Step::ExpectMarkedPieces(expected) => {
+            let actual = run.editor.read(cx).painted_marked_pieces();
+            if actual != *expected {
+                return Err(format!(
+                    "the composed text's underline was drawn as {actual} pieces"
+                ));
+            }
+        }
         Step::Close => window.remove_window(),
     }
     Ok(Flow::Next)
+}
+
+/// Scrolls the mouse wheel over the text by `lines`.
+fn scroll(run: &Run, lines: i32, window: &mut Window, cx: &mut App) -> Result<(), String> {
+    let bounds = run
+        .editor
+        .read(cx)
+        .text_bounds()
+        .ok_or("the text is not laid out yet")?;
+    let position = bounds.center();
+    // Scroll targets the element under the mouse, so move it there.
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+        cx,
+    );
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a script scrolls by a few hundred lines at most"
+    )]
+    let delta = -(lines as f32);
+    window.dispatch_event(
+        PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., delta)),
+            ..ScrollEvent::default()
+        }),
+        cx,
+    );
+    Ok(())
 }
 
 /// The steps that record, compare and click caret positions.
@@ -281,10 +300,11 @@ fn perform_caret_step(
     Ok(())
 }
 
-/// Asks for the new size once, then waits until the window has it and the
-/// editor painted a frame after the request at that size.
+/// Asks for the new size once, then waits until the editor painted a frame,
+/// after the request, with the window at that size.
 fn resize(run: &Run, width: u32, height: u32, window: &mut Window, cx: &App) -> Flow {
-    let painted = run.editor.read(cx).paint_count();
+    let editor = run.editor.read(cx);
+    let painted = editor.paint_count();
     let mut resizing = run.resizing.borrow_mut();
     let Some((target, asked_at)) = *resizing else {
         #[expect(
@@ -296,10 +316,10 @@ fn resize(run: &Run, width: u32, height: u32, window: &mut Window, cx: &App) -> 
         *resizing = Some((target, painted));
         return Flow::Again;
     };
-    let viewport = window.viewport_size();
+    let viewport = editor.painted_viewport();
     let reached = (viewport.width - target.width).abs() <= px(1.)
         && (viewport.height - target.height).abs() <= px(1.);
-    if reached && painted > asked_at + 1 {
+    if reached && painted > asked_at {
         *resizing = None;
         Flow::Next
     } else {

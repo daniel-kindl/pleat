@@ -77,10 +77,10 @@ impl LineGeometry {
         width: Pixels,
     ) -> Self {
         // Sorted by byte index; each line costs O(n log n) per frame.
-        let clusters = shaping_clusters(glyphs, width);
         let bidi = ParagraphBidiInfo::new(text, None);
         let right_to_left = bidi.paragraph_level.is_rtl();
         let rtl_at = |offset: usize| bidi.levels.get(offset).is_some_and(Level::is_rtl);
+        let clusters = shaping_clusters(glyphs, width, rtl_at);
         let bounds: Vec<Range<usize>> = text
             .grapheme_indices(true)
             .map(|(start, grapheme)| start..start + grapheme.len())
@@ -296,6 +296,7 @@ struct Cluster {
 fn shaping_clusters(
     glyphs: impl IntoIterator<Item = (Option<usize>, Pixels)>,
     width: Pixels,
+    right_to_left: impl Fn(usize) -> bool,
 ) -> Vec<Cluster> {
     let mut outside = Vec::new();
     let mut inside = Vec::new();
@@ -327,7 +328,25 @@ fn shaping_clusters(
         .map(|(position, cluster)| (cluster.left, Some(position)))
         .chain(outside.into_iter().map(|x| (x, None)))
         .collect();
-    edges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    // Clusters that start at the same x, such as a zero-width character and
+    // the letter after it, follow in visual order: logical order in
+    // left-to-right text, reversed in right-to-left text. Only the last one
+    // keeps the width.
+    let visual_rank = |edge: &(Pixels, Option<usize>)| {
+        edge.1.map_or(i128::MAX, |position| {
+            let index = i128::try_from(clusters[position].index).unwrap_or(i128::MAX);
+            if right_to_left(clusters[position].index) {
+                -index
+            } else {
+                index
+            }
+        })
+    };
+    edges.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| visual_rank(a).cmp(&visual_rank(b)))
+    });
     for (at, &(left, cluster)) in edges.iter().enumerate() {
         let Some(position) = cluster else {
             continue;
@@ -486,6 +505,31 @@ mod tests {
         assert_eq!(line.caret_x(14), px(27.0));
         assert_eq!(line.caret_x(0), px(66.4));
         assert_eq!(line.extent(), px(0.)..px(66.4));
+    }
+
+    #[test]
+    fn a_zero_width_character_keeps_no_width_in_either_direction() {
+        // `א`, U+200B ZERO WIDTH SPACE, `ב`: right to left, so `ב` is drawn
+        // at the left, the zero-width space and `א` both start at x 10.
+        let rtl = LineGeometry::new(
+            "א\u{200b}ב",
+            glyphs(&[(5, 0.0), (2, 10.0), (0, 10.0)]),
+            px(20.),
+        );
+        assert_eq!(rtl.caret_x(0), px(20.));
+        assert_eq!(rtl.caret_x(2), px(10.));
+        assert_eq!(rtl.caret_x(5), px(10.));
+        assert_eq!(rtl.selection_pieces(0..2), [px(10.)..px(20.)]);
+        assert_eq!(rtl.selection_pieces(2..5), [px(10.)..px(10.)]);
+        // `a`, U+200B, `b`: left to right.
+        let ltr = LineGeometry::new(
+            "a\u{200b}b",
+            glyphs(&[(0, 0.0), (1, 10.0), (4, 10.0)]),
+            px(20.),
+        );
+        assert_eq!(ltr.caret_x(1), px(10.));
+        assert_eq!(ltr.caret_x(4), px(10.));
+        assert_eq!(ltr.selection_pieces(4..5), [px(10.)..px(20.)]);
     }
 
     #[test]

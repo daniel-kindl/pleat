@@ -83,6 +83,11 @@ printf '\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 abc\n' >"$work/arabic.txt"
 printf '\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 Xabc\n' >"$work/arabic-expected.txt"
 run_case bidi-arabic "$work/arabic.txt" "$work/arabic-expected.txt" "$here/../tests/smoke/bidi-arabic.script"
 
+# Input method composition in mixed-direction text (checklist item 4).
+printf 'abc \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime.txt"
+printf 'abc X\xd7\xa7\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime-expected.txt"
+run_case ime "$work/ime.txt" "$work/ime-expected.txt" "$here/../tests/smoke/ime.script"
+
 # Copy, cut and paste inside pleat (checklist item 6). A Wayland client
 # takes the clipboard only with the serial of a real key or pointer press,
 # which injected keys do not have; checklist item 6 covers copying on
