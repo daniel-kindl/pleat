@@ -56,8 +56,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   session, do not use the keyboard or mouse while it runs. The clipboard
   cases need real input on Wayland: on headless Weston, `xdotool` clicks
   Weston's window on Xvfb once (`wait-for-click`). Pasting from another
-  application runs on X11 (with `xclip`) and Windows only; elsewhere the
-  suite prints `not checked`. CI runs it in `.github/workflows/ci.yml` on Ubuntu
+  application runs on X11 (with `xclip`), Windows, and desktop Wayland
+  sessions where `wl-copy` can set the clipboard (KWin); on headless Weston
+  the suite prints `not checked`. CI runs it in `.github/workflows/ci.yml` on Ubuntu
   22.04 and 24.04 (Xvfb and Weston), Fedora 45 and Bazzite 45 containers
   (Weston), all with the binary built on ubuntu-22.04, and on the Windows
   runner. Locally, in a container:

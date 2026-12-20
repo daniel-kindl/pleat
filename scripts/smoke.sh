@@ -149,13 +149,25 @@ fi
 # text there first. xclip stays in the background to serve the clipboard;
 # its output goes to /dev/null, so it does not hold the caller's pipes open.
 # On Wayland another client may take the clipboard only with real input of
-# its own, which no tool here can give it; checklist item 6 covers pasting
-# from another application on Wayland by hand.
+# its own, or through a data-control protocol, which desktop compositors such
+# as KWin offer and wl-copy uses; headless Weston offers neither. Where
+# wl-copy cannot set the clipboard, checklist item 6 covers pasting from
+# another application on Wayland by hand.
+external=yes
 case $compositor in
   Windows) powershell.exe -NoProfile -Command "Set-Clipboard -Value 'from outside'" ;;
   X11) printf 'from outside' | xclip -selection clipboard -i >/dev/null 2>&1 ;;
+  Wayland)
+    external=no
+    if [[ -z ${PLEAT_WESTON_X_DISPLAY:-} ]] && command -v wl-copy >/dev/null &&
+      printf 'from outside' | timeout 5 wl-copy >/dev/null 2>&1 &&
+      pasted=$(timeout 5 wl-paste --no-newline 2>/dev/null) &&
+      [[ $pasted == 'from outside' ]]; then
+      external=yes
+    fi
+    ;;
 esac
-if [[ $compositor == Wayland ]]; then
+if [[ $external == no ]]; then
   echo "smoke: not checked (Wayland, clipboard-external): no other client can take the clipboard here"
 else
   printf 'hello world\n' >"$work/external.txt"
