@@ -62,10 +62,10 @@ wait_ready() {
   return 1
 }
 
-# Starts Xvfb on a free display and sets DISPLAY.
+# Starts Xvfb on a free display and sets DISPLAY. Usage: start_xvfb [size]
 start_xvfb() {
   # -displayfd picks a free display and writes its number when ready.
-  Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp \
+  Xvfb -displayfd 3 -screen 0 "${1:-1280x800}x24" -nolisten tcp \
     3>"$runtime/display" >"$runtime/server.log" 2>&1 &
   server_pid=$!
   wait_ready test -s "$runtime/display"
@@ -83,8 +83,10 @@ case $mode in
     # Weston's headless backend offers no wl_seat, and GPUI does not start
     # without one. So Weston runs with its x11 backend on Xvfb: a real Weston
     # compositor with a seat, on a machine without a display (owner decision,
-    # 2026-12-19; plan, increment 4a).
-    start_xvfb
+    # 2026-12-19; plan, increment 4a). The X screen is larger than Weston's
+    # window, so input that xdotool sends (scripts/smoke.sh) can enter the
+    # window from outside, as Weston needs for pointer focus.
+    start_xvfb 1400x900
     xvfb_pid=$server_pid
     # A private runtime directory, so the socket cannot collide.
     export XDG_RUNTIME_DIR=$runtime
@@ -101,6 +103,9 @@ case $mode in
     server_pid=$!
     wait_ready test -S "$runtime/wayland-99"
     export WAYLAND_DISPLAY=wayland-99
+    # Weston's own window on Xvfb, where xdotool can send it real input
+    # (scripts/smoke.sh, the clipboard cases).
+    export PLEAT_WESTON_X_DISPLAY=$DISPLAY
     unset DISPLAY
     wsi=wayland
     ;;

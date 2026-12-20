@@ -30,16 +30,46 @@ case "$(uname -s)" in
     ;;
 esac
 
+# Clicks the middle of Weston's output once the driver waits for a click
+# (the wait-for-click step). The 900x650 window covers that point wherever
+# Weston places it on the 1280x800 output of display-check.sh. The pointer
+# first moves outside Weston's window on the larger X screen, so that it
+# enters the window: Weston gives pointer focus only then. Usage:
+# click_when_waiting <log>
+click_when_waiting() {
+  local i
+  for i in $(seq 1 300); do
+    if grep -q -x 'smoke: waiting for a click' "$1" 2>/dev/null; then
+      DISPLAY=$PLEAT_WESTON_X_DISPLAY xdotool mousemove 1350 880 sleep 0.3 \
+        mousemove 640 400 sleep 0.3 click 1
+      return
+    fi
+    sleep 0.2
+  done
+}
+
 # Runs one script on a file and checks the exit status, the driver's report
-# and the saved bytes. Usage: run_case <name> <input> <expected> <script>
+# and the saved bytes. With click=yes, the script waits for one real click
+# first. Usage: [click=yes] run_case <name> <input> <expected> <script>
 run_case() {
-  local name=$1 input=$2 expected=$3 script=$4 status=0
+  local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
   {
     printf 'compositor %s\n' "$compositor"
+    if [[ ${click:-} == yes ]]; then
+      printf 'wait-for-click\n'
+    fi
     cat "$script"
   } >"$work/$name.script"
+  : >"$work/$name.log"
+  if [[ ${click:-} == yes ]]; then
+    click_when_waiting "$work/$name.log" &
+    clicker=$!
+  fi
   PLEAT_SMOKE_SCRIPT=$work/$name.script timeout 180 "$binary" "$input" \
     >"$work/$name.log" 2>&1 || status=$?
+  if [[ -n $clicker ]]; then
+    wait "$clicker" || true
+  fi
   cat "$work/$name.log"
   if ((status != 0)); then
     echo "smoke: FAIL ($name): pleat exited with status $status" >&2
@@ -90,14 +120,18 @@ run_case ime "$work/ime.txt" "$work/ime-expected.txt" "$here/../tests/smoke/ime.
 
 # Copy, cut and paste inside pleat (checklist item 6). A Wayland client
 # takes the clipboard only with the serial of a real key or pointer press,
-# which injected keys do not have; checklist item 6 covers copying on
-# Wayland by hand.
-if [[ $compositor == Wayland ]]; then
-  echo "smoke: not checked (Wayland, clipboard): copying needs real input on Wayland"
-else
-  printf 'hello world\n' >"$work/clipboard.txt"
-  printf 'worldhellohello \n' >"$work/clipboard-expected.txt"
+# which injected keys do not have, and gets it only with keyboard focus. On
+# headless Weston (display-check.sh), xdotool clicks Weston's window on Xvfb
+# once, which Weston passes on as a real pointer press. On another Wayland
+# session the case is not checked; checklist item 6 covers it by hand.
+printf 'hello world\n' >"$work/clipboard.txt"
+printf 'worldhellohello \n' >"$work/clipboard-expected.txt"
+if [[ $compositor != Wayland ]]; then
   run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
+elif [[ -n ${PLEAT_WESTON_X_DISPLAY:-} ]] && command -v xdotool >/dev/null; then
+  click=yes run_case clipboard "$work/clipboard.txt" "$work/clipboard-expected.txt" "$here/../tests/smoke/clipboard.script"
+else
+  echo "smoke: not checked (Wayland, clipboard): copying needs real input on Wayland"
 fi
 
 # Paste from another application: the platform's clipboard tool puts the

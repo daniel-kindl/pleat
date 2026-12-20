@@ -56,6 +56,7 @@ pub fn start(steps: Vec<Step>, editor: Entity<Editor>, outcome: Outcome, window:
         compositor: RefCell::new(None),
         carets: RefCell::new(HashMap::new()),
         resizing: RefCell::new(None),
+        clicks_before: RefCell::new(None),
     });
     schedule(run, 0, window);
 }
@@ -70,6 +71,9 @@ struct Run {
     /// The size a `resize` step waits for, and the editor's paint count
     /// when it asked for it.
     resizing: RefCell<Option<(Size<Pixels>, u64)>>,
+    /// The editor's mouse press and release counts when a `wait-for-click`
+    /// step started.
+    clicks_before: RefCell<Option<(u64, u64)>>,
 }
 
 /// What the driver does after a step.
@@ -177,6 +181,21 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Compose(text) => run.editor.update(cx, |editor, cx| {
             editor.replace_and_mark_text_in_range(None, text, None, window, cx);
         }),
+        Step::WaitForClick => {
+            let (downs, ups) = run.editor.read(cx).mouse_clicks();
+            let mut before = run.clicks_before.borrow_mut();
+            match *before {
+                None => {
+                    // scripts/smoke.sh clicks once when it reads this line.
+                    eprintln!("smoke: waiting for a click");
+                    *before = Some((downs, ups));
+                    return Ok(Flow::Again);
+                }
+                // A press and its release, so no drag goes on later.
+                Some((down, up)) if downs == down || ups == up => return Ok(Flow::Again),
+                Some(_) => *before = None,
+            }
+        }
         Step::Commit => run
             .editor
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),

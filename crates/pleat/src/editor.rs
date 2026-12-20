@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, PathPromptOptions, Pixels, Point,
-    ScrollDelta, ScrollEvent, ShapedLine, SharedString, Size, Style, TextRun, UTF16Selection,
-    Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, PathPromptOptions,
+    Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine, SharedString, Size, Style, TextRun,
+    UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use pleat_kernel::{Buffer, Selection};
 
@@ -146,6 +146,10 @@ pub struct Editor {
     paint_count: u64,
     /// The window's content size when the text was last painted.
     painted_viewport: Size<Pixels>,
+    /// How many mouse presses and releases the text received, for the smoke
+    /// driver.
+    mouse_downs: u64,
+    mouse_ups: u64,
 }
 
 impl Editor {
@@ -164,6 +168,8 @@ impl Editor {
             selecting: false,
             paint_count: 0,
             painted_viewport: Size::default(),
+            mouse_downs: 0,
+            mouse_ups: 0,
         }
     }
 
@@ -239,6 +245,11 @@ impl Editor {
     /// How many frames painted the text.
     pub fn paint_count(&self) -> u64 {
         self.paint_count
+    }
+
+    /// How many mouse presses and releases the text received.
+    pub fn mouse_clicks(&self) -> (u64, u64) {
+        (self.mouse_downs, self.mouse_ups)
     }
 
     /// The window's content size when the text was last painted.
@@ -455,6 +466,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.mouse_downs += 1;
         let Some(offset) = self.offset_for_position(event.position) else {
             return;
         };
@@ -466,6 +478,11 @@ impl Editor {
         };
         self.set_selection(Selection::new(anchor, offset));
         self.selection_changed(window, cx);
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.mouse_ups += 1;
+        self.selecting = false;
     }
 
     fn on_mouse_move(
@@ -778,6 +795,7 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::paste))
                     .on_action(|_: &Close, window, _| window.remove_window())
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
                     .on_scroll(cx.listener(Self::on_scroll))
                     .child(TextElement {

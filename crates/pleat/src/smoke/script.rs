@@ -26,6 +26,9 @@
 //! - `compose <text>`: an input method composes `text` at the selection,
 //!   through the window's text input handler, as marked text.
 //! - `commit`: the input method commits the composed text as it is.
+//! - `wait-for-click`: prints `smoke: waiting for a click` and waits until
+//!   the text receives a mouse press from outside the driver: real input,
+//!   which Wayland requires before a client may take the clipboard.
 //! - `expect-marked-pieces <count>`: the last frame underlined the composed
 //!   text in this many pieces.
 //! - `close`: closes the window. It must be the last step.
@@ -53,6 +56,7 @@ pub enum Step {
     Resize(u32, u32),
     Compose(String),
     Commit,
+    WaitForClick,
     ExpectMarkedPieces(usize),
     Close,
 }
@@ -80,6 +84,7 @@ impl fmt::Display for Step {
             Self::Resize(width, height) => write!(formatter, "resize {width} {height}"),
             Self::Compose(text) => write!(formatter, "compose {text}"),
             Self::Commit => write!(formatter, "commit"),
+            Self::WaitForClick => write!(formatter, "wait-for-click"),
             Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
             Self::Close => write!(formatter, "close"),
         }
@@ -123,6 +128,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             "type" if !argument.is_empty() => Step::Type(argument.to_owned()),
             "compose" if !argument.is_empty() => Step::Compose(argument.to_owned()),
             "commit" if argument.is_empty() => Step::Commit,
+            "wait-for-click" if argument.is_empty() => Step::WaitForClick,
             "expect-marked-pieces" => Step::ExpectMarkedPieces(argument.parse().map_err(|_| {
                 error(format!(
                     "expect-marked-pieces needs a count, got {argument:?}"
@@ -222,7 +228,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -243,6 +249,7 @@ mod tests {
                 Step::Compose("Xק".to_owned()),
                 Step::ExpectMarkedPieces(2),
                 Step::Commit,
+                Step::WaitForClick,
                 Step::Close,
             ])
         );
