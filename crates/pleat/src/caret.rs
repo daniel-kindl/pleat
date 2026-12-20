@@ -241,6 +241,9 @@ impl LineGeometry {
     /// several pieces. A grapheme that the range covers only in part, as
     /// when an input method composes a combining mark, shows whole.
     pub fn selection_pieces(&self, range: Range<usize>) -> Vec<Range<Pixels>> {
+        if range.is_empty() {
+            return Vec::new();
+        }
         let mut spans: Vec<Range<Pixels>> = self
             .graphemes
             .iter()
@@ -583,6 +586,7 @@ mod tests {
         let line = LineGeometry::new("e\u{301}x", glyphs(&[(0, 0.0), (3, 8.4)]), px(16.6));
         assert_eq!(line.selection_pieces(1..3), [px(0.)..px(8.4)]);
         assert_eq!(line.selection_pieces(3..3), []);
+        assert_eq!(line.selection_pieces(1..1), []);
     }
 
     #[test]
