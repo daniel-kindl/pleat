@@ -137,16 +137,15 @@ fi
 # Paste from another application: the platform's clipboard tool puts the
 # text there first. xclip stays in the background to serve the clipboard;
 # its output goes to /dev/null, so it does not hold the caller's pipes open.
-# On Wayland the compositor offers the clipboard only to the window with
-# keyboard focus, which headless Weston never gives and a desktop session
-# gives only while nothing else takes it; checklist item 6 covers the
-# Wayland clipboard by hand.
+# On Wayland another client may take the clipboard only with real input of
+# its own, which no tool here can give it; checklist item 6 covers pasting
+# from another application on Wayland by hand.
 case $compositor in
   Windows) powershell.exe -NoProfile -Command "Set-Clipboard -Value 'from outside'" ;;
   X11) printf 'from outside' | xclip -selection clipboard -i >/dev/null 2>&1 ;;
 esac
 if [[ $compositor == Wayland ]]; then
-  echo "smoke: not checked (Wayland, clipboard-external): the clipboard needs keyboard focus on Wayland"
+  echo "smoke: not checked (Wayland, clipboard-external): no other client can take the clipboard here"
 else
   printf 'hello world\n' >"$work/external.txt"
   printf 'hello worldfrom outside\n' >"$work/external-expected.txt"

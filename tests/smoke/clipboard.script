@@ -2,6 +2,11 @@
 # checklist item 6). scripts/smoke.sh opens a file with the line
 # `hello world`.
 
+# Start at the beginning of the text, wherever the click that Wayland needs
+# (scripts/smoke.sh) put the caret.
+key ctrl-a
+key left
+
 # Copy `hello` and paste it at the end: `hello worldhello`.
 key home
 key shift-right
