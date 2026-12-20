@@ -15,7 +15,14 @@
 //!   `t` is the wall clock (`SystemTime` since the Unix epoch), the only clock
 //!   that the launcher and the program share.
 //! - `keystroke latency_ns=<d>`: input-event timestamp to presentation of the
-//!   frame showing the character, measured in the program.
+//!   frame showing the character, measured in the program, when the program
+//!   types the keys itself ([`Input::Program`]).
+//! - `keystroke present_mono_ns=<t>`: presentation of the frame showing a
+//!   character that the launcher typed through the OS ([`Input::Os`]); `t` is
+//!   on the shared monotonic clock ([`mono_now_ns`]), and the launcher takes
+//!   the input time on the same clock right before it injects the key.
+//! - `armed`: with [`Input::Os`], the window has the keyboard focus and
+//!   waits for the first key; the launcher types only after it.
 //! - `frame present_ns=<t>`: presentation time of one frame, on the program's
 //!   monotonic clock.
 //! - `open viewport_ns=<d> full_ns=<d>`: open command to the first presented,
@@ -24,7 +31,8 @@
 //!
 //! The launcher selects the mode with [`MODE_ENV`] and passes the fixture,
 //! count and duration with [`FIXTURE_ENV`], [`COUNT_ENV`] and
-//! [`DURATION_ENV`]; [`Request`] reads them.
+//! [`DURATION_ENV`], and who types the keystrokes with [`INPUT_ENV`];
+//! [`Request`] reads them.
 //!
 //! # Clock
 //!
@@ -32,7 +40,9 @@
 //! high-resolution clock of the standard library: `QueryPerformanceCounter` on
 //! Windows, `CLOCK_MONOTONIC` on Linux. A time from another clock, such as a
 //! presentation timestamp from the compositor or DXGI, must be converted to an
-//! `Instant` where it is read. This crate needs only `std`.
+//! `Instant` where it is read. Times that the launcher and the program
+//! compare use [`mono_now_ns`], the same clock read directly, which both
+//! processes share.
 
 use std::fmt;
 use std::fs::File;
@@ -50,6 +60,8 @@ pub const FIXTURE_ENV: &str = "PLEAT_BENCH_FIXTURE";
 pub const COUNT_ENV: &str = "PLEAT_BENCH_COUNT";
 /// Environment variable with the duration in milliseconds for `scroll`.
 pub const DURATION_ENV: &str = "PLEAT_BENCH_DURATION_MS";
+/// Environment variable with who types the keystrokes, see [`Input`].
+pub const INPUT_ENV: &str = "PLEAT_BENCH_INPUT";
 /// First line of every event file.
 pub const HEADER: &str = "pleat-bench-events v1";
 
@@ -87,6 +99,37 @@ impl Mode {
     }
 }
 
+/// Who types the keystrokes of `keystrokes` mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Input {
+    /// The program dispatches each key to its own window. Misses the OS and
+    /// compositor input path, so it is never gate evidence.
+    #[default]
+    Program,
+    /// The launcher injects each key through the OS (uinput on Linux,
+    /// `SendInput` on Windows) after the previous one is presented.
+    Os,
+}
+
+impl Input {
+    /// Value of [`INPUT_ENV`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Program => "program",
+            Self::Os => "os",
+        }
+    }
+
+    /// Parses a value of [`INPUT_ENV`].
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Program, Self::Os]
+            .into_iter()
+            .find(|input| input.as_str() == text)
+    }
+}
+
 impl fmt::Display for Mode {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
@@ -105,6 +148,24 @@ pub fn format_event(kind: &str, fields: &[(&str, u64)]) -> String {
     }
     line.push('\n');
     line
+}
+
+/// The monotonic clock that the launcher and the program share, in
+/// nanoseconds from an unspecified start: `CLOCK_MONOTONIC` on Linux, which
+/// [`Instant`] also reads, and `QueryPerformanceCounter` on Windows. `None`
+/// where the clock cannot be read.
+#[must_use]
+pub fn mono_now_ns() -> Option<u64> {
+    pleat_os::mono_now_ns()
+}
+
+/// `at` on the clock of [`mono_now_ns`]: taken back from now by the time
+/// since `at`.
+#[must_use]
+pub fn mono_ns(at: Instant) -> Option<u64> {
+    let now = Instant::now();
+    let mono = mono_now_ns()?;
+    Some(mono.saturating_sub(nanos(now.saturating_duration_since(at))))
 }
 
 /// The wall clock in nanoseconds since the Unix epoch; 0 before the epoch.
@@ -126,6 +187,8 @@ pub struct Request {
     pub events: PathBuf,
     /// The mode; [`Mode::Idle`] when unset.
     pub mode: Mode,
+    /// Who types the keystrokes; [`Input::Program`] when unset.
+    pub input: Input,
     /// The fixture, if given.
     pub fixture: Option<PathBuf>,
     /// [`COUNT_ENV`] as given; [`count`](Self::count) parses it.
@@ -163,9 +226,16 @@ impl Request {
                 Mode::parse(&value).ok_or(format!("{MODE_ENV}={value:?} is not a mode"))?
             }
         };
+        let input = match var(INPUT_ENV) {
+            None => Input::Program,
+            Some(value) => {
+                Input::parse(&value).ok_or(format!("{INPUT_ENV}={value:?} is not an input"))?
+            }
+        };
         Ok(Some(Self {
             events: PathBuf::from(events),
             mode,
+            input,
             fixture: var(FIXTURE_ENV).map(PathBuf::from),
             count: var(COUNT_ENV),
             duration: var(DURATION_ENV),
@@ -255,6 +325,33 @@ impl EventWriter {
     pub fn ready_at(&mut self, presented: Instant) -> io::Result<()> {
         let ago = nanos(Instant::now().saturating_duration_since(presented));
         self.write_event("ready", &[("wall_ns", wall_ns().saturating_sub(ago))])
+    }
+
+    /// `armed`: with [`Input::Os`], the window has the keyboard focus and
+    /// waits for the launcher's first key.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error from writing or flushing.
+    pub fn armed(&mut self) -> io::Result<()> {
+        self.write_event("armed", &[])
+    }
+
+    /// `keystroke` for a key the launcher typed through the OS: its character
+    /// presented at `presented`, on the shared clock.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::Unsupported`] if the shared clock cannot be read,
+    /// then nothing is written; otherwise an I/O error.
+    pub fn keystroke_presented(&mut self, presented: Instant) -> io::Result<()> {
+        let at = mono_ns(presented).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the shared monotonic clock cannot be read",
+            )
+        })?;
+        self.write_event("keystroke", &[("present_mono_ns", at)])
     }
 
     /// `keystroke`: the input event at `input`, its character presented at

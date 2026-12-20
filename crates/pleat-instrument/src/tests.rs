@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::{
-    COUNT_ENV, DURATION_ENV, EVENTS_ENV, EventWriter, FIXTURE_ENV, HEADER, MODE_ENV, Mode, Request,
-    format_event,
+    COUNT_ENV, DURATION_ENV, EVENTS_ENV, EventWriter, FIXTURE_ENV, HEADER, INPUT_ENV, Input,
+    MODE_ENV, Mode, Request, format_event,
 };
 
 fn temp_file(name: &str) -> PathBuf {
@@ -99,6 +99,27 @@ fn ready_at_dates_back_to_the_presentation() {
 }
 
 #[test]
+fn os_keystroke_carries_the_shared_clock() {
+    let Some(before) = crate::mono_now_ns() else {
+        return;
+    };
+    let path = temp_file("os-keystroke.events");
+    let mut writer = ok(EventWriter::create(&path, Instant::now()));
+    ok(writer.keystroke_presented(Instant::now()));
+    let after = crate::mono_now_ns().unwrap_or(0);
+    let line = &lines(&path)[1];
+    let at: u64 = ok(line
+        .strip_prefix("keystroke present_mono_ns=")
+        .unwrap_or_else(|| panic!("{line}"))
+        .parse());
+    // Converted from an Instant: within a millisecond of the direct reads.
+    assert!(
+        before <= at + 1_000_000 && at <= after + 1_000_000,
+        "{before} {at} {after}"
+    );
+}
+
+#[test]
 fn times_out_of_order_are_rejected_and_not_written() {
     let path = temp_file("order.events");
     let origin = Instant::now();
@@ -159,6 +180,7 @@ fn request_reads_the_launcher_variables() {
         (FIXTURE_ENV, "/tmp/f.txt"),
         (COUNT_ENV, "1000"),
         (DURATION_ENV, "30000"),
+        (INPUT_ENV, "os"),
     ]))
     .unwrap_or_else(|| panic!("no request"));
     assert_eq!(full.events, PathBuf::from("/tmp/e"));
@@ -166,15 +188,18 @@ fn request_reads_the_launcher_variables() {
     assert_eq!(full.fixture, Some(PathBuf::from("/tmp/f.txt")));
     assert_eq!(full.count(), Ok(Some(1000)));
     assert_eq!(full.duration(), Ok(Some(Duration::from_secs(30))));
+    assert_eq!(full.input, Input::Os);
     let idle = ok(request(&[(EVENTS_ENV, "/tmp/e")])).unwrap_or_else(|| panic!("no request"));
     assert_eq!(idle.mode, Mode::Idle);
     assert_eq!(idle.fixture, None);
+    assert_eq!(idle.input, Input::Program);
     assert_eq!((idle.count(), idle.duration()), (Ok(None), Ok(None)));
 }
 
 #[test]
 fn request_rejects_bad_values() {
     assert!(request(&[(EVENTS_ENV, "/tmp/e"), (MODE_ENV, "typing")]).is_err());
+    assert!(request(&[(EVENTS_ENV, "/tmp/e"), (INPUT_ENV, "robot")]).is_err());
     assert!(request(&[(EVENTS_ENV, "")]).is_err());
 }
 

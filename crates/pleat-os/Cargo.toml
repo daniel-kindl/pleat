@@ -1,0 +1,35 @@
+[package]
+name = "pleat-os"
+description = "OS calls of the Pleat benchmark that need unsafe code: the shared monotonic clock and OS-level key injection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_System_Performance",
+  "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+# Project exception (AGENTS.md): the workspace lints, except that unsafe code
+# is denied instead of forbidden, so the few FFI calls here can allow it one
+# item at a time. Keep this list in step with `[workspace.lints]`.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"

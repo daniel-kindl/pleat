@@ -24,8 +24,9 @@ Options: `--only <groups>` (`size,startup,idle,keystrokes,scroll,open`),
 `--distribution <dir>` and `--archive <file>` for the distribution sizes,
 `--set <field>=<value>` for a manifest field that cannot be detected,
 `--fixtures <dir>`, `--out <file>`, `--quick` (short values for testing the
-harness, never gate evidence), `--no-session-check` (see Windows session
-state). `--help` lists them all.
+harness, never gate evidence), `--input program|os` (who types the
+keystrokes; see the editor's hooks below), `--no-session-check` (see Windows
+session state). `--help` lists them all.
 
 To check the harness itself against the test target:
 
@@ -45,10 +46,21 @@ opens the fixture at startup.
   [dependencies.md](dependencies.md)): Wayland `wp_presentation` feedback and
   DXGI frame statistics on Windows. X11 has none, so on X11 pleat refuses the
   benchmark with exit status 2.
-- `keystrokes` types `x` in the process: it dispatches the key to the window
-  and takes the input time just before. The OS and compositor input path is
-  not in the latency, so a report from it is not gate evidence. OS-level
-  injection (uinput, SendInput) is not built yet.
+- `keystrokes` with `--input program` (the default) types `x` in the
+  process: it dispatches the key to the window and takes the input time just
+  before. The OS and compositor input path is not in the latency, so a report
+  from it is not gate evidence.
+- `keystrokes` with `--input os`: the launcher types X through the OS
+  (uinput on Linux, `SendInput` on Windows), one key after the previous one
+  is presented, and takes the input time right before it hands the key to the
+  OS, on the monotonic clock both processes share (`CLOCK_MONOTONIC`, QPC).
+  pleat writes `armed` when its window has the keyboard focus and
+  `keystroke present_mono_ns=<t>` for each key; the launcher subtracts. The
+  keys go to whatever window has the focus: pleat exits 2 when it loses it,
+  and the launcher stops at the first key without an event (5 s). Do not
+  touch the machine during the run. On Linux the user needs write access to
+  `/dev/uinput` (Bazzite grants it to the seat user). Headless Weston reads no
+  uinput device, so CI uses `--input program`.
 - `scroll` scrolls three lines each drawn frame and wraps to the top at the
   end; `open` opens the fixture through the same path as Ctrl+O.
 
@@ -182,6 +194,7 @@ The launcher sets these variables for the measured program:
 | `PLEAT_BENCH_FIXTURE` | fixture path for `keystrokes`, `scroll` and `open` |
 | `PLEAT_BENCH_COUNT` | keystroke count for `keystrokes` |
 | `PLEAT_BENCH_DURATION_MS` | scrolling time for `scroll` |
+| `PLEAT_BENCH_INPUT` | `program` or `os`: who types the keystrokes |
 
 The program writes the header line `pleat-bench-events v1`, then one event per
 line and flushes after each line. An event is a kind, then `name=value` fields
@@ -191,7 +204,9 @@ is read only when its LF is written. Times are nanoseconds.
 | Event | When |
 | --- | --- |
 | `ready wall_ns=<t>` | the first presented frame that accepts input; `t` from the wall clock (`SystemTime` since the Unix epoch), the only clock the launcher and the program share |
-| `keystroke latency_ns=<d>` | per keystroke: input-event timestamp to presentation of the frame that shows the character |
+| `keystroke latency_ns=<d>` | per keystroke with `PLEAT_BENCH_INPUT=program`: input-event timestamp to presentation of the frame that shows the character |
+| `armed` | with `PLEAT_BENCH_INPUT=os`: the window has the keyboard focus; the launcher types only after it |
+| `keystroke present_mono_ns=<t>` | per keystroke with `PLEAT_BENCH_INPUT=os`: presentation of the frame that shows the character, on the shared monotonic clock |
 | `frame present_ns=<t>` | per frame while scrolling: presentation time on the program's monotonic clock |
 | `open viewport_ns=<d> full_ns=<d>` | open command to the first presented, editable viewport, and to the end of the full load |
 | `done` | the mode is complete |

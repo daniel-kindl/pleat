@@ -64,6 +64,7 @@ fn options(label: &str, groups: &[Group], fault: Option<&str>) -> Options {
             before: SessionState::Active,
             after: SessionState::Active,
         },
+        input: pleat_instrument::Input::Program,
     }
 }
 

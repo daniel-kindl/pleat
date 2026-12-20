@@ -78,6 +78,11 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `scripts/display-check.sh weston scripts/bench-hooks.sh target/release/pleat
   target/release/pleat-bench` (functional only; on X11 it checks that pleat
   refuses the benchmark).
+- OS-level keystrokes (plan 4d): `target/release/pleat-bench --app
+  target/release/pleat --input os --only keystrokes`. It types real keys
+  into the focused window of the live session; run it only with the owner's
+  OK, on an untouched machine. `cargo test -p pleat-os -- --ignored` creates
+  and removes the uinput keyboard without typing.
 - GPUI comes from the fork `daniel-kindl/gpui` (branch `pleat-0.3.0`), pinned
   by commit in the root `Cargo.toml`. Change GPUI there and repin; never
   force-push the branch.
@@ -98,4 +103,11 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
 
 ## Project exceptions
 
-None.
+- `unsafe` code in `crates/pleat-os` (owner, 2026-12-20). The workspace
+  forbids `unsafe`; `pleat-os` sets its own lints, the workspace set with
+  `unsafe_code = "deny"`, and allows it one item at a time for its FFI calls:
+  the monotonic clock shared by the benchmark harness and the editor, uinput
+  on Linux and `SendInput` on Windows. Each unsafe block does one call and has
+  a `SAFETY` comment (Clippy `undocumented_unsafe_blocks`). Reason: OS-level
+  key injection and a clock both processes read have no safe API in std.
+  Keep its lint list in step with `[workspace.lints]`.
