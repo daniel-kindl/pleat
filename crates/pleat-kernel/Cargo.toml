@@ -18,12 +18,7 @@ unicode-segmentation = "1.13.3"
 # editor binary keeps the normal chunk size.
 [dev-dependencies]
 pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
-iai-callgrind = "0.16.2"
 ropey = { version = "1.6.1", default-features = false, features = ["cr_lines", "simd", "small_chunks"] }
 
 [lints]
 workspace = true
-
-[[bench]]
-name = "kernel"
-harness = false

@@ -17,14 +17,14 @@ set -euo pipefail
 head_dir="${1:?usage: instruction-gate.sh <head-dir> [base-dir]}"
 base_dir="${2:-}"
 cargo="${CARGO:-cargo}"
-bench_file=crates/pleat-kernel/benches/kernel.rs
+bench_file=crates/pleat-kernel-bench/benches/kernel.rs
 home="$(cd "$head_dir" && pwd)/target/iai-gate"
 rm -rf "$home"
 
 bench() {
   local dir="$1"
   shift
-  (cd "$dir" && "$cargo" bench -p pleat-kernel --bench kernel --locked -- --home="$home" "$@")
+  (cd "$dir" && "$cargo" bench -p pleat-kernel-bench --bench kernel --locked -- --home="$home" "$@")
 }
 
 # Fails when a count reads 0: the toggle did not match, nothing was measured.

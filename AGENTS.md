@@ -30,7 +30,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
 - Instruction gate (R-042, Linux, needs Valgrind and `iai-callgrind-runner`
   of the `Cargo.lock` version): `scripts/instruction-gate.sh <head-dir>
-  [base-dir]`. Benchmarks alone: `cargo bench -p pleat-kernel --bench kernel`
+  [base-dir]`. Benchmarks alone:
+  `cargo bench -p pleat-kernel-bench --bench kernel`
 - Dependencies: `cargo deny --locked check`
 - Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
 - Plugin ABI (header as strict C11 for native and wasm32, golden payloads):

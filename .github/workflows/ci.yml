@@ -181,8 +181,8 @@ jobs:
             echo "error: size regression on push" >&2
             exit 1
           fi
-          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER" "Binary size"
-          scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA" "$AUTHOR"
+          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md |
+            scripts/perf-exception.sh check "$PR_NUMBER" "Binary size" "$OWNER" "$HEAD_SHA" "$AUTHOR"
 
   # R-042: instruction counts of the kernel benchmarks under Callgrind
   # (iai-callgrind, Linux only), against the base branch (plan increment 7d).
@@ -260,8 +260,8 @@ jobs:
             echo "error: instruction-count regression on push" >&2
             exit 1
           fi
-          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER" "Instructions"
-          scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA" "$AUTHOR"
+          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md |
+            scripts/perf-exception.sh check "$PR_NUMBER" "Instructions" "$OWNER" "$HEAD_SHA" "$AUTHOR"
 
   # Smoke suite on the Linux matrix of R-003 (AC-003, R-048), with the binary
   # of the rust job. Xvfb and Weston render with Mesa lavapipe only; Weston

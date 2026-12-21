@@ -14,6 +14,7 @@
 #          After commenting, re-run the failed CI job.
 #
 # Usage:
+#   git diff <base> HEAD -- docs/perf-exceptions.md | perf-exception.sh check <pr> <metric> <owner> <head-sha> <author>
 #   git diff <base> HEAD -- docs/perf-exceptions.md | perf-exception.sh entry <pr> <metric>
 #   perf-exception.sh approval <pr> <owner> <head-sha> <author>
 #     Needs GH_TOKEN and GITHUB_REPOSITORY. Tests set REVIEWS_JSON and
@@ -93,7 +94,12 @@ check_approval() {
 }
 
 case "${1:-}" in
+  # What CI runs: both checks, the entry first.
+  check)
+    check_entry "${2:?pr}" "${3:?metric}"
+    check_approval "$2" "${4:?owner}" "${5:?head-sha}" "${6:?author}"
+    ;;
   entry) check_entry "${2:?usage: entry <pr> <metric>}" "${3:?usage: entry <pr> <metric>}" ;;
   approval) check_approval "${2:?pr}" "${3:?owner}" "${4:?head-sha}" "${5:?author}" ;;
-  *) echo "usage: perf-exception.sh entry <pr> <metric> | approval <pr> <owner> <head-sha> <author>" >&2; exit 64 ;;
+  *) echo "usage: perf-exception.sh check <pr> <metric> <owner> <head-sha> <author> | entry <pr> <metric> | approval <pr> <owner> <head-sha> <author>" >&2; exit 64 ;;
 esac
