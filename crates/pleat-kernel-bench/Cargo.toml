@@ -10,12 +10,11 @@ publish.workspace = true
 
 # A crate of its own, so the benchmarks do not get pleat-kernel's test-only
 # dev-dependencies: Ropey's `small_chunks` there would measure a rope of tiny
-# chunks, not the one the editor uses.
-[dependencies]
-pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
-
+# chunks, not the one the editor uses. Only the benchmarks use the kernel, so
+# it is a dev-dependency here too.
 [dev-dependencies]
 iai-callgrind = "0.16.2"
+pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
 pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
 
 [lints]

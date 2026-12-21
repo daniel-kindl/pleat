@@ -18,6 +18,7 @@ mod grapheme;
 mod navigation;
 mod storage;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Range;
 
@@ -139,8 +140,17 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
-/// One recorded change: the text at `start` that was `removed` became
-/// `inserted`, and the selection went from `before` to `after`.
+/// The default undo budget of a buffer: 64 MB (spec R-010a).
+pub const DEFAULT_UNDO_BUDGET: usize = 64_000_000;
+
+/// The bytes each undo transaction counts against the budget on top of its
+/// removed and inserted text: an estimate of its bookkeeping, fixed so the
+/// count is the same on every platform.
+pub const UNDO_TRANSACTION_OVERHEAD: usize = 64;
+
+/// One recorded change, a whole undo transaction: the text at `start` that
+/// was `removed` became `inserted`, and the selection went from `before` to
+/// `after`.
 #[derive(Clone, Debug)]
 struct Change {
     start: usize,
@@ -150,21 +160,50 @@ struct Change {
     after: Selection,
 }
 
+impl Change {
+    /// What the transaction counts against the undo budget.
+    const fn cost(&self) -> usize {
+        UNDO_TRANSACTION_OVERHEAD + self.removed.len() + self.inserted.len()
+    }
+}
+
 /// A text buffer with one selection and undo history, over the storage
 /// backend `S`.
 ///
 /// Every change to the text, including undo and redo, raises the
 /// [revision](Self::revision) by one. Moving the caret or the selection does
 /// not change the text, so it keeps the revision and records no history.
-#[derive(Clone, Debug, Default)]
+///
+/// The undo and redo history together stay within the
+/// [undo budget](Self::undo_budget); over it, the oldest undo transactions
+/// are dropped whole. That never changes the text (spec R-010a).
+#[derive(Clone, Debug)]
 pub struct TextBuffer<S> {
     storage: S,
     selection: Selection,
     revision: u64,
-    undo: Vec<Change>,
+    undo: VecDeque<Change>,
     redo: Vec<Change>,
+    /// The sum of [`Change::cost`] over `undo` and `redo`.
+    history_bytes: usize,
+    undo_budget: usize,
     /// The column, in grapheme clusters, that a run of vertical moves keeps.
     goal: Option<usize>,
+}
+
+impl<S: Default> Default for TextBuffer<S> {
+    fn default() -> Self {
+        Self {
+            storage: S::default(),
+            selection: Selection::default(),
+            revision: 0,
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+            history_bytes: 0,
+            undo_budget: DEFAULT_UNDO_BUDGET,
+            goal: None,
+        }
+    }
 }
 
 impl Default for Selection {
@@ -309,6 +348,27 @@ impl<S: TextStorage> TextBuffer<S> {
         self.selection
     }
 
+    /// The most bytes the undo and redo history may hold; see
+    /// [`UNDO_TRANSACTION_OVERHEAD`] for how a transaction counts.
+    #[must_use]
+    pub const fn undo_budget(&self) -> usize {
+        self.undo_budget
+    }
+
+    /// Sets the undo budget. A budget below the current history drops the
+    /// oldest undo transactions at once, then, if that is not enough, the
+    /// farthest redo transactions; the text stays as it is.
+    pub fn set_undo_budget(&mut self, bytes: usize) {
+        self.undo_budget = bytes;
+        self.evict();
+    }
+
+    /// The bytes the undo and redo history counts against the budget.
+    #[must_use]
+    pub const fn history_bytes(&self) -> usize {
+        self.history_bytes
+    }
+
     /// Whether [`undo`](Self::undo) has a change to revert.
     #[must_use]
     pub fn can_undo(&self) -> bool {
@@ -437,7 +497,7 @@ impl<S: TextStorage> TextBuffer<S> {
     /// Reverts the latest change and restores the selection from before it.
     /// Returns `false`, and changes nothing, if there is no change to revert.
     pub fn undo(&mut self) -> bool {
-        let Some(change) = self.undo.pop() else {
+        let Some(change) = self.undo.pop_back() else {
             return false;
         };
         let start = change.start;
@@ -459,7 +519,7 @@ impl<S: TextStorage> TextBuffer<S> {
         self.splice(start..start + change.removed.len(), &change.inserted);
         self.goal = None;
         self.selection = change.after;
-        self.undo.push(change);
+        self.undo.push_back(change);
         true
     }
 
@@ -478,14 +538,43 @@ impl<S: TextStorage> TextBuffer<S> {
         self.splice(range.clone(), text);
         self.goal = None;
         self.selection = after;
-        self.undo.push(Change {
+        let change = Change {
             start: range.start,
             removed,
             inserted: text.to_owned(),
             before,
             after,
-        });
-        self.redo.clear();
+        };
+        let freed: usize = self.redo.drain(..).map(|change| change.cost()).sum();
+        self.history_bytes = self.history_bytes - freed + change.cost();
+        self.undo.push_back(change);
+        self.evict();
+    }
+
+    /// Drops the oldest undo transactions while the history is over the
+    /// budget. Only a lower budget can leave the redo history alone over it;
+    /// then the redo farthest from the current text goes first (the bottom
+    /// of the stack), so the rest can still be redone in order.
+    fn evict(&mut self) {
+        while self.history_bytes > self.undo_budget {
+            let Some(change) = self.undo.pop_front() else {
+                break;
+            };
+            self.history_bytes -= change.cost();
+        }
+        // Count the redo prefix to drop first, then drain it in one go, so a
+        // long redo history is not shifted once per entry.
+        let mut dropped = 0;
+        let mut freed = 0;
+        for change in &self.redo {
+            if self.history_bytes - freed <= self.undo_budget {
+                break;
+            }
+            freed += change.cost();
+            dropped += 1;
+        }
+        self.redo.drain(..dropped);
+        self.history_bytes -= freed;
     }
 
     /// Replaces a checked byte range in the storage and raises the revision.
