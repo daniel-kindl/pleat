@@ -27,8 +27,9 @@ may start.
 - **Deferred to the release gates (D-017):**
   - the full checklist by a person with real input devices on Bazzite and on
     the reference machine's Windows installation (AC-003)
-  - Japanese IME commit and cancel (item 4, AC-008), which ran on no
-    installation
+  - Japanese IME commit and cancel (item 4, AC-008): at approval it had run
+    on no installation; an agent run on Bazzite with IBus Anthy met item 4
+    afterwards (2026-12-21). Windows and a run by a person stay open
   - a second display scaling (AC-004)
   - the R-041 numbers on the reference machine's Windows installation
     (AC-041)
@@ -63,7 +64,7 @@ on the desktop session with injected uinput keys (item 6).
 
 | Installation | Result |
 | --- | --- |
-| Bazzite 45 on the reference machine | Agent run (D-017) 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no input method in the session) |
+| Bazzite 45 on the reference machine | Agent run (D-017) 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed then; agent run 2026-12-21 at 9c28259 with IBus Anthy: item 4 met its required results |
 | Windows on the reference machine (dual boot) | Not run at the gate; deferred to AC-003 (D-017) |
 | Owner's Windows 11 notebook | Agent run (D-017) 2026-12-20/21 at 9086fa0: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no Japanese IME installed) |
 
