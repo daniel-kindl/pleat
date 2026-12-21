@@ -69,13 +69,21 @@ native_path() {
 }
 
 # Fails unless every recovery session in a store ended cleanly: after a
-# window closes, the next launch offers nothing. Usage: check_closed <store>
-# <case name>
+# window closes, the next launch offers nothing, and no lock file is left.
+# Usage: check_closed <store> <case name>
 check_closed() {
   local session
   for session in "$1"/*/; do
     if [[ -d $session && ! -f ${session}closed ]]; then
       echo "smoke: FAIL ($2): the recovery session $session did not end cleanly" >&2
+      exit 1
+    fi
+  done
+  # A session removed on close takes its lock file with it.
+  local lock
+  for lock in "$1"/*-*.lock; do
+    if [[ -f $lock && ! -d ${lock%.lock} ]]; then
+      echo "smoke: FAIL ($2): the lock file $lock outlived its session" >&2
       exit 1
     fi
   done
