@@ -356,7 +356,8 @@ impl<S: TextStorage> TextBuffer<S> {
     }
 
     /// Sets the undo budget. A budget below the current history drops the
-    /// oldest undo transactions at once; the text stays as it is.
+    /// oldest undo transactions at once, then, if that is not enough, the
+    /// farthest redo transactions; the text stays as it is.
     pub fn set_undo_budget(&mut self, bytes: usize) {
         self.undo_budget = bytes;
         self.evict();
@@ -551,12 +552,15 @@ impl<S: TextStorage> TextBuffer<S> {
     }
 
     /// Drops the oldest undo transactions while the history is over the
-    /// budget. Redo transactions are newer than every undo transaction, so
-    /// they go only with a new edit.
+    /// budget. Only a lower budget can leave the redo history alone over it;
+    /// then the redo farthest from the current text goes first (the bottom
+    /// of the stack), so the rest can still be redone in order.
     fn evict(&mut self) {
         while self.history_bytes > self.undo_budget {
-            let Some(change) = self.undo.pop_front() else {
-                break;
+            let change = match self.undo.pop_front() {
+                Some(change) => change,
+                None if !self.redo.is_empty() => self.redo.remove(0),
+                None => break,
             };
             self.history_bytes -= change.cost();
         }

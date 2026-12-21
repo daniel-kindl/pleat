@@ -1,7 +1,9 @@
 //! Undo budget (spec R-010a, AC-010a, plan increment 8c): seeded random edits,
 //! undos and redos under small budgets, against a model that applies the
 //! spec's rule on its own: over the budget, the oldest whole transactions go
-//! first, and the current text never changes.
+//! first, and the current text never changes. When only redo history is
+//! left (after undos and a lower budget), the redo transactions farthest
+//! from the current text go first, so the rest can still be redone in order.
 
 use std::collections::VecDeque;
 
@@ -71,9 +73,18 @@ impl Model {
     }
 
     fn evict(&mut self) {
-        while self.bytes() > self.budget && self.undo.pop_front().is_some() {
+        while self.bytes() > self.budget {
+            if self.undo.pop_front().is_none() {
+                // The bottom of the redo stack is the farthest redo.
+                self.redo.remove(0);
+            }
             self.evictions += 1;
         }
+    }
+
+    fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+        self.evict();
     }
 
     fn edit(&mut self, start: usize, end: usize, inserted: &str) {
@@ -149,9 +160,22 @@ fn run(seed: u64, budget: usize) -> usize {
     };
     for step in 0..OPERATIONS {
         let context = format!("seed {seed}, budget {budget}, step {step}");
-        match random.below(10) {
-            0 => assert_eq!(buffer.undo(), model.undo(), "undo result, {context}"),
-            1 => assert_eq!(buffer.redo(), model.redo(), "redo result, {context}"),
+        match random.below(12) {
+            0 | 1 => assert_eq!(buffer.undo(), model.undo(), "undo result, {context}"),
+            2 => assert_eq!(buffer.redo(), model.redo(), "redo result, {context}"),
+            3 => {
+                // Change the budget mid-run, often below what the redo
+                // history holds.
+                let new_budget = [0, budget / 2, budget, 2 * budget][random.below(4)];
+                let before = buffer.text();
+                buffer.set_undo_budget(new_budget);
+                model.set_budget(new_budget);
+                assert_eq!(
+                    buffer.text(),
+                    before,
+                    "a budget change kept the text, {context}"
+                );
+            }
             _ => {
                 let mut start = random.boundary(&model.text);
                 let mut end = random.boundary(&model.text);
@@ -267,6 +291,28 @@ fn lowering_the_budget_evicts_at_once_and_keeps_the_text() {
     assert!(buffer.can_redo());
     while buffer.undo() {}
     assert_eq!(buffer.text(), "ab");
+}
+
+#[test]
+fn a_lower_budget_trims_the_farthest_redo_when_no_undo_is_left() {
+    let cost = UNDO_TRANSACTION_OVERHEAD + 1;
+    let mut buffer = Buffer::from_text("");
+    for letter in ["a", "b", "c"] {
+        buffer.insert(letter);
+    }
+    while buffer.undo() {}
+    assert_eq!(buffer.text(), "");
+    buffer.set_undo_budget(cost);
+    assert_eq!(buffer.text(), "", "trimming redo never changes the text");
+    assert_eq!(buffer.history_bytes(), cost);
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "a", "the nearest redo stays");
+    assert!(!buffer.redo());
+    buffer.set_undo_budget(0);
+    assert_eq!(buffer.history_bytes(), 0);
+    assert!(!buffer.can_undo());
+    assert!(!buffer.can_redo());
+    assert_eq!(buffer.text(), "a");
 }
 
 #[test]
