@@ -191,6 +191,21 @@ printf 'keep\n' >"$work/open-missing.txt"
 printf 'Xkeep\n' >"$work/open-missing-expected.txt"
 run_case open-missing "$work/open-missing.txt" "$work/open-missing-expected.txt" "$here/../tests/smoke/open-missing.script"
 
+# Encodings (plan increment 8a, R-008). The fixtures come from the
+# pleat-files tests.
+fixtures=$here/../crates/pleat-files/tests/fixtures
+cp "$fixtures/invalid-utf-16le.txt" "$work/read-only.txt"
+run_case read-only "$work/read-only.txt" "$fixtures/invalid-utf-16le.txt" "$here/../tests/smoke/read-only.script"
+cp "$fixtures/shift_jis-lf.txt" "$work/unrepresentable-cancel.txt"
+run_case unrepresentable-cancel "$work/unrepresentable-cancel.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/unrepresentable-cancel.script"
+cp "$fixtures/shift_jis-lf.txt" "$work/unrepresentable-utf8.txt"
+iconv -f SHIFT_JIS -t UTF-8 "$fixtures/shift_jis-lf.txt" |
+  sed '2s/^/\xc3\xa9/' >"$work/unrepresentable-utf8-expected.txt"
+run_case unrepresentable-utf8 "$work/unrepresentable-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/unrepresentable-utf8.script"
+printf 'abc\n' >"$work/reopen-encoding.txt"
+printf 'X\x00abc\n' >"$work/reopen-encoding-expected.txt"
+run_case reopen-encoding "$work/reopen-encoding.txt" "$work/reopen-encoding-expected.txt" "$here/../tests/smoke/reopen-encoding.script"
+
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"

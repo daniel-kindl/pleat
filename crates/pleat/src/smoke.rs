@@ -112,6 +112,35 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     });
 }
 
+/// Opens `path` inside the open file's folder, so the step never touches a
+/// file elsewhere.
+fn open_beside(run: &Run, path: &str, window: &mut Window, cx: &mut App) {
+    run.editor.update(cx, |editor, cx| {
+        let folder = editor.path().and_then(Path::parent).map(Path::to_path_buf);
+        let path = folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path));
+        editor.open_path(path, window, cx);
+    });
+}
+
+/// Checks the status line or whether the text changed.
+fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
+    let editor = run.editor.read(cx);
+    let status = editor.status();
+    let passed = match step {
+        Step::ExpectStatus(text) => status.contains(text.as_str()),
+        Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
+        Step::ExpectUnmodified => !editor.is_modified(),
+        _ => true,
+    };
+    if passed {
+        Ok(())
+    } else if *step == Step::ExpectUnmodified {
+        Err("the text changed".to_owned())
+    } else {
+        Err(format!("the status line is {status:?}"))
+    }
+}
+
 fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<Flow, String> {
     match step {
         Step::Compositor(expected) => {
@@ -207,13 +236,10 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
                 ));
             }
         }
-        Step::Open(path) => run.editor.update(cx, |editor, cx| {
-            // Inside the open file's folder, so the step never touches a
-            // file elsewhere.
-            let folder = editor.path().and_then(Path::parent).map(Path::to_path_buf);
-            let path = folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path));
-            editor.open_path(path, window, cx);
-        }),
+        Step::Open(path) => open_beside(run, path, window, cx),
+        Step::ExpectStatus(_) | Step::ExpectStatusNot(_) | Step::ExpectUnmodified => {
+            expect_document_state(run, step, cx)?;
+        }
         Step::Close => window.remove_window(),
     }
     Ok(Flow::Next)

@@ -36,6 +36,9 @@ and Windows:
 | Ctrl+S | Save; without a file name, as Ctrl+Shift+S |
 | Ctrl+Shift+S | Save as, through the platform's save dialog |
 | F5 | Run the sample plugin on the selection (item 10) |
+| F6 | Reopen the file with the next encoding (UTF-8, UTF-16LE, UTF-16BE, Windows-1252, Shift_JIS, GB18030, EUC-KR); refused with unsaved edits |
+| F8 | After a save the file's encoding cannot represent: save there as UTF-8 without a BOM. Does nothing once another message replaced the offer |
+| Esc | Dismiss the offer in the status line |
 | Ctrl+W | Close the window |
 
 Increment 7c added the word, line and page keys; the checklist items predate

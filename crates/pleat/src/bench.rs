@@ -374,13 +374,13 @@ async fn open(
 ) -> Result<(), String> {
     state.borrow_mut().presented.clear();
     let start = Instant::now();
-    let buffer = editor::read_file(&fixture)
+    let document = editor::read_file(&fixture)
         .map_err(|error| format!("cannot open {}: {error}", fixture.display()))?;
     let full = Instant::now();
     let key = window
         .update(cx, |_, window, cx| {
             editor.update(cx, |editor, cx| {
-                editor.show_document(buffer, fixture, window, cx);
+                editor.show_document(document, fixture, window, cx);
                 editor.content_key()
             })
         })

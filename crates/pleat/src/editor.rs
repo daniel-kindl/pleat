@@ -18,10 +18,12 @@ use gpui::{
     Style, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative,
     rgb, rgba, size,
 };
+use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
+use crate::save_target::{SaveError, SaveTarget};
 
 actions!(
     editor,
@@ -54,6 +56,9 @@ actions!(
         Redo,
         Save,
         SaveAs,
+        SaveAsUtf8,
+        ReopenWithNextEncoding,
+        Dismiss,
         Open,
         Copy,
         Cut,
@@ -95,6 +100,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-y", Redo, None),
         KeyBinding::new("ctrl-s", Save, None),
         KeyBinding::new("ctrl-shift-s", SaveAs, None),
+        KeyBinding::new("f6", ReopenWithNextEncoding, None),
+        KeyBinding::new("f8", SaveAsUtf8, None),
+        KeyBinding::new("escape", Dismiss, None),
         KeyBinding::new("ctrl-o", Open, None),
         KeyBinding::new("ctrl-c", Copy, None),
         KeyBinding::new("ctrl-x", Cut, None),
@@ -104,24 +112,48 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Reads the file named at startup into a buffer. A missing file gives an
-/// empty buffer; save creates it.
+/// A file's text with the format it was read in.
+#[derive(Default)]
+pub struct Document {
+    buffer: Buffer,
+    format: FileFormat,
+    /// Set when the file must not be saved over (spec R-008).
+    read_only: Option<ReadOnlyReason>,
+}
+
+/// Reads the file named at startup. A missing file gives an empty UTF-8
+/// document; save creates it.
 ///
 /// # Errors
 ///
-/// Fails if the file cannot be read or is not UTF-8 (other encodings come
-/// with R-008).
-pub fn load(path: &Path) -> io::Result<Buffer> {
+/// Fails if the file cannot be read.
+pub fn load(path: &Path) -> io::Result<Document> {
     match read_file(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Buffer::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Document::default()),
         result => result,
     }
 }
 
-/// Reads an existing file into a buffer: a missing file is an error, as when
-/// the file picked in the Open dialog is gone before it is read.
-pub fn read_file(path: &Path) -> io::Result<Buffer> {
-    Buffer::open(path)
+/// Reads an existing file and detects its encoding: a missing file is an
+/// error, as when the file picked in the Open dialog is gone before it is
+/// read.
+///
+/// # Errors
+///
+/// Fails if the file cannot be read. Bytes that are invalid in the encoding
+/// do not fail: the document opens read-only.
+pub fn read_file(path: &Path) -> io::Result<Document> {
+    read_file_as(path, None)
+}
+
+/// Reads an existing file in `encoding`, or in the detected one.
+fn read_file_as(path: &Path, encoding: Option<TextEncoding>) -> io::Result<Document> {
+    let decoded = pleat_files::decode(std::fs::read(path)?, encoding);
+    Ok(Document {
+        buffer: Buffer::from_text(&decoded.text),
+        format: decoded.format,
+        read_only: decoded.read_only,
+    })
 }
 
 /// The platform clipboard as the kernel's clipboard port.
@@ -167,7 +199,14 @@ struct LaidOutLine {
 /// The text view.
 pub struct Editor {
     buffer: Buffer,
-    path: Option<PathBuf>,
+    /// The file, the encoding and BOM a save writes, and the Save as UTF-8
+    /// offer.
+    target: SaveTarget,
+    /// Set when the file opened with bytes a save would not keep: edits and
+    /// saves are refused.
+    read_only: Option<ReadOnlyReason>,
+    /// The buffer's revision when it was opened or last saved.
+    saved_revision: u64,
     focus_handle: FocusHandle,
     /// The text that an input method is composing, as a byte range.
     marked_range: Option<Range<usize>>,
@@ -192,11 +231,34 @@ pub struct Editor {
     /// The sample plugin, loaded by its first run, with the runtime that
     /// holds it: the Wasmi engine is created only then (R-013).
     plugin: Option<(WasmiRuntime, PluginId)>,
-    /// How many documents this view has opened, for [`Self::content_key`].
-    documents_opened: u64,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
+}
+
+/// The encoding's name, and whether a BOM is written.
+fn format_name(format: FileFormat) -> String {
+    let name = format.encoding.name();
+    if format.bom {
+        format!("{name} with BOM")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The warning a read-only document shows. Offsets count bytes from the
+/// start of the file.
+fn read_only_warning(reason: ReadOnlyReason, format: FileFormat) -> String {
+    let encoding = format.encoding.name();
+    let problem = match reason {
+        ReadOnlyReason::InvalidBytes { offset } => {
+            format!("invalid {encoding} bytes at byte {offset}")
+        }
+        ReadOnlyReason::WouldChange { offset } => {
+            format!("saving as {encoding} would change the bytes from byte {offset}")
+        }
+    };
+    format!("Read-only: {problem}. F6: reopen with another encoding")
 }
 
 /// The file name of the compiled sample plugin, which the prototype loads
@@ -204,25 +266,29 @@ pub struct Editor {
 const SAMPLE_PLUGIN: &str = "uppercase.wasm";
 
 impl Editor {
-    /// A view over `buffer`, saved to `path`.
-    pub fn new(buffer: Buffer, path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+    /// A view over `document`, saved to `path`.
+    pub fn new(document: Document, path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let status = document
+            .read_only
+            .map_or_default(|reason| read_only_warning(reason, document.format));
         Self {
-            buffer,
-            path,
+            saved_revision: document.buffer.revision(),
+            buffer: document.buffer,
+            target: SaveTarget::new(path, document.format),
+            read_only: document.read_only,
             focus_handle: cx.focus_handle(),
             marked_range: None,
             scroll_lines: 0.,
             scroll_x: px(0.),
             follow_caret_x: false,
             layout: None,
-            status: SharedString::default(),
+            status: status.into(),
             selecting: false,
             paint_count: 0,
             painted_viewport: Size::default(),
             mouse_downs: 0,
             mouse_ups: 0,
             plugin: None,
-            documents_opened: 0,
             painted_content: ((u64::MAX, u64::MAX), 0),
         }
     }
@@ -230,8 +296,8 @@ impl Editor {
     /// The window title: the file name, or "untitled".
     pub fn title(&self) -> String {
         let name = self
-            .path
-            .as_deref()
+            .target
+            .path()
             .and_then(Path::file_name)
             .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
         format!("{name} - pleat")
@@ -312,11 +378,17 @@ impl Editor {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         self.buffer.delete_backward();
         self.text_changed(window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         self.buffer.delete_forward();
         self.text_changed(window, cx);
     }
@@ -426,45 +498,74 @@ impl Editor {
     }
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         self.buffer.insert("\n");
         self.text_changed(window, cx);
     }
 
     fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         if self.buffer.undo() {
             self.text_changed(window, cx);
         }
     }
 
     fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         if self.buffer.redo() {
             self.text_changed(window, cx);
         }
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        match self.path.clone() {
-            Some(path) => self.write_to(path, window, cx),
-            None => self.save_as(&SaveAs, window, cx),
+        if self.refuse_read_only(cx) {
+            return;
+        }
+        let format = self.target.format();
+        match self.target.path().map(Path::to_path_buf) {
+            Some(path) => self.write_to(path, format, window, cx),
+            None => self.prompt_save(format, window, cx),
         }
     }
 
-    /// Asks for a file name in the platform's save dialog, then saves there.
     fn save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
-        let directory = self.path.as_deref().and_then(Path::parent).map_or_else(
+        self.prompt_save(self.target.format(), window, cx);
+    }
+
+    /// Asks for a file name in the platform's save dialog, then saves there
+    /// in `format`. The answer is dropped if another document was opened
+    /// while the dialog was up.
+    fn prompt_save(&mut self, format: FileFormat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
+        let document = self.target.document();
+        let directory = self.target.path().and_then(Path::parent).map_or_else(
             || std::env::current_dir().unwrap_or_default(),
             Path::to_path_buf,
         );
         let name = self
-            .path
-            .as_deref()
+            .target
+            .path()
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned());
         let chosen = cx.prompt_for_new_path(&directory, name.as_deref());
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
             this.update_in(cx, |editor, window, cx| match chosen {
-                Ok(Ok(Some(path))) => editor.write_to(path, window, cx),
+                Ok(Ok(Some(_))) if !editor.target.is_current(document) => {
+                    editor.report(
+                        "Not saved: another document was opened during Save As".to_owned(),
+                        cx,
+                    );
+                }
+                Ok(Ok(Some(path))) => editor.write_to(path, format, window, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     editor.report(format!("Cannot show the save dialog: {error:#}"), cx);
@@ -505,39 +606,125 @@ impl Editor {
 
     /// The file the text is saved to, if any.
     pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+        self.target.path()
     }
 
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match read_file(&path) {
-            Ok(buffer) => self.show_document(buffer, path, window, cx),
+            Ok(document) => self.show_document(document, path, window, cx),
             Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
         }
     }
 
-    /// Shows `buffer`, read from `path`, in place of the current document.
+    /// Whether the text differs from the file as last opened or saved. A
+    /// revision equal to the saved one means no; otherwise, since undo also
+    /// counts as a revision, the file is read again and compared.
+    fn has_unsaved_edits(&self, path: &Path) -> bool {
+        self.buffer.revision() != self.saved_revision
+            && !read_file_as(path, Some(self.target.format().encoding))
+                .is_ok_and(|file| file.buffer.text() == self.buffer.text())
+    }
+
+    /// Whether the buffer changed since it was opened or last saved, for the
+    /// smoke driver.
+    pub fn is_modified(&self) -> bool {
+        self.buffer.revision() != self.saved_revision
+    }
+
+    /// Reads the file again in the encoding after the current one in
+    /// [`TextEncoding::ALL`]. Refused while there are unsaved edits, which
+    /// the reread would discard.
+    fn reopen_with_next_encoding(
+        &mut self,
+        _: &ReopenWithNextEncoding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.target.path().map(Path::to_path_buf) else {
+            self.report("Save the file before reopening it".to_owned(), cx);
+            return;
+        };
+        if self.has_unsaved_edits(&path) {
+            self.report(
+                "Save or undo the edits before reopening with another encoding".to_owned(),
+                cx,
+            );
+            return;
+        }
+        let next = TextEncoding::ALL
+            .iter()
+            .position(|&encoding| encoding == self.target.format().encoding)
+            .map_or(TextEncoding::Utf8, |index| {
+                TextEncoding::ALL[(index + 1) % TextEncoding::ALL.len()]
+            });
+        match read_file_as(&path, Some(next)) {
+            Ok(document) => self.show_document(document, path, window, cx),
+            Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
+        }
+    }
+
+    /// Answers the offer of a save that the file's encoding could not
+    /// represent: saves as UTF-8 without a BOM where that save went. Without
+    /// a visible offer it writes nothing, so F8 never converts a file the
+    /// user did not just try to save.
+    fn save_as_utf8(&mut self, _: &SaveAsUtf8, window: &mut Window, cx: &mut Context<Self>) {
+        match self.target.utf8_destination() {
+            Some(path) => self.write_to(path, FileFormat::default(), window, cx),
+            None => self.report(
+                "F8 answers a save that was refused: save first".to_owned(),
+                cx,
+            ),
+        }
+    }
+
+    /// Cancels the offer in the status line; a read-only warning stays.
+    fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        self.target.withdraw_offer();
+        let format = self.target.format();
+        self.status = self
+            .read_only
+            .map_or_default(|reason| read_only_warning(reason, format))
+            .into();
+        cx.notify();
+    }
+
+    /// Says why the document cannot change, if it is read-only.
+    fn refuse_read_only(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(reason) = self.read_only else {
+            return false;
+        };
+        self.report(read_only_warning(reason, self.target.format()), cx);
+        true
+    }
+
+    /// Shows `document`, read from `path`, in place of the current one.
     pub fn show_document(
         &mut self,
-        buffer: Buffer,
+        document: Document,
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.buffer = buffer;
-        self.path = Some(path);
-        self.documents_opened += 1;
+        self.saved_revision = document.buffer.revision();
+        self.buffer = document.buffer;
+        self.target.opened(path, document.format);
+        self.read_only = document.read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
         self.layout = None;
         window.set_window_title(&self.title());
         self.text_changed(window, cx);
-        self.status = format!("Opened {}", self.path_display()).into();
+        self.status = match self.read_only {
+            Some(reason) => read_only_warning(reason, self.target.format()),
+            None => format!("Opened {}", self.path_display()),
+        }
+        .into();
     }
 
     /// Identifies what the view shows: the document and its revision. Each
     /// edit and each opened document gives a new key.
     pub fn content_key(&self) -> (u64, u64) {
-        (self.documents_opened, self.buffer.revision())
+        (self.target.document(), self.buffer.revision())
     }
 
     /// The first frame that showed the content with `key`, as GPUI numbers
@@ -556,28 +743,54 @@ impl Editor {
         cx.notify();
     }
 
-    /// Writes the text to `path` and makes it the file's path. A plain write;
-    /// atomic save comes with R-011.
-    fn write_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        match self.buffer.save(&path) {
+    /// Writes the text to `path` in `format`, and on success makes them the
+    /// document's path and format. When the format cannot represent the
+    /// text, nothing is written and the status line offers Save as UTF-8.
+    fn write_to(
+        &mut self,
+        path: PathBuf,
+        format: FileFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
+        let shown = path.display().to_string();
+        match self.target.save(path.clone(), format, &self.buffer.text()) {
             Ok(()) => {
-                self.status = format!("Saved {}", path.display()).into();
-                self.path = Some(path);
+                self.saved_revision = self.buffer.revision();
+                self.status = format!("Saved {shown} as {}", format_name(format)).into();
                 window.set_window_title(&self.title());
                 cx.notify();
             }
-            Err(error) => self.report(format!("Cannot save {}: {error}", path.display()), cx),
+            Err(SaveError::Unrepresentable(error)) => {
+                self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
+                // After the report, which withdraws any earlier offer.
+                self.target.refused(path);
+            }
+            Err(SaveError::Write(error)) => {
+                self.report(format!("Cannot save {shown}: {error}"), cx);
+            }
         }
     }
 
+    /// The status line as drawn, for the smoke driver.
+    pub fn status(&self) -> SharedString {
+        self.status_line()
+    }
+
     fn path_display(&self) -> String {
-        self.path
-            .as_deref()
+        self.target
+            .path()
             .map_or_else(String::new, |path| path.display().to_string())
     }
 
     /// Shows a failure in the status line and on standard error.
+    /// It replaces a Save as UTF-8 offer, so the offer is withdrawn: F8
+    /// acts only on an offer the user can see.
     fn report(&mut self, message: String, cx: &mut Context<Self>) {
+        self.target.withdraw_offer();
         eprintln!("pleat: {message}");
         self.status = message.into();
         cx.notify();
@@ -588,12 +801,18 @@ impl Editor {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         if self.buffer.cut(&mut AppClipboard(cx)) {
             self.text_changed(window, cx);
         }
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         if self.buffer.paste(&mut AppClipboard(cx)) {
             self.text_changed(window, cx);
         }
@@ -603,6 +822,9 @@ impl Editor {
     /// the plugin fails, the text stays as it is and the status line says
     /// why.
     fn run_plugin(&mut self, _: &RunPlugin, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         if self.buffer.selection().is_empty() {
             self.report("Select text to run the plugin".to_owned(), cx);
             return;
@@ -695,9 +917,12 @@ impl Editor {
         }
     }
 
+    /// Clears the status line, and with it a pending Save as UTF-8 offer:
+    /// the offer was for the text as it was.
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.marked_range = None;
         self.status = SharedString::default();
+        self.target.withdraw_offer();
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -758,6 +983,7 @@ impl Editor {
             eprintln!("pleat: rejected edit: {error}");
         }
         self.status = SharedString::default();
+        self.target.withdraw_offer();
         self.scroll_to_caret();
     }
 }
@@ -822,6 +1048,9 @@ impl EntityInputHandler for Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         let range = range_utf16
             .map(|range| self.range_from_utf16(&range))
             .or_else(|| self.marked_range.clone())
@@ -840,6 +1069,9 @@ impl EntityInputHandler for Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         let range = range_utf16
             .map(|range| self.range_from_utf16(&range))
             .or_else(|| self.marked_range.clone())
@@ -935,6 +1167,9 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::redo))
                     .on_action(cx.listener(Self::save))
                     .on_action(cx.listener(Self::save_as))
+                    .on_action(cx.listener(Self::save_as_utf8))
+                    .on_action(cx.listener(Self::reopen_with_next_encoding))
+                    .on_action(cx.listener(Self::dismiss))
                     .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
                     .on_action(cx.listener(Self::copy))
                     .on_action(cx.listener(Self::cut))
@@ -963,7 +1198,16 @@ impl Editor {
     fn status_line(&self) -> SharedString {
         let selection = self.buffer.selection();
         let line = self.buffer.line_of(selection.head()).unwrap_or(0) + 1;
-        let position = format!("Line {line}, {} lines", self.buffer.line_count());
+        let read_only = if self.read_only.is_some() {
+            "  ·  read-only"
+        } else {
+            ""
+        };
+        let position = format!(
+            "Line {line}, {} lines  ·  {}{read_only}",
+            self.buffer.line_count(),
+            format_name(self.target.format())
+        );
         if self.status.is_empty() {
             position.into()
         } else {
@@ -1399,7 +1643,7 @@ mod tests {
     fn only_the_startup_file_may_be_missing() {
         let missing = std::env::temp_dir().join("pleat-test-no-such-file.txt");
         assert_eq!(
-            load(&missing).map(|buffer| buffer.text()).ok(),
+            load(&missing).map(|document| document.buffer.text()).ok(),
             Some(String::new())
         );
         assert_eq!(

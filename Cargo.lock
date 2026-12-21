@@ -3766,6 +3766,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "pleat-files",
  "pleat-instrument",
  "pleat-kernel",
  "pleat-plugins",

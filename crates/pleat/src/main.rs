@@ -7,6 +7,7 @@
 mod bench;
 mod caret;
 mod editor;
+mod save_target;
 mod smoke;
 
 use std::cell::RefCell;
@@ -37,8 +38,8 @@ fn main() -> ExitCode {
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }
-    let buffer = match path.as_deref().map(editor::load).transpose() {
-        Ok(buffer) => buffer.unwrap_or_default(),
+    let document = match path.as_deref().map(editor::load).transpose() {
+        Ok(document) => document.unwrap_or_default(),
         Err(error) => {
             let shown = path.as_deref().unwrap_or_else(|| "".as_ref()).display();
             eprintln!("pleat: cannot open {shown}: {error}");
@@ -66,7 +67,7 @@ fn main() -> ExitCode {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
-            open_window(buffer, path, steps, bench, app_outcome, cx);
+            open_window(document, path, steps, bench, app_outcome, cx);
         });
 
     match outcome_report(smoke_run, outcome.borrow_mut().take()) {
@@ -99,7 +100,7 @@ fn outcome_report(
 }
 
 fn open_window(
-    buffer: pleat_kernel::Buffer,
+    document: editor::Document,
     path: Option<PathBuf>,
     steps: Option<Vec<smoke::Step>>,
     bench: Option<bench::Bench>,
@@ -112,7 +113,7 @@ fn open_window(
         ..WindowOptions::default()
     };
     let opening = cx.open_window(options, |window, cx| {
-        let editor = cx.new(|cx| Editor::new(buffer, path, cx));
+        let editor = cx.new(|cx| Editor::new(document, path, cx));
         window.set_window_title(&editor.read(cx).title());
         // Focus before the first frame, so that frame accepts input.
         window.focus(&editor.focus_handle(cx), cx);
