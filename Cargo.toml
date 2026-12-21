@@ -37,6 +37,12 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Callgrind needs symbols to find each benchmark function (plan increment
+# 7d). Without them every instruction count reads 0.
+[profile.bench]
+strip = false
+debug = true
+
 # SHA-256 of the 100 MB fixture is slow unoptimized; tests hash it.
 [profile.dev.package.sha2]
 opt-level = 3

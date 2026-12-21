@@ -1,0 +1,26 @@
+[package]
+name = "pleat-kernel-bench"
+description = "Instruction-count benchmarks of the Pleat editing kernel (R-042)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# A crate of its own, so the benchmarks do not get pleat-kernel's test-only
+# dev-dependencies: Ropey's `small_chunks` there would measure a rope of tiny
+# chunks, not the one the editor uses.
+[dependencies]
+pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
+
+[dev-dependencies]
+iai-callgrind = "0.16.2"
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "kernel"
+harness = false
