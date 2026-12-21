@@ -170,14 +170,14 @@ Needs OK: none.
 
 #### 7c. Navigation and the clipboard port (R-005)
 Depends on: 7a
-Tests first: headless tests for word movement (Unicode word boundaries, UAX #29), line start and end, line up and down with a remembered column, page up and down by a given row count, each with and without selection; copy, cut and paste through an in-memory clipboard that implements a `Clipboard` port; a byte-exact open/save round trip of each fixture through the kernel.
-Work: the movements in `Buffer`; a `Clipboard` trait in the kernel with an in-memory implementation for tests; the editor's clipboard wired through an adapter to GPUI's clipboard. The prototype gets the new keys (Ctrl+Left, Ctrl+Right, Up, Down, Page Up, Page Down), listed in the checklist's key table.
+Tests first: headless tests for character movement (one Unicode scalar value, so it can stop inside a grapheme such as `e` with U+0301, where grapheme movement does not), word movement (Unicode word boundaries, UAX #29), line start and end, line up and down with a remembered column, page up and down by a given row count, each with and without selection; copy, cut and paste through an in-memory clipboard that implements a `Clipboard` port; a byte-exact open/save round trip of each fixture through the kernel's own open and save (reading and writing files under a temporary directory, no GPUI).
+Work: the movements in `Buffer`; headless `Buffer::open(path)` and `Buffer::save(path)` in the kernel for UTF-8 files (encodings, BOMs and atomic save follow in increment 8), and the editor's open and save call them instead of their own file code; a `Clipboard` trait in the kernel with an in-memory implementation for tests; the editor's clipboard wired through an adapter to GPUI's clipboard. The prototype gets the new keys (Ctrl+Left, Ctrl+Right, Up, Down, Page Up, Page Down), listed in the checklist's key table.
 Verification: kernel tests; the smoke suite in CI; one agent run of the changed keys on Bazzite.
 Needs OK: none.
 
 #### 7d. Instruction-count gate (R-042)
-Depends on: 7a
-Tests first: an injected regression: a pull request on a scratch branch that makes one kernel benchmark > 5 % slower in instruction count; CI flags it. A change of ≤ 5 % passes.
+Depends on: 7a, 7c (it benchmarks word movement)
+Tests first: an injected regression: a pull request on a scratch branch that makes one kernel benchmark > 5 % slower in instruction count; CI flags it. A change of ≤ 5 % passes. Two negative cases of the exception path: a `docs/perf-exceptions.md` row without a rationale, and a row with a rationale but without the owner's approval; both leave the job failing. The existing size-gate tests (`scripts/test-gates.sh`) cover the same path, extended to the new metric.
 Work: iai-callgrind benchmarks of the kernel (insert and delete in the 10,000-line fixture, grapheme and word movement, undo of 1,000 edits), run in Linux CI on every pull request against the `main` baseline; > 5 % worse fails the job unless `docs/perf-exceptions.md` has a row with the owner's approval, the same exception path as the size gate. iai-callgrind and valgrind versions follow the 14-day rule; a new exception needs the owner.
 Verification: the injected-regression run is flagged, then closed unmerged; the gate passes on 7d's own pull request.
 Needs OK: a required-check change on `main` (adding the job as a required check is a branch-protection change).
