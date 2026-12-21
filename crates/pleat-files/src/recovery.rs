@@ -446,7 +446,12 @@ impl Store {
     ///
     /// Fails when a checkpoint cannot be removed.
     pub fn discard(&self, orphan: &Orphan) -> io::Result<()> {
-        real_folder(&orphan.session)?;
+        match real_folder(&orphan.session) {
+            // Another launch, offered the same session, discarded or
+            // recovered it first: it is gone, as asked.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            checked => checked?,
+        }
         remove_document(&orphan.session, orphan.document, u64::MAX)?;
         self.remove_empty_sessions()
     }

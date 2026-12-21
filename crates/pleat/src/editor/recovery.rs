@@ -347,6 +347,15 @@ impl Editor {
         }
         let checkpoint = match orphan.read() {
             Ok(checkpoint) => checkpoint,
+            // Another launch, offered the same edits, took or dropped them.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.recovery.offers.remove(0);
+                self.report(
+                    "The edits are gone: another Pleat recovered or discarded them".to_owned(),
+                    cx,
+                );
+                return;
+            }
             Err(error) => {
                 self.report(format!("Cannot recover the edits: {error}"), cx);
                 return;

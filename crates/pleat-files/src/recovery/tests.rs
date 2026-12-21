@@ -746,3 +746,24 @@ fn a_linked_store_lock_creates_nothing_elsewhere() -> io::Result<()> {
     fs::remove_dir_all(root)?;
     fs::remove_dir_all(outside)
 }
+
+#[test]
+fn a_session_another_launch_discarded_is_discarded() -> io::Result<()> {
+    let root = folder("discard-twice")?;
+    let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
+    written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "edits")))?;
+    crash(crashed);
+    let first = Store::open(&root, super::DEFAULT_CAP)?;
+    let second = Store::open(&root, super::DEFAULT_CAP)?;
+    assert_eq!(offered(&first)?, vec!["edits".to_owned()]);
+    let orphan = first.orphans()?.remove(0);
+    let same = second.orphans()?.remove(0);
+    first.discard(&orphan)?;
+    second.discard(&same)?;
+    assert_eq!(
+        same.read().map_err(|error| error.kind()).err(),
+        Some(io::ErrorKind::NotFound)
+    );
+    drop((first, second));
+    fs::remove_dir_all(root)
+}
