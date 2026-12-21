@@ -136,7 +136,10 @@ impl Orphan {
     ///
     /// Fails when the file cannot be read or is damaged.
     pub fn read(&self) -> io::Result<Checkpoint> {
-        decode(fs::read(&self.file)?)
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        open_checkpoint(&self.file)?.read_to_end(&mut bytes)?;
+        decode(bytes)
     }
 
     /// The document's file, from the checkpoint's header alone, so a large
@@ -147,7 +150,7 @@ impl Orphan {
     /// Fails when the file cannot be read or is damaged.
     pub fn path(&self) -> io::Result<Option<PathBuf>> {
         use std::io::{Read, Seek, SeekFrom};
-        let mut file = File::open(&self.file)?;
+        let mut file = open_checkpoint(&self.file)?;
         let size = file.seek(SeekFrom::End(0))?;
         // The header is a few lines; the longest Windows path in hex makes
         // it about 128 KB.
@@ -266,9 +269,9 @@ impl Store {
         if newest.is_some_and(|&newest| revision <= newest) {
             return Ok(Outcome::Stale);
         }
-        checkpoint.path = checkpoint
-            .path
-            .map(|path| std::path::absolute(&path).unwrap_or(path));
+        // A relative path that cannot be made absolute is refused: saved
+        // from another folder, it would name another file.
+        checkpoint.path = checkpoint.path.map(std::path::absolute).transpose()?;
         let bytes = encode(checkpoint);
         let written = self.write(id, revision, &bytes);
         match &written {
@@ -539,9 +542,7 @@ fn remove_session(session: &Path) -> io::Result<()> {
         let item = item?;
         let name = item.file_name();
         let name = name.to_string_lossy();
-        let ours = name == CLOSED
-            || name.ends_with(&format!(".{EXTENSION}"))
-            || (name.starts_with(".pleat-") && name.ends_with(crate::save::TEMPORARY_SUFFIX));
+        let ours = name == CLOSED || checkpoint_name(&name).is_some() || temporary_name(&name);
         if ours && item.file_type()?.is_file() {
             remove_if_present(&item.path())?;
         }
@@ -589,7 +590,7 @@ fn evictions<'a>(
         .collect();
     let mut older: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| matches!(entry.state, State::Own | State::Crashed) && !is_latest(entry))
+        .filter(|entry| entry.state != State::Closed && !is_latest(entry))
         .collect();
     closed.sort_by_key(|entry| entry.modified);
     older.sort_by_key(|entry| entry.modified);
@@ -636,20 +637,58 @@ fn checkpoints_in(session: &Path) -> io::Result<Vec<(u64, u64, PathBuf)>> {
         Err(error) => return Err(error),
     };
     for item in items {
-        let file = item?.path();
-        let parsed = file
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_suffix(&format!(".{EXTENSION}")))
-            .and_then(|stem| stem.split_once('-'))
-            .and_then(|(document, revision)| {
-                Some((document.parse().ok()?, revision.parse().ok()?))
-            });
+        let item = item?;
+        // A pipe or a folder with a checkpoint's name is not one: reading
+        // a pipe would wait for ever.
+        if !item.file_type()?.is_file() {
+            continue;
+        }
+        let parsed = item.file_name().to_str().and_then(checkpoint_name);
         if let Some((document, revision)) = parsed {
-            found.push((document, revision, file));
+            found.push((document, revision, item.path()));
         }
     }
     Ok(found)
+}
+
+/// The document and revision a checkpoint's file name gives, if `name` is
+/// exactly a name the store writes.
+fn checkpoint_name(name: &str) -> Option<(u64, u64)> {
+    let (document, revision) = name
+        .strip_suffix(&format!(".{EXTENSION}"))?
+        .split_once('-')?;
+    let parsed = (document.parse().ok()?, revision.parse().ok()?);
+    (file_name(parsed.0, parsed.1) == name).then_some(parsed)
+}
+
+/// Whether `name` is exactly the name of a temporary file of a save.
+fn temporary_name(name: &str) -> bool {
+    name.strip_prefix(".pleat-")
+        .and_then(|rest| rest.strip_suffix(crate::save::TEMPORARY_SUFFIX))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(process, number)| {
+            [process, number]
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+}
+
+/// Opens a checkpoint for reading without waiting, and only if it is a
+/// regular file: another user's pipe in its place must not hang the launch.
+fn open_checkpoint(file: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(pleat_os::OPEN_WITHOUT_WAITING);
+    }
+    let opened = options.open(file)?;
+    if opened.metadata()?.is_file() {
+        Ok(opened)
+    } else {
+        Err(damaged())
+    }
 }
 
 /// Removes the checkpoints of `document` in `session` up to `revision`.

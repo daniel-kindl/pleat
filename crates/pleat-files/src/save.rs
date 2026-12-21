@@ -66,6 +66,14 @@ fn save_steps(
     let target = resolve(path)?;
     let existing = open_existing(&target)?;
     let existed = existing.is_some();
+    if private && existed {
+        // Replacing would keep that file's permissions: whoever made it could
+        // read the private text.
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "a private file must be new, and this one exists",
+        ));
+    }
     let (temporary, file) = create_temporary(&target, existed || private)?;
     let written = write_temporary(file, bytes, existing.as_ref(), hook);
     // The old file's handle is not needed past this point. (On Windows it

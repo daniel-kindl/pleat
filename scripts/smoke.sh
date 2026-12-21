@@ -54,6 +54,17 @@ click_when_waiting() {
   done
 }
 
+# The path as the program reads it. Git Bash passes environment variables
+# unconverted, so pleat.exe would read /tmp/x as C:\tmp\x: convert it.
+# Usage: native_path <path>
+native_path() {
+  if [[ $compositor == Windows ]]; then
+    cygpath -w "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 # Fails unless every recovery session in a store ended cleanly: after a
 # window closes, the next launch offers nothing. Usage: check_closed <store>
 # <case name>
@@ -87,7 +98,7 @@ run_case() {
     click_when_waiting "$work/$name.log" &
     clicker=$!
   fi
-  PLEAT_RECOVERY_DIR=$recovery PLEAT_SMOKE_SCRIPT=$work/$name.script \
+  PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
@@ -244,7 +255,7 @@ printf 'original text\n' >"$work/recover.txt"
 cp "$work/recover.txt" "$work/recover-expected.txt"
 printf 'compositor %s\ntype edited \nwait 6000\ncrash\n' "$compositor" >"$work/crash.script"
 status=0
-PLEAT_RECOVERY_DIR=$work/recovery-kill PLEAT_SMOKE_SCRIPT=$work/crash.script \
+PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-kill") PLEAT_SMOKE_SCRIPT=$work/crash.script \
   timeout 180 "$binary" "$work/recover.txt" >"$work/crash.log" 2>&1 || status=$?
 cat "$work/crash.log"
 if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/crash.log"; then

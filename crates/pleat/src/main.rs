@@ -23,7 +23,12 @@ use crate::editor::Editor;
 fn main() -> ExitCode {
     let process_start = Instant::now();
     let mut arguments = std::env::args_os().skip(1);
-    let mut path = arguments.next().map(PathBuf::from);
+    // Absolute from the start: a recovery checkpoint of the document must
+    // name this file even if a later launch runs in another folder.
+    let mut path = arguments
+        .next()
+        .map(PathBuf::from)
+        .map(|path| std::path::absolute(&path).unwrap_or(path));
     if arguments.next().is_some() {
         eprintln!("usage: pleat [FILE]");
         return ExitCode::from(2);

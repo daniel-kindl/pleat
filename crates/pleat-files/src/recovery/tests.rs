@@ -25,9 +25,11 @@ fn folder(name: &str) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
+/// A checkpoint of `text`. The path is made absolute as the store makes it,
+/// so `/a.txt` gets a drive on Windows.
 fn text(path: &str, text: &str) -> Checkpoint {
     Checkpoint {
-        path: Some(PathBuf::from(path)),
+        path: Some(std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))),
         format: FileFormat::default(),
         text: text.to_owned(),
     }
@@ -180,7 +182,7 @@ fn after_a_crash_the_next_launch_offers_the_latest_text() -> io::Result<()> {
     let orphans = orphans(&next)?;
     assert_eq!(orphans.len(), 1);
     assert_eq!(orphans[0].read()?, text("/a.txt", "one two"));
-    assert_eq!(orphans[0].path()?, Some(PathBuf::from("/a.txt")));
+    assert_eq!(orphans[0].path()?, text("/a.txt", "").path);
     next.discard(&orphans[0])?;
     assert_eq!(next.orphans()?, Vec::new());
     next.close()?;
@@ -510,5 +512,88 @@ fn a_checkpoint_file_is_private_to_the_user() -> io::Result<()> {
     for broad in ["Users", "Everyone", "Authenticated Users"] {
         assert!(!listing.contains(broad), "{listing}");
     }
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn only_the_names_the_store_writes_are_removed() -> io::Result<()> {
+    let root = folder("names")?;
+    let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
+    let session = crashed.session.clone();
+    written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "x")))?;
+    for name in [
+        "notes.checkpoint",
+        "01-1.checkpoint",
+        "+1-2.checkpoint",
+        ".pleat-x.pleat-save",
+    ] {
+        fs::write(session.join(name), "not ours")?;
+    }
+    crash(crashed);
+    let next = Store::open(&root, super::DEFAULT_CAP)?;
+    let found = orphans(&next)?;
+    assert_eq!(found.len(), 1);
+    next.discard(&found[0])?;
+    for name in [
+        "notes.checkpoint",
+        "01-1.checkpoint",
+        "+1-2.checkpoint",
+        ".pleat-x.pleat-save",
+    ] {
+        assert_eq!(fs::read(session.join(name))?, b"not ours", "{name}");
+    }
+    fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_named_like_a_checkpoint_does_not_hang_the_launch() -> io::Result<()> {
+    let root = folder("fifo")?;
+    let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
+    let session = crashed.session.clone();
+    written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "x")))?;
+    let status = std::process::Command::new("mkfifo")
+        .arg(session.join("1-2.checkpoint"))
+        .status()?;
+    assert!(status.success());
+    crash(crashed);
+    let next = Store::open(&root, super::DEFAULT_CAP)?;
+    // The pipe is not a checkpoint: the real one is offered and read.
+    assert_eq!(offered(&next)?, vec!["x".to_owned()]);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_private_save_refuses_a_file_that_exists() -> io::Result<()> {
+    let root = folder("private-exists")?;
+    let file = root.join("1-1.checkpoint");
+    fs::write(&file, "someone else's")?;
+    let error = crate::save_private(&file, b"secret");
+    assert_eq!(
+        error.map_err(|error| error.kind()),
+        Err(io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(fs::read(&file)?, b"someone else's");
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn older_revisions_of_a_running_session_make_room_its_latest_stays() -> io::Result<()> {
+    let root = folder("live-evict")?;
+    let cap = 300;
+    let mut running = Store::open(&root, cap)?;
+    written(running.checkpoint(DocumentId(1), 1, sized("live-old", 100)))?;
+    std::thread::sleep(Duration::from_millis(20));
+    written(running.checkpoint(DocumentId(1), 2, sized("live-new", 100)))?;
+    let mut store = Store::open(&root, cap)?;
+    written(store.checkpoint(DocumentId(1), 1, sized("mine", 100)))?;
+    written(store.checkpoint(DocumentId(2), 1, sized("other", 100)))?;
+    assert_eq!(names(stored(&root)?), ["live-new", "mine", "other"]);
+    // Only latest checkpoints are left: the next one is skipped.
+    assert_eq!(
+        store.checkpoint(DocumentId(3), 1, sized("more", 100))?,
+        Outcome::Skipped(vec![DocumentId(3)])
+    );
+    drop(running);
     fs::remove_dir_all(root)
 }
