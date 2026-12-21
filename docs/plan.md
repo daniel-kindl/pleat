@@ -3,7 +3,7 @@
 Issue: none
 Specification: [spec.md](spec.md) 0.3.4, APPROVED (requirement text @ 378acf0).
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
-Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
