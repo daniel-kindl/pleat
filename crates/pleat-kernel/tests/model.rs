@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use pleat_kernel::{RopeStorage, Selection, TextBuffer, TextStorage};
+use pleat_kernel::{ChunkedStorage, RopeStorage, Selection, TextBuffer, TextStorage};
 use unicode_segmentation::UnicodeSegmentation;
 
 const SEEDS: u64 = 100;
@@ -325,6 +325,26 @@ fn assert_same<S: TextStorage>(buffer: &TextBuffer<S>, model: &Model, context: &
             Some(range),
             "line {line} after {context}"
         );
+        for offset in [range.start, range.end] {
+            assert_eq!(
+                buffer.line_of(offset),
+                Ok(line),
+                "line of {offset} after {context}"
+            );
+        }
+    }
+    for offset in [model.selection.anchor(), model.selection.head()] {
+        let utf16 = model.text[..offset].encode_utf16().count();
+        assert_eq!(
+            buffer.offset_to_utf16(offset),
+            Ok(utf16),
+            "UTF-16 offset of {offset} after {context}"
+        );
+        assert_eq!(
+            buffer.utf16_to_offset(utf16),
+            offset,
+            "offset of UTF-16 {utf16} after {context}"
+        );
     }
     assert_eq!(
         buffer.len_utf16(),
@@ -357,6 +377,15 @@ fn assert_same<S: TextStorage>(buffer: &TextBuffer<S>, model: &Model, context: &
 #[test]
 fn rope_storage_matches_the_string_model() {
     random_edits_match_the_string_model::<RopeStorage>();
+}
+
+#[test]
+fn chunked_storage_matches_the_string_model() {
+    // Tiny chunks put clusters, CRLF and edits across chunk edges; the
+    // default size checks the normal case.
+    random_edits_match_the_string_model::<ChunkedStorage<4>>();
+    random_edits_match_the_string_model::<ChunkedStorage<64>>();
+    random_edits_match_the_string_model::<ChunkedStorage>();
 }
 
 fn random_edits_match_the_string_model<S: TextStorage>() {

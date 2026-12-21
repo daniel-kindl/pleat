@@ -11,12 +11,14 @@
 //! backend: [`Buffer`] uses the rope, and another backend gives the same edit
 //! semantics through [`TextBuffer`] (R-006).
 
+mod chunked;
 mod grapheme;
 mod storage;
 
 use std::fmt;
 use std::ops::Range;
 
+pub use chunked::ChunkedStorage;
 pub use storage::{RopeStorage, TextStorage};
 
 /// A selection: the anchor stays fixed while the head (the caret) moves.
