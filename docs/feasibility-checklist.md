@@ -354,6 +354,7 @@ owner's run and fills no cell of the run record.
 | --- | --- | --- | --- |
 | 2026-12-20 | Bazzite 45.20261207, KDE Plasma Wayland, DP-1 1920x1080 at 144 Hz, scale 1, US layout | 2c5c97e | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no input method runs in the session and Mozc is not installed |
 | 2026-12-20/21 (around midnight) | The owner's notebook: Windows 11 Pro 26300, AMD Radeon Graphics (driver 31.0.12016.9), 1920x1080 at 60 Hz, scale 150 %, US layout, AC power | 9086fa0 | Items 1–3 and 5–10 met their required results with injected input. Item 4 not performed: no Japanese IME is installed |
+| 2026-12-21 | Bazzite 45, KDE Plasma 6.8.4 Wayland, IBus 1.5.35 with Anthy (ibus-anthy 1.5.18, already installed), US layout | 9c28259 | Item 4 met its required results with injected input; KWrite as a control gave the same results |
 
 Findings of the Bazzite pre-run:
 
@@ -393,3 +394,19 @@ Findings of the notebook pre-run:
   status bar taller.
 - Not performed: item 2 at a second scaling (display settings stay as they
   are), item 3 step 5 (the US layout has no dead key or AltGr character).
+
+Findings of the Bazzite item 4 run (2026-12-21):
+
+- **Setup:** IBus with the Anthy engine, which the checklist does not name
+  (it names Mozc). For the run, KWin's input method was set to IBus and then
+  restored.
+- **Commit:** `nihongo`, Space, Enter inserted `日本語` once at the caret; the
+  saved line held no romaji or preedit.
+- **Cancel:** `kanji`, Space, then Escape three times left the buffer as it
+  was.
+- **Arrow during composition:** `a`, Left, Enter committed `あ` once.
+- **Observed:** the preedit shows inline at the caret, underlined; the
+  converted text shows inline, highlighted. The first Space converts in place
+  without a candidate window.
+- Not performed: the Microsoft IME on Windows (no Japanese IME on the
+  notebook).
