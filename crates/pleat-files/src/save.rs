@@ -48,27 +48,20 @@ pub(crate) fn save_with(
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<()> {
     let target = resolve(path)?;
-    let existing = match fs::metadata(&target) {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    if let Some(metadata) = &existing {
-        if !metadata.is_file() {
-            // A FIFO or a device would block or misbehave on open.
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "it is not a regular file",
-            ));
-        }
-        check_writable(&target)?;
-    }
-    let (temporary, file) = create_temporary(&target, existing.is_some())?;
-    let result = write_temporary(file, &target, bytes, existing.as_ref(), hook)
-        .and_then(|()| replace(&temporary, &target, existing.is_some()))
+    let existing = open_existing(&target)?;
+    let existed = existing.is_some();
+    let (temporary, file) = create_temporary(&target, existed)?;
+    let written = write_temporary(file, bytes, existing.as_ref(), hook);
+    // The old file's handle is not needed past this point. (On Windows it
+    // was closed in `open_existing`, so ReplaceFileW finds nobody holding
+    // the file.)
+    #[cfg(target_os = "linux")]
+    drop(existing);
+    let result = written
+        .and_then(|()| replace(&temporary, &target, existed))
         .and_then(|()| hook(Step::Renamed));
     match result {
-        Err(error) if existing.is_some() && !target.exists() => {
+        Err(error) if existed && !target.exists() => {
             // The OS removed the old file without putting the new one in its
             // place: the temporary file holds the only copy of the text.
             Err(io::Error::new(
@@ -105,18 +98,58 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Fails unless this user may write the existing file. A rename needs write
-/// access to the folder only, so it would replace a file the user may not
-/// write, a read-only one included.
-fn check_writable(target: &Path) -> io::Result<()> {
-    if fs::metadata(target)?.permissions().readonly() {
+/// The file a save replaces, opened once: its handle, not its path again,
+/// gives the metadata and the access list, so another process that swaps
+/// the file meanwhile cannot make the save block or copy the wrong file.
+struct Existing {
+    #[cfg(target_os = "linux")]
+    file: File,
+    #[cfg(unix)]
+    metadata: fs::Metadata,
+}
+
+/// Opens the existing target, or None for a new file. Fails unless it is a
+/// regular file this user may write: a rename needs write access to the
+/// folder only, so it would replace a file the user may not write, a
+/// read-only one included.
+fn open_existing(target: &Path) -> io::Result<Option<Existing>> {
+    let read_only = || io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only");
+    let mut options = OpenOptions::new();
+    // Opening for writing neither truncates nor changes the file.
+    options.read(true).write(true);
+    // A FIFO or a terminal must neither block the open nor become the
+    // process's terminal.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(pleat_os::OPEN_WITHOUT_WAITING);
+    }
+    let file = match options.open(target) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let bits = fs::metadata(target).is_ok_and(|metadata| metadata.permissions().readonly());
+            return Err(if bits { read_only() } else { error });
+        }
+        Err(error) => return Err(error),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the file is read-only",
+            io::ErrorKind::InvalidInput,
+            "it is not a regular file",
         ));
     }
-    // Opening for writing neither truncates nor changes the file.
-    OpenOptions::new().write(true).open(target).map(drop)
+    // Root may open a read-only file for writing; it stays read-only.
+    if metadata.permissions().readonly() {
+        return Err(read_only());
+    }
+    Ok(Some(Existing {
+        #[cfg(target_os = "linux")]
+        file,
+        #[cfg(unix)]
+        metadata,
+    }))
 }
 
 /// The folder of `target`, where the temporary file goes so the rename
@@ -190,9 +223,8 @@ fn create_new(path: &Path, private: bool) -> io::Result<File> {
 /// Writes the bytes, gives the file the target's mode and flushes it.
 fn write_temporary(
     mut file: File,
-    target: &Path,
     bytes: &[u8],
-    existing: Option<&fs::Metadata>,
+    existing: Option<&Existing>,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<()> {
     file.write_all(bytes)?;
@@ -202,10 +234,11 @@ fn write_temporary(
     // step gives it the old file's access. On Windows ReplaceFileW keeps
     // the attributes and the access list.
     #[cfg(unix)]
-    if let Some(metadata) = existing {
+    if let Some(existing) = existing {
+        let metadata = &existing.metadata;
         keep_owner(&file, metadata)?;
         #[cfg(target_os = "linux")]
-        pleat_os::copy_access_list(&File::open(target)?, &file).map_err(|error| {
+        pleat_os::copy_access_list(&existing.file, &file).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("the file's access list cannot be kept: {error}"),
@@ -217,8 +250,6 @@ fn write_temporary(
         // outside the file's group.
         keep_mode(&file, metadata)?;
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = target;
     #[cfg(not(unix))]
     let _ = existing;
     file.sync_all()?;

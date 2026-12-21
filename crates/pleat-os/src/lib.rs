@@ -52,6 +52,12 @@ pub fn replace_file(
     platform::replace_file(target, replacement, backup)
 }
 
+/// Open flags that make opening a file return at once and leave the
+/// process's terminal alone: `O_NONBLOCK | O_NOCTTY`. A save opens the file
+/// it replaces with them, so a FIFO swapped in for it cannot block.
+#[cfg(target_os = "linux")]
+pub const OPEN_WITHOUT_WAITING: i32 = libc::O_NONBLOCK | libc::O_NOCTTY;
+
 /// Gives `to` the POSIX access list of `from`: a save's temporary file
 /// takes the old file's named-user and named-group entries, which its mode
 /// cannot carry. When `from` has none, `to` loses any it inherited from its
