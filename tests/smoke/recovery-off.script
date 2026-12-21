@@ -1,0 +1,13 @@
+# A recovery store that cannot be created turns recovery off with a warning
+# that stays (plan increment 8d, R-001, R-009): scripts/smoke.sh points the
+# store into a regular file. Editing and saving still work.
+
+expect-status Recovery is off
+type X
+key f9
+expect-status F9 recovers edits after a crash: there are none
+expect-status Recovery is off
+key ctrl-s
+expect-status Saved
+expect-status Recovery is off
+close

@@ -10,4 +10,6 @@ key ctrl-s
 expect-status Cannot save
 expect-status write-failure.txt: the file is read-only. Ctrl+Shift+S: save as
 expect-modified
+# The unsaved edits are still protected by a recovery checkpoint (8d).
+wait-for-checkpoint
 close

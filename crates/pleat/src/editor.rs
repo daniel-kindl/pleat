@@ -6,6 +6,8 @@
 //! The kernel owns the text and the selection. This view lays out only the
 //! visible lines and keeps the scroll position.
 
+mod recovery;
+
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -15,8 +17,8 @@ use gpui::{
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     PathPromptOptions, Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine, SharedString, Size,
-    Style, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative,
-    rgb, rgba, size,
+    Style, Subscription, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*,
+    px, relative, rgb, rgba, size,
 };
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
@@ -24,6 +26,7 @@ use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
+pub use recovery::Recovery;
 
 actions!(
     editor,
@@ -59,6 +62,8 @@ actions!(
         SaveAsUtf8,
         ReopenWithNextEncoding,
         Dismiss,
+        Recover,
+        DiscardRecovery,
         Open,
         Copy,
         Cut,
@@ -103,6 +108,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", ReopenWithNextEncoding, None),
         KeyBinding::new("f8", SaveAsUtf8, None),
         KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("f9", Recover, None),
+        KeyBinding::new("shift-f9", DiscardRecovery, None),
         KeyBinding::new("ctrl-o", Open, None),
         KeyBinding::new("ctrl-c", Copy, None),
         KeyBinding::new("ctrl-x", Cut, None),
@@ -147,6 +154,18 @@ pub fn read_file(path: &Path) -> io::Result<Document> {
 }
 
 /// Reads an existing file in `encoding`, or in the detected one.
+/// Whether `text` differs from what its file holds: `file` is the file's
+/// text, or None for an untitled document. A file that does not exist yet,
+/// like an untitled document, holds nothing; one that cannot be read
+/// counts as different, so nothing is lost on a guess.
+fn differs_from_file(text: &str, file: Option<io::Result<String>>) -> bool {
+    match file {
+        Some(Ok(file)) => file != text,
+        Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => true,
+        None | Some(Err(_)) => !text.is_empty(),
+    }
+}
+
 fn read_file_as(path: &Path, encoding: Option<TextEncoding>) -> io::Result<Document> {
     let decoded = pleat_files::decode(std::fs::read(path)?, encoding);
     Ok(Document {
@@ -234,6 +253,24 @@ pub struct Editor {
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
+    /// Recovery checkpoints of the document, and the offer of what a crash
+    /// left.
+    recovery: Recovery,
+    /// The focus, window and quit hooks of the recovery checkpoints.
+    subscriptions: Vec<Subscription>,
+}
+
+/// The status line: the position, then the recovery notice, which stays
+/// until its cause is gone, then the last message. A message never replaces
+/// the notice (spec R-009).
+fn status_text(position: String, notice: Option<&str>, message: &str) -> String {
+    let mut line = position;
+    for part in notice.into_iter().chain([message]) {
+        if !part.is_empty() {
+            line = format!("{line}  ·  {part}");
+        }
+    }
+    line
 }
 
 /// The encoding's name, and whether a BOM is written.
@@ -267,7 +304,12 @@ const SAMPLE_PLUGIN: &str = "uppercase.wasm";
 
 impl Editor {
     /// A view over `document`, saved to `path`.
-    pub fn new(document: Document, path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        document: Document,
+        path: Option<PathBuf>,
+        recovery: Recovery,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let status = document
             .read_only
             .map_or_default(|reason| read_only_warning(reason, document.format));
@@ -290,7 +332,39 @@ impl Editor {
             mouse_ups: 0,
             plugin: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
+            recovery,
+            subscriptions: Vec::new(),
         }
+    }
+
+    /// Hooks the recovery checkpoints to `window`: a checkpoint when the
+    /// text or the window loses the focus, and a clean end of the session
+    /// when the app quits.
+    pub fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let blur = cx.on_blur(&self.focus_handle, window, |editor, _, cx| {
+            editor.checkpoint_on_focus_loss(cx);
+        });
+        let activation = cx.observe_window_activation(window, |editor, window, cx| {
+            if !window.is_window_active() {
+                editor.checkpoint_on_focus_loss(cx);
+            }
+        });
+        // GPUI reports a blur only in the active window; in one that never
+        // became active, as under X11 without a window manager, the focus
+        // can still leave the text, and this catches it.
+        let focus_lost = cx.on_focus_lost(window, |editor, _, cx| {
+            editor.checkpoint_on_focus_loss(cx);
+        });
+        self.close_recovery_on_quit(cx);
+        self.subscriptions = vec![blur, activation, focus_lost];
+    }
+
+    /// The document's name in messages: its file, or "untitled".
+    fn document_name(&self) -> String {
+        self.target.path().map_or_else(
+            || "the untitled document".to_owned(),
+            |path| path.display().to_string(),
+        )
     }
 
     /// The window title: the file name, or "untitled".
@@ -625,6 +699,18 @@ impl Editor {
                 .is_ok_and(|file| file.buffer.text() == self.buffer.text())
     }
 
+    /// Whether showing other text would lose edits: text that differs from
+    /// the file, or any text in an untitled document.
+    fn has_edits_to_lose(&self) -> bool {
+        if !self.is_modified() {
+            return false;
+        }
+        let file = self.target.path().map(|path| {
+            read_file_as(path, Some(self.target.format().encoding)).map(|file| file.buffer.text())
+        });
+        differs_from_file(&self.buffer.text(), file)
+    }
+
     /// Whether the buffer changed since it was opened or last saved, for the
     /// smoke driver.
     pub fn is_modified(&self) -> bool {
@@ -705,20 +791,32 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.start_recovery_document(cx);
         self.saved_revision = document.buffer.revision();
-        self.buffer = document.buffer;
         self.target.opened(path, document.format);
-        self.read_only = document.read_only;
-        self.scroll_lines = 0.;
-        self.scroll_x = px(0.);
-        self.layout = None;
-        window.set_window_title(&self.title());
-        self.text_changed(window, cx);
+        self.show_buffer(document.buffer, document.read_only, window, cx);
         self.status = match self.read_only {
             Some(reason) => read_only_warning(reason, self.target.format()),
             None => format!("Opened {}", self.path_display()),
         }
         .into();
+    }
+
+    /// Shows `buffer` in place of the current text, from the top.
+    fn show_buffer(
+        &mut self,
+        buffer: Buffer,
+        read_only: Option<ReadOnlyReason>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.buffer = buffer;
+        self.read_only = read_only;
+        self.scroll_lines = 0.;
+        self.scroll_x = px(0.);
+        self.layout = None;
+        window.set_window_title(&self.title());
+        self.text_changed(window, cx);
     }
 
     /// Identifies what the view shows: the document and its revision. Each
@@ -760,6 +858,7 @@ impl Editor {
         match self.target.save(path.clone(), format, &self.buffer.text()) {
             Ok(()) => {
                 self.saved_revision = self.buffer.revision();
+                self.forget_checkpoints(self.saved_revision, cx);
                 self.status = format!("Saved {shown} as {}", format_name(format)).into();
                 window.set_window_title(&self.title());
                 cx.notify();
@@ -777,6 +876,11 @@ impl Editor {
                 );
             }
         }
+    }
+
+    /// Whether the text starts with `prefix`, for the smoke driver.
+    pub fn text_starts_with(&self, prefix: &str) -> bool {
+        self.buffer.text().starts_with(prefix)
     }
 
     /// The status line as drawn, for the smoke driver.
@@ -929,6 +1033,7 @@ impl Editor {
         self.target.withdraw_offer();
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
+        self.schedule_checkpoint(cx);
         cx.notify();
     }
 
@@ -1062,6 +1167,8 @@ impl EntityInputHandler for Editor {
         self.replace(range, text);
         self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
+        // Typed text comes this way, not through text_changed.
+        self.schedule_checkpoint(cx);
         cx.notify();
     }
 
@@ -1092,6 +1199,7 @@ impl EntityInputHandler for Editor {
             self.set_selection(Selection::new(selected.start, selected.end));
         }
         window.notify_text_input_changed(&self.focus_handle);
+        self.schedule_checkpoint(cx);
         cx.notify();
     }
 
@@ -1174,6 +1282,8 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::save_as_utf8))
                     .on_action(cx.listener(Self::reopen_with_next_encoding))
                     .on_action(cx.listener(Self::dismiss))
+                    .on_action(cx.listener(Self::recover))
+                    .on_action(cx.listener(Self::discard_recovery))
                     .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
                     .on_action(cx.listener(Self::copy))
                     .on_action(cx.listener(Self::cut))
@@ -1212,11 +1322,7 @@ impl Editor {
             self.buffer.line_count(),
             format_name(self.target.format())
         );
-        if self.status.is_empty() {
-            position.into()
-        } else {
-            format!("{position}  ·  {}", self.status).into()
-        }
+        status_text(position, self.recovery_notice().as_deref(), &self.status).into()
     }
 }
 
@@ -1639,9 +1745,43 @@ fn load_sample_plugin() -> Result<(WasmiRuntime, PluginId), String> {
 mod tests {
     use gpui::px;
 
+    #[test]
+    fn text_differs_from_its_file_only_when_edits_would_be_lost() {
+        use std::io;
+        let missing = || Some(Err(io::Error::from(io::ErrorKind::NotFound)));
+        let unreadable = || Some(Err(io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert!(!super::differs_from_file("a", Some(Ok("a".to_owned()))));
+        assert!(super::differs_from_file("a", Some(Ok("b".to_owned()))));
+        // A file not created yet holds nothing, as an untitled document.
+        assert!(!super::differs_from_file("", missing()));
+        assert!(super::differs_from_file("a", missing()));
+        assert!(!super::differs_from_file("", None));
+        assert!(super::differs_from_file("a", None));
+        assert!(super::differs_from_file("", unreadable()));
+    }
+
     use std::io;
 
-    use super::{horizontal_scroll, load, read_file};
+    use super::{horizontal_scroll, load, read_file, status_text};
+
+    #[test]
+    fn a_message_never_replaces_the_recovery_notice() {
+        let position = || "Line 1, 1 lines  ·  UTF-8".to_owned();
+        let notice = || Some("Warning: not protected");
+        assert_eq!(
+            status_text(position(), notice(), "Saved a.txt"),
+            "Line 1, 1 lines  ·  UTF-8  ·  Warning: not protected  ·  Saved a.txt"
+        );
+        assert_eq!(
+            status_text(position(), notice(), ""),
+            "Line 1, 1 lines  ·  UTF-8  ·  Warning: not protected"
+        );
+        assert_eq!(
+            status_text(position(), None, "Saved a.txt"),
+            "Line 1, 1 lines  ·  UTF-8  ·  Saved a.txt"
+        );
+        assert_eq!(status_text(position(), None, ""), position());
+    }
 
     #[test]
     fn only_the_startup_file_may_be_missing() {

@@ -23,7 +23,12 @@ use crate::editor::Editor;
 fn main() -> ExitCode {
     let process_start = Instant::now();
     let mut arguments = std::env::args_os().skip(1);
-    let mut path = arguments.next().map(PathBuf::from);
+    // Absolute from the start: a recovery checkpoint of the document must
+    // name this file even if a later launch runs in another folder.
+    let mut path = arguments
+        .next()
+        .map(PathBuf::from)
+        .map(|path| std::path::absolute(&path).unwrap_or(path));
     if arguments.next().is_some() {
         eprintln!("usage: pleat [FILE]");
         return ExitCode::from(2);
@@ -113,7 +118,11 @@ fn open_window(
         ..WindowOptions::default()
     };
     let opening = cx.open_window(options, |window, cx| {
-        let editor = cx.new(|cx| Editor::new(document, path, cx));
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(document, path, editor::Recovery::start(), cx);
+            editor.watch(window, cx);
+            editor
+        });
         window.set_window_title(&editor.read(cx).title());
         // Focus before the first frame, so that frame accepts input.
         window.focus(&editor.focus_handle(cx), cx);

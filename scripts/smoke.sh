@@ -54,11 +54,41 @@ click_when_waiting() {
   done
 }
 
-# Runs one script on a file and checks the exit status, the driver's report
-# and the saved bytes. With click=yes, the script waits for one real click
-# first. Usage: [click=yes] run_case <name> <input> <expected> <script>
+# The path as the program reads it. Git Bash passes environment variables
+# unconverted, so pleat.exe would read /tmp/x as C:\tmp\x: convert it.
+# Usage: native_path <path>
+native_path() {
+  if [[ $compositor == Windows ]]; then
+    # cygpath fails on a path under a regular file (the recovery-off case):
+    # convert the parent, then add the last name.
+    cygpath -w "$1" 2>/dev/null ||
+      printf '%s\\%s\n' "$(native_path "$(dirname "$1")")" "$(basename "$1")"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Fails unless every recovery session in a store ended cleanly: after a
+# window closes, the next launch offers nothing. Usage: check_closed <store>
+# <case name>
+check_closed() {
+  local session
+  for session in "$1"/*/; do
+    if [[ -d $session && ! -f ${session}closed ]]; then
+      echo "smoke: FAIL ($2): the recovery session $session did not end cleanly" >&2
+      exit 1
+    fi
+  done
+}
+
+# Runs one script on a file and checks the exit status, the driver's report,
+# the saved bytes and that the recovery session ended cleanly. Each case has
+# its own recovery store, unless store= names one. With click=yes, the
+# script waits for one real click first. Usage: [click=yes] [store=<folder>]
+# run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
+  local recovery=${store:-$work/recovery-$name}
   {
     printf 'compositor %s\n' "$compositor"
     if [[ ${click:-} == yes ]]; then
@@ -71,8 +101,8 @@ run_case() {
     click_when_waiting "$work/$name.log" &
     clicker=$!
   fi
-  PLEAT_SMOKE_SCRIPT=$work/$name.script timeout 180 "$binary" "$input" \
-    >"$work/$name.log" 2>&1 || status=$?
+  PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
+    timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
   fi
@@ -90,6 +120,7 @@ run_case() {
     diff "$expected" "$input" | head -20 >&2 || true
     exit 1
   fi
+  check_closed "$recovery" "$name"
   echo "smoke: ok ($compositor, $name): saved bytes match"
 }
 
@@ -219,6 +250,33 @@ case $compositor in
   Windows) attrib -r "$(cygpath -w "$work/write-failure.txt")" ;;
   *) chmod u+w "$work/write-failure.txt" ;;
 esac
+
+# Recovery after a kill (plan increment 8d, R-009, AC-009): the first launch
+# types, waits 6 s after the last edit and ends at once, as a kill does; the
+# next launch offers the edits and recovers them, and the file is unchanged.
+printf 'original text\n' >"$work/recover.txt"
+cp "$work/recover.txt" "$work/recover-expected.txt"
+printf 'compositor %s\ntype edited \nwait 6000\ncrash\n' "$compositor" >"$work/crash.script"
+status=0
+PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-kill") PLEAT_SMOKE_SCRIPT=$work/crash.script \
+  timeout 180 "$binary" "$work/recover.txt" >"$work/crash.log" 2>&1 || status=$?
+cat "$work/crash.log"
+if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/crash.log"; then
+  echo "smoke: FAIL (crash): pleat did not end at the crash step (status $status)" >&2
+  exit 1
+fi
+store=$work/recovery-kill run_case recover "$work/recover.txt" "$work/recover-expected.txt" "$here/../tests/smoke/recover.script"
+
+# Losing the focus checkpoints the edits at once; they stay unsaved.
+printf 'focus\n' >"$work/focus-loss.txt"
+cp "$work/focus-loss.txt" "$work/focus-loss-expected.txt"
+run_case focus-loss "$work/focus-loss.txt" "$work/focus-loss-expected.txt" "$here/../tests/smoke/focus-loss.script"
+
+# A store that cannot be created, as in a read-only installation: recovery
+# is off with a warning that stays, and saving works (R-001, R-009).
+printf 'off\n' >"$work/recovery-off.txt"
+printf 'Xoff\n' >"$work/recovery-off-expected.txt"
+store=$work/recovery-off.txt/recovery run_case recovery-off "$work/recovery-off.txt" "$work/recovery-off-expected.txt" "$here/../tests/smoke/recovery-off.script"
 
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.

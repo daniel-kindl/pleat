@@ -66,6 +66,15 @@ impl SaveTarget {
         self.document += 1;
     }
 
+    /// Recovered edits replace the document: they save to `path`, if any,
+    /// in `format`.
+    pub fn recovered(&mut self, path: Option<PathBuf>, format: FileFormat) {
+        self.path = path;
+        self.format = format;
+        self.utf8_offer = None;
+        self.document += 1;
+    }
+
     /// A save to `path` was refused because the format cannot represent the
     /// text: Save as UTF-8 now goes there.
     pub fn refused(&mut self, path: PathBuf) {

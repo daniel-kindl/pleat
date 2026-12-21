@@ -25,7 +25,7 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// The suffix of every temporary file a save creates. A leftover one, after
 /// a crash, is never the document: its name differs from the target's.
-const TEMPORARY_SUFFIX: &str = ".pleat-save";
+pub(crate) const TEMPORARY_SUFFIX: &str = ".pleat-save";
 
 /// Saves `bytes` to `path` atomically, keeping the file's permissions. A
 /// symbolic link stays a link: the file it points to is replaced.
@@ -40,6 +40,13 @@ pub fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     save_with(path, bytes, &mut |_| Ok(()))
 }
 
+/// [`save`] for a file only this user may read, even when it is new: a
+/// recovery checkpoint, which holds a document's text. Without `private`,
+/// a new file gets the folder's default permissions.
+pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    save_steps(path, bytes, true, &mut |_| Ok(()))
+}
+
 /// [`save`], calling `hook` after each step. An error from the hook stops
 /// the save there, as a crash would, but removes the temporary file.
 pub(crate) fn save_with(
@@ -47,10 +54,27 @@ pub(crate) fn save_with(
     bytes: &[u8],
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<()> {
+    save_steps(path, bytes, false, hook)
+}
+
+fn save_steps(
+    path: &Path,
+    bytes: &[u8],
+    private: bool,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> io::Result<()> {
     let target = resolve(path)?;
     let existing = open_existing(&target)?;
     let existed = existing.is_some();
-    let (temporary, file) = create_temporary(&target, existed)?;
+    if private && existed {
+        // Replacing would keep that file's permissions: whoever made it could
+        // read the private text.
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "a private file must be new, and this one exists",
+        ));
+    }
+    let (temporary, file) = create_temporary(&target, existed || private)?;
     let written = write_temporary(file, bytes, existing.as_ref(), hook);
     // The old file's handle is not needed past this point. (On Windows it
     // was closed in `open_existing`, so ReplaceFileW finds nobody holding
@@ -184,10 +208,10 @@ fn folder_of(target: &Path) -> &Path {
 
 /// Creates a new temporary file next to `target`. Its name is short and
 /// does not repeat the document's, so a name at the file system's length
-/// limit still leaves room for it. When it replaces an existing file, only
-/// the owner may read it until it takes the file's permissions: a crash
-/// must not leave a private text readable by others.
-fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)> {
+/// limit still leaves room for it. When `private`, as when it replaces an
+/// existing file, only the owner may read it until it takes the file's
+/// permissions: a crash must not leave a private text readable by others.
+fn create_temporary(target: &Path, private: bool) -> io::Result<(PathBuf, File)> {
     loop {
         let number = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
         let temporary = folder_of(target).join(format!(
@@ -199,7 +223,7 @@ fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)
             // place would not be atomic.
             continue;
         }
-        match create_new(&temporary, existing) {
+        match create_new(&temporary, private) {
             Ok(file) => return Ok((temporary, file)),
             // A leftover of an earlier crash of a process with the same id.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -430,13 +454,20 @@ mod tests {
 
     use super::{Step, TEMPORARY_SUFFIX, same_name, save, save_with};
 
-    /// A fresh, empty folder for one test.
+    /// A new, empty folder for one test. It is created here, never reused: a
+    /// folder that exists already is an error, so a test never deletes what
+    /// it did not make.
     fn folder(name: &str) -> io::Result<PathBuf> {
-        let folder = std::env::temp_dir().join(format!("pleat-save-{}-{name}", std::process::id()));
-        if folder.exists() {
-            fs::remove_dir_all(&folder)?;
-        }
-        fs::create_dir_all(&folder)?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "pleat-save-{}-{nanos}-{number}-{name}",
+            std::process::id()
+        ));
+        fs::create_dir(&folder)?;
         Ok(folder)
     }
 
