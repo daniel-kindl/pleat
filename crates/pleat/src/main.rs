@@ -21,6 +21,22 @@ use crate::editor::Editor;
 
 fn main() -> ExitCode {
     let process_start = Instant::now();
+    if let Some(probe) = std::env::var_os("PLEAT_SIZE_PROBE") {
+        let bytes = std::fs::read(probe).unwrap_or_default();
+        let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+        detector.feed(&bytes, true);
+        let guess = detector.guess(None, chardetng::Utf8Detection::Allow);
+        let mut total = guess.decode(&bytes).0.len();
+        for encoding in [encoding_rs::WINDOWS_1252, encoding_rs::SHIFT_JIS, encoding_rs::GB18030, encoding_rs::EUC_KR, encoding_rs::UTF_16LE, encoding_rs::UTF_16BE] {
+            let text = encoding.decode_without_bom_handling(&bytes).0;
+            let mut encoder = encoding.new_encoder();
+            let mut out = vec![0u8; text.len() * 4 + 16];
+            let (_, _, written) = encoder.encode_from_utf8_without_replacement(&text, &mut out, true);
+            total += written;
+        }
+        println!("{total}");
+        return ExitCode::SUCCESS;
+    }
     let mut arguments = std::env::args_os().skip(1);
     let mut path = arguments.next().map(PathBuf::from);
     if arguments.next().is_some() {
