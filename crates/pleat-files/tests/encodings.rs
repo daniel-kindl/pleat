@@ -90,8 +90,24 @@ fn line_endings_are_kept_as_they_are() {
             assert!(!text.contains('\n'), "cr: no LF appears");
         }
     }
+    // The mixed fixtures end their lines with LF, CRLF and CR in turn.
     let mixed = decode(read("utf-16be-bom-mixed.txt"), None).text;
-    assert!(mixed.contains("\r\n") && mixed.contains('\r') && mixed.contains('\n'));
+    let mut endings = Vec::new();
+    let bytes = mixed.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match (bytes[index], bytes.get(index + 1)) {
+            (b'\r', Some(b'\n')) => {
+                endings.push("crlf");
+                index += 1;
+            }
+            (b'\r', _) => endings.push("cr"),
+            (b'\n', _) => endings.push("lf"),
+            _ => {}
+        }
+        index += 1;
+    }
+    assert_eq!(endings, ["lf", "crlf", "cr"]);
 }
 
 #[test]
@@ -233,6 +249,23 @@ fn an_unrepresentable_character_is_named_with_its_line() {
         .err()
         .unwrap_or_else(|| panic!("encoding should fail"));
     assert_eq!((error.character, error.line), ('한', 1));
+}
+
+#[test]
+fn a_character_that_would_read_back_differently_is_unrepresentable() {
+    // The WHATWG encoders write these as bytes that decode to another
+    // character: ¥ and ‾ as ASCII \ and ~ in Shift_JIS, − as U+FF0D.
+    let format = FileFormat {
+        encoding: TextEncoding::ShiftJis,
+        bom: false,
+    };
+    for (text, character, line) in [("a\n¥", '¥', 2), ("‾", '‾', 1), ("x\r\ny\r−", '−', 3)]
+    {
+        let error = encode(text, format)
+            .err()
+            .unwrap_or_else(|| panic!("{character} should not save as Shift_JIS"));
+        assert_eq!((error.character, error.line), (character, line), "{text:?}");
+    }
 }
 
 #[test]

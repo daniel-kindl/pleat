@@ -343,6 +343,41 @@ fn encode_legacy(
     encoding: TextEncoding,
     out: &mut Vec<u8>,
 ) -> Result<(), Unrepresentable> {
+    let start = out.len();
+    map_legacy(text, encoding, out)?;
+    // The WHATWG encoders map some characters to bytes that decode to
+    // another one (Shift_JIS writes ¥ as 0x5C, which reads back as \).
+    // Such a character cannot be saved either: it would change silently.
+    let (decoded, _) = decode_body(encoding.codec(), &out[start..]);
+    if decoded == text {
+        return Ok(());
+    }
+    let (offset, character) = text
+        .char_indices()
+        .zip(decoded.chars())
+        .find(|&((_, original), read_back)| original != read_back)
+        .map_or_else(
+            || {
+                text.char_indices()
+                    .nth(decoded.chars().count())
+                    .unwrap_or((0, '\u{FFFD}'))
+            },
+            |(found, _)| found,
+        );
+    Err(Unrepresentable {
+        character,
+        line: line_of(text, offset),
+        encoding,
+    })
+}
+
+/// Encodes with the `encoding_rs` encoder; fails on the first character it
+/// has no bytes for.
+fn map_legacy(
+    text: &str,
+    encoding: TextEncoding,
+    out: &mut Vec<u8>,
+) -> Result<(), Unrepresentable> {
     let mut encoder = encoding.codec().new_encoder();
     let mut read = 0;
     loop {

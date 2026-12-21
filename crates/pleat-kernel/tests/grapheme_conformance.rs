@@ -37,8 +37,14 @@ fn stops_right(text: &str) -> Vec<usize> {
     let mut buffer = Buffer::from_text(text);
     let mut stops = vec![0];
     while buffer.selection().head() < text.len() {
+        let before = buffer.selection().head();
         buffer.move_right(false);
-        stops.push(buffer.selection().head());
+        let after = buffer.selection().head();
+        assert!(
+            after > before,
+            "{text:?}: the caret did not move right from {before}"
+        );
+        stops.push(after);
     }
     stops
 }
@@ -50,8 +56,14 @@ fn stops_left(text: &str) -> Vec<usize> {
         .unwrap_or_else(|error| panic!("{error}"));
     let mut stops = vec![text.len()];
     while buffer.selection().head() > 0 {
+        let before = buffer.selection().head();
         buffer.move_left(false);
-        stops.push(buffer.selection().head());
+        let after = buffer.selection().head();
+        assert!(
+            after < before,
+            "{text:?}: the caret did not move left from {before}"
+        );
+        stops.push(after);
     }
     stops.reverse();
     stops
