@@ -183,9 +183,56 @@ Work: iai-callgrind benchmarks of the kernel (insert and delete in the 10,000-li
 Verification: the injected-regression run is flagged, then closed unmerged; the gate passes on 7d's own pull request.
 Needs OK: a required-check change on `main` (adding the job as a required check is a branch-protection change).
 
+Done (2026-12-21): 7a–7d merged (#37, #38, #40, #41). AC-005 and AC-006 are PASS. The `instructions` CI job runs on every pull request; the injected +10 % regression in scratch pull request #42 was flagged and closed unmerged. Making the job a required check waits for the owner's OK.
+
 ### 8. Files and persistence (R-008, R-009, R-010a, R-011, R-047)
 Depends on: 7
-Work: encodings and detection, line-ending and BOM preservation, own UTF-16 encoder, unrepresentable-save handling, atomic save, recovery checkpoints and cap, undo budget, external change handling, single-instance endpoint. Can split into parallel increments per requirement after 7.
+Done when: 8a–8f are merged; AC-008 (its file parts; the Japanese IME stays with D-017's release gates), AC-009, AC-010a, AC-011 and AC-047 are PASS in `docs/evidence.md`, or each part that cannot run here has a named release-gate check.
+
+The kernel stays headless and UTF-8. A new crate `pleat-files` holds the file layer: decoding and encoding, atomic save, recovery checkpoints and external-change checks, all without GPUI, so each behavior has headless tests first. The prototype shows outcomes in its status line and takes choices by key; the full banners and dialogs come with the shell (increment 12). "Configurable" values (recovery cap, undo budget, autosave, reload prompt) are parameters of the file layer with the spec's defaults; the settings UI that sets them comes with the shell. Six slices, each one pull request. 8c and 8f do not depend on the others and can run in parallel.
+
+#### 8a. Encodings, BOM and line endings (R-008)
+Depends on: none in 8
+Tests first: a byte-exact round trip (open, edit nothing, save) of one fixture per encoding (UTF-8 with and without BOM, UTF-16LE and UTF-16BE with BOM, Windows-1252, Shift_JIS, GB18030, EUC-KR) and per line-ending style (LF, CRLF, CR, mixed); detection order: BOM, valid UTF-8, then the chardetng guess; reopening with an explicit encoding; a file with invalid bytes for its encoding opens read-only with a warning, and a save attempt does not write; a save whose text the target encoding cannot represent fails before the file is touched (byte-identical after), naming the first such character and its line; Save as UTF-8 from that state writes UTF-8. The pinned Unicode 16 grapheme break test data (`GraphemeBreakTest.txt`, checked in with its SHA-256) runs against the kernel's grapheme movement.
+Work: `pleat-files` with `decode(bytes, explicit: Option<Encoding>) -> Decoded { text, encoding, bom, read_only_reason }` and `encode`; encoding_rs for all encodings except UTF-16 output, which needs a small own encoder; chardetng for the guess. The kernel's text keeps the file's line endings as they are (7c already round-trips them); the BOM is kept as a flag, not as text. The editor opens and saves through `pleat-files`, shows the encoding and read-only state in the status line, reopens with an explicit encoding by a key, and on an unrepresentable save offers Save as UTF-8 or cancel by key.
+Verification: `cargo test -p pleat-files`; a smoke case for the read-only warning and for the unrepresentable save; size gate (encoding_rs is already in the binary through GPUI).
+Needs OK: none expected. New dependency chardetng 1.0.0 (Apache-2.0 OR MIT, released 2026-03-30). encoding_rs 0.8.44 becomes a direct dependency; its BSD-3-Clause part is in the license allowlist and needs a notice (AC-043).
+Risk: unicode-segmentation 1.13.3 implements Unicode 17, while AC-008 pins Unicode 16 test data. If cases fail on rules that changed in 17, that is a spec question for the owner (pin 17 data, or keep 16 with a recorded difference); the slice records the failing cases and does not change the spec itself.
+
+#### 8b. Atomic save and write failures (R-009 save, R-011 write failures)
+Depends on: 8a
+Tests first: a save writes a temporary file in the target directory, flushes it and renames it over the target; the file's permissions are kept (Unix mode; on Windows the attributes `ReplaceFileW` keeps); killing the process at each point of a save (a test hook between write, flush and rename, and a loop of kills at random times in a child process) leaves either the old or the new file complete, never a mix, and no stray temporary file is mistaken for the document; a read-only path, a permission error and a full disk (a small tmpfs on Linux in CI) each keep the buffer dirty and give an error that names the path and the reason.
+Work: `pleat-files::save` with the temporary-file protocol; on Windows `ReplaceFileW` for an existing target and `MoveFileExW` for a new one, in `pleat-os` (the crate that may use `unsafe`); the editor keeps the buffer dirty on failure and says why in the status line.
+Verification: `cargo test -p pleat-files` on Linux and Windows CI; the kill loop on Linux.
+Needs OK: none.
+
+#### 8c. Undo budget (R-010a)
+Depends on: none in 8 (kernel only)
+Tests first: the AC-010a property test: without eviction, full undo restores the original text; after eviction, full undo restores the state just before the oldest kept transaction; full redo restores the final text in both cases; over the budget, the oldest whole transactions go first and the current text never changes; a reopened document has an empty history.
+Work: the kernel counts the bytes each undo transaction holds and evicts the oldest whole transactions over a budget (default 64 MB, set by a constructor parameter).
+Verification: `cargo test -p pleat-kernel`; the instruction gate (undo is benchmarked).
+Needs OK: none.
+
+#### 8d. Recovery checkpoints (R-009 recovery)
+Depends on: 8b
+Tests first, headless with a controllable clock: a dirty document (also untitled) is checkpointed 2 s after the last edit, at most 5 s after any edit while typing goes on, and on focus loss; each checkpoint is flushed to disk; at the 256 MB cap, eviction removes checkpoints of closed or saved documents first, then older revisions of dirty documents, never the latest checkpoint of a dirty document; when eviction cannot free enough, the existing checkpoints stay, the new one is skipped, a warning names the documents whose latest edits are unprotected, and checkpointing resumes when space is free. E2E: kill the prototype 6 s after the last edit; the relaunch offers recovery with the latest text, and the original file is unchanged.
+Work: a checkpoint store in the per-user data directory (XDG data home on Linux, `%LOCALAPPDATA%` on Windows), one directory per installation; the editor's timers and focus hook; a recovery offer at launch (keys: recover or discard).
+Verification: tests; a smoke case with the kill and the recovery.
+Needs OK: none.
+
+#### 8e. External changes and autosave (R-011, R-009 autosave)
+Depends on: 8b, 8d
+Tests first: before each save, the file's modification time and size are compared with the values at open or last save; a clean buffer whose file changed reloads and says so (or prompts, by parameter); a dirty buffer keeps its edits and offers Compare, Reload (after a confirmation that discards the edits), Save As and Overwrite; a deleted file leaves the buffer open, marked dirty and deleted; a save after a conflict happens only through one of those explicit choices; autosave (off by default) saves 30 s after the last edit and never overwrites a conflict.
+Work: notify 9.0.0 (CC0-1.0, released 2026-11-21; 9.0.1 is held back by the 14-day rule) watches the open file, and the check before each save covers what a watcher can miss; the prototype shows the conflict in the status line with the choices on keys. Compare opens the file's current text read-only in a second window.
+Verification: tests; smoke cases for a clean reload, a dirty conflict and a deleted file.
+Needs OK: none expected (new dependency notify, CC0-1.0, already allowed).
+
+#### 8f. Single instance (R-047)
+Depends on: none in 8
+Tests first: a second launch with a file argument forwards it to the running process and exits; after the first process is killed, the next launch becomes the running process (no lock file); forwarding works from a read-only installation directory; a failed forward shows an error and writes no shared state; separate installation directories are independent; within one process one canonical path maps to one buffer.
+Work: an endpoint keyed by the hash of the canonical installation path. Linux: an abstract Unix domain socket; both peers check `SO_PEERCRED` before any application data and close connections from other users; if another user holds the endpoint, the launch shows an error and does not run. Windows: a named pipe whose security descriptor allows only the current user. The credential and pipe calls go in `pleat-os`.
+Verification: tests on Linux and Windows CI. The other-user case runs on Linux CI with a second local user (`sudo useradd`); on Windows it runs on the notebook if the owner allows a second local account, else it becomes a release-gate check.
+Needs OK: a second local user on the Windows notebook, only if the owner wants that case run before the release gates.
 
 ## Phase C: plugin platform (detail after increment 6 and 5)
 
