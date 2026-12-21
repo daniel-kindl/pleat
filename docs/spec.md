@@ -3,13 +3,13 @@
 - Related area/domain: Portable desktop text editing and extensibility
 - Complexity: Very High (native desktop UI, large-file editing, third-party binary execution and cross-platform distribution)
 - Specification version: 0.3.5
-- Status: DRAFT (0.3.5, in independent review); 0.3.4 APPROVED
+- Status: APPROVED
 - Author: ChatGPT, on behalf of Daniel Kindl (0.1.0); revised by Claude Opus 5.5 as editor (0.2.0–0.3.5)
 - Revision date: 2026-12-21
-- Approval reference: 0.3.1, 0.3.2 and 0.3.3 approved by the owner (Daniel Kindl), explicit approvals in agent session, 2026-12-15; 0.3.4 approved by the owner in agent session, 2026-12-21
+- Approval reference: 0.3.1, 0.3.2 and 0.3.3 approved by the owner (Daniel Kindl), explicit approvals in agent session, 2026-12-15; 0.3.4 and 0.3.5 approved by the owner in agent session, 2026-12-21
 - Independent review: 0.1.0 and 0.2.0 reviewed by GPT-6.3 Astra and Gemini 4 Neon (REQUEST CHANGES, both rounds); 0.3.0: Astra REQUEST CHANGES (R-047), Neon READY; 0.3.1 @ 8fee449: READY FOR OWNER APPROVAL from GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.5 (editor); 0.3.2 @ 77bc432: READY FOR OWNER APPROVAL from Astra, Neon and Claude; 0.3.3 @ f8fa092: READY FOR OWNER APPROVAL from Astra, Neon and Claude; 0.3.4 @ 378acf0: REQUEST CHANGES from Astra and Neon (round 1), then READY FOR OWNER APPROVAL from Astra and Neon
-- Approved snapshot: 0.3.4, requirement text `docs/spec.md` @ 378acf0
-- Supersedes: 0.3.3 (`docs/spec.md` @ f8fa092)
+- Approved snapshot: 0.3.5, requirement text `docs/spec.md` @ 03540cb
+- Supersedes: 0.3.4 (`docs/spec.md` @ 378acf0)
 - Revision reason: 0.3.5: AC-008 pins Unicode 18.0.0 to match unicode-segmentation 1.14.0 (D-018). 0.3.4: R-048 gate disposition (D-017): the owner does not run the manual checklist or the reference machine's Windows benchmark; agent runs with injected input and the notebook's numbers stand in at the gate, and what they cannot show moves to the release gates. 0.3.3: no VMs (D-016): Windows 10 becomes best-effort; R-048 manual checks only on the reference machine and the Windows 11 notebook; other Linux distributions get automated CI evidence. 0.3.2: AC-003 Windows 11 evidence from the owner's notebook.
 
 ## 1. Problem statement
@@ -285,7 +285,7 @@ Proposed glossary for a future `CONTEXT.md`: **kernel** (headless authoritative 
 | 0.3.1 | SUPERSEDED | Claude Opus 5.5 (editor) / 2026-12-15 | R-047 peer verification and AC, R-024a restart, R-032a separators, header | `docs/spec.md` @ 8fee449 (requirement text; later commits change only status metadata) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
 | 0.3.2 | SUPERSEDED | Claude Opus 5.5 (editor) / 2026-12-15 | AC-003: Windows 11 smoke on the owner's notebook instead of CI | `docs/spec.md` @ 77bc432 (requirement text) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
 | 0.3.3 | SUPERSEDED | Claude Opus 5.5 (editor) / 2026-12-15 | D-016; R-003, AC-003, R-048, C-008, AC-008, AC-039a, out of scope, benchmark protocol: Windows 10 best-effort, no VMs | `docs/spec.md` @ f8fa092 (requirement text) | Astra: READY; Neon: READY; Claude: READY | Owner, 2026-12-15 |
-| 0.3.4 | APPROVED | Claude Opus 5.5 (editor) / 2026-12-21 | D-017; R-048, AC-003: gate disposition, agent runs and notebook numbers stand in at the gate, deferred checks move to the release gates | `docs/spec.md` @ 378acf0 (requirement text) | Astra: READY; Neon: READY | Owner, 2026-12-21 |
-| 0.3.5 | DRAFT | Claude Opus 5.5 (editor) / 2026-12-21 | D-018; AC-008: Unicode 18.0.0 grapheme break test data | pending | pending | pending |
+| 0.3.4 | SUPERSEDED | Claude Opus 5.5 (editor) / 2026-12-21 | D-017; R-048, AC-003: gate disposition, agent runs and notebook numbers stand in at the gate, deferred checks move to the release gates | `docs/spec.md` @ 378acf0 (requirement text) | Astra: READY; Neon: READY | Owner, 2026-12-21 |
+| 0.3.5 | APPROVED | Claude Opus 5.5 (editor) / 2026-12-21 | D-018; AC-008: Unicode 18.0.0 grapheme break test data | `docs/spec.md` @ 03540cb (requirement text) | Astra: READY | Owner, 2026-12-21 |
 
 Next authorized action: implementation per `docs/plan.md` on the owner's instruction. Implementation needs the owner's instruction per increment. Approval does not authorize implementation.
