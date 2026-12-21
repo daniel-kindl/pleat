@@ -12,13 +12,17 @@
 //! semantics through [`TextBuffer`] (R-006).
 
 mod chunked;
+mod clipboard;
+mod file;
 mod grapheme;
+mod navigation;
 mod storage;
 
 use std::fmt;
 use std::ops::Range;
 
 pub use chunked::ChunkedStorage;
+pub use clipboard::{Clipboard, MemoryClipboard};
 pub use storage::{RopeStorage, TextStorage};
 
 /// A selection: the anchor stays fixed while the head (the caret) moves.
@@ -159,6 +163,8 @@ pub struct TextBuffer<S> {
     revision: u64,
     undo: Vec<Change>,
     redo: Vec<Change>,
+    /// The column, in grapheme clusters, that a run of vertical moves keeps.
+    goal: Option<usize>,
 }
 
 impl Default for Selection {
@@ -325,6 +331,7 @@ impl<S: TextStorage> TextBuffer<S> {
     pub fn set_selection(&mut self, selection: Selection) -> Result<(), EditError> {
         self.check_offset(selection.anchor)?;
         self.check_offset(selection.head)?;
+        self.goal = None;
         self.selection = selection;
         Ok(())
     }
@@ -394,6 +401,7 @@ impl<S: TextStorage> TextBuffer<S> {
     /// stays and the selection grows or shrinks. Without it, a non-empty
     /// selection collapses to its start, and an empty one moves.
     pub fn move_left(&mut self, extend: bool) {
+        self.goal = None;
         self.selection = if extend {
             Selection::new(
                 self.selection.anchor,
@@ -413,6 +421,7 @@ impl<S: TextStorage> TextBuffer<S> {
     /// stays and the selection grows or shrinks. Without it, a non-empty
     /// selection collapses to its end, and an empty one moves.
     pub fn move_right(&mut self, extend: bool) {
+        self.goal = None;
         self.selection = if extend {
             Selection::new(
                 self.selection.anchor,
@@ -433,6 +442,7 @@ impl<S: TextStorage> TextBuffer<S> {
         };
         let start = change.start;
         self.splice(start..start + change.inserted.len(), &change.removed);
+        self.goal = None;
         self.selection = change.before;
         self.redo.push(change);
         true
@@ -447,6 +457,7 @@ impl<S: TextStorage> TextBuffer<S> {
         };
         let start = change.start;
         self.splice(start..start + change.removed.len(), &change.inserted);
+        self.goal = None;
         self.selection = change.after;
         self.undo.push(change);
         true
@@ -459,11 +470,13 @@ impl<S: TextStorage> TextBuffer<S> {
         let after = Selection::caret(range.start + text.len());
         let removed = self.storage.slice(range.clone());
         if removed == text {
+            self.goal = None;
             self.selection = after;
             return;
         }
         let before = self.selection;
         self.splice(range.clone(), text);
+        self.goal = None;
         self.selection = after;
         self.undo.push(Change {
             start: range.start,

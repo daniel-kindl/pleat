@@ -181,6 +181,11 @@ printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin.
 printf 'ABC \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 DEF\nxyz\n' >"$work/plugin-expected.txt"
 run_case plugin "$work/plugin.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
 
+# Word, line and page movement (plan increment 7c).
+printf 'one two\nab\nthree four\n' >"$work/navigation.txt"
+printf '0W two\nab2\nthr3ee four\n4' >"$work/navigation-expected.txt"
+run_case navigation "$work/navigation.txt" "$work/navigation-expected.txt" "$here/../tests/smoke/navigation.script"
+
 # Opening a missing file keeps the document and its path.
 printf 'keep\n' >"$work/open-missing.txt"
 printf 'Xkeep\n' >"$work/open-missing-expected.txt"

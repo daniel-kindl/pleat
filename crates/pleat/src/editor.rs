@@ -11,13 +11,14 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, PathPromptOptions,
-    Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine, SharedString, Size, Style, TextRun,
-    UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Div, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    PathPromptOptions, Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine, SharedString, Size,
+    Style, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative,
+    rgb, rgba, size,
 };
-use pleat_kernel::{Buffer, Selection};
+use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
@@ -35,6 +36,18 @@ actions!(
         End,
         SelectHome,
         SelectEnd,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        Up,
+        Down,
+        SelectUp,
+        SelectDown,
+        PageUp,
+        PageDown,
+        SelectPageUp,
+        SelectPageDown,
         SelectAll,
         Newline,
         Undo,
@@ -63,6 +76,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, None),
         KeyBinding::new("shift-home", SelectHome, None),
         KeyBinding::new("shift-end", SelectEnd, None),
+        KeyBinding::new("ctrl-left", WordLeft, None),
+        KeyBinding::new("ctrl-right", WordRight, None),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, None),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, None),
+        KeyBinding::new("up", Up, None),
+        KeyBinding::new("down", Down, None),
+        KeyBinding::new("shift-up", SelectUp, None),
+        KeyBinding::new("shift-down", SelectDown, None),
+        KeyBinding::new("pageup", PageUp, None),
+        KeyBinding::new("pagedown", PageDown, None),
+        KeyBinding::new("shift-pageup", SelectPageUp, None),
+        KeyBinding::new("shift-pagedown", SelectPageDown, None),
         KeyBinding::new("ctrl-a", SelectAll, None),
         KeyBinding::new("enter", Newline, None),
         KeyBinding::new("ctrl-z", Undo, None),
@@ -96,14 +121,20 @@ pub fn load(path: &Path) -> io::Result<Buffer> {
 /// Reads an existing file into a buffer: a missing file is an error, as when
 /// the file picked in the Open dialog is gone before it is read.
 pub fn read_file(path: &Path) -> io::Result<Buffer> {
-    let bytes = std::fs::read(path)?;
-    let text = String::from_utf8(bytes).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the file is not UTF-8; other encodings are not supported yet",
-        )
-    })?;
-    Ok(Buffer::from_text(&text))
+    Buffer::open(path)
+}
+
+/// The platform clipboard as the kernel's clipboard port.
+struct AppClipboard<'a>(&'a mut App);
+
+impl Clipboard for AppClipboard<'_> {
+    fn read_text(&mut self) -> Option<String> {
+        self.0.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    fn write_text(&mut self, text: String) {
+        self.0.write_to_clipboard(ClipboardItem::new_string(text));
+    }
 }
 
 /// The lines laid out in the last frame.
@@ -310,20 +341,83 @@ impl Editor {
         self.selection_changed(window, cx);
     }
 
-    fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_in_line(false, false, window, cx);
+    /// Runs a caret movement of the kernel and shows the result.
+    fn navigate(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        movement: impl FnOnce(&mut Buffer),
+    ) {
+        movement(&mut self.buffer);
+        self.selection_changed(window, cx);
     }
 
-    fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_in_line(true, false, window, cx);
+    /// Registers the caret movements of the kernel on `element`.
+    fn with_movements(element: Div, cx: &mut Context<Self>) -> Div {
+        element
+            .on_action(cx.listener(|this, _: &Home, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_line_start(false));
+            }))
+            .on_action(cx.listener(|this, _: &End, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_line_end(false));
+            }))
+            .on_action(cx.listener(|this, _: &SelectHome, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_line_start(true));
+            }))
+            .on_action(cx.listener(|this, _: &SelectEnd, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_line_end(true));
+            }))
+            .on_action(cx.listener(|this, _: &WordLeft, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_word_left(false));
+            }))
+            .on_action(cx.listener(|this, _: &WordRight, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_word_right(false));
+            }))
+            .on_action(cx.listener(|this, _: &SelectWordLeft, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_word_left(true));
+            }))
+            .on_action(cx.listener(|this, _: &SelectWordRight, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_word_right(true));
+            }))
+            .on_action(cx.listener(|this, _: &Up, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_vertical(-1, false));
+            }))
+            .on_action(cx.listener(|this, _: &Down, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_vertical(1, false));
+            }))
+            .on_action(cx.listener(|this, _: &SelectUp, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_vertical(-1, true));
+            }))
+            .on_action(cx.listener(|this, _: &SelectDown, window, cx| {
+                this.navigate(window, cx, |buffer| buffer.move_vertical(1, true));
+            }))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                let rows = this.page_rows();
+                this.navigate(window, cx, |buffer| buffer.move_vertical(-rows, false));
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+                let rows = this.page_rows();
+                this.navigate(window, cx, |buffer| buffer.move_vertical(rows, false));
+            }))
+            .on_action(cx.listener(|this, _: &SelectPageUp, window, cx| {
+                let rows = this.page_rows();
+                this.navigate(window, cx, |buffer| buffer.move_vertical(-rows, true));
+            }))
+            .on_action(cx.listener(|this, _: &SelectPageDown, window, cx| {
+                let rows = this.page_rows();
+                this.navigate(window, cx, |buffer| buffer.move_vertical(rows, true));
+            }))
     }
 
-    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_in_line(false, true, window, cx);
-    }
-
-    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_in_line(true, true, window, cx);
+    /// The number of whole text rows the view shows, at least 1: one page.
+    fn page_rows(&self) -> isize {
+        let rows = self.layout.as_ref().map_or(1., |layout| {
+            (f32::from(layout.bounds.size.height) / f32::from(layout.line_height)).floor()
+        });
+        // Truncation is intended: a view never shows billions of rows.
+        #[allow(clippy::cast_possible_truncation)]
+        let rows = rows.max(1.) as isize;
+        rows
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
@@ -465,7 +559,7 @@ impl Editor {
     /// Writes the text to `path` and makes it the file's path. A plain write;
     /// atomic save comes with R-011.
     fn write_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        match std::fs::write(&path, self.buffer.text()) {
+        match self.buffer.save(&path) {
             Ok(()) => {
                 self.status = format!("Saved {}", path.display()).into();
                 self.path = Some(path);
@@ -490,34 +584,19 @@ impl Editor {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        let range = self.buffer.selection().range();
-        if let Some(text) = self
-            .buffer
-            .slice(range)
-            .ok()
-            .filter(|text| !text.is_empty())
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
+        self.buffer.copy(&mut AppClipboard(cx));
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        let range = self.buffer.selection().range();
-        if range.is_empty() {
-            return;
+        if self.buffer.cut(&mut AppClipboard(cx)) {
+            self.text_changed(window, cx);
         }
-        self.copy(&Copy, window, cx);
-        self.replace(range, "");
-        self.text_changed(window, cx);
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        let range = self.buffer.selection().range();
-        self.replace(range, &text);
-        self.text_changed(window, cx);
+        if self.buffer.paste(&mut AppClipboard(cx)) {
+            self.text_changed(window, cx);
+        }
     }
 
     /// Runs the sample plugin on the selection. Without a selection, or when
@@ -606,25 +685,6 @@ impl Editor {
     fn scroll_to(&mut self, lines: f32) {
         let last = self.buffer.line_count().saturating_sub(1);
         self.scroll_lines = lines.clamp(0., line_to_f32(last));
-    }
-
-    /// Moves the caret to the start or the end of its line.
-    fn move_in_line(
-        &mut self,
-        to_end: bool,
-        extend: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let selection = self.buffer.selection();
-        let line = self.buffer.line_of(selection.head()).unwrap_or(0);
-        let Some(range) = self.buffer.line_range(line) else {
-            return;
-        };
-        let head = if to_end { range.end } else { range.start };
-        let anchor = if extend { selection.anchor() } else { head };
-        self.set_selection(Selection::new(anchor, head));
-        self.selection_changed(window, cx);
     }
 
     /// Sets a selection that the view computed from the kernel's own
@@ -862,16 +922,13 @@ impl Render for Editor {
                     .key_context("Editor")
                     .track_focus(&self.focus_handle)
                     .cursor(CursorStyle::IBeam)
+                    .map(|element| Self::with_movements(element, cx))
                     .on_action(cx.listener(Self::backspace))
                     .on_action(cx.listener(Self::delete))
                     .on_action(cx.listener(Self::left))
                     .on_action(cx.listener(Self::right))
                     .on_action(cx.listener(Self::select_left))
                     .on_action(cx.listener(Self::select_right))
-                    .on_action(cx.listener(Self::home))
-                    .on_action(cx.listener(Self::end))
-                    .on_action(cx.listener(Self::select_home))
-                    .on_action(cx.listener(Self::select_end))
                     .on_action(cx.listener(Self::select_all))
                     .on_action(cx.listener(Self::newline))
                     .on_action(cx.listener(Self::undo))

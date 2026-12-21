@@ -15,8 +15,8 @@ whole criterion is checked.
 | AC-002 | Initial | distribution E2E | NOT RUN | | |
 | AC-003 | Initial | smoke suite `scripts/smoke.sh` on the CI matrix (from increment 4a; release artifacts and the Windows 11 notebook run per release candidate come later) and release checklist | NOT RUN | | |
 | AC-004 | Initial | UI E2E, token contrast check, screenshot review | NOT RUN | | |
-| AC-005 | Initial | unit and property tests | NOT RUN | | |
-| AC-006 | Foundation | property and contract tests | NOT RUN | | |
+| AC-005 | Initial | unit and property tests | PASS: headless edits, caret and selection by character, grapheme, word, line and page, copy, cut and paste through `MemoryClipboard`, undo and redo, byte-exact open and save of LF, CRLF, CR, mixed, BOM, Unicode and every protocol fixture (10k, 100k lines and 100 MB); the kernel has no `gpui` dependency | 13e574c (plan increment 7c, on 7a and 7b); Linux build container (Ubuntu 22.04 image) | `cargo test -p pleat-kernel`; `cargo tree -p pleat-kernel -e normal` |
+| AC-006 | Foundation | property and contract tests | PASS: 100 seeds × 1,000 random operations per backend (`RopeStorage`; `ChunkedStorage` at 4-byte, 64-byte and default chunks) match a `String` model in text, selection, revision, undo and redo state, lines and UTF-16 offsets after every operation | 13e574c (plan increments 7a, 7b); Linux build container (Ubuntu 22.04 image) | `cargo test -p pleat-kernel --test model` |
 | AC-008 | Initial | encoding/Unicode tests and platform E2E | NOT RUN | | |
 | AC-009 | Initial | fault-injection E2E | NOT RUN | | |
 | AC-010a | Initial | property tests | NOT RUN | | |

@@ -3747,6 +3747,7 @@ dependencies = [
 name = "pleat-kernel"
 version = "0.0.0"
 dependencies = [
+ "pleat-fixtures",
  "ropey",
  "unicode-segmentation",
 ]
