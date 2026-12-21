@@ -137,6 +137,7 @@ Numeric gates with the prototype profile on both reference installations: startu
 Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
 Needs OK: owner runs or hosts the Windows dual-boot measurements and manual checklist, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
+Done (2026-12-21): the owner approved disposition D-017 (spec 0.3.4): agent runs and the notebook's numbers stand in at the gate, the Windows keystroke latency is to be optimized, and the manual runs and the reference Windows numbers move to the release gates. See [feasibility-report.md](feasibility-report.md).
 
 ### 6. Plugin ABI v1 document (R-021)
 Depends on: none

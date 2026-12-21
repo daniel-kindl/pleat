@@ -1,7 +1,7 @@
 # Evidence matrix
 
 Maps each [Initial] and [Foundation] acceptance criterion of the approved
-specification ([spec.md](spec.md), 0.3.3, requirement text @ f8fa092) to its
+specification ([spec.md](spec.md), 0.3.4, requirement text @ 378acf0) to its
 check and latest result (spec R-044, §8). [Vision] ACs are out of scope for the
 first release and not listed.
 
@@ -55,4 +55,4 @@ whole criterion is checked.
 | AC-044 | Foundation | evidence matrix | NOT RUN | | |
 | AC-045 | Initial | build and SDK E2E | NOT RUN | | |
 | AC-046 | Initial | token differential tests and plugin E2E | NOT RUN | | |
-| AC-048 | Foundation | feasibility report [feasibility-report.md](feasibility-report.md) (in progress: manual checklist and the Windows reference run open; notebook keystroke latency over the ceiling at 60 Hz) | NOT RUN | | |
+| AC-048 | Foundation | feasibility report [feasibility-report.md](feasibility-report.md) | PASS: results and manifests recorded; the one failed ceiling (Windows keystroke p95 on the notebook) has the disposition D-017 (spec 0.3.4); the deferred checks are listed there | 9086fa0; Bazzite reference machine, Windows 11 notebook, CI matrix | report sections Smoke suite, Manual checklist, Numeric gates |
