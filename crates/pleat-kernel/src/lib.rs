@@ -557,13 +557,24 @@ impl<S: TextStorage> TextBuffer<S> {
     /// of the stack), so the rest can still be redone in order.
     fn evict(&mut self) {
         while self.history_bytes > self.undo_budget {
-            let change = match self.undo.pop_front() {
-                Some(change) => change,
-                None if !self.redo.is_empty() => self.redo.remove(0),
-                None => break,
+            let Some(change) = self.undo.pop_front() else {
+                break;
             };
             self.history_bytes -= change.cost();
         }
+        // Count the redo prefix to drop first, then drain it in one go, so a
+        // long redo history is not shifted once per entry.
+        let mut dropped = 0;
+        let mut freed = 0;
+        for change in &self.redo {
+            if self.history_bytes - freed <= self.undo_budget {
+                break;
+            }
+            freed += change.cost();
+            dropped += 1;
+        }
+        self.redo.drain(..dropped);
+        self.history_bytes -= freed;
     }
 
     /// Replaces a checked byte range in the storage and raises the revision.
