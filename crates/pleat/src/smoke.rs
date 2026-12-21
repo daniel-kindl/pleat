@@ -336,7 +336,7 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
     match step {
         Step::WriteFile(text) => {
             let file = file()?;
-            std::fs::write(&file, format!("{text}\n"))
+            std::fs::write(&file, file_bytes(text))
                 .and_then(|()| {
                     std::fs::File::options()
                         .write(true)
@@ -544,5 +544,41 @@ fn compositor_name(cx: &App) -> &'static str {
     match cx.compositor_name() {
         "" if cfg!(target_os = "windows") => "Windows",
         name => name,
+    }
+}
+
+/// The bytes `write-file` writes: `text` and a line break, with each `\xNN`
+/// as the byte NN, so a script can write bytes that are not valid text.
+fn file_bytes(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() + 1);
+    let mut rest = text;
+    while let Some(start) = rest.find("\\x") {
+        let byte = rest
+            .get(start + 2..start + 4)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        let Some(byte) = byte else {
+            bytes.extend_from_slice(&rest.as_bytes()[..start + 2]);
+            rest = &rest[start + 2..];
+            continue;
+        };
+        bytes.extend_from_slice(&rest.as_bytes()[..start]);
+        bytes.push(byte);
+        rest = &rest[start + 4..];
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    bytes.push(b'\n');
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_bytes;
+
+    #[test]
+    fn a_written_file_takes_escaped_bytes() {
+        assert_eq!(file_bytes("bad \\xff byte"), b"bad \xff byte\n");
+        assert_eq!(file_bytes("plain"), b"plain\n");
+        // Not an escape: written as it is.
+        assert_eq!(file_bytes("a\\xzz"), b"a\\xzz\n");
     }
 }

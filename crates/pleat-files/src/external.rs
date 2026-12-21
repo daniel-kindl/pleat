@@ -161,13 +161,25 @@ impl FileWatch {
     /// Fails when the folder cannot be watched.
     pub fn new(path: &Path, hint: impl Fn() + Send + 'static) -> io::Result<Self> {
         // The file a save replaces: the target of a link, with its name as
-        // the file system spells it, which events use.
-        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let folder = match path.parent() {
-            Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-        let name = path.file_name().map(ToOwned::to_owned);
+        // the file system spells it, which events use. The path itself too:
+        // a link can be deleted or pointed elsewhere.
+        let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let mut names: Vec<std::ffi::OsString> = Vec::new();
+        for watched in [resolved.as_path(), path] {
+            let folder = match watched.parent() {
+                Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
+                _ => PathBuf::from("."),
+            };
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+            if let Some(name) = watched.file_name()
+                && !names.iter().any(|known| known == name)
+            {
+                names.push(name.to_owned());
+            }
+        }
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let concerns_file = match &event {
@@ -176,10 +188,9 @@ impl FileWatch {
                     Ok(event) => {
                         event.paths.is_empty()
                             || event.paths.iter().any(|changed| {
-                                changed
-                                    .file_name()
-                                    .zip(name.as_deref())
-                                    .is_some_and(|(changed, name)| same_name(changed, name))
+                                changed.file_name().is_some_and(|changed| {
+                                    names.iter().any(|name| same_name(changed, name))
+                                })
                             })
                     }
                     Err(_) => true,
@@ -189,9 +200,11 @@ impl FileWatch {
                 }
             })
             .map_err(io::Error::other)?;
-        watcher
-            .watch(&folder, RecursiveMode::NonRecursive)
-            .map_err(io::Error::other)?;
+        for folder in &folders {
+            watcher
+                .watch(folder, RecursiveMode::NonRecursive)
+                .map_err(io::Error::other)?;
+        }
         Ok(Self { _watcher: watcher })
     }
 }

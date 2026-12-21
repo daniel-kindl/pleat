@@ -74,8 +74,9 @@ fn after_edit(standing: Standing, clean: bool) -> Option<Standing> {
 /// The external-change state of the editor's document.
 #[derive(Default)]
 pub struct External {
-    /// The watch on the file, and the path it watches.
-    watch: Option<(PathBuf, FileWatch)>,
+    /// The watch on the file, the path it watches, and the file that path
+    /// named then: a link pointed elsewhere needs a new watch.
+    watch: Option<(PathBuf, Option<PathBuf>, FileWatch)>,
     standing: Standing,
     /// The message of a first Alt+R in a conflict: a second one discards
     /// the edits only while that message is the status, so any later
@@ -101,14 +102,20 @@ impl Editor {
     /// Watches the document's file, unless it is watched already. Each hint
     /// of the watcher looks at the file again.
     pub(super) fn watch_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.target.path().map(Path::to_path_buf);
-        if self.external.watch.as_ref().map(|(watched, _)| watched) == path.as_ref() {
+        let Some(path) = self.target.path().map(Path::to_path_buf) else {
+            self.external.watch = None;
+            return;
+        };
+        let resolved = std::fs::canonicalize(&path).ok();
+        if self
+            .external
+            .watch
+            .as_ref()
+            .is_some_and(|(watched, file, _)| *watched == path && *file == resolved)
+        {
             return;
         }
         self.external.watch = None;
-        let Some(path) = path else {
-            return;
-        };
         let (sender, hints) = async_channel::bounded::<()>(1);
         let watch = match FileWatch::new(&path, move || {
             // Full: a look is due already.
@@ -122,7 +129,7 @@ impl Editor {
                 return;
             }
         };
-        self.external.watch = Some((path, watch));
+        self.external.watch = Some((path, resolved, watch));
         cx.spawn_in(window, async move |this, cx| {
             // Ends when the watch is dropped, with its sender.
             while hints.recv().await.is_ok() {
@@ -138,6 +145,9 @@ impl Editor {
 
     /// Looks at the file and reacts to a change.
     pub(super) fn check_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A link pointed elsewhere, or a file that came back: watch where
+        // the path leads now.
+        self.watch_file(window, cx);
         let change = match self.target.file_change() {
             Ok(Some(change)) => change,
             Ok(None) => return,
@@ -166,7 +176,7 @@ impl Editor {
             Reaction::Reload => {
                 let name = self.document_name();
                 if self.reload(window, cx) {
-                    self.status = format!("Reloaded {name}: it changed on disk").into();
+                    self.reloaded(format!("Reloaded {name}: it changed on disk"));
                 }
             }
             Reaction::OfferReload => self.set_standing(Standing::Changed, cx),
@@ -254,6 +264,17 @@ impl Editor {
         }
     }
 
+    /// Says that the file was reloaded, and keeps the warning of a text
+    /// that reads as read-only.
+    fn reloaded(&mut self, message: String) {
+        self.status = if self.read_only.is_some() {
+            format!("{message}. {}", self.status)
+        } else {
+            message
+        }
+        .into();
+    }
+
     /// Alt+R: reloads a changed file. With edits, the first press asks,
     /// and the second discards them.
     pub(super) fn reload_from_disk(
@@ -282,7 +303,7 @@ impl Editor {
             }
             Standing::Changed | Standing::Conflict => {
                 if self.reload(window, cx) {
-                    self.status = format!("Reloaded {name}").into();
+                    self.reloaded(format!("Reloaded {name}"));
                 }
             }
         }

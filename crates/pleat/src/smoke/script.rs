@@ -48,7 +48,8 @@
 //! - `blur`: the text loses the keyboard focus.
 //! - `write-file <text>`: another program writes `text` and a line break to
 //!   the open file, with a modification time 2 s ahead, so the change is
-//!   seen even where two writes share a time stamp.
+//!   seen even where two writes share a time stamp. `\xNN` writes the
+//!   byte NN.
 //! - `delete-file`: another program deletes the open file.
 //! - `wait-for-status <text>`: waits until the status line contains `text`.
 //! - `expect-windows <count>`: this many windows are open.

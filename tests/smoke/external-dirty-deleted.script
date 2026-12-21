@@ -1,0 +1,10 @@
+# After a crash, the latest edits of a file deleted while it had edits are
+# offered (plan increment 8e, R-009, R-011). scripts/smoke.sh edits,
+# deletes the file, edits again and crashes the first launch.
+
+expect-status from a crash: F9 recover
+key f9
+expect-start dirty more kept
+key ctrl-s
+expect-status Saved
+close

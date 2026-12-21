@@ -181,6 +181,14 @@ fn take_offer(offers: &mut Vec<(Orphan, String)>) -> Taken {
 }
 
 /// The status after Shift+F9: the edits stay offered when they could not go.
+/// Whether a deleted file's text needs a new recovery document: only when
+/// the store counts its revision as saved, so a checkpoint of it would be
+/// stale. Edits keep their document, whose last checkpoint the next one
+/// replaces, also when the store is full.
+fn deleted_needs_new_document(saved: Option<u64>, revision: u64) -> bool {
+    saved.is_some_and(|saved| saved >= revision)
+}
+
 fn discard_status(result: &io::Result<()>) -> String {
     match result {
         Ok(()) => "Discarded the edits".to_owned(),
@@ -333,7 +341,7 @@ impl Editor {
     /// make room for that one by removing it.
     pub(super) fn protect_deleted(&mut self, cx: &mut Context<Self>) {
         let revision = self.buffer.revision();
-        if self.recovery.saved.is_some_and(|saved| saved >= revision) {
+        if deleted_needs_new_document(self.recovery.saved, revision) {
             self.start_recovery_document(cx);
             self.checkpoint(cx);
         } else {
@@ -505,7 +513,19 @@ mod tests {
 
     use pleat_files::recovery::{DocumentId, Outcome};
 
-    use super::{Taken, WarningChange, discard_status, take_offer, warning_after};
+    use super::{
+        Taken, WarningChange, deleted_needs_new_document, discard_status, take_offer, warning_after,
+    };
+
+    #[test]
+    fn only_a_saved_text_whose_file_went_becomes_a_new_document() {
+        // Saved at 4, file deleted at 4: a checkpoint of 4 would be stale.
+        assert!(deleted_needs_new_document(Some(4), 4));
+        // Edits since the save, or never saved: the document keeps its
+        // number, so its last checkpoint can make room for the next.
+        assert!(!deleted_needs_new_document(Some(4), 5));
+        assert!(!deleted_needs_new_document(None, 5));
+    }
 
     #[test]
     fn a_skipped_or_failed_checkpoint_warns_until_one_is_written() {

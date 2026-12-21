@@ -261,20 +261,28 @@ case $compositor in
   *) chmod u+w "$work/write-failure.txt" ;;
 esac
 
+# Runs pleat with the store <store> on <file> and the script steps <steps>
+# (printf format), which must end with crash: the launch must end there.
+# crash_run <name> <store> <file> <steps>
+crash_run() {
+  local name=$1 store=$2 file=$3 steps=$4 status=0
+  # shellcheck disable=SC2059 # The steps are a format: they hold \n.
+  printf "compositor %s\n$steps" "$compositor" >"$work/$name.script"
+  PLEAT_RECOVERY_DIR=$(native_path "$store") PLEAT_SMOKE_SCRIPT=$work/$name.script \
+    timeout 180 "$binary" "$file" >"$work/$name.log" 2>&1 || status=$?
+  cat "$work/$name.log"
+  if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/$name.log"; then
+    echo "smoke: FAIL ($name): pleat did not end at the crash step (status $status)" >&2
+    exit 1
+  fi
+}
+
 # Recovery after a kill (plan increment 8d, R-009, AC-009): the first launch
 # types, waits 6 s after the last edit and ends at once, as a kill does; the
 # next launch offers the edits and recovers them, and the file is unchanged.
 printf 'original text\n' >"$work/recover.txt"
 cp "$work/recover.txt" "$work/recover-expected.txt"
-printf 'compositor %s\ntype edited \nwait 6000\ncrash\n' "$compositor" >"$work/crash.script"
-status=0
-PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-kill") PLEAT_SMOKE_SCRIPT=$work/crash.script \
-  timeout 180 "$binary" "$work/recover.txt" >"$work/crash.log" 2>&1 || status=$?
-cat "$work/crash.log"
-if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/crash.log"; then
-  echo "smoke: FAIL (crash): pleat did not end at the crash step (status $status)" >&2
-  exit 1
-fi
+crash_run crash "$work/recovery-kill" "$work/recover.txt" 'type edited \nwait 6000\ncrash\n'
 store=$work/recovery-kill run_case recover "$work/recover.txt" "$work/recover-expected.txt" "$here/../tests/smoke/recover.script"
 
 # Losing the focus checkpoints the edits at once; they stay unsaved.
@@ -303,6 +311,10 @@ reload=prompt run_case external-prompt-edit "$work/external-prompt-edit.txt" "$w
 printf 'base\n' >"$work/external-conflict.txt"
 printf 'mine Ybase\n' >"$work/external-conflict-expected.txt"
 run_case external-conflict "$work/external-conflict.txt" "$work/external-conflict-expected.txt" "$here/../tests/smoke/external-conflict.script"
+# A reload whose bytes are not valid text keeps the read-only warning.
+printf 'base\n' >"$work/external-reload-invalid.txt"
+printf 'bad \377 byte\n' >"$work/external-reload-invalid-expected.txt"
+run_case external-reload-invalid "$work/external-reload-invalid.txt" "$work/external-reload-invalid-expected.txt" "$here/../tests/smoke/external-reload-invalid.script"
 printf 'base\n' >"$work/external-conflict-reload.txt"
 printf 'theirs\n' >"$work/external-conflict-reload-expected.txt"
 run_case external-conflict-reload "$work/external-conflict-reload.txt" "$work/external-conflict-reload-expected.txt" "$here/../tests/smoke/external-conflict-reload.script"
@@ -314,18 +326,18 @@ run_case external-deleted "$work/external-deleted.txt" "$work/external-deleted-e
 # the file again.
 printf 'kept\n' >"$work/external-deleted-recover.txt"
 printf 'saved kept\n' >"$work/external-deleted-recover-expected.txt"
-printf 'compositor %s\ntype saved \nkey ctrl-s\nexpect-status Saved\ndelete-file\nwait-for-status was deleted on disk\nwait 1500\nexpect-checkpoints 1\ncrash\n' "$compositor" >"$work/delete-crash.script"
-status=0
-PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-deleted") PLEAT_SMOKE_SCRIPT=$work/delete-crash.script \
-  timeout 180 "$binary" "$work/external-deleted-recover.txt" >"$work/delete-crash.log" 2>&1 || status=$?
-cat "$work/delete-crash.log"
-if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/delete-crash.log"; then
-  echo "smoke: FAIL (delete-crash): pleat did not end at the crash step (status $status)" >&2
-  exit 1
-fi
+crash_run delete-crash "$work/recovery-deleted" "$work/external-deleted-recover.txt" \
+  'type saved \nkey ctrl-s\nexpect-status Saved\ndelete-file\nwait-for-status was deleted on disk\nwait 1500\nexpect-checkpoints 1\ncrash\n'
 # A copy of the store offers the same edits to the next case.
 cp -R "$work/recovery-deleted" "$work/recovery-discard"
 store=$work/recovery-deleted run_case external-deleted-recover "$work/external-deleted-recover.txt" "$work/external-deleted-recover-expected.txt" "$here/../tests/smoke/external-deleted-recover.script"
+# Edits checkpointed before the file goes stay one document: the edits
+# after the delete replace their checkpoint, and a crash offers the latest.
+printf 'kept\n' >"$work/external-dirty-deleted.txt"
+printf 'dirty more kept\n' >"$work/external-dirty-deleted-expected.txt"
+crash_run dirty-delete-crash "$work/recovery-dirty-deleted" "$work/external-dirty-deleted.txt" \
+  'type dirty \nwait 3000\nexpect-checkpoints 1\ndelete-file\nwait-for-status was deleted on disk\ntype more \nwait 3000\nexpect-checkpoints 2\ncrash\n'
+store=$work/recovery-dirty-deleted run_case external-dirty-deleted "$work/external-dirty-deleted.txt" "$work/external-dirty-deleted-expected.txt" "$here/../tests/smoke/external-dirty-deleted.script"
 # Shift+F9 in a conflict withdraws a reload confirmation like any message.
 printf 'base\n' >"$work/external-discard.txt"
 printf 'mine base\n' >"$work/external-discard-expected.txt"
