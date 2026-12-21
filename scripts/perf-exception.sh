@@ -3,8 +3,9 @@
 # (spec R-042). Both checks must pass:
 #
 #   entry: the pull request adds a row to docs/perf-exceptions.md whose
-#          "Pull request" cell is #<number> and whose Rationale cell is not
-#          empty. Reads the added diff lines on stdin.
+#          "Pull request" cell is #<number>, whose Metric cell starts with the
+#          flagged metric (such as "Binary size" or "Instructions"), and whose
+#          Rationale cell is not empty. Reads the added diff lines on stdin.
 #   approval: the repository owner approved the current head commit, either
 #          with an approving review of that commit (latest owner review wins),
 #          or, when the owner is the author and GitHub forbids self-approval,
@@ -13,7 +14,7 @@
 #          After commenting, re-run the failed CI job.
 #
 # Usage:
-#   git diff <base> HEAD -- docs/perf-exceptions.md | perf-exception.sh entry <pr>
+#   git diff <base> HEAD -- docs/perf-exceptions.md | perf-exception.sh entry <pr> <metric>
 #   perf-exception.sh approval <pr> <owner> <head-sha> <author>
 #     Needs GH_TOKEN and GITHUB_REPOSITORY. Tests set REVIEWS_JSON and
 #     COMMENTS_JSON to files instead.
@@ -26,7 +27,7 @@ trim() {
 }
 
 check_entry() {
-  local pr="$1" line rationale input
+  local pr="$1" metric="$2" line rationale input
   local -a cells
   # Read all input first, so the writer never gets SIGPIPE.
   input="$(cat)"
@@ -37,13 +38,15 @@ check_entry() {
     # cells: "" Date "Pull request" Metric Baseline Candidate Change Rationale ""
     (( ${#cells[@]} >= 8 )) || continue
     [[ "$(trim "${cells[2]}")" == "#${pr}" ]] || continue
+    # An exception for one metric does not cover another.
+    [[ "$(trim "${cells[3]}")" == "$metric"* ]] || continue
     rationale="$(trim "${cells[7]}")"
     if [[ -n "$rationale" ]]; then
-      echo "perf exception entry found for #${pr}"
+      echo "perf exception entry found for #${pr}, ${metric}"
       return 0
     fi
   done <<< "$input"
-  echo "error: no row for #${pr} with a rationale added to docs/perf-exceptions.md" >&2
+  echo "error: no row for #${pr} and metric \"${metric}\" with a rationale added to docs/perf-exceptions.md" >&2
   return 1
 }
 
@@ -90,7 +93,7 @@ check_approval() {
 }
 
 case "${1:-}" in
-  entry) check_entry "${2:?usage: entry <pr>}" ;;
+  entry) check_entry "${2:?usage: entry <pr> <metric>}" "${3:?usage: entry <pr> <metric>}" ;;
   approval) check_approval "${2:?pr}" "${3:?owner}" "${4:?head-sha}" "${5:?author}" ;;
-  *) echo "usage: perf-exception.sh entry <pr> | approval <pr> <owner> <head-sha> <author>" >&2; exit 64 ;;
+  *) echo "usage: perf-exception.sh entry <pr> <metric> | approval <pr> <owner> <head-sha> <author>" >&2; exit 64 ;;
 esac

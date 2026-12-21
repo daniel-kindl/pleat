@@ -28,6 +28,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
+- Instruction gate (R-042, Linux, needs Valgrind and `iai-callgrind-runner`
+  of the `Cargo.lock` version): `scripts/instruction-gate.sh <head-dir>
+  [base-dir]`. Benchmarks alone: `cargo bench -p pleat-kernel --bench kernel`
 - Dependencies: `cargo deny --locked check`
 - Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
 - Plugin ABI (header as strict C11 for native and wasm32, golden payloads):
@@ -104,8 +107,8 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   the Windows C runtime statically (R-001).
 - A new dependency needs a row in `docs/dependencies.md` and must pass
   `cargo deny`.
-- A size regression above 5% needs an entry in `docs/perf-exceptions.md` and
-  the owner's approval (R-042).
+- A size or instruction-count regression above 5% needs an entry in
+  `docs/perf-exceptions.md` for that metric and the owner's approval (R-042).
 
 ## Project exceptions
 

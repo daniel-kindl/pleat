@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for size-gate.sh and perf-exception.sh. Usage: scripts/test-gates.sh
+# Tests for size-gate.sh, instruction-gate.sh and perf-exception.sh. Usage: scripts/test-gates.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -28,14 +28,40 @@ expect 2 "size: +6% flags" "$here/size-gate.sh" "$(sized c 1060)" "$tmp/base"
 expect 1 "size: above ceiling" "$here/size-gate.sh" "$(sized d 20000001)"
 expect 1 "size: missing binary" "$here/size-gate.sh" "$tmp/missing"
 
+# instruction-gate.sh, with a stub for cargo: the base run (--save-baseline)
+# prints BASE_IR, the head run prints HEAD_IR and exits HEAD_EXIT.
+cat > "$tmp/cargo" <<'STUB'
+#!/usr/bin/env bash
+if [[ " $* " == *" --save-baseline=base "* ]]; then
+  printf 'kernel::kernel::move_by_word start:\n  Instructions:  %s|N/A\n' "${BASE_IR:-100}"
+  exit 0
+fi
+printf 'kernel::kernel::move_by_word start:\n  Instructions:  %s|100\n' "${HEAD_IR:-100}"
+exit "${HEAD_EXIT:-0}"
+STUB
+chmod +x "$tmp/cargo"
+mkdir -p "$tmp/gate-head" "$tmp/gate-base/crates/pleat-kernel/benches"
+touch "$tmp/gate-base/crates/pleat-kernel/benches/kernel.rs"
+gate() { env CARGO="$tmp/cargo" "$@" "$here/instruction-gate.sh" "$tmp/gate-head" "$tmp/gate-base"; }
+expect 0 "instructions: within limit" gate HEAD_IR=105
+expect 2 "instructions: over limit" gate HEAD_IR=106 HEAD_EXIT=3
+expect 1 "instructions: head build fails" gate HEAD_EXIT=101
+expect 1 "instructions: head count of 0" gate HEAD_IR=0
+expect 1 "instructions: base count of 0" gate BASE_IR=0
+expect 0 "instructions: base without benchmarks" env CARGO="$tmp/cargo" "$here/instruction-gate.sh" "$tmp/gate-head" "$tmp/gate-head"
+expect 0 "instructions: no base" env CARGO="$tmp/cargo" "$here/instruction-gate.sh" "$tmp/gate-head"
+
 # perf-exception.sh entry
-entry() { printf '%s\n' "$2" | "$here/perf-exception.sh" entry "$1"; }
-expect 0 "entry: full row" entry 42 "+| 2026-12-15 | #42 | binary size | 1 | 2 | +100% | first dependency |"
-expect 0 "entry: apostrophe in rationale" entry 42 "+| 2026-12-15 | #42 | binary size | 1 | 2 | +100% | the owner's call |"
-expect 1 "entry: bare mention" entry 42 "+#42"
-expect 1 "entry: empty rationale" entry 42 "+| 2026-12-15 | #42 | binary size | 1 | 2 | +100% |  |"
-expect 1 "entry: other pull request" entry 42 "+| 2026-12-15 | #421 | binary size | 1 | 2 | +100% | reason |"
-expect 1 "entry: removed row" entry 42 "-| 2026-12-15 | #42 | binary size | 1 | 2 | +100% | reason |"
+entry() { printf '%s\n' "$3" | "$here/perf-exception.sh" entry "$1" "$2"; }
+expect 0 "entry: full row" entry 42 "Binary size" "+| 2026-12-15 | #42 | Binary size, Linux x64 | 1 | 2 | +100% | first dependency |"
+expect 0 "entry: apostrophe in rationale" entry 42 "Binary size" "+| 2026-12-15 | #42 | Binary size | 1 | 2 | +100% | the owner's call |"
+expect 0 "entry: instructions row" entry 42 "Instructions" "+| 2026-12-21 | #42 | Instructions, move_by_word | 1 | 2 | +100% | reason |"
+expect 1 "entry: bare mention" entry 42 "Binary size" "+#42"
+expect 1 "entry: empty rationale" entry 42 "Instructions" "+| 2026-12-21 | #42 | Instructions, move_by_word | 1 | 2 | +100% |  |"
+expect 1 "entry: other pull request" entry 42 "Binary size" "+| 2026-12-15 | #421 | Binary size | 1 | 2 | +100% | reason |"
+expect 1 "entry: removed row" entry 42 "Binary size" "-| 2026-12-15 | #42 | Binary size | 1 | 2 | +100% | reason |"
+expect 1 "entry: row for another metric" entry 42 "Instructions" "+| 2026-12-21 | #42 | Binary size, Linux x64 | 1 | 2 | +100% | reason |"
+expect 1 "entry: no metric given" "$here/perf-exception.sh" entry 42
 
 # perf-exception.sh approval
 approval() {

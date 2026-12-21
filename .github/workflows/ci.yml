@@ -181,7 +181,86 @@ jobs:
             echo "error: size regression on push" >&2
             exit 1
           fi
-          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER"
+          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER" "Binary size"
+          scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA" "$AUTHOR"
+
+  # R-042: instruction counts of the kernel benchmarks under Callgrind
+  # (iai-callgrind, Linux only), against the base branch (plan increment 7d).
+  # Counts are deterministic, so one run of each tree is enough.
+  instructions:
+    name: instructions
+    if: ${{ github.event_name != 'pull_request_review' || (github.event.pull_request.state == 'open' && github.event.review.state != 'commented') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      # The runner must have the version of the iai-callgrind library in
+      # Cargo.lock. Ubuntu 22.04 has Valgrind 3.18.1; see benches/kernel.rs for
+      # why that needs its own toggle pattern.
+      - name: Install Valgrind and the iai-callgrind runner
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends valgrind
+          valgrind --version
+          version="$(grep -A1 '^name = "iai-callgrind"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+          cargo install iai-callgrind-runner --version "$version" --locked
+
+      - name: Check out the base branch
+        if: ${{ github.event_name != 'push' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+
+      - name: Check the instruction counts
+        id: instructions
+        env:
+          IS_PR: ${{ github.event_name != 'push' }}
+        run: |
+          # The base tree builds with the head's toolchain, as for the size
+          # baseline, so a toolchain change does not count as a regression.
+          RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          export RUSTUP_TOOLCHAIN
+          status=0
+          if [[ "$IS_PR" == "true" ]]; then
+            scripts/instruction-gate.sh . "$RUNNER_TEMP/base" || status=$?
+          else
+            scripts/instruction-gate.sh . || status=$?
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          # 0: ok. 2: regression, checked in the next step. Anything else fails.
+          if [[ "$status" != "0" && "$status" != "2" ]]; then exit 1; fi
+
+      - name: Check the performance exception
+        if: ${{ steps.instructions.outputs.status == '2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "error: instruction-count regression on push" >&2
+            exit 1
+          fi
+          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md | scripts/perf-exception.sh entry "$PR_NUMBER" "Instructions"
           scripts/perf-exception.sh approval "$PR_NUMBER" "$OWNER" "$HEAD_SHA" "$AUTHOR"
 
   # Smoke suite on the Linux matrix of R-003 (AC-003, R-048), with the binary
