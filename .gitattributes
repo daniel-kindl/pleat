@@ -1,2 +1,4 @@
 # Check out text files with LF line endings on each platform.
 * text=auto eol=lf
+# Encoding fixtures: their bytes, line endings and BOMs are the test data.
+crates/pleat-files/tests/fixtures/*.txt -text

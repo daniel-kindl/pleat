@@ -108,6 +108,10 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   the Windows C runtime statically (R-001).
 - A new dependency needs a row in `docs/dependencies.md` and must pass
   `cargo deny`.
+- After a change to the dependencies, read `git diff Cargo.lock`: Cargo
+  re-resolves unrelated crates (twice so far, `swash` from `skrifa` 0.40.0 to
+  0.44.0). Put such an entry back by hand and check with
+  `cargo metadata --locked`.
 - A size or instruction-count regression above 5% needs an entry in
   `docs/perf-exceptions.md` for that metric and the owner's approval (R-042).
 

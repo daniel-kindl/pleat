@@ -143,3 +143,10 @@ dotnet_naming_style.upper_snake_case.capitalization = all_upper
 dotnet_naming_style.upper_snake_case.word_separator = _
 
 dotnet_diagnostic.IDE1006.severity = error
+
+# Encoding fixtures: bytes are test data (plan increment 8a).
+[crates/pleat-files/tests/fixtures/*.txt]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
