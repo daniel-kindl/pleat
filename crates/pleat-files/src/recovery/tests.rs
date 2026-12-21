@@ -767,3 +767,24 @@ fn a_session_another_launch_discarded_is_discarded() -> io::Result<()> {
     drop((first, second));
     fs::remove_dir_all(root)
 }
+
+#[test]
+fn a_session_that_cannot_start_leaves_no_lock_file() -> io::Result<()> {
+    let root = folder("start-fails")?;
+    // A file where the session's folder goes: creating the folder fails.
+    fs::write(root.join("7-8"), "in the way")?;
+    assert!(super::start_session(&root, "7-8").is_err());
+    assert!(!root.join("7-8.lock").exists());
+    assert_eq!(fs::read(root.join("7-8"))?, b"in the way");
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_folder_that_was_there_survives_a_failed_start() -> io::Result<()> {
+    let root = folder("start-folder-there")?;
+    fs::create_dir(root.join("7-9"))?;
+    assert!(super::start_session(&root, "7-9").is_err());
+    assert!(!root.join("7-9.lock").exists());
+    assert!(root.join("7-9").is_dir());
+    fs::remove_dir_all(root)
+}
