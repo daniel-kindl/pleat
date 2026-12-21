@@ -58,6 +58,11 @@ pub fn replace_file(
 #[cfg(target_os = "linux")]
 pub const OPEN_WITHOUT_WAITING: i32 = libc::O_NONBLOCK | libc::O_NOCTTY;
 
+/// Open flags for a folder: [`OPEN_WITHOUT_WAITING`] and `O_DIRECTORY`, so
+/// anything but a folder fails at once.
+#[cfg(target_os = "linux")]
+pub const OPEN_FOLDER_WITHOUT_WAITING: i32 = OPEN_WITHOUT_WAITING | libc::O_DIRECTORY;
+
 /// Gives `to` the POSIX access list of `from`: a save's temporary file
 /// takes the old file's named-user and named-group entries, which its mode
 /// cannot carry. When `from` has none, `to` loses any it inherited from its
