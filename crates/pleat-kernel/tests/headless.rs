@@ -180,6 +180,8 @@ fn round_trip(name: &str, bytes: &[u8]) {
     let source = temp_path(name);
     let copy = temp_path(&format!("{name}.saved"));
     std::fs::write(&source, bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+    // Other bytes at the target first, so a save that writes nothing fails.
+    std::fs::write(&copy, b"stale").unwrap_or_else(|error| panic!("{name}: {error}"));
     let buffer = Buffer::open(&source).unwrap_or_else(|error| panic!("open {name}: {error}"));
     assert_eq!(buffer.len(), bytes.len(), "{name}: length");
     buffer
@@ -202,7 +204,7 @@ fn open_and_save_keep_every_byte() {
         "e\u{301}x\n\u{1F469}\u{200D}\u{1F4BB}x\nabc \u{645}\u{631}\u{62D}\u{628}\u{627} def\n"
             .as_bytes(),
     );
-    for spec in &pleat_fixtures::PROTOCOL_FIXTURES[1..] {
+    for spec in &pleat_fixtures::PROTOCOL_FIXTURES {
         let mut bytes = Vec::new();
         pleat_fixtures::write_fixture(spec, pleat_fixtures::DEFAULT_SEED, &mut bytes)
             .unwrap_or_else(|error| panic!("{}: {error}", spec.name));
