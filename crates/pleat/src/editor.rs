@@ -23,7 +23,7 @@ use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
-use crate::save_target::SaveTarget;
+use crate::save_target::{SaveError, SaveTarget};
 
 actions!(
     editor,
@@ -742,7 +742,6 @@ impl Editor {
     /// Writes the text to `path` in `format`, and on success makes them the
     /// document's path and format. When the format cannot represent the
     /// text, nothing is written and the status line offers Save as UTF-8.
-    /// A plain write; atomic save comes with R-009.
     fn write_to(
         &mut self,
         path: PathBuf,
@@ -753,23 +752,22 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        let bytes = match pleat_files::encode(&self.buffer.text(), format) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.target.refused(path);
-                self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
-                return;
-            }
-        };
-        match std::fs::write(&path, bytes) {
+        let shown = path.display().to_string();
+        match self.target.save(path.clone(), format, &self.buffer.text()) {
             Ok(()) => {
                 self.saved_revision = self.buffer.revision();
-                self.status = format!("Saved {} as {}", path.display(), format_name(format)).into();
-                self.target.written(path, format);
+                self.status = format!("Saved {shown} as {}", format_name(format)).into();
                 window.set_window_title(&self.title());
                 cx.notify();
             }
-            Err(error) => self.report(format!("Cannot save {}: {error}", path.display()), cx),
+            Err(SaveError::Unrepresentable(error)) => {
+                self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
+                // After the report, which withdraws any earlier offer.
+                self.target.refused(path);
+            }
+            Err(SaveError::Write(error)) => {
+                self.report(format!("Cannot save {shown}: {error}"), cx);
+            }
         }
     }
 
@@ -785,7 +783,10 @@ impl Editor {
     }
 
     /// Shows a failure in the status line and on standard error.
+    /// It replaces a Save as UTF-8 offer, so the offer is withdrawn: F8
+    /// acts only on an offer the user can see.
     fn report(&mut self, message: String, cx: &mut Context<Self>) {
+        self.target.withdraw_offer();
         eprintln!("pleat: {message}");
         self.status = message.into();
         cx.notify();

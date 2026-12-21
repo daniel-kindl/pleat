@@ -3,9 +3,19 @@
 //! refused save leaves. Kept apart from the view so the rules are tested
 //! without a window.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
-use pleat_files::FileFormat;
+use pleat_files::{FileFormat, Unrepresentable};
+
+/// Why a save wrote nothing.
+#[derive(Debug)]
+pub enum SaveError {
+    /// The format cannot represent the text; the file was not touched.
+    Unrepresentable(Unrepresentable),
+    /// Writing the file failed.
+    Write(io::Error),
+}
 
 /// The file a document saves to, its format and the pending offer.
 #[derive(Debug, Default)]
@@ -73,23 +83,33 @@ impl SaveTarget {
         self.utf8_offer.clone().or_else(|| self.path.clone())
     }
 
-    /// The text was written to `path` in `format`: they become the
-    /// document's. Called only after the write succeeded, so a failed save
-    /// changes neither.
-    pub fn written(&mut self, path: PathBuf, format: FileFormat) {
+    /// Encodes `text` in `format` and writes it to `path`, which with
+    /// `format` then becomes the document's. A failed save changes neither,
+    /// so the next save still goes where the document is. A plain write;
+    /// atomic save comes with R-009.
+    ///
+    /// # Errors
+    ///
+    /// Fails before touching the file if `format` cannot represent the
+    /// text, and when the write fails.
+    pub fn save(&mut self, path: PathBuf, format: FileFormat, text: &str) -> Result<(), SaveError> {
+        let bytes = pleat_files::encode(text, format).map_err(SaveError::Unrepresentable)?;
+        std::fs::write(&path, bytes).map_err(SaveError::Write)?;
         self.path = Some(path);
         self.format = format;
         self.utf8_offer = None;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::path::PathBuf;
 
     use pleat_files::{FileFormat, TextEncoding};
 
-    use super::SaveTarget;
+    use super::{SaveError, SaveTarget};
 
     const SHIFT_JIS: FileFormat = FileFormat {
         encoding: TextEncoding::ShiftJis,
@@ -123,19 +143,55 @@ mod tests {
         assert_eq!(target.utf8_destination(), None);
     }
 
+    /// A fresh folder for one test.
+    fn folder(name: &str) -> io::Result<PathBuf> {
+        let folder =
+            std::env::temp_dir().join(format!("pleat-save-target-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+
     #[test]
-    fn only_a_written_save_changes_the_path_and_format() {
+    fn a_failed_write_keeps_the_path_and_format() -> io::Result<()> {
+        let folder = folder("failed")?;
         let mut target = shift_jis_file();
-        target.refused(PathBuf::from("b.txt"));
-        // A failed write calls nothing: the format stays Shift_JIS.
+        target.refused(folder.join("b.txt"));
+        // F8 to a folder that does not exist: the write fails.
+        let missing = folder.join("no-such-folder").join("b.txt");
+        let result = target.save(missing, FileFormat::default(), "é\n");
+        assert!(matches!(result, Err(SaveError::Write(_))));
         assert_eq!(target.format(), SHIFT_JIS);
-        target.written(PathBuf::from("b.txt"), FileFormat::default());
+        assert_eq!(target.path(), Some(PathBuf::from("a.txt").as_path()));
+        assert_eq!(target.utf8_destination(), Some(folder.join("b.txt")));
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn an_unrepresentable_save_leaves_the_file_and_target_unchanged() -> io::Result<()> {
+        let folder = folder("unrepresentable")?;
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"old\n")?;
+        let mut target = SaveTarget::new(Some(file.clone()), SHIFT_JIS);
+        let result = target.save(file.clone(), SHIFT_JIS, "é\n");
+        assert!(matches!(result, Err(SaveError::Unrepresentable(_))));
+        assert_eq!(std::fs::read(&file)?, b"old\n");
+        assert_eq!(target.format(), SHIFT_JIS);
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn a_written_save_takes_the_path_and_format_and_answers_the_offer() -> io::Result<()> {
+        let folder = folder("written")?;
+        let mut target = shift_jis_file();
+        let b = folder.join("b.txt");
+        target.refused(b.clone());
+        assert!(target.save(b.clone(), FileFormat::default(), "é\n").is_ok());
+        assert_eq!(std::fs::read(&b)?, "é\n".as_bytes());
         assert_eq!(target.format(), FileFormat::default());
-        assert_eq!(target.path(), Some(PathBuf::from("b.txt").as_path()));
-        // The offer is answered.
-        target.refused(PathBuf::from("c.txt"));
-        target.written(PathBuf::from("c.txt"), FileFormat::default());
-        assert_eq!(target.utf8_destination(), Some(PathBuf::from("c.txt")));
+        assert_eq!(target.path(), Some(b.as_path()));
+        assert_eq!(target.utf8_destination(), Some(b));
+        std::fs::remove_dir_all(folder)
     }
 
     #[test]
