@@ -349,8 +349,14 @@ impl Editor {
                 editor.checkpoint_on_focus_loss(cx);
             }
         });
+        // GPUI reports a blur only in the active window; in one that never
+        // became active, as under X11 without a window manager, the focus
+        // can still leave the text, and this catches it.
+        let focus_lost = cx.on_focus_lost(window, |editor, _, cx| {
+            editor.checkpoint_on_focus_loss(cx);
+        });
         self.close_recovery_on_quit(cx);
-        self.subscriptions = vec![blur, activation];
+        self.subscriptions = vec![blur, activation, focus_lost];
     }
 
     /// The document's name in messages: its file, or "untitled".
