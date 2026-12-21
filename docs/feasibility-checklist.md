@@ -21,6 +21,12 @@ and Windows:
 | Shift+Left, Shift+Right | Extend the selection one grapheme |
 | Home, End | Move to the start or the end of the line |
 | Shift+Home, Shift+End | Extend the selection to the start or the end of the line |
+| Ctrl+Left, Ctrl+Right | Move to the start of the previous word or the end of the next one |
+| Ctrl+Shift+Left, Ctrl+Shift+Right | Extend the selection by a word |
+| Up, Down | Move one line, keeping the column in grapheme clusters |
+| Shift+Up, Shift+Down | Extend the selection by a line |
+| Page Up, Page Down | Move by the rows the view shows |
+| Shift+Page Up, Shift+Page Down | Extend the selection by a page |
 | Ctrl+A | Select all |
 | Backspace, Delete | Delete the selection, or else one grapheme |
 | Enter | Insert a line break (LF) |
@@ -32,7 +38,8 @@ and Windows:
 | F5 | Run the sample plugin on the selection (item 10) |
 | Ctrl+W | Close the window |
 
-There are no Up and Down keys and no word movement yet.
+Increment 7c added the word, line and page keys; the checklist items predate
+them and do not use them.
 
 ## Where it runs
 

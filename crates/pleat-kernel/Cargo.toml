@@ -17,6 +17,7 @@ unicode-segmentation = "1.13.3"
 # invocation get the feature; `cargo build --release` does not, so the
 # editor binary keeps the normal chunk size.
 [dev-dependencies]
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
 ropey = { version = "1.6.1", default-features = false, features = ["cr_lines", "simd", "small_chunks"] }
 
 [lints]

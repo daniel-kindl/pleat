@@ -1,0 +1,23 @@
+# Word, line and page movement of the kernel through the real window (plan
+# increment 7c). scripts/smoke.sh opens `one two`, `ab`, `three four` and
+# compares the saved bytes.
+
+# Ctrl+Right goes to the end of the word.
+key ctrl-right
+type 1
+# Down keeps the column, at most to the end of a short line.
+key down
+type 2
+key down
+type 3
+# Page Down past the last line goes to the end of the text, Page Up to the
+# start.
+key pagedown
+type 4
+key pageup
+type 0
+# Ctrl+Shift+Right selects to the end of the word; typing replaces it.
+key ctrl-shift-right
+type W
+key ctrl-s
+close
