@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::external::Stamp;
+use crate::external::{Change, Known, Stamp, change};
 
 /// The steps of a save, for the test hook that stops a save between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +45,26 @@ pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
     save_with(path, bytes, &mut |_| Ok(()))
 }
 
+/// [`save`] over a file the document knows as `expected`: when the file
+/// changed on disk since, it is not replaced, and the error is one that
+/// [`crate::external::is_changed_on_disk`] recognizes (R-011). The file is
+/// looked at just before the replace, after the bytes are on disk, so a
+/// write by someone else during the save is not overwritten; one in the
+/// instant between that look and the rename still is, as no rename can
+/// depend on the file it replaces.
+///
+/// # Errors
+///
+/// As [`save`], and when the file changed on disk.
+pub fn save_checked(path: &Path, bytes: &[u8], expected: Known) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Some(expected), &mut |_| Ok(()))
+}
+
 /// [`save`] for a file only this user may read, even when it is new: a
 /// recovery checkpoint, which holds a document's text. Without `private`,
 /// a new file gets the folder's default permissions.
 pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    save_steps(path, bytes, true, &mut |_| Ok(())).map(|_| ())
+    save_steps(path, bytes, true, None, &mut |_| Ok(())).map(|_| ())
 }
 
 /// [`save`], calling `hook` after each step. An error from the hook stops
@@ -59,13 +74,25 @@ pub(crate) fn save_with(
     bytes: &[u8],
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<Stamp> {
-    save_steps(path, bytes, false, hook)
+    save_steps(path, bytes, false, None, hook)
+}
+
+/// [`save_checked`], calling `hook` after each step.
+#[cfg(test)]
+pub(crate) fn save_checked_with(
+    path: &Path,
+    bytes: &[u8],
+    expected: Known,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Some(expected), hook)
 }
 
 fn save_steps(
     path: &Path,
     bytes: &[u8],
     private: bool,
+    expected: Option<Known>,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<Stamp> {
     let target = resolve(path)?;
@@ -93,6 +120,11 @@ fn save_steps(
             // else that lands in between. Neither the rename nor
             // ReplaceFileW changes the time or the size.
             let stamp = Stamp::of_file(&file)?;
+            if let Some(expected) = expected
+                && change(expected, Stamp::at(&target)?) == Change::Changed
+            {
+                return Err(crate::external::changed_on_disk());
+            }
             // Windows moves only a file nobody holds. Its file ids carry a
             // sequence number, so a file made later never gets this one's.
             #[cfg(windows)]

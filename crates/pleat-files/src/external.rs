@@ -98,6 +98,29 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
     Ok((bytes, Known::Unknown))
 }
 
+/// The reason of a checked save that found the file changed on disk.
+#[derive(Debug)]
+struct ChangedOnDisk;
+
+impl std::fmt::Display for ChangedOnDisk {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the file changed on disk")
+    }
+}
+
+impl std::error::Error for ChangedOnDisk {}
+
+pub(crate) fn changed_on_disk() -> io::Error {
+    io::Error::other(ChangedOnDisk)
+}
+
+/// Whether a [`crate::save_checked`] failed because the file changed on
+/// disk, and not for another reason.
+#[must_use]
+pub fn is_changed_on_disk(error: &io::Error) -> bool {
+    matches!(error.get_ref(), Some(inner) if inner.is::<ChangedOnDisk>())
+}
+
 /// How the file differs from what the document knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -137,6 +160,9 @@ impl FileWatch {
     ///
     /// Fails when the folder cannot be watched.
     pub fn new(path: &Path, hint: impl Fn() + Send + 'static) -> io::Result<Self> {
+        // The file a save replaces: the target of a link, with its name as
+        // the file system spells it, which events use.
+        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let folder = match path.parent() {
             Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
             _ => PathBuf::from("."),
@@ -149,10 +175,12 @@ impl FileWatch {
                     // may have hidden a change to the file.
                     Ok(event) => {
                         event.paths.is_empty()
-                            || event
-                                .paths
-                                .iter()
-                                .any(|changed| changed.file_name() == name.as_deref())
+                            || event.paths.iter().any(|changed| {
+                                changed
+                                    .file_name()
+                                    .zip(name.as_deref())
+                                    .is_some_and(|(changed, name)| same_name(changed, name))
+                            })
                     }
                     Err(_) => true,
                 };
@@ -165,6 +193,17 @@ impl FileWatch {
             .watch(&folder, RecursiveMode::NonRecursive)
             .map_err(io::Error::other)?;
         Ok(Self { _watcher: watcher })
+    }
+}
+
+/// Whether two file names in one folder name the same file. Windows file
+/// names ignore case: an event may spell the name otherwise than the path
+/// a file was opened by, while it is missing and cannot be resolved.
+fn same_name(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
     }
 }
 

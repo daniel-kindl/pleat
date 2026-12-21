@@ -16,6 +16,16 @@ expect-windows 2
 key alt-r
 expect-status Alt+R again discards the edits
 expect-start mine base
+# An edit withdraws the confirmation: Alt+R asks again.
+type Y
+key alt-r
+expect-status Alt+R again discards the edits
+expect-start mine Ybase
+# So does Esc.
+key escape
+key alt-r
+expect-status Alt+R again discards the edits
+expect-start mine Ybase
 key alt-o
 expect-status Saved
 expect-status-not changed on disk

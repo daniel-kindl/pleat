@@ -1,0 +1,11 @@
+# With PLEAT_RELOAD=prompt, an edit after the reload offer makes it a
+# conflict: Alt+R then asks first and keeps the edit (R-011).
+
+write-file theirs
+wait-for-status changed on disk: Alt+R reload
+type X
+expect-status Alt+C compare
+key alt-r
+expect-status Alt+R again discards the edits
+expect-start Xoriginal text
+close

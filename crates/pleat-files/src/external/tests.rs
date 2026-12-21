@@ -151,3 +151,89 @@ fn a_read_knows_the_stamp_of_what_it_read() -> io::Result<()> {
     );
     fs::remove_dir_all(root)
 }
+
+#[test]
+fn a_write_by_someone_else_during_a_checked_save_is_kept() -> io::Result<()> {
+    let root = folder("checked-save")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "old")?;
+    let known = Known::at(&file)?;
+    // Someone else writes the file while the save's bytes are flushed.
+    let error = crate::save::save_checked_with(&file, b"mine", known, &mut |step| {
+        if step == crate::save::Step::Flushed {
+            fs::write(&file, "theirs, longer")?;
+        }
+        Ok(())
+    })
+    .err()
+    .ok_or_else(|| io::Error::other("the save went through"))?;
+    assert!(super::is_changed_on_disk(&error));
+    assert_eq!(fs::read(&file)?, b"theirs, longer");
+    // No temporary file is left.
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    // A file as known is saved.
+    let known = Known::at(&file)?;
+    crate::save_checked(&file, b"mine", known)?;
+    assert_eq!(fs::read(&file)?, b"mine");
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn names_are_compared_as_the_file_system_does() {
+    use std::ffi::OsStr;
+    assert!(super::same_name(
+        OsStr::new("notes.txt"),
+        OsStr::new("notes.txt")
+    ));
+    assert_eq!(
+        super::same_name(OsStr::new("NOTES.txt"), OsStr::new("notes.txt")),
+        cfg!(windows)
+    );
+    assert!(!super::same_name(
+        OsStr::new("other.txt"),
+        OsStr::new("notes.txt")
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_opened_by_another_spelling_is_watched() -> io::Result<()> {
+    let root = folder("watch-case")?;
+    fs::write(root.join("notes.txt"), "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&root.join("NOTES.TXT"), move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::write(root.join("notes.txt"), "two")?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint after a write"))?;
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_watched_where_it_is() -> io::Result<()> {
+    let root = folder("watch-link")?;
+    let elsewhere = folder("watch-link-target")?;
+    let target = elsewhere.join("real.txt");
+    fs::write(&target, "one")?;
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&target, &link)?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&link, move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::write(&target, "two, longer")?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint after a write to the link's file"))?;
+    drop(watch);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(elsewhere)
+}

@@ -64,6 +64,12 @@ fn react(change: Change, clean: bool, prompt: bool) -> Reaction {
     }
 }
 
+/// The standing after an edit, if it changes: a changed file whose
+/// document now has edits is a conflict.
+fn after_edit(standing: Standing, clean: bool) -> Option<Standing> {
+    (standing == Standing::Changed && !clean).then_some(Standing::Conflict)
+}
+
 /// The external-change state of the editor's document.
 #[derive(Default)]
 pub struct External {
@@ -195,9 +201,21 @@ impl Editor {
         self.watch_file(window, cx);
     }
 
-    /// An edit withdraws a pending reload confirmation.
+    /// Esc, or an edit, withdraws a pending reload confirmation: the
+    /// confirmation was for the edits as they were.
     pub(super) fn withdraw_reload_confirmation(&mut self) {
         self.external.confirming_reload = false;
+    }
+
+    /// The text changed: a pending confirmation goes, and a file that
+    /// changed while the document was clean is now a conflict, since a
+    /// reload would discard the edit.
+    pub(super) fn text_edited(&mut self, cx: &mut Context<Self>) {
+        self.withdraw_reload_confirmation();
+        let clean = self.buffer.revision() == self.saved_revision;
+        if let Some(standing) = after_edit(self.external.standing, clean) {
+            self.set_standing(standing, cx);
+        }
     }
 
     /// Reads the file again in the document's encoding, in place of the
@@ -227,6 +245,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let name = self.document_name();
+        // Edits made since the file changed are lost by a reload too.
+        let clean = self.buffer.revision() == self.saved_revision;
+        if let Some(standing) = after_edit(self.external.standing, clean) {
+            self.set_standing(standing, cx);
+        }
         match self.external.standing {
             Standing::InStep | Standing::Deleted => {
                 self.report(format!("{name} did not change on disk"), cx);
@@ -329,7 +352,19 @@ fn open_comparison(document: super::Document, path: PathBuf, cx: &mut App) {
 mod tests {
     use pleat_files::external::Change;
 
-    use super::{Reaction, react};
+    use super::{Reaction, Standing, after_edit, react};
+
+    #[test]
+    fn an_edit_turns_a_changed_file_into_a_conflict() {
+        assert_eq!(
+            after_edit(Standing::Changed, false),
+            Some(Standing::Conflict)
+        );
+        assert_eq!(after_edit(Standing::Changed, true), None);
+        assert_eq!(after_edit(Standing::InStep, false), None);
+        assert_eq!(after_edit(Standing::Conflict, false), None);
+        assert_eq!(after_edit(Standing::Deleted, false), None);
+    }
 
     #[test]
     fn a_change_reloads_a_clean_document_and_conflicts_with_edits() {

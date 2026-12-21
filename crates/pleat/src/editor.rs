@@ -807,6 +807,7 @@ impl Editor {
     /// Cancels the offer in the status line; a read-only warning stays.
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         self.target.withdraw_offer();
+        self.withdraw_reload_confirmation();
         let format = self.target.format();
         self.status = self
             .read_only
@@ -1091,7 +1092,7 @@ impl Editor {
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);
-        self.withdraw_reload_confirmation();
+        self.text_edited(cx);
         cx.notify();
     }
 
@@ -1227,6 +1228,7 @@ impl EntityInputHandler for Editor {
         window.notify_text_input_changed(&self.focus_handle);
         // Typed text comes this way, not through text_changed.
         self.schedule_checkpoint(cx);
+        self.text_edited(cx);
         cx.notify();
     }
 
@@ -1258,6 +1260,7 @@ impl EntityInputHandler for Editor {
         }
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);
+        self.text_edited(cx);
         cx.notify();
     }
 

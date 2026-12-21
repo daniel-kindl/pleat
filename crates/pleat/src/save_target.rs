@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pleat_files::external::{Change, Known, Stamp, change};
+use pleat_files::external::{Change, Known, Stamp, change, is_changed_on_disk};
 use pleat_files::{FileFormat, Unrepresentable};
 
 /// Why a save wrote nothing.
@@ -147,13 +147,18 @@ impl SaveTarget {
         overwrite: bool,
     ) -> Result<(), SaveError> {
         let bytes = pleat_files::encode(text, format).map_err(SaveError::Unrepresentable)?;
-        if !overwrite && self.path.as_ref() == Some(&path) {
-            let current = Stamp::at(&path).map_err(SaveError::Write)?;
-            if change(self.known, current) == Change::Changed {
-                return Err(SaveError::Conflict);
+        let saved = if !overwrite && self.path.as_ref() == Some(&path) {
+            pleat_files::save_checked(&path, &bytes, self.known)
+        } else {
+            pleat_files::save(&path, &bytes)
+        };
+        let stamp = saved.map_err(|error| {
+            if is_changed_on_disk(&error) {
+                SaveError::Conflict
+            } else {
+                SaveError::Write(error)
             }
-        }
-        let stamp = pleat_files::save(&path, &bytes).map_err(SaveError::Write)?;
+        })?;
         self.path = Some(path);
         self.format = format;
         self.known = Known::Present(stamp);
