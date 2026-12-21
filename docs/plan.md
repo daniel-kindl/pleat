@@ -149,8 +149,38 @@ Done when: the document, header, golden payloads and C checks are merged after i
 ## Phase B: kernel and persistence (detail after increment 5)
 
 ### 7. Kernel complete (R-005, R-006)
-Depends on: 5
-Work: unified buffer interface, rope backend, a second backend (chunked) for AC-006, word/line/page navigation, injectable clipboard port; full property suite (100 seeds × 1,000 operations per backend). Adds the R-042 instruction-count gate: iai-callgrind benchmarks of the kernel in Linux CI, > 5% against the base branch flagged, with an injected-regression test and the existing exception path.
+Depends on: 5 (D-017 disposition approved)
+Done when: 7a–7d are merged; AC-005 and AC-006 are PASS in `docs/evidence.md`.
+
+The increment-3 kernel (`crates/pleat-kernel`) is a Ropey `Buffer` with one caret and selection, grapheme movement and simple undo. The editor uses `Buffer` and `Selection` only. Four slices, in this order; each is one pull request.
+
+#### 7a. Buffer interface and the full property suite (R-006)
+Depends on: none in 7
+Tests first: the property suite of AC-006 as a contract test generic over a backend: 100 fixed seeds × 1,000 random operations (insert, delete, replace, set selection, caret moves, undo, redo) on mixed text (ASCII, combining marks, ZWJ emoji, Arabic, Hebrew, CRLF and LF); after every operation the text, the selection and the undo/redo state equal a `String`-based reference model. It runs on the rope backend first. A failing seed prints its seed and operation index.
+Work: a `TextStorage` trait (read, slice, edit, line index, UTF-16 conversion) that `Buffer` holds instead of a Ropey `Rope`; the Ropey storage implements it. The `Buffer` API that the editor uses does not change, so `crates/pleat` needs no change.
+Verification: `cargo test -p pleat-kernel` with the full suite; `cargo tree -p pleat-kernel` shows no `gpui`.
+Needs OK: none.
+
+#### 7b. Chunked backend (R-006)
+Depends on: 7a
+Tests first: the 7a suite, run on the chunked backend unchanged, plus tests at chunk boundaries (a grapheme or CRLF split across chunks, edits that empty or split a chunk).
+Work: a second `TextStorage`: the text in a list of UTF-8 chunks of bounded size, each with its byte, line and UTF-16 counts. Not used by the editor; it proves the interface for later mapped and chunked large-file work (R-007 is [Vision]).
+Verification: `cargo test -p pleat-kernel` runs the suite on both backends.
+Needs OK: none.
+
+#### 7c. Navigation and the clipboard port (R-005)
+Depends on: 7a
+Tests first: headless tests for word movement (Unicode word boundaries, UAX #29), line start and end, line up and down with a remembered column, page up and down by a given row count, each with and without selection; copy, cut and paste through an in-memory clipboard that implements a `Clipboard` port; a byte-exact open/save round trip of each fixture through the kernel.
+Work: the movements in `Buffer`; a `Clipboard` trait in the kernel with an in-memory implementation for tests; the editor's clipboard wired through an adapter to GPUI's clipboard. The prototype gets the new keys (Ctrl+Left, Ctrl+Right, Up, Down, Page Up, Page Down), listed in the checklist's key table.
+Verification: kernel tests; the smoke suite in CI; one agent run of the changed keys on Bazzite.
+Needs OK: none.
+
+#### 7d. Instruction-count gate (R-042)
+Depends on: 7a
+Tests first: an injected regression: a pull request on a scratch branch that makes one kernel benchmark > 5 % slower in instruction count; CI flags it. A change of ≤ 5 % passes.
+Work: iai-callgrind benchmarks of the kernel (insert and delete in the 10,000-line fixture, grapheme and word movement, undo of 1,000 edits), run in Linux CI on every pull request against the `main` baseline; > 5 % worse fails the job unless `docs/perf-exceptions.md` has a row with the owner's approval, the same exception path as the size gate. iai-callgrind and valgrind versions follow the 14-day rule; a new exception needs the owner.
+Verification: the injected-regression run is flagged, then closed unmerged; the gate passes on 7d's own pull request.
+Needs OK: a required-check change on `main` (adding the job as a required check is a branch-protection change).
 
 ### 8. Files and persistence (R-008, R-009, R-010a, R-011, R-047)
 Depends on: 7
