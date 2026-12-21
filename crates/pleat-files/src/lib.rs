@@ -10,6 +10,7 @@
 
 use std::fmt;
 
+pub mod external;
 pub mod recovery;
 mod save;
 

@@ -1,0 +1,151 @@
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime};
+
+use super::{Change, FileWatch, Known, Stamp, change};
+
+/// A new, empty folder for one test, never reused.
+fn folder(name: &str) -> io::Result<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let folder = std::env::temp_dir().join(format!(
+        "pleat-external-{}-{nanos}-{number}-{name}",
+        std::process::id()
+    ));
+    fs::create_dir(&folder)?;
+    Ok(folder)
+}
+
+fn stamp(seconds: u64, len: u64) -> Stamp {
+    Stamp {
+        modified: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        len,
+    }
+}
+
+#[test]
+fn a_file_changed_when_its_time_or_size_differ() {
+    let known = Known::Present(stamp(10, 5));
+    assert_eq!(change(known, Some(stamp(10, 5))), Change::None);
+    assert_eq!(change(known, Some(stamp(11, 5))), Change::Changed);
+    assert_eq!(change(known, Some(stamp(10, 6))), Change::Changed);
+    assert_eq!(change(known, None), Change::Deleted);
+}
+
+#[test]
+fn a_file_that_was_not_there_changed_when_it_appears() {
+    assert_eq!(change(Known::Absent, None), Change::None);
+    assert_eq!(change(Known::Absent, Some(stamp(1, 1))), Change::Changed);
+}
+
+#[test]
+fn with_nothing_known_any_file_counts_as_changed() {
+    // Recovered edits: a file there may have changed since they were made.
+    assert_eq!(change(Known::Unknown, Some(stamp(1, 1))), Change::Changed);
+    assert_eq!(change(Known::Unknown, None), Change::None);
+}
+
+#[test]
+fn a_stamp_reads_the_file_and_none_without_one() -> io::Result<()> {
+    let root = folder("stamp")?;
+    let file = root.join("a.txt");
+    assert_eq!(Stamp::at(&file)?, None);
+    assert_eq!(Known::at(&file)?, Known::Absent);
+    fs::write(&file, "four")?;
+    let first = Stamp::at(&file)?.ok_or_else(|| io::Error::other("no stamp"))?;
+    assert_eq!(first.len, 4);
+    assert_eq!(Stamp::of_file(&fs::File::open(&file)?)?, first);
+    // A write of the same size at another time is a change: the time is
+    // set, as two writes in a row may share a time stamp.
+    let later = first.modified + Duration::from_secs(2);
+    fs::write(&file, "FOUR")?;
+    fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(later)?;
+    assert_eq!(
+        change(Known::Present(first), Stamp::at(&file)?),
+        Change::Changed
+    );
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn the_watch_hints_at_a_write_a_replace_and_a_delete() -> io::Result<()> {
+    let root = folder("watch")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&file, move || {
+        sender.send(()).ok();
+    })?;
+    let hinted = |what: &str| -> io::Result<()> {
+        // Earlier hints may still arrive; one after this step is enough.
+        while hints.try_recv().is_ok() {}
+        hints
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| io::Error::other(format!("no hint after {what}")))
+    };
+    fs::write(&file, "two")?;
+    hinted("a write")?;
+    let replacement = root.join("b.tmp");
+    fs::write(&replacement, "three")?;
+    fs::rename(&replacement, &file)?;
+    hinted("a replace")?;
+    fs::remove_file(&file)?;
+    hinted("a delete")?;
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn another_file_in_the_folder_gives_no_hint() -> io::Result<()> {
+    let root = folder("watch-other")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&file, move || {
+        sender.send(()).ok();
+    })?;
+    fs::write(root.join("other.txt"), "not it")?;
+    assert!(hints.recv_timeout(Duration::from_millis(500)).is_err());
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_save_returns_the_stamp_the_file_then_has() -> io::Result<()> {
+    let root = folder("save-stamp")?;
+    let file = root.join("a.txt");
+    for text in ["first", "second, longer", "third"] {
+        let saved = crate::save(&file, text.as_bytes())?;
+        // Two saves in a row: the second one's stamp is what is there.
+        assert_eq!(
+            change(Known::Present(saved), Stamp::at(&file)?),
+            Change::None
+        );
+    }
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_read_knows_the_stamp_of_what_it_read() -> io::Result<()> {
+    let root = folder("read")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "text")?;
+    let (bytes, known) = super::read(&file)?;
+    assert_eq!(bytes, b"text");
+    assert_eq!(change(known, Stamp::at(&file)?), Change::None);
+    assert_eq!(
+        super::read(&root.join("missing.txt"))
+            .map_err(|error| error.kind())
+            .err(),
+        Some(io::ErrorKind::NotFound)
+    );
+    fs::remove_dir_all(root)
+}

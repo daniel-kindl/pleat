@@ -1,0 +1,172 @@
+//! External changes (spec R-011, plan increment 8e): what a document knows
+//! of its file, whether the file changed since, and a watcher that reports
+//! when it may have.
+//!
+//! A file counts as changed when its modification time or its size differ
+//! from the values at open or at the last save. The watcher only hints: on
+//! each hint the file is looked at again, and the same comparison decides.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+
+/// A file's modification time and size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    modified: SystemTime,
+    len: u64,
+}
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> io::Result<Self> {
+        Ok(Self {
+            modified: metadata.modified()?,
+            len: metadata.len(),
+        })
+    }
+
+    /// The stamp of an open file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file's metadata cannot be read.
+    pub fn of_file(file: &File) -> io::Result<Self> {
+        Self::of(&file.metadata()?)
+    }
+
+    /// The stamp of the file at `path`, or None when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path exists but cannot be looked at.
+    pub fn at(path: &Path) -> io::Result<Option<Self>> {
+        match fs::metadata(path) {
+            Ok(metadata) => Self::of(&metadata).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// What a document knows of its file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Known {
+    /// The file had this stamp at open or at the last save.
+    Present(Stamp),
+    /// There was no file: a new document, or one whose file was deleted.
+    #[default]
+    Absent,
+    /// Nothing is known, as for recovered edits: the file may have changed
+    /// since they were made.
+    Unknown,
+}
+
+impl Known {
+    /// What is known of `path` now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path exists but cannot be looked at.
+    pub fn at(path: &Path) -> io::Result<Self> {
+        Ok(Stamp::at(path)?.map_or(Self::Absent, Self::Present))
+    }
+}
+
+/// Reads the file at `path` and what is known of it then. The stamp comes
+/// from the open file, before and after the read; a file that changed
+/// during the read is read again, and after a few tries its state counts
+/// as unknown, so the next look sees a change.
+///
+/// # Errors
+///
+/// Fails when the file cannot be opened or read.
+pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    for _ in 0..3 {
+        let mut file = File::open(path)?;
+        let before = Stamp::of_file(&file)?;
+        bytes.clear();
+        file.read_to_end(&mut bytes)?;
+        if Stamp::of_file(&file)? == before {
+            return Ok((bytes, Known::Present(before)));
+        }
+    }
+    Ok((bytes, Known::Unknown))
+}
+
+/// How the file differs from what the document knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// It is as the document knows it.
+    None,
+    /// It was written, created or replaced by someone else.
+    Changed,
+    /// It is gone.
+    Deleted,
+}
+
+/// How the file, with stamp `current` (None: no file), differs from what
+/// is `known`.
+#[must_use]
+pub fn change(known: Known, current: Option<Stamp>) -> Change {
+    match (known, current) {
+        (Known::Present(known), Some(current)) if known == current => Change::None,
+        (Known::Present(_), None) => Change::Deleted,
+        (Known::Absent | Known::Unknown, None) => Change::None,
+        (_, Some(_)) => Change::Changed,
+    }
+}
+
+/// Watches one file. Its folder is watched, not the file: a save that
+/// replaces the file, as Pleat's own and most editors' do, would end a
+/// watch on the file itself. Dropping it stops the watch.
+pub struct FileWatch {
+    _watcher: RecommendedWatcher,
+}
+
+impl FileWatch {
+    /// Calls `hint` on a thread of the watcher's whenever something may
+    /// have happened to the file at `path`. A hint can be wrong; the caller
+    /// looks at the file again.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folder cannot be watched.
+    pub fn new(path: &Path, hint: impl Fn() + Send + 'static) -> io::Result<Self> {
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let name = path.file_name().map(ToOwned::to_owned);
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let concerns_file = match &event {
+                    // An event without paths, or an error such as a lost queue,
+                    // may have hidden a change to the file.
+                    Ok(event) => {
+                        event.paths.is_empty()
+                            || event
+                                .paths
+                                .iter()
+                                .any(|changed| changed.file_name() == name.as_deref())
+                    }
+                    Err(_) => true,
+                };
+                if concerns_file {
+                    hint();
+                }
+            })
+            .map_err(io::Error::other)?;
+        watcher
+            .watch(&folder, RecursiveMode::NonRecursive)
+            .map_err(io::Error::other)?;
+        Ok(Self { _watcher: watcher })
+    }
+}
+
+#[cfg(test)]
+mod tests;

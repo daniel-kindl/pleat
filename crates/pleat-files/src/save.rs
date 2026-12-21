@@ -8,6 +8,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::external::Stamp;
+
 /// The steps of a save, for the test hook that stops a save between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -30,13 +32,16 @@ pub(crate) const TEMPORARY_SUFFIX: &str = ".pleat-save";
 /// Saves `bytes` to `path` atomically, keeping the file's permissions. A
 /// symbolic link stays a link: the file it points to is replaced.
 ///
+/// Returns the saved file's stamp, to tell a later external change from
+/// this save.
+///
 /// # Errors
 ///
 /// Fails without changing the file when the file is read-only or not
 /// writable for this user, the folder is not writable, the disk is full or
 /// another write error occurs. The error names the reason; the temporary
 /// file is removed.
-pub fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
     save_with(path, bytes, &mut |_| Ok(()))
 }
 
@@ -44,7 +49,7 @@ pub fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// recovery checkpoint, which holds a document's text. Without `private`,
 /// a new file gets the folder's default permissions.
 pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    save_steps(path, bytes, true, &mut |_| Ok(()))
+    save_steps(path, bytes, true, &mut |_| Ok(())).map(|_| ())
 }
 
 /// [`save`], calling `hook` after each step. An error from the hook stops
@@ -53,7 +58,7 @@ pub(crate) fn save_with(
     path: &Path,
     bytes: &[u8],
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Stamp> {
     save_steps(path, bytes, false, hook)
 }
 
@@ -62,7 +67,7 @@ fn save_steps(
     bytes: &[u8],
     private: bool,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Stamp> {
     let target = resolve(path)?;
     let existing = open_existing(&target)?;
     let existed = existing.is_some();
@@ -83,6 +88,11 @@ fn save_steps(
     drop(existing);
     let result = written
         .and_then(|(file, identity)| {
+            // The saved file's stamp, from the written file itself: a stat
+            // of the path after the rename would take in a write by someone
+            // else that lands in between. Neither the rename nor
+            // ReplaceFileW changes the time or the size.
+            let stamp = Stamp::of_file(&file)?;
             // Windows moves only a file nobody holds. Its file ids carry a
             // sequence number, so a file made later never gets this one's.
             #[cfg(windows)]
@@ -102,9 +112,9 @@ fn save_steps(
             // its inode between the checks.
             #[cfg(unix)]
             drop(file);
-            Ok(())
+            Ok(stamp)
         })
-        .and_then(|()| hook(Step::Renamed));
+        .and_then(|stamp| hook(Step::Renamed).map(|()| stamp));
     match result {
         Err(error) if existed && !target.exists() => {
             // The OS removed the old file without putting the new one in its
@@ -119,7 +129,7 @@ fn save_steps(
             let _ = fs::remove_file(&temporary);
             Err(error)
         }
-        Ok(()) => Ok(()),
+        Ok(stamp) => Ok(stamp),
     }
 }
 
