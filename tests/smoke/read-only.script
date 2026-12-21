@@ -1,12 +1,24 @@
 # A file with invalid bytes for its encoding opens read-only with a warning
 # and is never rewritten (R-008, plan increment 8a). scripts/smoke.sh opens a
 # UTF-16LE file with an unpaired surrogate and checks that its bytes are
-# unchanged at the end.
+# unchanged at the end. Each edit path is tried and checked on its own, so a
+# missing guard on one of them fails here, not only at the save.
 
 expect-status Read-only: invalid UTF-16LE bytes at byte 8
 type X
-key backspace
+expect-unmodified
 key enter
+expect-unmodified
+key delete
+expect-unmodified
+compose X
+expect-unmodified
+commit
+key shift-right
+key ctrl-x
+expect-unmodified
+key f5
+expect-unmodified
 key ctrl-s
 expect-status Read-only
 close

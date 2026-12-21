@@ -206,6 +206,10 @@ pub struct Editor {
     read_only: Option<ReadOnlyReason>,
     /// The buffer's revision when it was opened or last saved.
     saved_revision: u64,
+    /// Where a save went that the format could not represent: F8 saves
+    /// there as UTF-8. It is not always the file's path, since Save As may
+    /// have picked another.
+    utf8_offer: Option<PathBuf>,
     focus_handle: FocusHandle,
     /// The text that an input method is composing, as a byte range.
     marked_range: Option<Range<usize>>,
@@ -268,6 +272,7 @@ impl Editor {
             path,
             format: document.format,
             read_only: document.read_only,
+            utf8_offer: None,
             focus_handle: cx.focus_handle(),
             marked_range: None,
             scroll_lines: 0.,
@@ -521,16 +526,23 @@ impl Editor {
             return;
         }
         match self.path.clone() {
-            Some(path) => self.write_to(path, window, cx),
-            None => self.save_as(&SaveAs, window, cx),
+            Some(path) => self.write_to(path, self.format, window, cx),
+            None => self.prompt_save(self.format, window, cx),
         }
     }
 
-    /// Asks for a file name in the platform's save dialog, then saves there.
     fn save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_save(self.format, window, cx);
+    }
+
+    /// Asks for a file name in the platform's save dialog, then saves there
+    /// in `format`. The answer is dropped if another document was opened
+    /// while the dialog was up.
+    fn prompt_save(&mut self, format: FileFormat, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuse_read_only(cx) {
             return;
         }
+        let document = self.documents_opened;
         let directory = self.path.as_deref().and_then(Path::parent).map_or_else(
             || std::env::current_dir().unwrap_or_default(),
             Path::to_path_buf,
@@ -544,7 +556,13 @@ impl Editor {
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
             this.update_in(cx, |editor, window, cx| match chosen {
-                Ok(Ok(Some(path))) => editor.write_to(path, window, cx),
+                Ok(Ok(Some(_))) if editor.documents_opened != document => {
+                    editor.report(
+                        "Not saved: another document was opened during Save As".to_owned(),
+                        cx,
+                    );
+                }
+                Ok(Ok(Some(path))) => editor.write_to(path, format, window, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     editor.report(format!("Cannot show the save dialog: {error:#}"), cx);
@@ -595,6 +613,21 @@ impl Editor {
         }
     }
 
+    /// Whether the text differs from the file as last opened or saved. A
+    /// revision equal to the saved one means no; otherwise, since undo also
+    /// counts as a revision, the file is read again and compared.
+    fn has_unsaved_edits(&self, path: &Path) -> bool {
+        self.buffer.revision() != self.saved_revision
+            && !read_file_as(path, Some(self.format.encoding))
+                .is_ok_and(|file| file.buffer.text() == self.buffer.text())
+    }
+
+    /// Whether the buffer changed since it was opened or last saved, for the
+    /// smoke driver.
+    pub fn is_modified(&self) -> bool {
+        self.buffer.revision() != self.saved_revision
+    }
+
     /// Reads the file again in the encoding after the current one in
     /// [`TextEncoding::ALL`]. Refused while there are unsaved edits, which
     /// the reread would discard.
@@ -608,7 +641,7 @@ impl Editor {
             self.report("Save the file before reopening it".to_owned(), cx);
             return;
         };
-        if self.buffer.revision() != self.saved_revision {
+        if self.has_unsaved_edits(&path) {
             self.report(
                 "Save or undo the edits before reopening with another encoding".to_owned(),
                 cx,
@@ -627,23 +660,19 @@ impl Editor {
         }
     }
 
-    /// Converts the document to UTF-8 without a BOM and saves it: the way
-    /// out of a save that the file's encoding cannot represent.
+    /// Saves the document as UTF-8 without a BOM: the way out of a save
+    /// that the file's encoding cannot represent. It goes where that save
+    /// went, else to the file's path, else through the save dialog.
     fn save_as_utf8(&mut self, _: &SaveAsUtf8, window: &mut Window, cx: &mut Context<Self>) {
-        if self.refuse_read_only(cx) {
-            return;
+        match self.utf8_offer.clone().or_else(|| self.path.clone()) {
+            Some(path) => self.write_to(path, FileFormat::default(), window, cx),
+            None => self.prompt_save(FileFormat::default(), window, cx),
         }
-        let Some(path) = self.path.clone() else {
-            self.format = FileFormat::default();
-            self.save_as(&SaveAs, window, cx);
-            return;
-        };
-        self.format = FileFormat::default();
-        self.write_to(path, window, cx);
     }
 
     /// Cancels the offer in the status line; a read-only warning stays.
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        self.utf8_offer = None;
         self.status = self
             .read_only
             .map_or_default(|reason| read_only_warning(reason, self.format))
@@ -672,6 +701,7 @@ impl Editor {
         self.buffer = document.buffer;
         self.format = document.format;
         self.read_only = document.read_only;
+        self.utf8_offer = None;
         self.path = Some(path);
         self.documents_opened += 1;
         self.scroll_lines = 0.;
@@ -708,20 +738,32 @@ impl Editor {
         cx.notify();
     }
 
-    /// Writes the text to `path` in the document's format and makes it the
-    /// file's path. When the format cannot represent the text, nothing is
-    /// written and the status line offers Save as UTF-8. A plain write;
-    /// atomic save comes with R-009.
-    fn write_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let bytes = match pleat_files::encode(&self.buffer.text(), self.format) {
+    /// Writes the text to `path` in `format`, and on success makes them the
+    /// document's path and format. When the format cannot represent the
+    /// text, nothing is written and the status line offers Save as UTF-8.
+    /// A plain write; atomic save comes with R-009.
+    fn write_to(
+        &mut self,
+        path: PathBuf,
+        format: FileFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
+        let bytes = match pleat_files::encode(&self.buffer.text(), format) {
             Ok(bytes) => bytes,
             Err(error) => {
+                self.utf8_offer = Some(path);
                 self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
                 return;
             }
         };
         match std::fs::write(&path, bytes) {
             Ok(()) => {
+                self.format = format;
+                self.utf8_offer = None;
                 self.saved_revision = self.buffer.revision();
                 self.status = format!("Saved {} as {}", path.display(), self.format_name()).into();
                 self.path = Some(path);

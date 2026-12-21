@@ -122,12 +122,20 @@ fn open_beside(run: &Run, path: &str, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Checks that the status line contains `text`, or with `contains` false,
-/// that it does not.
-fn expect_status(run: &Run, text: &str, contains: bool, cx: &App) -> Result<(), String> {
-    let status = run.editor.read(cx).status();
-    if status.contains(text) == contains {
+/// Checks the status line or whether the text changed.
+fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
+    let editor = run.editor.read(cx);
+    let status = editor.status();
+    let passed = match step {
+        Step::ExpectStatus(text) => status.contains(text.as_str()),
+        Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
+        Step::ExpectUnmodified => !editor.is_modified(),
+        _ => true,
+    };
+    if passed {
         Ok(())
+    } else if *step == Step::ExpectUnmodified {
+        Err("the text changed".to_owned())
     } else {
         Err(format!("the status line is {status:?}"))
     }
@@ -229,8 +237,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
         }
         Step::Open(path) => open_beside(run, path, window, cx),
-        Step::ExpectStatus(text) => expect_status(run, text, true, cx)?,
-        Step::ExpectStatusNot(text) => expect_status(run, text, false, cx)?,
+        Step::ExpectStatus(_) | Step::ExpectStatusNot(_) | Step::ExpectUnmodified => {
+            expect_document_state(run, step, cx)?;
+        }
         Step::Close => window.remove_window(),
     }
     Ok(Flow::Next)

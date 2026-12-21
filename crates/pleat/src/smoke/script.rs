@@ -35,6 +35,8 @@
 //!   folder, as if the Open dialog had picked it.
 //! - `expect-status <text>`: the status line contains `text`.
 //! - `expect-status-not <text>`: the status line does not contain `text`.
+//! - `expect-unmodified`: the text has not changed since it was opened or
+//!   last saved (its revision is the same).
 //! - `close`: closes the window. It must be the last step.
 //!
 //! Empty lines and lines that start with `#` are ignored.
@@ -65,6 +67,7 @@ pub enum Step {
     Open(String),
     ExpectStatus(String),
     ExpectStatusNot(String),
+    ExpectUnmodified,
     Close,
 }
 
@@ -96,6 +99,7 @@ impl fmt::Display for Step {
             Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
             Self::ExpectStatus(text) => write!(formatter, "expect-status {text}"),
             Self::ExpectStatusNot(text) => write!(formatter, "expect-status-not {text}"),
+            Self::ExpectUnmodified => write!(formatter, "expect-unmodified"),
             Self::Close => write!(formatter, "close"),
         }
     }
@@ -198,6 +202,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
                     })?;
                 Step::Resize(width, height)
             }
+            "expect-unmodified" if argument.is_empty() => Step::ExpectUnmodified,
             "close" if argument.is_empty() => Step::Close,
             "caret" | "click" => {
                 return Err(error(format!("{command} needs one caret name")));
@@ -255,7 +260,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -280,6 +285,7 @@ mod tests {
                 Step::Open("missing/file.txt".to_owned()),
                 Step::ExpectStatus("Read-only: x".to_owned()),
                 Step::ExpectStatusNot("F8".to_owned()),
+                Step::ExpectUnmodified,
                 Step::Close,
             ])
         );

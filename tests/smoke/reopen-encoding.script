@@ -4,6 +4,11 @@
 # bytes: `X` in UTF-16LE, then the file as it was.
 
 expect-status UTF-8
+# An edit blocks F6, which would discard it; undoing it unblocks F6.
+type Y
+key f6
+expect-status Save or undo the edits
+key ctrl-z
 key f6
 expect-status UTF-16LE
 type X
