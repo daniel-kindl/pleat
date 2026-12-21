@@ -53,7 +53,14 @@ pub(crate) fn save_with(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    if existing.is_some() {
+    if let Some(metadata) = &existing {
+        if !metadata.is_file() {
+            // A FIFO or a device would block or misbehave on open.
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "it is not a regular file",
+            ));
+        }
         check_writable(&target)?;
     }
     let (temporary, file) = create_temporary(&target, existing.is_some())?;
@@ -206,6 +213,9 @@ fn write_temporary(
         })?;
         // Last: changing the owner can clear the set-id bits.
         file.set_permissions(metadata.permissions())?;
+        // Linux drops the set-group-id bit, without an error, for a user
+        // outside the file's group.
+        keep_mode(&file, metadata)?;
     }
     #[cfg(not(target_os = "linux"))]
     let _ = target;
@@ -238,6 +248,23 @@ fn keep_owner(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
         };
         io::Error::new(error.kind(), format!("{whose}: {error}"))
     })
+}
+
+/// Fails unless the temporary file has the old file's mode, all twelve
+/// bits.
+#[cfg(unix)]
+fn keep_mode(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let wanted = metadata.permissions().mode() & 0o7777;
+    let got = file.metadata()?.permissions().mode() & 0o7777;
+    if got == wanted {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("the file's mode {wanted:o} cannot be kept (it would be {got:o})"),
+        ))
+    }
 }
 
 /// Renames `temporary` over `target` and flushes the rename to disk.
@@ -889,6 +916,31 @@ mod tests {
         save(&file, b"new")?;
         assert_eq!(fs::metadata(&file)?.uid(), 65_534);
         assert_eq!(fs::read(&file)?, b"new");
+        fs::remove_dir_all(folder)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_blocking() -> io::Result<()> {
+        let folder = folder("fifo")?;
+        let fifo = folder.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status()?;
+        assert!(made.success());
+        let error = save(&fifo, b"new").err().map(|error| error.kind());
+        assert_eq!(error, Some(io::ErrorKind::InvalidInput));
+        fs::remove_dir_all(folder)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_the_set_id_and_sticky_bits() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("set-id")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o2640))?;
+        save(&file, b"new")?;
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o7777, 0o2640);
         fs::remove_dir_all(folder)
     }
 }
