@@ -1,6 +1,6 @@
 [package]
 name = "pleat-os"
-description = "OS calls of Pleat that need unsafe code: the shared monotonic clock, OS-level key injection and file replacement on Windows"
+description = "OS calls of Pleat that need unsafe code: the shared monotonic clock, OS-level key injection and the file calls of the atomic save"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

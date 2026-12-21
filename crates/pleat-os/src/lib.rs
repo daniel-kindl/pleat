@@ -1,7 +1,7 @@
 //! OS calls of Pleat that have no safe API: the monotonic clock that the
 //! benchmark harness and the editor share, OS-level key injection (uinput on
 //! Linux, `SendInput` on Windows; plan increment 4d), and replacing a file
-//! on Windows (`ReplaceFileW` and `MoveFileExW`; plan increment 8b).
+//! on Windows and keeping its access list on Linux (plan increment 8b).
 //!
 //! This is the only crate of the workspace that may use `unsafe` (project
 //! exception in `AGENTS.md`). Each unsafe block does one FFI call and states
@@ -50,6 +50,19 @@ pub fn replace_file(
     backup: &std::path::Path,
 ) -> std::io::Result<()> {
     platform::replace_file(target, replacement, backup)
+}
+
+/// Gives `to` the POSIX access list of `from`, if it has one: a save's
+/// temporary file takes the old file's named-user and named-group entries,
+/// which its mode cannot carry.
+///
+/// # Errors
+///
+/// The OS error when the list cannot be read or set. A file without one, or
+/// on a file system without them, is not an error.
+#[cfg(target_os = "linux")]
+pub fn copy_access_list(from: &std::fs::File, to: &std::fs::File) -> std::io::Result<()> {
+    platform::copy_access_list(from, to)
 }
 
 /// Creates the new file `path` for writing, readable and writable by its

@@ -57,7 +57,7 @@ pub(crate) fn save_with(
         check_writable(&target)?;
     }
     let (temporary, file) = create_temporary(&target, existing.is_some())?;
-    let result = write_temporary(file, bytes, existing.as_ref(), hook)
+    let result = write_temporary(file, &target, bytes, existing.as_ref(), hook)
         .and_then(|()| replace(&temporary, &target, existing.is_some()))
         .and_then(|()| hook(Step::Renamed));
     match result {
@@ -133,7 +133,7 @@ fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)
             ".pleat-{}-{number}{TEMPORARY_SUFFIX}",
             std::process::id()
         ));
-        if temporary.file_name() == target.file_name() {
+        if same_name(&temporary, target) {
             // A document may carry a temporary file's name; writing it in
             // place would not be atomic.
             continue;
@@ -144,6 +144,17 @@ fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
+    }
+}
+
+/// Whether the two paths may name one file in one folder: compared without
+/// case, since NTFS and other file systems ignore it.
+fn same_name(a: &Path, b: &Path) -> bool {
+    match (a.file_name(), b.file_name()) {
+        (Some(a), Some(b)) => {
+            a.to_string_lossy().to_uppercase() == b.to_string_lossy().to_uppercase()
+        }
+        _ => false,
     }
 }
 
@@ -172,6 +183,7 @@ fn create_new(path: &Path, private: bool) -> io::Result<File> {
 /// Writes the bytes, gives the file the target's mode and flushes it.
 fn write_temporary(
     mut file: File,
+    target: &Path,
     bytes: &[u8],
     existing: Option<&fs::Metadata>,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
@@ -185,6 +197,18 @@ fn write_temporary(
         keep_group(&file, metadata)?;
         // After the group: changing it can clear the set-id bits.
         file.set_permissions(metadata.permissions())?;
+    }
+    // After the mode: the access list carries its own mask entry.
+    #[cfg(not(target_os = "linux"))]
+    let _ = target;
+    #[cfg(target_os = "linux")]
+    if existing.is_some() {
+        pleat_os::copy_access_list(&File::open(target)?, &file).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("the file's access list cannot be kept: {error}"),
+            )
+        })?;
     }
     #[cfg(not(unix))]
     let _ = existing;
@@ -269,7 +293,7 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use super::{Step, TEMPORARY_SUFFIX, save, save_with};
+    use super::{Step, TEMPORARY_SUFFIX, same_name, save, save_with};
 
     /// A fresh, empty folder for one test.
     fn folder(name: &str) -> io::Result<PathBuf> {
@@ -432,8 +456,8 @@ mod tests {
     }
 
     /// Runs this test binary again with one test and the environment `env`:
-    /// the child does the save, so it can crash or be killed for real.
-    #[cfg(target_os = "linux")]
+    /// the child does the save, so it can crash or be killed for real, and
+    /// starts with no temporary file numbered yet.
     fn child(test: &str, env: &[(&str, &Path)]) -> io::Result<std::process::Child> {
         let mut command = std::process::Command::new(std::env::current_exe()?);
         command
@@ -706,23 +730,84 @@ mod tests {
     }
 
     #[test]
-    fn a_document_named_like_a_temporary_file_is_saved_atomically() -> io::Result<()> {
-        let folder = folder("temporary-name")?;
-        let mut steps = Vec::new();
-        // The next names this process may pick; none may be the target.
-        for number in 0..4 {
-            let name = format!(".pleat-{}-{number}{TEMPORARY_SUFFIX}", std::process::id());
+    fn names_that_differ_only_in_case_are_the_same() {
+        let temporary = Path::new(".pleat-7-0.pleat-save");
+        assert!(same_name(temporary, Path::new("/x/.PLEAT-7-0.PLEAT-SAVE")));
+        // U+017F, the long s, is an upper-case S on NTFS too.
+        assert!(same_name(
+            temporary,
+            Path::new(".pleat-7-0.pleat-\u{17f}ave")
+        ));
+        assert!(!same_name(temporary, Path::new(".pleat-7-1.pleat-save")));
+    }
+
+    /// The child of [`a_document_named_like_a_temporary_file_is_saved_atomically`]:
+    /// a fresh process, so the first temporary number is 0. Saves to the
+    /// exact name of number 0, then to number 2 in upper case, and panics if
+    /// the document exists before its rename (it was written in place).
+    #[test]
+    fn temporary_name_child() {
+        let Some(folder) = std::env::var_os("PLEAT_NAME_FOLDER").map(PathBuf::from) else {
+            return;
+        };
+        let id = std::process::id();
+        for name in [
+            format!(".pleat-{id}-0{TEMPORARY_SUFFIX}"),
+            format!(".pleat-{id}-2{TEMPORARY_SUFFIX}").to_uppercase(),
+        ] {
             let file = folder.join(name);
-            save_with(&file, b"new", &mut |step| {
+            let mut existed = Vec::new();
+            let saved = save_with(&file, b"new", &mut |step| {
                 if step == Step::Written {
-                    // Until the rename, the document does not exist.
-                    steps.push(file.exists());
+                    existed.push(file.exists());
                 }
                 Ok(())
-            })?;
-            assert_eq!(fs::read(&file)?, b"new");
+            });
+            assert!(saved.is_ok(), "{saved:?}");
+            assert_eq!(existed, [false], "{} was written in place", file.display());
         }
-        assert_eq!(steps, [false; 4]);
+    }
+
+    #[test]
+    fn a_document_named_like_a_temporary_file_is_saved_atomically() -> io::Result<()> {
+        let folder = folder("temporary-name")?;
+        let status = child(
+            "save::tests::temporary_name_child",
+            &[("PLEAT_NAME_FOLDER", &folder)],
+        )?
+        .wait()?;
+        assert!(status.success(), "the child failed: {status}");
+        fs::remove_dir_all(folder)
+    }
+
+    /// A named-user entry of a POSIX access list survives a save. Needs
+    /// `setfacl` and a file system with access lists; else it says so.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_save_keeps_the_access_list() -> io::Result<()> {
+        use std::process::Command;
+        let folder = folder("acl")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        let set = Command::new("setfacl")
+            .args(["-m", "u:nobody:r,g::-"])
+            .arg(&file)
+            .status();
+        if !set.is_ok_and(|status| status.success()) {
+            eprintln!("not checked: setfacl is missing or the file system has no access lists");
+            return fs::remove_dir_all(folder);
+        }
+        let list = |path: &Path| -> io::Result<String> {
+            let output = Command::new("getfacl")
+                .args(["--omit-header", "--absolute-names"])
+                .arg(path)
+                .output()?;
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        };
+        let before = list(&file)?;
+        save(&file, b"new")?;
+        assert_eq!(list(&file)?, before);
+        assert!(before.contains("user:nobody:r--"), "{before}");
         fs::remove_dir_all(folder)
     }
 

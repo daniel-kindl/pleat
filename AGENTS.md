@@ -121,10 +121,13 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   forbids `unsafe`; `pleat-os` sets its own lints, the workspace set with
   `unsafe_code = "deny"`, and allows it one item at a time for its FFI calls:
   the monotonic clock shared by the benchmark harness and the editor, uinput
-  on Linux and `SendInput` on Windows, and file replacement on Windows
-  (`ReplaceFileW`, `MoveFileExW`; extended by the owner 2026-12-21, plan
-  increment 8b; IPC for 8f comes under the same OK). Each unsafe block does
+  on Linux and `SendInput` on Windows, and the file calls of the atomic save
+  (`ReplaceFileW`, `MoveFileExW` and a private `CreateFileW` on Windows, the
+  POSIX access list through `fgetxattr` and `fsetxattr` on Linux; extended by
+  the owner 2026-12-21, plan increment 8b; IPC for 8f comes under the same
+  OK). Each unsafe block does
   one call and has a `SAFETY` comment (Clippy `undocumented_unsafe_blocks`).
   Reason: OS-level key injection, a clock both processes read and a file
-  replacement that keeps the file's attributes have no safe API in std.
+  replacement that keeps the file's attributes and access list have no safe
+  API in std.
   Keep its lint list in step with `[workspace.lints]`.
