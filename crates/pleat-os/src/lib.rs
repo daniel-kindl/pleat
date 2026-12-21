@@ -89,6 +89,18 @@ pub fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::F
     platform::create_private_file(path)
 }
 
+/// The volume serial number and the file id of an open file: which file it
+/// is. NTFS file ids carry a sequence number, so a file made later in its
+/// place gets another id.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(windows)]
+pub fn file_id(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
+    platform::file_id(file)
+}
+
 /// Moves `from` to the new path `to` and flushes the move to disk:
 /// `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. It does not replace a file
 /// at `to`.

@@ -58,7 +58,28 @@ pub(crate) fn save_with(
     #[cfg(target_os = "linux")]
     drop(existing);
     let result = written
-        .and_then(|identity| replace(&temporary, &target, existed, identity))
+        .and_then(|(file, identity)| {
+            // Windows moves only a file nobody holds. Its file ids carry a
+            // sequence number, so a file made later never gets this one's.
+            #[cfg(windows)]
+            drop(file);
+            check_identity(
+                &temporary,
+                identity,
+                "another process replaced the save's temporary file; nothing was saved",
+            )?;
+            replace(&temporary, &target, existed)?;
+            check_identity(
+                &target,
+                identity,
+                "another process replaced the saved file right after the save",
+            )?;
+            // Held open until here on Unix, so that no other file could get
+            // its inode between the checks.
+            #[cfg(unix)]
+            drop(file);
+            Ok(())
+        })
         .and_then(|()| hook(Step::Renamed));
     match result {
         Err(error) if existed && !target.exists() => {
@@ -226,7 +247,7 @@ fn write_temporary(
     bytes: &[u8],
     existing: Option<&Existing>,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-) -> io::Result<Identity> {
+) -> io::Result<(File, Identity)> {
     file.write_all(bytes)?;
     hook(Step::Written)?;
     // On Unix this keeps the owner, the group, the access list and the
@@ -254,14 +275,14 @@ fn write_temporary(
     let _ = existing;
     file.sync_all()?;
     let identity = identity(&file)?;
-    drop(file);
     hook(Step::Flushed)?;
-    Ok(identity)
+    Ok((file, identity))
 }
 
-/// Which file the temporary file is: its device and inode on Unix. In a
-/// folder other users may write to, another process could put its own file
-/// at the temporary path before the rename.
+/// Which file the temporary file is: its device and inode on Unix, its
+/// volume and file id on Windows. In a folder other users may write to,
+/// another process could put its own file at the temporary path before the
+/// rename, or at the target right after it.
 #[cfg(unix)]
 type Identity = (u64, u64);
 
@@ -272,24 +293,29 @@ fn identity(file: &File) -> io::Result<Identity> {
     Ok((metadata.dev(), metadata.ino()))
 }
 
-/// On Windows the temporary file of a save over an existing file is
-/// private, and std has no stable file id; nothing is compared.
-#[cfg(windows)]
-#[derive(Clone, Copy)]
-struct Identity;
+#[cfg(unix)]
+fn identity_at(path: &Path) -> io::Result<Identity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::symlink_metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
+}
 
 #[cfg(windows)]
-#[allow(clippy::unnecessary_wraps)] // The same signature as on Unix.
-fn identity(_: &File) -> io::Result<Identity> {
-    Ok(Identity)
+type Identity = (u32, u64);
+
+#[cfg(windows)]
+fn identity(file: &File) -> io::Result<Identity> {
+    pleat_os::file_id(file)
+}
+
+#[cfg(windows)]
+fn identity_at(path: &Path) -> io::Result<Identity> {
+    pleat_os::file_id(&File::open(path)?)
 }
 
 /// Fails unless the file at `path` is the temporary file this save wrote.
-#[cfg(unix)]
 fn check_identity(path: &Path, identity: Identity, message: &str) -> io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = fs::symlink_metadata(path)?;
-    if (metadata.dev(), metadata.ino()) == identity {
+    if identity_at(path)? == identity {
         Ok(())
     } else {
         Err(io::Error::other(message.to_owned()))
@@ -339,7 +365,7 @@ fn keep_mode(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
 
 /// Renames `temporary` over `target` and flushes the rename to disk.
 #[cfg(unix)]
-fn replace(temporary: &Path, target: &Path, _existing: bool, identity: Identity) -> io::Result<()> {
+fn replace(temporary: &Path, target: &Path, _existing: bool) -> io::Result<()> {
     // Opened before the rename: a folder that may be written but not read
     // fails here, while the file is still the old one. It must be a folder,
     // and opening it must not wait (a FIFO put in its place).
@@ -351,17 +377,7 @@ fn replace(temporary: &Path, target: &Path, _existing: bool, identity: Identity)
         options.custom_flags(pleat_os::OPEN_FOLDER_WITHOUT_WAITING);
     }
     let folder = options.open(folder_of(target))?;
-    check_identity(
-        temporary,
-        identity,
-        "another process replaced the save's temporary file; nothing was saved",
-    )?;
     fs::rename(temporary, target)?;
-    check_identity(
-        target,
-        identity,
-        "another process replaced the saved file right after the save",
-    )?;
     // The rename is durable once the folder's entry is on disk.
     folder.sync_all().map_err(|error| {
         io::Error::new(
@@ -379,7 +395,7 @@ const ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: i32 = 1177;
 /// Replaces an existing target with `ReplaceFileW`, which keeps its
 /// attributes; moves to a new one with `MoveFileExW`, flushed to disk.
 #[cfg(windows)]
-fn replace(temporary: &Path, target: &Path, existing: bool, _: Identity) -> io::Result<()> {
+fn replace(temporary: &Path, target: &Path, existing: bool) -> io::Result<()> {
     if !existing {
         return pleat_os::move_new_file(temporary, target);
     }

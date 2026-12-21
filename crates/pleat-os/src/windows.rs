@@ -7,7 +7,7 @@ use std::path::Path;
 use std::ptr;
 
 use std::fs::File;
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 
 use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
@@ -15,8 +15,8 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    ReplaceFileW,
+    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
+    GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -210,4 +210,19 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
     // SAFETY: `handle` is a valid file handle that CreateFileW just
     // returned; the File becomes its only owner and closes it.
     Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+pub fn file_id(file: &File) -> io::Result<(u32, u64)> {
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    #[allow(unsafe_code)]
+    // SAFETY: the handle belongs to `file`, which stays open for the call;
+    // `information` is a valid, writable struct of the expected type.
+    let read =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) } != 0;
+    if !read {
+        return Err(io::Error::last_os_error());
+    }
+    let index =
+        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
+    Ok((information.dwVolumeSerialNumber, index))
 }
