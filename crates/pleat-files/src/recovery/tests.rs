@@ -119,13 +119,14 @@ fn while_typing_goes_on_a_checkpoint_is_due_5_s_after_the_first_edit() {
 
 #[test]
 fn a_checkpoint_keeps_the_text_the_path_and_the_format() -> io::Result<()> {
+    // Absolute on every system: on Windows that needs a drive, and a
+    // relative stored path decodes as untitled.
     let checkpoint = Checkpoint {
-        path: Some(PathBuf::from("/some where/ü.txt")),
         format: FileFormat {
             encoding: TextEncoding::Utf16Be,
             bom: true,
         },
-        text: "line 1\r\nline 2\n\0 after a NUL".to_owned(),
+        ..text("/some where/ü.txt", "line 1\r\nline 2\n\0 after a NUL")
     };
     assert_eq!(decode(encode(checkpoint.clone()))?, checkpoint);
     let untitled = Checkpoint {
