@@ -281,7 +281,7 @@ fn ready_before_launch_is_a_failed_run() {
 fn launcher_command_writes_a_report() {
     let out = test_dir("launcher").join("report.json");
     let fixtures = fixtures().to_string_lossy().into_owned();
-    let status = Command::new(LAUNCHER)
+    let mut child = Command::new(LAUNCHER)
         .args([
             "--app",
             TARGET,
@@ -296,9 +296,22 @@ fn launcher_command_writes_a_report() {
         .arg("--no-session-check")
         .arg("--out")
         .arg(&out)
-        .status()
+        .spawn()
+        .unwrap_or_else(|error| panic!("launcher: {error}"));
+    let launcher = child.id();
+    let status = child
+        .wait()
         .unwrap_or_else(|error| panic!("launcher: {error}"));
     assert!(status.success(), "{status}");
+    // Each launch's recovery store goes with it: a later run with the same
+    // process id, as in a container, must not find it in the way.
+    let left: Vec<_> = std::fs::read_dir("target/bench")
+        .unwrap_or_else(|error| panic!("target/bench: {error}"))
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(&format!("recovery-{launcher}-")))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
     let text = std::fs::read_to_string(&out).unwrap_or_else(|error| panic!("{error}"));
     let report: Report = serde_json::from_str(&text).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.manifest.display_mode, "test");

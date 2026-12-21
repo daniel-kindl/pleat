@@ -81,6 +81,9 @@ pub struct External {
     /// the edits only while that message is the status, so any later
     /// message, from any path, withdraws it.
     reload_confirmation: Option<SharedString>,
+    /// Whether the file went since the document was last in step with it:
+    /// a file that comes back and goes again is deleted still.
+    deleted: bool,
     prompt: bool,
 }
 
@@ -146,12 +149,18 @@ impl Editor {
         let clean = self.buffer.revision() == self.saved_revision;
         match react(change, clean, self.external.prompt) {
             Reaction::Nothing => {
-                // Back as it was, as when a change was undone on disk.
+                // Back as it was, as when a change was undone on disk, or
+                // gone again after a deleted file came back.
                 if matches!(
                     self.external.standing,
                     Standing::Changed | Standing::Conflict
                 ) {
-                    self.set_standing(Standing::InStep, cx);
+                    let back = if self.external.deleted {
+                        Standing::Deleted
+                    } else {
+                        Standing::InStep
+                    };
+                    self.set_standing(back, cx);
                 }
             }
             Reaction::Reload => {
@@ -184,9 +193,8 @@ impl Editor {
         // Never the buffer's revision: the text is not on disk.
         self.saved_revision = u64::MAX;
         self.set_standing(Standing::Deleted, cx);
-        // The store counts the text as saved: a checkpoint of it under the
-        // same document would be stale. A new one protects it at once.
-        self.protect_as_new_document(cx);
+        self.external.deleted = true;
+        self.protect_deleted(cx);
     }
 
     /// A save failed because the file changed on disk.
@@ -201,6 +209,7 @@ impl Editor {
     /// The document was saved, opened or reloaded: it is in step with its
     /// file, which may be another one now.
     pub(super) fn in_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.external.deleted = false;
         self.set_standing(Standing::InStep, cx);
         self.watch_file(window, cx);
     }
