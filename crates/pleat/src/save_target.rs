@@ -85,8 +85,9 @@ impl SaveTarget {
 
     /// Encodes `text` in `format` and writes it to `path`, which with
     /// `format` then becomes the document's. A failed save changes neither,
-    /// so the next save still goes where the document is. A plain write;
-    /// atomic save comes with R-009.
+    /// so the next save still goes where the document is. The write is
+    /// atomic ([`pleat_files::save`]): the file is the old one or the new
+    /// one, never a mix.
     ///
     /// # Errors
     ///
@@ -94,7 +95,7 @@ impl SaveTarget {
     /// text, and when the write fails.
     pub fn save(&mut self, path: PathBuf, format: FileFormat, text: &str) -> Result<(), SaveError> {
         let bytes = pleat_files::encode(text, format).map_err(SaveError::Unrepresentable)?;
-        std::fs::write(&path, bytes).map_err(SaveError::Write)?;
+        pleat_files::save(&path, &bytes).map_err(SaveError::Write)?;
         self.path = Some(path);
         self.format = format;
         self.utf8_offer = None;
@@ -191,6 +192,34 @@ mod tests {
         assert_eq!(target.format(), FileFormat::default());
         assert_eq!(target.path(), Some(b.as_path()));
         assert_eq!(target.utf8_destination(), None);
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn save_as_after_a_failed_save_writes_the_text_there() -> io::Result<()> {
+        let folder = folder("save-as")?;
+        let read_only = folder.join("a.txt");
+        std::fs::write(&read_only, b"old\n")?;
+        let mut permissions = std::fs::metadata(&read_only)?.permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&read_only, permissions.clone())?;
+        let mut target = SaveTarget::new(Some(read_only.clone()), FileFormat::default());
+        let result = target.save(read_only.clone(), FileFormat::default(), "new\n");
+        assert!(matches!(result, Err(SaveError::Write(_))));
+        assert_eq!(std::fs::read(&read_only)?, b"old\n");
+        // The document still belongs to a.txt; Save As to b.txt succeeds.
+        assert_eq!(target.path(), Some(read_only.as_path()));
+        let other = folder.join("b.txt");
+        assert!(
+            target
+                .save(other.clone(), FileFormat::default(), "new\n")
+                .is_ok()
+        );
+        assert_eq!(std::fs::read(&other)?, b"new\n");
+        assert_eq!(target.path(), Some(other.as_path()));
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&read_only, permissions)?;
         std::fs::remove_dir_all(folder)
     }
 

@@ -770,7 +770,11 @@ impl Editor {
                 self.target.refused(path);
             }
             Err(SaveError::Write(error)) => {
-                self.report(format!("Cannot save {shown}: {error}"), cx);
+                // The text stays unsaved, so nothing is lost: R-011.
+                self.report(
+                    format!("Cannot save {shown}: {error}. Ctrl+Shift+S: save as"),
+                    cx,
+                );
             }
         }
     }

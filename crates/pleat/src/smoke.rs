@@ -122,6 +122,20 @@ fn open_beside(run: &Run, path: &str, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Checks the first line drawn at the top of the text.
+fn expect_top_line(run: &Run, expected: usize, cx: &App) -> Result<(), String> {
+    let actual = run
+        .editor
+        .read(cx)
+        .painted_top_line()
+        .ok_or("no line was drawn")?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!("the top line drawn is {actual}"))
+    }
+}
+
 /// Checks the status line or whether the text changed.
 fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
     let editor = run.editor.read(cx);
@@ -130,12 +144,15 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
         Step::ExpectStatus(text) => status.contains(text.as_str()),
         Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
         Step::ExpectUnmodified => !editor.is_modified(),
+        Step::ExpectModified => editor.is_modified(),
         _ => true,
     };
     if passed {
         Ok(())
     } else if *step == Step::ExpectUnmodified {
         Err("the text changed".to_owned())
+    } else if *step == Step::ExpectModified {
+        Err("the text is unchanged".to_owned())
     } else {
         Err(format!("the status line is {status:?}"))
     }
@@ -171,16 +188,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
         }
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
-        Step::ExpectTopLine(expected) => {
-            let actual = run
-                .editor
-                .read(cx)
-                .painted_top_line()
-                .ok_or("no line was drawn")?;
-            if actual != *expected {
-                return Err(format!("the top line drawn is {actual}"));
-            }
-        }
+        Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
         Step::ExpectCaretVisible => {
             if !run.editor.read(cx).caret_drawn_inside() {
                 return Err("the caret was not drawn inside the text".to_owned());
@@ -237,7 +245,10 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
         }
         Step::Open(path) => open_beside(run, path, window, cx),
-        Step::ExpectStatus(_) | Step::ExpectStatusNot(_) | Step::ExpectUnmodified => {
+        Step::ExpectStatus(_)
+        | Step::ExpectStatusNot(_)
+        | Step::ExpectUnmodified
+        | Step::ExpectModified => {
             expect_document_state(run, step, cx)?;
         }
         Step::Close => window.remove_window(),

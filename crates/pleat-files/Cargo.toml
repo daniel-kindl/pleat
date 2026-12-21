@@ -12,5 +12,10 @@ publish.workspace = true
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 
+# The atomic save (plan increment 8b): ReplaceFileW, MoveFileExW and a
+# private file on Windows, the POSIX access list on Linux.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+pleat-os = { path = "../pleat-os", version = "0.0.0" }
+
 [lints]
 workspace = true

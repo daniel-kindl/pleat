@@ -3792,6 +3792,7 @@ version = "0.0.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
+ "pleat-os",
 ]
 
 [[package]]

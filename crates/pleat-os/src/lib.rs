@@ -1,6 +1,7 @@
-//! OS calls of the Pleat benchmark that have no safe API (plan increment 4d):
-//! the monotonic clock that the harness and the editor share, and OS-level
-//! key injection (uinput on Linux, `SendInput` on Windows).
+//! OS calls of Pleat that have no safe API: the monotonic clock that the
+//! benchmark harness and the editor share, OS-level key injection (uinput on
+//! Linux, `SendInput` on Windows; plan increment 4d), and replacing a file
+//! on Windows and keeping its access list on Linux (plan increment 8b).
 //!
 //! This is the only crate of the workspace that may use `unsafe` (project
 //! exception in `AGENTS.md`). Each unsafe block does one FFI call and states
@@ -30,6 +31,98 @@ pub fn mono_now_ns() -> Option<u64> {
     {
         None
     }
+}
+
+/// Replaces the existing file `target` with `replacement`, in one step:
+/// `ReplaceFileW`, which keeps the target's attributes, security
+/// descriptor and creation time, as a save should. The old file goes to
+/// `backup`, so that a failure in the middle never deletes it.
+///
+/// # Errors
+///
+/// The OS error, for example when the target is read-only or in use. With
+/// `ERROR_UNABLE_TO_MOVE_REPLACEMENT_2` (1177) the old file is at `backup`;
+/// otherwise both files keep their names.
+#[cfg(windows)]
+pub fn replace_file(
+    target: &std::path::Path,
+    replacement: &std::path::Path,
+    backup: &std::path::Path,
+) -> std::io::Result<()> {
+    platform::replace_file(target, replacement, backup)
+}
+
+/// Open flags that make opening a file return at once and leave the
+/// process's terminal alone: `O_NONBLOCK | O_NOCTTY`. A save opens the file
+/// it replaces with them, so a FIFO swapped in for it cannot block.
+#[cfg(target_os = "linux")]
+pub const OPEN_WITHOUT_WAITING: i32 = libc::O_NONBLOCK | libc::O_NOCTTY;
+
+/// Open flags for a folder: [`OPEN_WITHOUT_WAITING`] and `O_DIRECTORY`, so
+/// anything but a folder fails at once.
+#[cfg(target_os = "linux")]
+pub const OPEN_FOLDER_WITHOUT_WAITING: i32 = OPEN_WITHOUT_WAITING | libc::O_DIRECTORY;
+
+/// Gives `to` the POSIX access list of `from`: a save's temporary file
+/// takes the old file's named-user and named-group entries, which its mode
+/// cannot carry. When `from` has none, `to` loses any it inherited from its
+/// folder's default list.
+///
+/// # Errors
+///
+/// The OS error when the list cannot be read or set. A file without one, or
+/// on a file system without them, is not an error.
+#[cfg(target_os = "linux")]
+pub fn copy_access_list(from: &std::fs::File, to: &std::fs::File) -> std::io::Result<()> {
+    platform::copy_access_list(from, to)
+}
+
+/// Creates the new file `path` for writing, readable and writable by its
+/// owner and the system only, whatever the folder's inherited permissions
+/// say: the temporary file of a save that replaces a private document.
+///
+/// # Errors
+///
+/// The OS error, also when a file at `path` exists.
+#[cfg(windows)]
+pub fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    platform::create_private_file(path)
+}
+
+/// The volume serial number and the file id of an open file: which file it
+/// is. NTFS file ids carry a sequence number, so a file made later in its
+/// place gets another id.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(windows)]
+pub fn file_id(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
+    platform::file_id(file)
+}
+
+/// The volume serial number and the file id of the file at `path` itself:
+/// a symbolic link or other reparse point there is not followed, so it has
+/// its own id, never the id of the file it points to.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(windows)]
+pub fn file_id_at(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
+    platform::file_id_at(path)
+}
+
+/// Moves `from` to the new path `to` and flushes the move to disk:
+/// `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. It does not replace a file
+/// at `to`.
+///
+/// # Errors
+///
+/// The OS error, also when a file at `to` exists.
+#[cfg(windows)]
+pub fn move_new_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    platform::move_new_file(from, to)
 }
 
 /// Types the X key through the OS, as a keyboard would. The keys go to the
@@ -95,5 +188,28 @@ mod tests {
         assert!(second >= first);
         // The same clock as Instant: the two spans agree within 5 ms.
         assert!((second - first).abs_diff(elapsed) < 5_000_000);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_id_at_a_link_is_the_links_own() -> std::io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("pleat-os-id-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        let file = folder.join("file.txt");
+        let link = folder.join("link.txt");
+        std::fs::write(&file, "text")?;
+        let _ = std::fs::remove_file(&link);
+        match std::os::windows::fs::symlink_file(&file, &link) {
+            // Symbolic links need Developer Mode or an elevated process.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::fs::remove_dir_all(&folder)?;
+                return Ok(());
+            }
+            result => result?,
+        }
+        let file_id = super::file_id(&std::fs::File::open(&file)?)?;
+        assert_eq!(super::file_id_at(&file)?, file_id);
+        assert_ne!(super::file_id_at(&link)?, file_id);
+        std::fs::remove_dir_all(&folder)
     }
 }

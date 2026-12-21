@@ -206,6 +206,20 @@ printf 'abc\n' >"$work/reopen-encoding.txt"
 printf 'X\x00abc\n' >"$work/reopen-encoding-expected.txt"
 run_case reopen-encoding "$work/reopen-encoding.txt" "$work/reopen-encoding-expected.txt" "$here/../tests/smoke/reopen-encoding.script"
 
+# A save that fails keeps the edits, names the path and the reason, and
+# offers Save As (plan increment 8b, R-009, R-011). The file is read-only.
+printf 'keep\n' >"$work/write-failure.txt"
+cp "$work/write-failure.txt" "$work/write-failure-expected.txt"
+case $compositor in
+  Windows) attrib +r "$(cygpath -w "$work/write-failure.txt")" ;;
+  *) chmod a-w "$work/write-failure.txt" ;;
+esac
+run_case write-failure "$work/write-failure.txt" "$work/write-failure-expected.txt" "$here/../tests/smoke/write-failure.script"
+case $compositor in
+  Windows) attrib -r "$(cygpath -w "$work/write-failure.txt")" ;;
+  *) chmod u+w "$work/write-failure.txt" ;;
+esac
+
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"

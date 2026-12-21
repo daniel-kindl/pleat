@@ -134,6 +134,83 @@ fn event(kind: u16, code: u16, value: i32) -> Vec<u8> {
     bytes
 }
 
+/// The extended attribute that holds a file's POSIX access list.
+const ACCESS_LIST: &std::ffi::CStr = c"system.posix_acl_access";
+
+pub fn copy_access_list(from: &File, to: &File) -> std::io::Result<()> {
+    use std::io::Error;
+    let none =
+        |error: &Error| matches!(error.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP));
+    #[allow(unsafe_code)]
+    // SAFETY: the name is a NUL-terminated string; a null buffer of size 0
+    // asks only for the value's size, and nothing is written.
+    let size = unsafe {
+        libc::fgetxattr(
+            from.as_raw_fd(),
+            ACCESS_LIST.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let Ok(size) = usize::try_from(size) else {
+        let error = Error::last_os_error();
+        // No access list, or a file system without them: `to` must not
+        // keep one it inherited from its folder's default list either.
+        return if none(&error) {
+            remove_access_list(to)
+        } else {
+            Err(error)
+        };
+    };
+    let mut value = vec![0_u8; size];
+    #[allow(unsafe_code)]
+    // SAFETY: `value` is a writable buffer of `value.len()` bytes that lives
+    // until the call returns; the name is a NUL-terminated string.
+    let read = unsafe {
+        libc::fgetxattr(
+            from.as_raw_fd(),
+            ACCESS_LIST.as_ptr(),
+            value.as_mut_ptr().cast(),
+            value.len(),
+        )
+    };
+    let read = usize::try_from(read).map_err(|_| Error::last_os_error())?;
+    value.truncate(read);
+    #[allow(unsafe_code)]
+    // SAFETY: `value` holds `value.len()` initialized bytes and lives until
+    // the call returns; the name is a NUL-terminated string.
+    let set = unsafe {
+        libc::fsetxattr(
+            to.as_raw_fd(),
+            ACCESS_LIST.as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+        )
+    };
+    if set == 0 {
+        Ok(())
+    } else {
+        Err(Error::last_os_error())
+    }
+}
+
+/// Removes the access list of `file`, if it has one.
+fn remove_access_list(file: &File) -> std::io::Result<()> {
+    #[allow(unsafe_code)]
+    // SAFETY: the name is a NUL-terminated string that lives until the call
+    // returns.
+    let removed = unsafe { libc::fremovexattr(file.as_raw_fd(), ACCESS_LIST.as_ptr()) };
+    if removed == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENODATA | libc::EOPNOTSUPP) => Ok(()),
+        _ => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EV_KEY, Injector, KEY_X, event};
