@@ -17,6 +17,7 @@ use ropey::Rope;
 /// [`len`](Self::len) and lies on a character boundary, unless the method
 /// says otherwise. Lines end at LF, CRLF or CR (spec R-008); an empty text
 /// has one line, and a final line break starts an empty last line.
+/// [`Default`] gives storage with an empty text.
 pub trait TextStorage: Clone + Debug + Default {
     /// Storage that holds `text`.
     fn from_text(text: &str) -> Self;
@@ -70,8 +71,9 @@ pub trait TextStorage: Clone + Debug + Default {
 
     /// The chunk that holds byte `offset`, and the byte offset where the
     /// chunk starts. `offset` need not be a character boundary. At
-    /// [`len`](Self::len), the last chunk, which may be empty. Chunks are
-    /// non-empty unless the text is empty, and they cover the text in order.
+    /// [`len`](Self::len) of a non-empty text, the last chunk; for an empty
+    /// text, `("", 0)`. Chunks are non-empty unless the text is empty, start
+    /// and end on character boundaries, and cover the text in order.
     fn chunk_at(&self, offset: usize) -> (&str, usize);
 }
 

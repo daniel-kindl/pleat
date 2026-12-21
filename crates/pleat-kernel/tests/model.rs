@@ -15,8 +15,9 @@ const SEEDS: u64 = 100;
 const OPERATIONS: usize = 1_000;
 
 /// Text pieces that make the generator hit the hard cases: combining marks,
-/// ZWJ sequences, lone joiners, regional indicators, CR, LF and CRLF.
-const PIECES: [&str; 16] = [
+/// ZWJ sequences, lone joiners, regional indicators, CR, LF and CRLF, and
+/// right-to-left Arabic (with a combining fatha) and Hebrew.
+const PIECES: [&str; 19] = [
     "a",
     "b",
     " ",
@@ -33,6 +34,9 @@ const PIECES: [&str; 16] = [
     "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
     "\u{1100}\u{1161}",
     "x\u{308}",
+    "\u{645}\u{631}\u{62D}\u{628}\u{627}",
+    "\u{628}\u{64E}",
+    "\u{5E9}\u{5DC}\u{5D5}\u{5DD}",
 ];
 
 /// `SplitMix64`: small, seeded and stable across platforms and versions.
@@ -244,7 +248,12 @@ fn operation(random: &mut Random, text: &str) -> Operation {
     }
 }
 
-fn run<S: TextStorage>(operation: &Operation, buffer: &mut TextBuffer<S>, model: &mut Model) {
+fn run<S: TextStorage>(
+    operation: &Operation,
+    buffer: &mut TextBuffer<S>,
+    model: &mut Model,
+    context: &str,
+) {
     match operation {
         Operation::Insert(text) => {
             buffer.insert(text);
@@ -254,7 +263,7 @@ fn run<S: TextStorage>(operation: &Operation, buffer: &mut TextBuffer<S>, model:
         Operation::Replace(start, end, text) => {
             buffer
                 .replace(*start..*end, text)
-                .unwrap_or_else(|error| panic!("replace {start}..{end}: {error}"));
+                .unwrap_or_else(|error| panic!("{context}: replace {start}..{end}: {error}"));
             model.edit(*start, *end, text);
         }
         Operation::DeleteBackward => {
@@ -298,11 +307,11 @@ fn run<S: TextStorage>(operation: &Operation, buffer: &mut TextBuffer<S>, model:
         Operation::Select(anchor, head) => {
             buffer
                 .set_selection(Selection::new(*anchor, *head))
-                .unwrap_or_else(|error| panic!("select {anchor}..{head}: {error}"));
+                .unwrap_or_else(|error| panic!("{context}: select {anchor}..{head}: {error}"));
             model.selection = Selection::new(*anchor, *head);
         }
-        Operation::Undo => assert_eq!(buffer.undo(), model.undo(), "undo result"),
-        Operation::Redo => assert_eq!(buffer.redo(), model.redo(), "redo result"),
+        Operation::Undo => assert_eq!(buffer.undo(), model.undo(), "{context}: undo result"),
+        Operation::Redo => assert_eq!(buffer.redo(), model.redo(), "{context}: redo result"),
     }
 }
 
@@ -357,12 +366,9 @@ fn random_edits_match_the_string_model<S: TextStorage>() {
         let mut model = Model::default();
         for step in 0..OPERATIONS {
             let operation = operation(&mut random, &model.text);
-            run(&operation, &mut buffer, &mut model);
-            assert_same(
-                &buffer,
-                &model,
-                &format!("seed {seed}, step {step}: {operation:?}"),
-            );
+            let context = format!("seed {seed}, step {step}: {operation:?}");
+            run(&operation, &mut buffer, &mut model, &context);
+            assert_same(&buffer, &model, &context);
         }
 
         // The whole history replays both ways. Redo entries left from undo
