@@ -734,22 +734,27 @@ fn start_session(root: &Path, name: &str) -> io::Result<(PathBuf, File)> {
         .create_new(true)
         .open(&lock_path)?;
     let session = root.join(name);
+    let mut created = false;
     let started = lock
         .lock()
         .and_then(|()| create_private_folder(&session, false))
-        .and_then(|()| sync_folder(root));
+        .and_then(|()| {
+            created = true;
+            sync_folder(root)
+        });
     match started {
         Ok(()) => Ok((session, lock)),
         Err(error) => {
             // Nothing may stay of a session that never started: a lock file
             // without its folder is no session, so no launch would remove
-            // it. The folder goes only if this call made it, empty.
-            drop(lock);
-            if fs::symlink_metadata(&session).is_ok_and(|metadata| metadata.is_dir()) {
+            // it. The folder goes only if this call made it; a folder that
+            // was there is not the store's. The lock is held until then.
+            if created {
                 // Fails, as wanted, when something is in it.
                 fs::remove_dir(&session).ok();
             }
             remove_if_present(&lock_path).ok();
+            drop(lock);
             Err(error)
         }
     }

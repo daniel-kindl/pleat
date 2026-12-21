@@ -778,3 +778,13 @@ fn a_session_that_cannot_start_leaves_no_lock_file() -> io::Result<()> {
     assert_eq!(fs::read(root.join("7-8"))?, b"in the way");
     fs::remove_dir_all(root)
 }
+
+#[test]
+fn a_folder_that_was_there_survives_a_failed_start() -> io::Result<()> {
+    let root = folder("start-folder-there")?;
+    fs::create_dir(root.join("7-9"))?;
+    assert!(super::start_session(&root, "7-9").is_err());
+    assert!(!root.join("7-9.lock").exists());
+    assert!(root.join("7-9").is_dir());
+    fs::remove_dir_all(root)
+}
