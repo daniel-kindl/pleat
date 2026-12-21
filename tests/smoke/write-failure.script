@@ -4,7 +4,10 @@
 
 type X
 key ctrl-s
+# The message names the file and the reason, and offers Save As. The Save
+# As dialog itself is not driven (no tool can); the unit tests of
+# save_target.rs cover the save to another path after a failure.
 expect-status Cannot save
-expect-status the file is read-only. Ctrl+Shift+S: save as
+expect-status write-failure.txt: the file is read-only. Ctrl+Shift+S: save as
 expect-modified
 close

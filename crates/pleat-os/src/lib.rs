@@ -35,18 +35,21 @@ pub fn mono_now_ns() -> Option<u64> {
 
 /// Replaces the existing file `target` with `replacement`, in one step:
 /// `ReplaceFileW`, which keeps the target's attributes, security
-/// descriptor and creation time, as a save should.
+/// descriptor and creation time, as a save should. The old file goes to
+/// `backup`, so that a failure in the middle never deletes it.
 ///
 /// # Errors
 ///
-/// The OS error, for example when the target is read-only or in use; the
-/// target is then unchanged.
+/// The OS error, for example when the target is read-only or in use. With
+/// `ERROR_UNABLE_TO_MOVE_REPLACEMENT_2` (1177) the old file is at `backup`;
+/// otherwise both files keep their names.
 #[cfg(windows)]
 pub fn replace_file(
     target: &std::path::Path,
     replacement: &std::path::Path,
+    backup: &std::path::Path,
 ) -> std::io::Result<()> {
-    platform::replace_file(target, replacement)
+    platform::replace_file(target, replacement, backup)
 }
 
 /// Moves `from` to the new path `to` and flushes the move to disk:

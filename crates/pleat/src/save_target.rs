@@ -196,6 +196,34 @@ mod tests {
     }
 
     #[test]
+    fn save_as_after_a_failed_save_writes_the_text_there() -> io::Result<()> {
+        let folder = folder("save-as")?;
+        let read_only = folder.join("a.txt");
+        std::fs::write(&read_only, b"old\n")?;
+        let mut permissions = std::fs::metadata(&read_only)?.permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&read_only, permissions.clone())?;
+        let mut target = SaveTarget::new(Some(read_only.clone()), FileFormat::default());
+        let result = target.save(read_only.clone(), FileFormat::default(), "new\n");
+        assert!(matches!(result, Err(SaveError::Write(_))));
+        assert_eq!(std::fs::read(&read_only)?, b"old\n");
+        // The document still belongs to a.txt; Save As to b.txt succeeds.
+        assert_eq!(target.path(), Some(read_only.as_path()));
+        let other = folder.join("b.txt");
+        assert!(
+            target
+                .save(other.clone(), FileFormat::default(), "new\n")
+                .is_ok()
+        );
+        assert_eq!(std::fs::read(&other)?, b"new\n");
+        assert_eq!(target.path(), Some(other.as_path()));
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&read_only, permissions)?;
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
     fn a_dialog_answer_for_an_earlier_document_is_stale() {
         let mut target = shift_jis_file();
         let asked = target.document();

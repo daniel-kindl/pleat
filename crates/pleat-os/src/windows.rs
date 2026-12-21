@@ -85,18 +85,19 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
-pub fn replace_file(target: &Path, replacement: &Path) -> io::Result<()> {
+pub fn replace_file(target: &Path, replacement: &Path, backup: &Path) -> io::Result<()> {
     let target = wide(target);
     let replacement = wide(replacement);
+    let backup = wide(backup);
     #[allow(unsafe_code)]
-    // SAFETY: both names are NUL-terminated UTF-16 buffers that live until
-    // the call returns. The backup name, exclude and reserved arguments are
-    // null, which ReplaceFileW allows.
+    // SAFETY: the three names are NUL-terminated UTF-16 buffers that live
+    // until the call returns. The exclude and reserved arguments are null,
+    // which ReplaceFileW allows.
     let replaced = unsafe {
         ReplaceFileW(
             target.as_ptr(),
             replacement.as_ptr(),
-            ptr::null(),
+            backup.as_ptr(),
             0,
             ptr::null(),
             ptr::null(),

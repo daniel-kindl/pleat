@@ -32,9 +32,10 @@ const TEMPORARY_SUFFIX: &str = ".pleat-save";
 ///
 /// # Errors
 ///
-/// Fails without changing the file when the file is read-only, the folder
-/// is not writable, the disk is full or another write error occurs. The
-/// error names the reason; the temporary file is removed.
+/// Fails without changing the file when the file is read-only or not
+/// writable for this user, the folder is not writable, the disk is full or
+/// another write error occurs. The error names the reason; the temporary
+/// file is removed.
 pub fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     save_with(path, bytes, &mut |_| Ok(()))
 }
@@ -52,54 +53,97 @@ pub(crate) fn save_with(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    if let Some(metadata) = &existing {
-        // A rename would replace a read-only file as if it were writable.
-        if metadata.permissions().readonly() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the file is read-only",
-            ));
+    if existing.is_some() {
+        check_writable(&target)?;
+    }
+    let (temporary, file) = create_temporary(&target, existing.is_some())?;
+    let result = write_temporary(file, bytes, existing.as_ref(), hook)
+        .and_then(|()| replace(&temporary, &target, existing.is_some()))
+        .and_then(|()| hook(Step::Renamed));
+    match result {
+        Err(error) if existing.is_some() && !target.exists() => {
+            // The OS removed the old file without putting the new one in its
+            // place: the temporary file holds the only copy of the text.
+            Err(io::Error::new(
+                error.kind(),
+                format!("{error}; the text is in {}", temporary.display()),
+            ))
         }
+        Err(error) => {
+            // Best effort: the error that stopped the save matters more.
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+        Ok(()) => Ok(()),
     }
-    let (temporary, file) = create_temporary(&target)?;
-    let result = write_and_replace(file, &temporary, &target, bytes, existing.as_ref(), hook);
-    if result.is_err() {
-        // Best effort: the error that stopped the save matters more.
-        let _ = fs::remove_file(&temporary);
-    }
-    result
 }
 
 /// The file to replace: the target of a symbolic link, else `path`.
 fn resolve(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(resolved) => Ok(resolved),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // A rename over a link whose file is missing would replace the
+            // link with a file.
+            if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+                Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the symbolic link points to a missing file",
+                ))
+            } else {
+                Ok(path.to_path_buf())
+            }
+        }
         Err(error) => Err(error),
     }
 }
 
-/// Creates a new temporary file in the target's folder, so the rename stays
-/// on one file system.
-fn create_temporary(target: &Path) -> io::Result<(PathBuf, File)> {
-    let folder = match target.parent() {
+/// Fails unless this user may write the existing file. A rename needs write
+/// access to the folder only, so it would replace a file the user may not
+/// write, a read-only one included.
+fn check_writable(target: &Path) -> io::Result<()> {
+    if fs::metadata(target)?.permissions().readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    // Opening for writing neither truncates nor changes the file.
+    OpenOptions::new().write(true).open(target).map(drop)
+}
+
+/// The folder of `target`, where the temporary file goes so the rename
+/// stays on one file system.
+fn folder_of(target: &Path) -> &Path {
+    match target.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
-    };
+    }
+}
+
+/// Creates a new temporary file next to `target`. When it replaces an
+/// existing file, only the owner may read it until it takes the file's
+/// mode: a crash must not leave a private text readable by others.
+fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)> {
     let name = target
         .file_name()
         .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
     loop {
         let number = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
-        let temporary = folder.join(format!(
+        let temporary = folder_of(target).join(format!(
             ".{name}.{}.{number}{TEMPORARY_SUFFIX}",
             std::process::id()
         ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if existing {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = existing;
+        match options.open(&temporary) {
             Ok(file) => return Ok((temporary, file)),
             // A leftover of an earlier crash of a process with the same id.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -108,51 +152,76 @@ fn create_temporary(target: &Path) -> io::Result<(PathBuf, File)> {
     }
 }
 
-fn write_and_replace(
+/// Writes the bytes, gives the file the target's mode and flushes it.
+fn write_temporary(
     mut file: File,
-    temporary: &Path,
-    target: &Path,
     bytes: &[u8],
     existing: Option<&fs::Metadata>,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<()> {
     file.write_all(bytes)?;
     hook(Step::Written)?;
+    // On Unix this keeps the mode; on Windows ReplaceFileW keeps the
+    // attributes.
+    #[cfg(unix)]
     if let Some(metadata) = existing {
-        // On Unix this keeps the mode; on Windows ReplaceFileW keeps the
-        // attributes.
-        #[cfg(unix)]
         file.set_permissions(metadata.permissions())?;
-        #[cfg(not(unix))]
-        let _ = metadata;
     }
+    #[cfg(not(unix))]
+    let _ = existing;
     file.sync_all()?;
     drop(file);
-    hook(Step::Flushed)?;
-    replace(temporary, target, existing.is_some())?;
-    hook(Step::Renamed)
+    hook(Step::Flushed)
 }
 
 /// Renames `temporary` over `target` and flushes the rename to disk.
 #[cfg(unix)]
 fn replace(temporary: &Path, target: &Path, _existing: bool) -> io::Result<()> {
+    // Opened before the rename: a folder that may be written but not read
+    // fails here, while the file is still the old one.
+    let folder = File::open(folder_of(target))?;
     fs::rename(temporary, target)?;
     // The rename is durable once the folder's entry is on disk.
-    let folder = match target.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => folder,
-        _ => Path::new("."),
-    };
-    File::open(folder)?.sync_all()
+    folder.sync_all().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("the file was saved, but flushing its folder to disk failed: {error}"),
+        )
+    })
 }
+
+/// `ReplaceFileW` reports this when it moved the old file to the backup
+/// name but could not move the new one into place.
+#[cfg(windows)]
+const ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: i32 = 1177;
 
 /// Replaces an existing target with `ReplaceFileW`, which keeps its
 /// attributes; moves to a new one with `MoveFileExW`, flushed to disk.
 #[cfg(windows)]
 fn replace(temporary: &Path, target: &Path, existing: bool) -> io::Result<()> {
-    if existing {
-        pleat_os::replace_file(target, temporary)
-    } else {
-        pleat_os::move_new_file(temporary, target)
+    if !existing {
+        return pleat_os::move_new_file(temporary, target);
+    }
+    // With a backup name, a failed replace leaves both files under their
+    // own names, or the old one under the backup name; without one, it
+    // can delete the old file and keep the new one elsewhere.
+    let backup = PathBuf::from(format!("{}.backup{TEMPORARY_SUFFIX}", temporary.display()));
+    match pleat_os::replace_file(target, temporary, &backup) {
+        Ok(()) => {
+            // A leftover backup is a copy of the old file, never the document.
+            let _ = fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(error) if error.raw_os_error() == Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) => {
+            match pleat_os::move_new_file(&backup, target) {
+                Ok(()) => Err(error),
+                Err(_) => Err(io::Error::new(
+                    error.kind(),
+                    format!("{error}; the old file is now {}", backup.display()),
+                )),
+            }
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -331,7 +400,7 @@ mod tests {
         let mut command = std::process::Command::new(std::env::current_exe()?);
         command
             .args([test, "--exact", "--nocapture", "--test-threads=1"])
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
         for (name, value) in env {
             command.env(name, value);
@@ -376,7 +445,10 @@ mod tests {
                 ],
             )?
             .wait()?;
-            assert!(!status.success(), "the child did not crash at {at}");
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(status.signal(), Some(6), "the child did not abort at {at}");
+            }
             assert_eq!(fs::read(&file)?, expected, "crash at {at}");
             // A leftover temporary file is never the document, and the next
             // save still works.
@@ -404,8 +476,16 @@ mod tests {
         };
         let texts = [loop_text(0), loop_text(1)];
         for round in 0.. {
-            if save(Path::new(&file), &texts[round % 2]).is_err() {
+            if save(Path::new(&file), &texts[(round + 1) % 2]).is_err() {
                 return;
+            }
+            if round == 0 {
+                // The parent kills only after this line: a save completed.
+                // Standard output is the pipe the parent reads.
+                #[allow(clippy::print_stdout)]
+                {
+                    println!("pleat-saved");
+                }
             }
         }
     }
@@ -413,28 +493,132 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_kill_at_any_time_leaves_one_complete_file() -> io::Result<()> {
+        use std::io::BufRead;
+        use std::os::unix::process::ExitStatusExt;
         let folder = folder("kill")?;
         let file = folder.join("a.txt");
         fs::write(&file, loop_text(0))?;
         let texts = [loop_text(0), loop_text(1)];
+        let mut seen = [false, false];
         // A fixed sequence of delays from 0 to 39 ms, so a failure repeats.
-        let mut seed: u64 = 0x5eed;
+        let mut state: u64 = 0x5eed;
         for round in 0..40 {
             let mut saver = child(
                 "save::tests::save_loop_child",
                 &[("PLEAT_LOOP_FILE", &file)],
             )?;
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            let delay = (seed >> 33) % 40;
+            let output = saver
+                .stdout
+                .take()
+                .ok_or_else(|| io::Error::other("no stdout"))?;
+            // libtest prints the test's name on the same line first.
+            let completed = io::BufReader::new(output)
+                .lines()
+                .any(|line| line.is_ok_and(|line| line.ends_with("pleat-saved")));
+            assert!(completed, "round {round}: the child never completed a save");
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let delay = (state >> 33) % 40;
             std::thread::sleep(std::time::Duration::from_millis(delay));
             saver.kill()?;
-            saver.wait()?;
-            let text = fs::read(&file)?;
-            assert!(
-                texts.contains(&text),
-                "round {round}: the file is neither text ({} bytes)",
-                text.len()
+            let status = saver.wait()?;
+            assert_eq!(
+                status.signal(),
+                Some(9),
+                "round {round}: the child was not killed"
             );
+            let text = fs::read(&file)?;
+            let which = texts.iter().position(|candidate| *candidate == text);
+            let Some(which) = which else {
+                panic!(
+                    "round {round}: the file is neither text ({} bytes)",
+                    text.len()
+                );
+            };
+            seen[which] = true;
+        }
+        // Both texts were on disk at some kill: the child kept saving.
+        assert_eq!(seen, [true, true]);
+        fs::remove_dir_all(folder)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_file_is_private_until_it_takes_the_mode() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("private")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+        let mut modes = Vec::new();
+        save_with(&file, b"new", &mut |step| {
+            if step == Step::Written {
+                for temporary in temporaries(&folder)? {
+                    modes.push(fs::metadata(temporary)?.permissions().mode() & 0o777);
+                }
+            }
+            Ok(())
+        })?;
+        assert_eq!(modes, [0o600]);
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o644);
+        fs::remove_dir_all(folder)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_missing_file_is_not_replaced() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let folder = folder("dangling")?;
+        let link = folder.join("link.txt");
+        symlink(folder.join("missing.txt"), &link)?;
+        let error = save(&link, b"new").err().map(|error| error.kind());
+        assert_eq!(error, Some(io::ErrorKind::NotFound));
+        assert!(fs::symlink_metadata(&link)?.file_type().is_symlink());
+        fs::remove_dir_all(folder)
+    }
+
+    /// A file whose owner may not write it, though its group may, so it is
+    /// not read-only by its bits, in a folder the owner may write. Root
+    /// writes anyway, so the test says so and checks nothing there.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_this_user_may_not_write_is_not_replaced() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("not-writable")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o464))?;
+        if fs::OpenOptions::new().write(true).open(&file).is_ok() {
+            eprintln!("not checked: this process writes files it has no write bit for (root)");
+        } else {
+            let error = save(&file, b"new").err().map(|error| error.kind());
+            assert_eq!(error, Some(io::ErrorKind::PermissionDenied));
+            assert_eq!(fs::read(&file)?, b"old");
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+        fs::remove_dir_all(folder)
+    }
+
+    /// A folder that may be written and entered but not read: the save
+    /// fails before the rename. Root reads anyway; the test says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_without_read_permission_fails_before_the_rename() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("no-read")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o300))?;
+        let readable = fs::File::open(&folder).is_ok();
+        let result = save(&file, b"new");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
+        if readable {
+            eprintln!("not checked: this process reads folders it has no read bit for (root)");
+        } else {
+            assert!(result.is_err());
+            assert_eq!(fs::read(&file)?, b"old");
+            assert_eq!(temporaries(&folder)?, Vec::<PathBuf>::new());
         }
         fs::remove_dir_all(folder)
     }
