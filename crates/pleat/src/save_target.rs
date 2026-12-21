@@ -77,10 +77,10 @@ impl SaveTarget {
         self.utf8_offer = None;
     }
 
-    /// Where Save as UTF-8 writes: where the refused save went, else the
-    /// document's file. None means the save dialog must ask.
+    /// Where Save as UTF-8 writes: where the refused save went, while the
+    /// offer stands. None when there is no offer to answer.
     pub fn utf8_destination(&self) -> Option<PathBuf> {
-        self.utf8_offer.clone().or_else(|| self.path.clone())
+        self.utf8_offer.clone()
     }
 
     /// Encodes `text` in `format` and writes it to `path`, which with
@@ -133,14 +133,14 @@ mod tests {
         let mut target = shift_jis_file();
         target.refused(PathBuf::from("b.txt"));
         target.withdraw_offer();
-        // F8 then converts the document's own file, never the old target.
-        assert_eq!(target.utf8_destination(), Some(PathBuf::from("a.txt")));
+        // F8 then has nothing to answer, and writes no file.
+        assert_eq!(target.utf8_destination(), None);
     }
 
     #[test]
-    fn without_a_file_save_as_utf8_asks() {
-        let target = SaveTarget::default();
-        assert_eq!(target.utf8_destination(), None);
+    fn without_a_refused_save_there_is_no_offer() {
+        assert_eq!(shift_jis_file().utf8_destination(), None);
+        assert_eq!(SaveTarget::default().utf8_destination(), None);
     }
 
     /// A fresh folder for one test.
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(std::fs::read(&b)?, "é\n".as_bytes());
         assert_eq!(target.format(), FileFormat::default());
         assert_eq!(target.path(), Some(b.as_path()));
-        assert_eq!(target.utf8_destination(), Some(b));
+        assert_eq!(target.utf8_destination(), None);
         std::fs::remove_dir_all(folder)
     }
 
@@ -208,6 +208,6 @@ mod tests {
         let mut target = shift_jis_file();
         target.refused(PathBuf::from("b.txt"));
         target.opened(PathBuf::from("other.txt"), FileFormat::default());
-        assert_eq!(target.utf8_destination(), Some(PathBuf::from("other.txt")));
+        assert_eq!(target.utf8_destination(), None);
     }
 }

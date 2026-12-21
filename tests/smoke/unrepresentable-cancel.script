@@ -10,4 +10,15 @@ key ctrl-s
 expect-status 'é' (U+00E9) on line 2 cannot be saved as Shift_JIS. F8: save as UTF-8, Esc: cancel
 key escape
 expect-status-not F8
+# Esc withdrew the offer: F8 writes nothing.
+key f8
+expect-status F8 answers a save that was refused
+# Another message replaces the offer and withdraws it too: here F6, refused
+# because of the edit.
+key ctrl-s
+expect-status F8: save as UTF-8
+key f6
+expect-status Save or undo the edits
+key f8
+expect-status F8 answers a save that was refused
 close

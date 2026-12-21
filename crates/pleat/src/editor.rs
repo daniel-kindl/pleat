@@ -663,13 +663,17 @@ impl Editor {
         }
     }
 
-    /// Saves the document as UTF-8 without a BOM: the way out of a save
-    /// that the file's encoding cannot represent. It goes where that save
-    /// went, else to the file's path, else through the save dialog.
+    /// Answers the offer of a save that the file's encoding could not
+    /// represent: saves as UTF-8 without a BOM where that save went. Without
+    /// a visible offer it writes nothing, so F8 never converts a file the
+    /// user did not just try to save.
     fn save_as_utf8(&mut self, _: &SaveAsUtf8, window: &mut Window, cx: &mut Context<Self>) {
         match self.target.utf8_destination() {
             Some(path) => self.write_to(path, FileFormat::default(), window, cx),
-            None => self.prompt_save(FileFormat::default(), window, cx),
+            None => self.report(
+                "F8 answers a save that was refused: save first".to_owned(),
+                cx,
+            ),
         }
     }
 
