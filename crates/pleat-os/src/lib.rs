@@ -1,6 +1,7 @@
-//! OS calls of the Pleat benchmark that have no safe API (plan increment 4d):
-//! the monotonic clock that the harness and the editor share, and OS-level
-//! key injection (uinput on Linux, `SendInput` on Windows).
+//! OS calls of Pleat that have no safe API: the monotonic clock that the
+//! benchmark harness and the editor share, OS-level key injection (uinput on
+//! Linux, `SendInput` on Windows; plan increment 4d), and replacing a file
+//! on Windows (`ReplaceFileW` and `MoveFileExW`; plan increment 8b).
 //!
 //! This is the only crate of the workspace that may use `unsafe` (project
 //! exception in `AGENTS.md`). Each unsafe block does one FFI call and states
@@ -30,6 +31,34 @@ pub fn mono_now_ns() -> Option<u64> {
     {
         None
     }
+}
+
+/// Replaces the existing file `target` with `replacement`, in one step:
+/// `ReplaceFileW`, which keeps the target's attributes, security
+/// descriptor and creation time, as a save should.
+///
+/// # Errors
+///
+/// The OS error, for example when the target is read-only or in use; the
+/// target is then unchanged.
+#[cfg(windows)]
+pub fn replace_file(
+    target: &std::path::Path,
+    replacement: &std::path::Path,
+) -> std::io::Result<()> {
+    platform::replace_file(target, replacement)
+}
+
+/// Moves `from` to the new path `to` and flushes the move to disk:
+/// `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. It does not replace a file
+/// at `to`.
+///
+/// # Errors
+///
+/// The OS error, also when a file at `to` exists.
+#[cfg(windows)]
+pub fn move_new_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    platform::move_new_file(from, to)
 }
 
 /// Types the X key through the OS, as a keyboard would. The keys go to the

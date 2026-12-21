@@ -1,5 +1,6 @@
-//! File layer of Pleat (spec R-008, plan increment 8a): turns file bytes into
-//! the kernel's UTF-8 text and back, without a UI.
+//! File layer of Pleat, without a UI: turns file bytes into the kernel's
+//! UTF-8 text and back (spec R-008, plan increment 8a), and saves them
+//! atomically (spec R-009, plan increment 8b).
 //!
 //! Detection order: a byte order mark, then valid UTF-8, then the guess of
 //! chardetng. The text keeps the file's line endings as they are; a BOM is a
@@ -8,6 +9,10 @@
 //! document read-only, so a save never rewrites them implicitly.
 
 use std::fmt;
+
+mod save;
+
+pub use save::save;
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{DecoderResult, EncoderResult, Encoding};

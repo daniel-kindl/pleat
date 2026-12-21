@@ -12,5 +12,9 @@ publish.workspace = true
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 
+# ReplaceFileW and MoveFileExW for the atomic save (plan increment 8b).
+[target.'cfg(windows)'.dependencies]
+pleat-os = { path = "../pleat-os", version = "0.0.0" }
+
 [lints]
 workspace = true

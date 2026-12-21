@@ -1,6 +1,6 @@
 [package]
 name = "pleat-os"
-description = "OS calls of the Pleat benchmark that need unsafe code: the shared monotonic clock and OS-level key injection"
+description = "OS calls of Pleat that need unsafe code: the shared monotonic clock, OS-level key injection and file replacement on Windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = [
+  "Win32_Storage_FileSystem",
   "Win32_System_Performance",
   "Win32_UI_Input_KeyboardAndMouse",
 ] }

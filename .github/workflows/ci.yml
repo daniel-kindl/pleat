@@ -69,6 +69,15 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # A 1 MiB file system for the full-disk save test (plan increment 8b,
+      # R-011); the test runs only where PLEAT_FULL_DISK_DIR is set.
+      - name: Mount a small file system for the full-disk test
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/full-disk"
+          sudo mount -t tmpfs -o size=1m,mode=1777 tmpfs "$RUNNER_TEMP/full-disk"
+          echo "PLEAT_FULL_DISK_DIR=$RUNNER_TEMP/full-disk" >>"$GITHUB_ENV"
+
       - name: Run the tests
         run: cargo test --workspace --locked
 

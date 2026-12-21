@@ -85,8 +85,9 @@ impl SaveTarget {
 
     /// Encodes `text` in `format` and writes it to `path`, which with
     /// `format` then becomes the document's. A failed save changes neither,
-    /// so the next save still goes where the document is. A plain write;
-    /// atomic save comes with R-009.
+    /// so the next save still goes where the document is. The write is
+    /// atomic ([`pleat_files::save`]): the file is the old one or the new
+    /// one, never a mix.
     ///
     /// # Errors
     ///
@@ -94,7 +95,7 @@ impl SaveTarget {
     /// text, and when the write fails.
     pub fn save(&mut self, path: PathBuf, format: FileFormat, text: &str) -> Result<(), SaveError> {
         let bytes = pleat_files::encode(text, format).map_err(SaveError::Unrepresentable)?;
-        std::fs::write(&path, bytes).map_err(SaveError::Write)?;
+        pleat_files::save(&path, &bytes).map_err(SaveError::Write)?;
         self.path = Some(path);
         self.format = format;
         self.utf8_offer = None;

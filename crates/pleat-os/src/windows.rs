@@ -1,5 +1,12 @@
-//! Windows: `QueryPerformanceCounter` and `SendInput`.
+//! Windows: `QueryPerformanceCounter`, `SendInput`, `ReplaceFileW` and
+//! `MoveFileExW`.
 
+use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::ptr;
+
+use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW};
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_X,
@@ -70,5 +77,48 @@ fn key(flags: u32) -> INPUT {
                 dwExtraInfo: 0,
             },
         },
+    }
+}
+
+/// The path as a NUL-terminated UTF-16 string, as the wide Win32 calls take.
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+pub fn replace_file(target: &Path, replacement: &Path) -> io::Result<()> {
+    let target = wide(target);
+    let replacement = wide(replacement);
+    #[allow(unsafe_code)]
+    // SAFETY: both names are NUL-terminated UTF-16 buffers that live until
+    // the call returns. The backup name, exclude and reserved arguments are
+    // null, which ReplaceFileW allows.
+    let replaced = unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            replacement.as_ptr(),
+            ptr::null(),
+            0,
+            ptr::null(),
+            ptr::null(),
+        )
+    } != 0;
+    if replaced {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+pub fn move_new_file(from: &Path, to: &Path) -> io::Result<()> {
+    let from = wide(from);
+    let to = wide(to);
+    #[allow(unsafe_code)]
+    // SAFETY: both names are NUL-terminated UTF-16 buffers that live until
+    // the call returns.
+    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0;
+    if moved {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
