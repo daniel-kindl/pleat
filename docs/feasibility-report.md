@@ -4,33 +4,34 @@ The feasibility gate of spec R-048, AC-048 (plan, increment 5): the
 prototype checked by the smoke suite on every R-003 environment, by the
 manual checklist on the reference machine and the owner's notebook, and
 measured with the R-041 protocol in the prototype profile on both reference
-installations. No PASS here is without a recorded run.
+installations. Disposition D-017 (spec 0.3.4) changes this at the gate: agent
+runs with injected input on Bazzite and the notebook stand in for the manual
+checklist, and the notebook stands in for the reference machine's Windows
+installation. No PASS here is without a recorded run.
 
 ## Status
 
-Not complete. The gate is not met yet:
+Met by disposition: spec 0.3.4, D-017 (owner, 2026-12-21). Shell feature work
+may start.
 
 - **Passed:**
   - every numeric check on the Bazzite reference installation (gate evidence)
   - the smoke suite on every R-003 environment
-- **Not run:**
-  - the numeric run on the reference machine's Windows installation. It needs
-    a reboot into Windows, which only the owner can do (see Open items).
-  - the manual checklist by a person, on all three installations. An agent
-    pre-run on Bazzite found no failed required result (see Manual
-    checklist).
-- **Windows 11 notebook:** R-041 and R-048 gate the numbers on the two
-  reference installations only. The notebook's numbers are findings: they
-  show what the Windows installation of the reference machine will likely
-  face. Keystroke-to-display p95 is 20.2 ms there (max 16 ms) at 60 Hz, after
-  two GPUI fork changes. Every other metric passes. Idle CPU, which failed at
-  1.08 %, now passes at 0.21 %.
-
-If a ceiling fails on a reference installation, or a platform requirement
-fails on any installation the gate covers (a functional failure on the
-notebook included), the owner records a disposition in the specification
-(optimize, change the budget or change scope) before shell feature work
-starts.
+  - the agent runs of the checklist with injected input on Bazzite and the
+    notebook, which stand in for the manual runs at the gate (D-017): items
+    1–3 and 5–10 met their required results on both
+- **Failed, with disposition:** keystroke-to-display p95 on the notebook,
+  which stands in for the reference Windows installation (D-017): 20.2 ms at
+  60 Hz, max 16 ms. Disposition: optimize; the budget does not change, and the
+  work does not block later increments. Every other notebook metric passes.
+- **Deferred to the release gates (D-017):**
+  - the full checklist by a person with real input devices on Bazzite and on
+    the reference machine's Windows installation (AC-003)
+  - Japanese IME commit and cancel (item 4, AC-008), which ran on no
+    installation
+  - a second display scaling (AC-004)
+  - the R-041 numbers on the reference machine's Windows installation
+    (AC-041)
 
 ## Smoke suite
 
@@ -62,16 +63,16 @@ on the desktop session with injected uinput keys (item 6).
 
 | Installation | Result |
 | --- | --- |
-| Bazzite 45 on the reference machine | NOT RUN. Agent pre-run 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no input method in the session) |
-| Windows on the reference machine (dual boot) | NOT RUN |
-| Owner's Windows 11 notebook | NOT RUN. Agent pre-run 2026-12-20/21 at 9086fa0: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no Japanese IME installed) |
+| Bazzite 45 on the reference machine | Agent run (D-017) 2026-12-20: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no input method in the session) |
+| Windows on the reference machine (dual boot) | Not run at the gate; deferred to AC-003 (D-017) |
+| Owner's Windows 11 notebook | Agent run (D-017) 2026-12-20/21 at 9086fa0: items 1–3 and 5–10 met their required results with injected input; item 4 not performed (no Japanese IME installed) |
 
 The pre-runs and their findings are in the checklist's
 [Agent pre-runs](feasibility-checklist.md#agent-pre-runs). Among them: the
 emoji of `unicode.txt` line 2 shows as an empty gap on Bazzite (Noto Color
 Emoji, COLRv1); the notebook draws it as one color glyph. On the notebook, a
-large wheel delta can leave only the empty last line of the fixture in view. An agent pre-run is not a checklist run; the run record
-stays empty.
+large wheel delta can leave only the empty last line of the fixture in view. An agent run is not a manual checklist run, so the checklist's run record
+stays empty; D-017 accepts the agent runs at the gate only.
 
 ## Numeric gates
 
@@ -81,20 +82,20 @@ the OS (`--input os`), 30 s of scrolling, 20 opens of the 100 MB fixture,
 nearest-rank percentiles. The distribution is a folder with the binary and
 `uppercase.wasm`, because the packaged layout comes in increment 6.
 
-| Metric | Max | Bazzite (reference machine) | Windows on the reference machine | Windows 11 notebook (finding) |
+| Metric | Max | Bazzite (reference machine) | Windows on the reference machine | Windows 11 notebook (stands in for reference Windows, D-017) |
 | --- | --- | --- | --- | --- |
-| Core binary size | 20 MB | PASS 16.16 MB | not run | 7.41 MB |
-| Distribution size | 50 MB | PASS 16.16 MB | not run | 7.41 MB |
+| Core binary size | 20 MB | PASS 16.16 MB | not run | PASS 7.41 MB |
+| Distribution size | 50 MB | PASS 16.16 MB | not run | PASS 7.41 MB |
 | Distribution archive | reported | 6.94 MB (tar.gz) | not run | 3.23 MB (zip) |
-| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not run | 234 ms (median 220) |
+| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not run | PASS 234 ms (median 220) |
 | Warm startup p95 | reported | 183 ms | not run | 236 ms |
-| Idle memory max | 60 MB | PASS 57.7 MB (PSS) | not run | 7.4 MB (private working set) |
-| Idle CPU | 0.5 % of one core | PASS 0.00 % | not run | 0.21 % |
-| Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | not run | over the ceiling: 20.16 ms |
-| Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | not run | 16.66 ms |
-| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not run | 151 ms (full load 120) |
+| Idle memory max | 60 MB | PASS 57.7 MB (PSS) | not run | PASS 7.4 MB (private working set) |
+| Idle CPU | 0.5 % of one core | PASS 0.00 % | not run | PASS 0.21 % |
+| Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | not run | FAIL 20.16 ms (disposition: optimize, D-017) |
+| Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | not run | PASS 16.66 ms |
+| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not run | PASS 151 ms (full load 120) |
 | Harness gate evidence (protocol held) | | yes | | yes |
-| Reference installation for the numeric gate | | yes | yes | no |
+| Gate evidence for Windows | | | deferred to AC-041 (D-017) | yes (D-017) |
 
 Every run verified the `fixtures-v1` files against their manifest, with the
 same SHA-256 hashes:
@@ -166,11 +167,12 @@ An earlier run of 203e78b without cache eviction is superseded by these.
 
 The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches-increment-5).
 
-## Open items for the owner
+## Deferred items (D-017)
 
-1. **Reference machine, Windows:** boot into Windows and run the numeric
-   protocol on `main`, which must include PRs #30 and #31 (the GPUI fork
-   changes above). The machine needs Rust 1.100.1, Git for Windows, the
+These move to the release gates; nothing here blocks later increments.
+
+1. **Reference machine, Windows (AC-041, at release):** boot into Windows
+   and run the numeric protocol on `main`. The machine needs Rust 1.100.1, Git for Windows, the
    repository and RAMMap. The baseline is the commit before `main`'s head.
    From an elevated PowerShell in the repository:
 
@@ -189,14 +191,11 @@ The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches
 
    Leave the machine untouched while it types about 1,000 keys into the pleat
    window, and keep the display on.
-2. **Manual checklist:** run it by hand on Bazzite, on the reference machine's
-   Windows and on the notebook. Item 4 needs a Japanese input method: Fcitx 5
-   or IBus with Mozc on Bazzite (Mozc is not installed; the session runs no
-   input method), and the Microsoft IME on Windows.
-3. **Disposition:** if Windows keystroke latency also fails on the reference
-   machine, record a disposition. On the notebook at 60 Hz, the changes so far
-   reached 20.2 ms. Changing the budget is the owner's decision.
-4. **Emoji:** the Bazzite pre-run showed the emoji of `unicode.txt` as an
-   empty gap; the notebook draws it. The checklist does not require the
-   emoji, but on Bazzite the editor shows nothing for it. It needs a decision
-   on whether the prototype must draw color emoji.
+2. **Manual checklist (AC-003, at release):** by a person on Bazzite and
+   on the reference machine's Windows. Item 4 needs a Japanese input method
+   (Mozc or Anthy on Bazzite, the Microsoft IME on Windows).
+3. **Windows keystroke latency:** optimize; the notebook is at 20.2 ms
+   against 16 ms at 60 Hz.
+4. **Emoji:** Bazzite shows the emoji of `unicode.txt` as an empty gap
+   (Noto Color Emoji, COLRv1); the notebook draws it. The checklist does not
+   require it; it is input for the shell work.

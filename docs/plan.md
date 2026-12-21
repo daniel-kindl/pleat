@@ -1,9 +1,9 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.3, APPROVED (requirement text @ f8fa092).
+Specification: [spec.md](spec.md) 0.3.4, APPROVED (requirement text @ 378acf0).
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
-Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
@@ -135,8 +135,9 @@ Work: functional checks per R-003 environment, each recorded with its OS build:
 
 Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. If any 4-increment exceeded 20 MB, measure the combined unmerged candidate head (see Risks). Write `docs/feasibility-report.md` and update AC-048 in `docs/evidence.md`.
 Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
-Needs OK: owner runs or hosts the Windows dual-boot measurements and manual checklist, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
+Needs OK: owner runs or hosts the Windows dual-boot measurements and manual checklist, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL. D-017 (spec 0.3.4) replaced the owner-run checks and the reference Windows measurement at the gate: see Done.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
+Done (2026-12-21): the owner approved disposition D-017 (spec 0.3.4): agent runs and the notebook's numbers stand in at the gate, the Windows keystroke latency is to be optimized, and the manual runs and the reference Windows numbers move to the release gates. See [feasibility-report.md](feasibility-report.md).
 
 ### 6. Plugin ABI v1 document (R-021)
 Depends on: none
@@ -149,8 +150,38 @@ Done when: the document, header, golden payloads and C checks are merged after i
 ## Phase B: kernel and persistence (detail after increment 5)
 
 ### 7. Kernel complete (R-005, R-006)
-Depends on: 5
-Work: unified buffer interface, rope backend, a second backend (chunked) for AC-006, word/line/page navigation, injectable clipboard port; full property suite (100 seeds × 1,000 operations per backend). Adds the R-042 instruction-count gate: iai-callgrind benchmarks of the kernel in Linux CI, > 5% against the base branch flagged, with an injected-regression test and the existing exception path.
+Depends on: 5 (D-017 disposition approved)
+Done when: 7a–7d are merged; AC-005 and AC-006 are PASS in `docs/evidence.md`.
+
+The increment-3 kernel (`crates/pleat-kernel`) is a Ropey `Buffer` with one caret and selection, grapheme movement and simple undo. The editor uses `Buffer` and `Selection` only. Four slices, in this order; each is one pull request.
+
+#### 7a. Buffer interface and the full property suite (R-006)
+Depends on: none in 7
+Tests first: the property suite of AC-006 as a contract test generic over a backend: 100 fixed seeds × 1,000 random operations (insert, delete, replace, set selection, caret moves, undo, redo) on mixed text (ASCII, combining marks, ZWJ emoji, Arabic, Hebrew, CRLF and LF); after every operation the text, the selection and the undo/redo state equal a `String`-based reference model. It runs on the rope backend first. A failing seed prints its seed and operation index.
+Work: a `TextStorage` trait (read, slice, edit, line index, UTF-16 conversion) that `Buffer` holds instead of a Ropey `Rope`; the Ropey storage implements it. The `Buffer` API that the editor uses does not change, so `crates/pleat` needs no change.
+Verification: `cargo test -p pleat-kernel` with the full suite; `cargo tree -p pleat-kernel` shows no `gpui`.
+Needs OK: none.
+
+#### 7b. Chunked backend (R-006)
+Depends on: 7a
+Tests first: the 7a suite, run on the chunked backend unchanged, plus tests at chunk boundaries (a grapheme or CRLF split across chunks, edits that empty or split a chunk).
+Work: a second `TextStorage`: the text in a list of UTF-8 chunks of bounded size, each with its byte, line and UTF-16 counts. Not used by the editor; it proves the interface for later mapped and chunked large-file work (R-007 is [Vision]).
+Verification: `cargo test -p pleat-kernel` runs the suite on both backends.
+Needs OK: none.
+
+#### 7c. Navigation and the clipboard port (R-005)
+Depends on: 7a
+Tests first: headless tests for character movement (one Unicode scalar value, so it can stop inside a grapheme such as `e` with U+0301, where grapheme movement does not), word movement (Unicode word boundaries, UAX #29), line start and end, line up and down with a remembered column, page up and down by a given row count, each with and without selection; copy, cut and paste through an in-memory clipboard that implements a `Clipboard` port; a byte-exact open/save round trip of each fixture through the kernel's own open and save (reading and writing files under a temporary directory, no GPUI).
+Work: the movements in `Buffer`; headless `Buffer::open(path)` and `Buffer::save(path)` in the kernel for UTF-8 files (encodings, BOMs and atomic save follow in increment 8), and the editor's open and save call them instead of their own file code; a `Clipboard` trait in the kernel with an in-memory implementation for tests; the editor's clipboard wired through an adapter to GPUI's clipboard. The prototype gets the new keys (Ctrl+Left, Ctrl+Right, Up, Down, Page Up, Page Down), listed in the checklist's key table.
+Verification: kernel tests; the smoke suite in CI; one agent run of the changed keys on Bazzite.
+Needs OK: none.
+
+#### 7d. Instruction-count gate (R-042)
+Depends on: 7a, 7c (it benchmarks word movement)
+Tests first: an injected regression: a pull request on a scratch branch that makes one kernel benchmark > 5 % slower in instruction count; CI flags it. A change of ≤ 5 % passes. Three negative cases of the exception path: a `docs/perf-exceptions.md` row without a rationale, a row with a rationale but without the owner's approval, and an approved row for another metric (such as binary size); each leaves the job failing. The existing size-gate tests (`scripts/test-gates.sh`) cover the same path, extended to the new metric.
+Work: iai-callgrind benchmarks of the kernel (insert and delete in the 10,000-line fixture, grapheme and word movement, undo of 1,000 edits), run in Linux CI on every pull request against the `main` baseline; > 5 % worse fails the job unless `docs/perf-exceptions.md` has a row for that metric and pull request with the owner's approval, through the size gate's exception path; `scripts/perf-exception.sh`, which today ignores the metric, learns to match it. iai-callgrind and valgrind versions follow the 14-day rule; a new exception needs the owner.
+Verification: the injected-regression run is flagged, then closed unmerged; the gate passes on 7d's own pull request.
+Needs OK: a required-check change on `main` (adding the job as a required check is a branch-protection change).
 
 ### 8. Files and persistence (R-008, R-009, R-010a, R-011, R-047)
 Depends on: 7
