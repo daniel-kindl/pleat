@@ -293,7 +293,9 @@ fn decode_as(mut bytes: Vec<u8>, encoding: TextEncoding, bom: bool) -> Decoded {
         None
     } else {
         let mut encoded = Vec::new();
-        let same = encode_legacy(&text, encoding, &mut encoded).is_ok() && encoded == body;
+        // Equal bytes also mean the text reads back the same, so the
+        // encoder alone is enough here.
+        let same = map_legacy(&text, encoding, &mut encoded).is_ok() && encoded == body;
         (!same).then(|| ReadOnlyReason::WouldChange {
             offset: bom_len + first_difference(&encoded, body),
         })
@@ -344,40 +346,43 @@ fn encode_legacy(
     out: &mut Vec<u8>,
 ) -> Result<(), Unrepresentable> {
     let start = out.len();
-    map_legacy(text, encoding, out)?;
+    let unmappable = map_legacy(text, encoding, out).err();
+    let mapped = unmappable.map_or(text, |(offset, _)| &text[..offset]);
     // The WHATWG encoders map some characters to bytes that decode to
     // another one (Shift_JIS writes ¥ as 0x5C, which reads back as \).
     // Such a character cannot be saved either: it would change silently.
+    // The part before an unmappable character is checked too, so the
+    // first problem in the text is the one reported.
     let (decoded, _) = decode_body(encoding.codec(), &out[start..]);
-    if decoded == text {
-        return Ok(());
+    let changed = (decoded != mapped).then(|| {
+        mapped
+            .char_indices()
+            .zip(decoded.chars())
+            .find(|&((_, original), read_back)| original != read_back)
+            .map_or_else(
+                || {
+                    mapped
+                        .char_indices()
+                        .nth(decoded.chars().count())
+                        .unwrap_or((0, '\u{FFFD}'))
+                },
+                |(found, _)| found,
+            )
+    });
+    match changed.or(unmappable) {
+        None => Ok(()),
+        Some((offset, character)) => Err(Unrepresentable {
+            character,
+            line: line_of(text, offset),
+            encoding,
+        }),
     }
-    let (offset, character) = text
-        .char_indices()
-        .zip(decoded.chars())
-        .find(|&((_, original), read_back)| original != read_back)
-        .map_or_else(
-            || {
-                text.char_indices()
-                    .nth(decoded.chars().count())
-                    .unwrap_or((0, '\u{FFFD}'))
-            },
-            |(found, _)| found,
-        );
-    Err(Unrepresentable {
-        character,
-        line: line_of(text, offset),
-        encoding,
-    })
 }
 
-/// Encodes with the `encoding_rs` encoder; fails on the first character it
-/// has no bytes for.
-fn map_legacy(
-    text: &str,
-    encoding: TextEncoding,
-    out: &mut Vec<u8>,
-) -> Result<(), Unrepresentable> {
+/// Encodes with the `encoding_rs` encoder. On the first character it has no
+/// bytes for, stops and returns that character with its byte offset; `out`
+/// then holds the bytes of the text before it.
+fn map_legacy(text: &str, encoding: TextEncoding, out: &mut Vec<u8>) -> Result<(), (usize, char)> {
     let mut encoder = encoding.codec().new_encoder();
     let mut read = 0;
     loop {
@@ -393,14 +398,9 @@ fn map_legacy(
         match result {
             EncoderResult::InputEmpty => return Ok(()),
             EncoderResult::OutputFull => {}
+            // The count includes the unmappable character.
             EncoderResult::Unmappable(character) => {
-                // The count includes the unmappable character.
-                let offset = read - character.len_utf8();
-                return Err(Unrepresentable {
-                    character,
-                    line: line_of(text, offset),
-                    encoding,
-                });
+                return Err((read - character.len_utf8(), character));
             }
         }
     }

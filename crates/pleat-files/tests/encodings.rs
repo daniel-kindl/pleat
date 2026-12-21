@@ -259,8 +259,14 @@ fn a_character_that_would_read_back_differently_is_unrepresentable() {
         encoding: TextEncoding::ShiftJis,
         bom: false,
     };
-    for (text, character, line) in [("a\n¥", '¥', 2), ("‾", '‾', 1), ("x\r\ny\r−", '−', 3)]
-    {
+    // The last case has an unmappable emoji after ¥: the first problem is
+    // still the one reported.
+    for (text, character, line) in [
+        ("a\n¥", '¥', 2),
+        ("‾", '‾', 1),
+        ("x\r\ny\r−", '−', 3),
+        ("¥\n🙂", '¥', 1),
+    ] {
         let error = encode(text, format)
             .err()
             .unwrap_or_else(|| panic!("{character} should not save as Shift_JIS"));
