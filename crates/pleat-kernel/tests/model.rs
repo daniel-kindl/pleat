@@ -1,13 +1,14 @@
-//! Seeded property test (spec AC-006, one backend only): random edits on a
-//! [`Buffer`] must keep its text, selection, revision and undo and redo state
-//! equal to a plain `String` model after every operation.
+//! Seeded property test (spec AC-006), a contract test for every storage
+//! backend: random edits on a [`TextBuffer`] must keep its text, selection,
+//! revision, undo and redo state, lines and UTF-16 length equal to a plain
+//! `String` model after every operation.
 //!
 //! The model finds grapheme boundaries with `grapheme_indices` on the whole
-//! string, independent of the kernel's chunk-by-chunk search on the rope.
-//! AC-006 also needs a second storage backend to pass this suite; that is
-//! plan increment 7.
+//! string, independent of the kernel's chunk-by-chunk search on the storage.
 
-use pleat_kernel::{Buffer, Selection};
+use std::ops::Range;
+
+use pleat_kernel::{RopeStorage, Selection, TextBuffer, TextStorage};
 use unicode_segmentation::UnicodeSegmentation;
 
 const SEEDS: u64 = 100;
@@ -166,6 +167,34 @@ impl Model {
         true
     }
 
+    /// The byte ranges of the lines without their breaks. Lines end at LF,
+    /// CRLF or CR; a final break starts an empty last line.
+    fn lines(&self) -> Vec<Range<usize>> {
+        let bytes = self.text.as_bytes();
+        let mut lines = Vec::new();
+        let mut start = 0;
+        let mut index = 0;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\n' => {
+                    lines.push(start..index);
+                    start = index + 1;
+                }
+                b'\r' => {
+                    lines.push(start..index);
+                    if bytes.get(index + 1) == Some(&b'\n') {
+                        index += 1;
+                    }
+                    start = index + 1;
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        lines.push(start..bytes.len());
+        lines
+    }
+
     fn move_head(&mut self, head: usize, extend: bool, collapse_to: usize) {
         self.selection = if extend {
             Selection::new(self.selection.anchor(), head)
@@ -215,7 +244,7 @@ fn operation(random: &mut Random, text: &str) -> Operation {
     }
 }
 
-fn run(operation: &Operation, buffer: &mut Buffer, model: &mut Model) {
+fn run<S: TextStorage>(operation: &Operation, buffer: &mut TextBuffer<S>, model: &mut Model) {
     match operation {
         Operation::Insert(text) => {
             buffer.insert(text);
@@ -277,8 +306,22 @@ fn run(operation: &Operation, buffer: &mut Buffer, model: &mut Model) {
     }
 }
 
-fn assert_same(buffer: &Buffer, model: &Model, context: &str) {
+fn assert_same<S: TextStorage>(buffer: &TextBuffer<S>, model: &Model, context: &str) {
     assert_eq!(buffer.text(), model.text, "text after {context}");
+    let lines = model.lines();
+    assert_eq!(buffer.line_count(), lines.len(), "lines after {context}");
+    for (line, range) in lines.iter().enumerate() {
+        assert_eq!(
+            buffer.line_range(line).as_ref(),
+            Some(range),
+            "line {line} after {context}"
+        );
+    }
+    assert_eq!(
+        buffer.len_utf16(),
+        model.text.encode_utf16().count(),
+        "UTF-16 length after {context}"
+    );
     assert_eq!(buffer.len(), model.text.len(), "length after {context}");
     assert_eq!(
         buffer.selection(),
@@ -303,10 +346,14 @@ fn assert_same(buffer: &Buffer, model: &Model, context: &str) {
 }
 
 #[test]
-fn random_edits_match_the_string_model() {
+fn rope_storage_matches_the_string_model() {
+    random_edits_match_the_string_model::<RopeStorage>();
+}
+
+fn random_edits_match_the_string_model<S: TextStorage>() {
     for seed in 0..SEEDS {
         let mut random = Random(seed);
-        let mut buffer = Buffer::new();
+        let mut buffer = TextBuffer::<S>::new();
         let mut model = Model::default();
         for step in 0..OPERATIONS {
             let operation = operation(&mut random, &model.text);

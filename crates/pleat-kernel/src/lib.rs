@@ -7,16 +7,17 @@
 //!
 //! All offsets are UTF-8 byte offsets into the text. An offset must lie on a
 //! character boundary; a public method rejects any other offset with an
-//! [`EditError`] and never panics on it. The rope that stores the text is an
-//! implementation detail, so another storage backend can replace it without a
-//! change to this interface (R-006).
+//! [`EditError`] and never panics on it. The text lives in a [`TextStorage`]
+//! backend: [`Buffer`] uses the rope, and another backend gives the same edit
+//! semantics through [`TextBuffer`] (R-006).
 
 mod grapheme;
+mod storage;
 
 use std::fmt;
 use std::ops::Range;
 
-use ropey::Rope;
+pub use storage::{RopeStorage, TextStorage};
 
 /// A selection: the anchor stays fixed while the head (the caret) moves.
 ///
@@ -143,14 +144,15 @@ struct Change {
     after: Selection,
 }
 
-/// A text buffer with one selection and undo history.
+/// A text buffer with one selection and undo history, over the storage
+/// backend `S`.
 ///
 /// Every change to the text, including undo and redo, raises the
 /// [revision](Self::revision) by one. Moving the caret or the selection does
 /// not change the text, so it keeps the revision and records no history.
 #[derive(Clone, Debug, Default)]
-pub struct Buffer {
-    rope: Rope,
+pub struct TextBuffer<S> {
+    storage: S,
     selection: Selection,
     revision: u64,
     undo: Vec<Change>,
@@ -163,7 +165,10 @@ impl Default for Selection {
     }
 }
 
-impl Buffer {
+/// The buffer the editor uses: a [`TextBuffer`] over the rope.
+pub type Buffer = TextBuffer<RopeStorage>;
+
+impl<S: TextStorage> TextBuffer<S> {
     /// An empty buffer at revision 0.
     #[must_use]
     pub fn new() -> Self {
@@ -175,7 +180,7 @@ impl Buffer {
     #[must_use]
     pub fn from_text(text: &str) -> Self {
         Self {
-            rope: Rope::from_str(text),
+            storage: S::from_text(text),
             ..Self::default()
         }
     }
@@ -183,7 +188,9 @@ impl Buffer {
     /// The whole text.
     #[must_use]
     pub fn text(&self) -> String {
-        self.rope.to_string()
+        let mut text = String::new();
+        self.storage.write_to(&mut text);
+        text
     }
 
     /// The text in `range`.
@@ -194,13 +201,13 @@ impl Buffer {
     /// does not start and end on character boundaries.
     pub fn slice(&self, range: Range<usize>) -> Result<String, EditError> {
         self.check_range(&range)?;
-        Ok(self.rope.byte_slice(range).to_string())
+        Ok(self.storage.slice(range))
     }
 
     /// The text length in bytes.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.rope.len_bytes()
+        self.storage.len()
     }
 
     /// Whether the text is empty.
@@ -213,20 +220,24 @@ impl Buffer {
     /// text has one line, and a final line break starts an empty last line.
     #[must_use]
     pub fn line_count(&self) -> usize {
-        self.rope.len_lines()
+        self.storage.len_lines()
     }
 
     /// The byte range of line `line` without its line break, or `None` if
     /// there is no such line.
     #[must_use]
     pub fn line_range(&self, line: usize) -> Option<Range<usize>> {
-        if line >= self.rope.len_lines() {
+        let lines = self.storage.len_lines();
+        if line >= lines {
             return None;
         }
-        let start = self.rope.line_to_byte(line);
-        let slice = self.rope.line(line);
-        let mut end = start + slice.len_bytes();
-        let ends_with = |end: usize, byte: u8| end > start && self.rope.byte(end - 1) == byte;
+        let start = self.storage.line_to_byte(line);
+        let mut end = if line + 1 == lines {
+            self.storage.len()
+        } else {
+            self.storage.line_to_byte(line + 1)
+        };
+        let ends_with = |end: usize, byte: u8| end > start && self.storage.byte(end - 1) == byte;
         if ends_with(end, b'\n') {
             end -= 1;
             if ends_with(end, b'\r') {
@@ -247,14 +258,14 @@ impl Buffer {
     /// character.
     pub fn line_of(&self, offset: usize) -> Result<usize, EditError> {
         self.check_offset(offset)?;
-        Ok(self.rope.byte_to_line(offset))
+        Ok(self.storage.byte_to_line(offset))
     }
 
     /// The text length in UTF-16 code units, as platform text input counts
     /// it.
     #[must_use]
     pub fn len_utf16(&self) -> usize {
-        self.rope.len_utf16_cu()
+        self.storage.len_utf16()
     }
 
     /// The UTF-16 code unit offset of byte offset `offset`.
@@ -265,7 +276,7 @@ impl Buffer {
     /// character.
     pub fn offset_to_utf16(&self, offset: usize) -> Result<usize, EditError> {
         self.check_offset(offset)?;
-        Ok(self.rope.char_to_utf16_cu(self.rope.byte_to_char(offset)))
+        Ok(self.storage.byte_to_utf16(offset))
     }
 
     /// The byte offset of UTF-16 code unit offset `utf16`. An offset past the
@@ -273,8 +284,8 @@ impl Buffer {
     /// pair gives the start of that character.
     #[must_use]
     pub fn utf16_to_offset(&self, utf16: usize) -> usize {
-        let utf16 = utf16.min(self.rope.len_utf16_cu());
-        self.rope.char_to_byte(self.rope.utf16_cu_to_char(utf16))
+        let utf16 = utf16.min(self.storage.len_utf16());
+        self.storage.utf16_to_byte(utf16)
     }
 
     /// The document revision. It starts at 0 and rises by one with each
@@ -350,8 +361,8 @@ impl Buffer {
             }
             // The next boundary after the previous one is the caret itself,
             // or the end of the cluster that contains the caret.
-            let start = grapheme::previous_boundary(&self.rope, head);
-            start..grapheme::next_boundary(&self.rope, start)
+            let start = grapheme::previous_boundary(&self.storage, head);
+            start..grapheme::next_boundary(&self.storage, start)
         } else {
             self.selection.range()
         };
@@ -369,8 +380,8 @@ impl Buffer {
             }
             // The previous boundary before the next one is the caret itself,
             // or the start of the cluster that contains the caret.
-            let end = grapheme::next_boundary(&self.rope, head);
-            grapheme::previous_boundary(&self.rope, end)..end
+            let end = grapheme::next_boundary(&self.storage, head);
+            grapheme::previous_boundary(&self.storage, end)..end
         } else {
             self.selection.range()
         };
@@ -384,10 +395,13 @@ impl Buffer {
         self.selection = if extend {
             Selection::new(
                 self.selection.anchor,
-                grapheme::previous_boundary(&self.rope, self.selection.head),
+                grapheme::previous_boundary(&self.storage, self.selection.head),
             )
         } else if self.selection.is_empty() {
-            Selection::caret(grapheme::previous_boundary(&self.rope, self.selection.head))
+            Selection::caret(grapheme::previous_boundary(
+                &self.storage,
+                self.selection.head,
+            ))
         } else {
             Selection::caret(self.selection.start())
         };
@@ -400,10 +414,10 @@ impl Buffer {
         self.selection = if extend {
             Selection::new(
                 self.selection.anchor,
-                grapheme::next_boundary(&self.rope, self.selection.head),
+                grapheme::next_boundary(&self.storage, self.selection.head),
             )
         } else if self.selection.is_empty() {
-            Selection::caret(grapheme::next_boundary(&self.rope, self.selection.head))
+            Selection::caret(grapheme::next_boundary(&self.storage, self.selection.head))
         } else {
             Selection::caret(self.selection.end())
         };
@@ -441,7 +455,7 @@ impl Buffer {
     /// as it was only moves the caret: it keeps the revision and the history.
     fn apply(&mut self, range: Range<usize>, text: &str) {
         let after = Selection::caret(range.start + text.len());
-        let removed = self.rope.byte_slice(range.clone()).to_string();
+        let removed = self.storage.slice(range.clone());
         if removed == text {
             self.selection = after;
             return;
@@ -459,12 +473,9 @@ impl Buffer {
         self.redo.clear();
     }
 
-    /// Replaces a checked byte range in the rope and raises the revision.
+    /// Replaces a checked byte range in the storage and raises the revision.
     fn splice(&mut self, range: Range<usize>, text: &str) {
-        let start = self.rope.byte_to_char(range.start);
-        let end = self.rope.byte_to_char(range.end);
-        self.rope.remove(start..end);
-        self.rope.insert(start, text);
+        self.storage.splice(range, text);
         self.revision += 1;
     }
 
@@ -473,7 +484,7 @@ impl Buffer {
         if offset > len {
             return Err(EditError::OutOfBounds { offset, len });
         }
-        if self.rope.char_to_byte(self.rope.byte_to_char(offset)) != offset {
+        if !self.storage.is_char_boundary(offset) {
             return Err(EditError::NotCharBoundary { offset });
         }
         Ok(())
