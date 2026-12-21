@@ -253,6 +253,11 @@ if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/crash.log
 fi
 store=$work/recovery-kill run_case recover "$work/recover.txt" "$work/recover-expected.txt" "$here/../tests/smoke/recover.script"
 
+# Losing the focus checkpoints the edits at once; they stay unsaved.
+printf 'focus\n' >"$work/focus-loss.txt"
+cp "$work/focus-loss.txt" "$work/focus-loss-expected.txt"
+run_case focus-loss "$work/focus-loss.txt" "$work/focus-loss-expected.txt" "$here/../tests/smoke/focus-loss.script"
+
 # A store that cannot be created, as in a read-only installation: recovery
 # is off with a warning that stays, and saving works (R-001, R-009).
 printf 'off\n' >"$work/recovery-off.txt"

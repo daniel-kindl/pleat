@@ -36,6 +36,8 @@ pub const LONGEST_DELAY: Duration = Duration::from_secs(5);
 const EXTENSION: &str = "checkpoint";
 const LOCK_EXTENSION: &str = "lock";
 const CLOSED: &str = "closed";
+/// The lock file of the whole store, beside the sessions.
+const STORE_LOCK: &str = "store.lock";
 const MAGIC: &str = "pleat-checkpoint 1";
 
 /// When the next checkpoint of a document is due. It holds only instants
@@ -246,7 +248,8 @@ impl Store {
     /// cap, it first removes the checkpoints of closed sessions, then older
     /// revisions of dirty documents, oldest first; never the latest
     /// checkpoint of a dirty document. If that cannot make room, it writes
-    /// nothing and keeps every checkpoint there is.
+    /// nothing and keeps every checkpoint there is. A relative path is
+    /// stored absolute: a later launch may run in another folder.
     ///
     /// # Errors
     ///
@@ -256,13 +259,16 @@ impl Store {
         &mut self,
         document: DocumentId,
         revision: u64,
-        checkpoint: Checkpoint,
+        mut checkpoint: Checkpoint,
     ) -> io::Result<Outcome> {
         let id = document.0;
         let newest = self.written.get(&id).max(self.saved.get(&id));
         if newest.is_some_and(|&newest| revision <= newest) {
             return Ok(Outcome::Stale);
         }
+        checkpoint.path = checkpoint
+            .path
+            .map(|path| std::path::absolute(&path).unwrap_or(path));
         let bytes = encode(checkpoint);
         let written = self.write(id, revision, &bytes);
         match &written {
@@ -278,6 +284,9 @@ impl Store {
     }
 
     fn write(&self, document: u64, revision: u64, bytes: &[u8]) -> io::Result<Outcome> {
+        // One process at a time counts, evicts and writes, so two together
+        // never pass the cap.
+        let _store = self.lock_store()?;
         let entries = self.scan()?;
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let Some((before, after)) = evictions(&entries, &self.session, document, size, self.cap)
@@ -291,11 +300,24 @@ impl Store {
         for entry in before {
             remove_if_present(&entry.file)?;
         }
-        crate::save(&self.session.join(file_name(document, revision)), bytes)?;
+        crate::save_private(&self.session.join(file_name(document, revision)), bytes)?;
         for entry in after {
             remove_if_present(&entry.file)?;
         }
         Ok(Outcome::Written)
+    }
+
+    /// Takes the store's lock, which the processes sharing the store hold
+    /// while they count and change its size.
+    fn lock_store(&self) -> io::Result<File> {
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.root.join(STORE_LOCK))?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     /// The documents whose latest edits have no checkpoint.
@@ -304,7 +326,8 @@ impl Store {
     }
 
     /// `document` was saved at `revision`, or closed without saving: its
-    /// checkpoints are removed, and older ones are not written any more.
+    /// checkpoints up to `revision` are removed, and older ones are not
+    /// written any more. A checkpoint of a later edit stays.
     ///
     /// # Errors
     ///
@@ -313,8 +336,40 @@ impl Store {
         let id = document.0;
         let saved = self.saved.entry(id).or_insert(revision);
         *saved = (*saved).max(revision);
+        if self
+            .written
+            .get(&id)
+            .is_none_or(|&written| written <= revision)
+        {
+            self.unprotected.remove(&id);
+        }
+        remove_document(&self.session, id, revision)
+    }
+
+    /// Makes the orphan's checkpoint the one of `document` at `revision` in
+    /// this session, by moving it: a recovered document takes no second
+    /// copy's space. The crashed session's other checkpoints of it go.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the checkpoint is gone, for example because another
+    /// launch recovered it, or cannot be moved.
+    pub fn adopt(
+        &mut self,
+        orphan: &Orphan,
+        document: DocumentId,
+        revision: u64,
+    ) -> io::Result<()> {
+        let _store = self.lock_store()?;
+        let id = document.0;
+        fs::rename(&orphan.file, self.session.join(file_name(id, revision)))?;
+        sync_folder(&self.session)?;
+        sync_folder(&orphan.session)?;
+        let written = self.written.entry(id).or_insert(revision);
+        *written = (*written).max(revision);
         self.unprotected.remove(&id);
-        remove_document(&self.session, id)
+        remove_document(&orphan.session, orphan.document, u64::MAX)?;
+        self.remove_empty_sessions()
     }
 
     /// The latest checkpoint of each document of the crashed sessions,
@@ -357,7 +412,7 @@ impl Store {
     ///
     /// Fails when a checkpoint cannot be removed.
     pub fn discard(&self, orphan: &Orphan) -> io::Result<()> {
-        remove_document(&orphan.session, orphan.document)?;
+        remove_document(&orphan.session, orphan.document, u64::MAX)?;
         self.remove_empty_sessions()
     }
 
@@ -369,8 +424,7 @@ impl Store {
     /// Fails when the marker cannot be written.
     pub fn close(self) -> io::Result<()> {
         if checkpoints_in(&self.session)?.is_empty() {
-            fs::remove_dir_all(&self.session)?;
-            return remove_if_present(&lock_file(&self.session));
+            return remove_session(&self.session);
         }
         let marker = File::create(self.session.join(CLOSED))?;
         marker.sync_all()?;
@@ -380,13 +434,7 @@ impl Store {
     /// Every checkpoint in the store, with the state of its session.
     fn scan(&self) -> io::Result<Vec<Entry>> {
         let mut entries = Vec::new();
-        for item in fs::read_dir(&self.root)? {
-            let item = item?;
-            if !item.file_type()?.is_dir() {
-                continue;
-            }
-            let session = item.path();
-            let state = self.state_of(&session)?;
+        for (session, state) in self.sessions()? {
             for (document, revision, file) in checkpoints_in(&session)? {
                 let metadata = match fs::metadata(&file) {
                     Ok(metadata) => metadata,
@@ -408,12 +456,29 @@ impl Store {
         Ok(entries)
     }
 
-    fn state_of(&self, session: &Path) -> io::Result<State> {
-        if session == self.session {
-            return Ok(State::Own);
+    /// The sessions in the store and their states. Only a folder with a
+    /// session's name and a lock file beside it is a session; anything else
+    /// in the folder is not the store's and is never touched.
+    fn sessions(&self) -> io::Result<Vec<(PathBuf, State)>> {
+        let mut sessions = Vec::new();
+        for item in fs::read_dir(&self.root)? {
+            let item = item?;
+            let session = item.path();
+            if !item.file_type()?.is_dir() || !is_session_name(&session) {
+                continue;
+            }
+            if let Some(state) = self.state_of(&session)? {
+                sessions.push((session, state));
+            }
         }
-        if session.join(CLOSED).try_exists()? {
-            return Ok(State::Closed);
+        Ok(sessions)
+    }
+
+    /// The session's state; None when it has no lock file, so it is not a
+    /// session.
+    fn state_of(&self, session: &Path) -> io::Result<Option<State>> {
+        if session == self.session {
+            return Ok(Some(State::Own));
         }
         let lock = match File::options()
             .read(true)
@@ -421,12 +486,15 @@ impl Store {
             .open(lock_file(session))
         {
             Ok(lock) => lock,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(State::Crashed),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
+        if session.join(CLOSED).try_exists()? {
+            return Ok(Some(State::Closed));
+        }
         match lock.try_lock() {
-            Ok(()) => Ok(State::Crashed),
-            Err(TryLockError::WouldBlock) => Ok(State::Live),
+            Ok(()) => Ok(Some(State::Crashed)),
+            Err(TryLockError::WouldBlock) => Ok(Some(State::Live)),
             Err(TryLockError::Error(error)) => Err(error),
         }
     }
@@ -434,21 +502,56 @@ impl Store {
     /// Removes the sessions of other processes that hold no checkpoint and
     /// whose process is gone.
     fn remove_empty_sessions(&self) -> io::Result<()> {
-        for item in fs::read_dir(&self.root)? {
-            let item = item?;
-            if !item.file_type()?.is_dir() {
-                continue;
-            }
-            let session = item.path();
-            let state = self.state_of(&session)?;
+        for (session, state) in self.sessions()? {
             if matches!(state, State::Crashed | State::Closed)
                 && checkpoints_in(&session)?.is_empty()
             {
-                fs::remove_dir_all(&session)?;
-                remove_if_present(&lock_file(&session))?;
+                remove_session(&session)?;
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a folder has a session's name: the process id and the start
+/// time, as digits.
+fn is_session_name(session: &Path) -> bool {
+    session
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split_once('-'))
+        .is_some_and(|(process, started)| {
+            [process, started]
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+}
+
+/// Removes a session: the files the store writes there, then the folder and
+/// its lock file. A file the store did not write keeps the folder.
+fn remove_session(session: &Path) -> io::Result<()> {
+    let items = match fs::read_dir(session) {
+        Ok(items) => items,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for item in items {
+        let item = item?;
+        let name = item.file_name();
+        let name = name.to_string_lossy();
+        let ours = name == CLOSED
+            || name.ends_with(&format!(".{EXTENSION}"))
+            || (name.starts_with(".pleat-") && name.ends_with(crate::save::TEMPORARY_SUFFIX));
+        if ours && item.file_type()?.is_file() {
+            remove_if_present(&item.path())?;
+        }
+    }
+    match fs::remove_dir(session) {
+        Ok(()) => remove_if_present(&lock_file(session)),
+        // Something the store did not write is in it: the session stays.
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -549,10 +652,10 @@ fn checkpoints_in(session: &Path) -> io::Result<Vec<(u64, u64, PathBuf)>> {
     Ok(found)
 }
 
-/// Removes every checkpoint of `document` in `session`.
-fn remove_document(session: &Path, document: u64) -> io::Result<()> {
-    for (found, _, file) in checkpoints_in(session)? {
-        if found == document {
+/// Removes the checkpoints of `document` in `session` up to `revision`.
+fn remove_document(session: &Path, document: u64, revision: u64) -> io::Result<()> {
+    for (found, found_revision, file) in checkpoints_in(session)? {
+        if found == document && found_revision <= revision {
             remove_if_present(&file)?;
         }
     }

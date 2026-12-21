@@ -54,10 +54,25 @@ fn crash(store: Store) {
     panic!("the lock of a dropped store stays taken");
 }
 
+/// What a launch would offer to recover, once there is something. A probe
+/// holds a session's lock for a moment, and a child process that another
+/// test forks then shares it until it starts its program: the session looks
+/// running for that moment, so this tries again for up to 2 s. Tests that
+/// expect no offer call [`Store::orphans`] directly.
+fn orphans(store: &Store) -> io::Result<Vec<super::Orphan>> {
+    for _ in 0..200 {
+        let found = store.orphans()?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(Vec::new())
+}
+
 /// The texts a launch would offer to recover, newest first.
 fn offered(store: &Store) -> io::Result<Vec<String>> {
-    store
-        .orphans()?
+    orphans(store)?
         .iter()
         .map(|orphan| orphan.read().map(|checkpoint| checkpoint.text))
         .collect()
@@ -76,8 +91,10 @@ fn a_checkpoint_is_due_2_s_after_the_last_edit() {
     assert!(!schedule.is_pending());
     schedule.edited(start);
     assert!(schedule.is_pending());
+    // The spec's numbers, not the constants: a changed delay fails here.
     assert!(!schedule.is_due(start + Duration::from_millis(1999)));
-    assert!(schedule.is_due(start + QUIET_DELAY));
+    assert!(schedule.is_due(start + Duration::from_secs(2)));
+    assert_eq!(QUIET_DELAY, Duration::from_secs(2));
     schedule.clear();
     assert!(!schedule.is_pending());
     assert!(!schedule.is_due(start + QUIET_DELAY));
@@ -91,13 +108,11 @@ fn while_typing_goes_on_a_checkpoint_is_due_5_s_after_the_first_edit() {
     for second in 0..8 {
         schedule.edited(start + Duration::from_secs(second));
     }
-    assert_eq!(schedule.deadline(), Some(start + LONGEST_DELAY));
+    assert_eq!(schedule.deadline(), Some(start + Duration::from_secs(5)));
+    assert_eq!(LONGEST_DELAY, Duration::from_secs(5));
     schedule.clear();
     schedule.edited(start + Duration::from_secs(8));
-    assert_eq!(
-        schedule.deadline(),
-        Some(start + Duration::from_secs(8) + QUIET_DELAY)
-    );
+    assert_eq!(schedule.deadline(), Some(start + Duration::from_secs(10)));
 }
 
 #[test]
@@ -162,15 +177,18 @@ fn after_a_crash_the_next_launch_offers_the_latest_text() -> io::Result<()> {
     crash(first);
 
     let next = Store::open(&root, super::DEFAULT_CAP)?;
-    let orphans = next.orphans()?;
+    let orphans = orphans(&next)?;
     assert_eq!(orphans.len(), 1);
     assert_eq!(orphans[0].read()?, text("/a.txt", "one two"));
     assert_eq!(orphans[0].path()?, Some(PathBuf::from("/a.txt")));
     next.discard(&orphans[0])?;
     assert_eq!(next.orphans()?, Vec::new());
     next.close()?;
-    // Nothing is left but the empty store.
-    assert_eq!(fs::read_dir(&root)?.count(), 0);
+    // Nothing is left but the store's own lock file.
+    let left: Vec<_> = fs::read_dir(&root)?
+        .map(|item| item.map(|item| item.file_name()))
+        .collect::<io::Result<_>>()?;
+    assert_eq!(left, [std::ffi::OsString::from("store.lock")]);
     fs::remove_dir_all(root)
 }
 
@@ -186,7 +204,7 @@ fn a_running_session_and_a_closed_one_are_not_offered() -> io::Result<()> {
     closing.close()?;
 
     let next = Store::open(&root, super::DEFAULT_CAP)?;
-    assert_eq!(offered(&next)?, Vec::<String>::new());
+    assert_eq!(next.orphans()?, Vec::new());
     // Once the running process is gone, its text is offered.
     crash(running);
     assert_eq!(offered(&next)?, vec!["live".to_owned()]);
@@ -323,7 +341,7 @@ fn when_no_eviction_makes_room_the_checkpoint_is_skipped_until_space_is_free() -
         Outcome::Skipped(vec![large])
     );
     // The crashed document is recovered or discarded: space is free again.
-    let orphans = store.orphans()?;
+    let orphans = orphans(&store)?;
     store.discard(&orphans[0])?;
     written(store.checkpoint(large, 3, sized("large", 150)))?;
     assert_eq!(store.unprotected(), Vec::<DocumentId>::new());
@@ -378,4 +396,119 @@ fn checkpoints_are_private_to_the_user() -> io::Result<()> {
         0o700
     );
     fs::remove_dir_all(root.parent().unwrap_or(&root))
+}
+
+#[test]
+fn a_save_keeps_the_checkpoint_of_a_later_edit() -> io::Result<()> {
+    let root = folder("save-order")?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    let document = DocumentId(1);
+    written(store.checkpoint(document, 3, text("/a.txt", "three")))?;
+    // Saved at revision 4, edited to 5 and checkpointed before the save's
+    // own clean-up ran.
+    written(store.checkpoint(document, 5, text("/a.txt", "five")))?;
+    store.forget(document, 4)?;
+    crash(store);
+    let next = Store::open(&root, super::DEFAULT_CAP)?;
+    assert_eq!(offered(&next)?, vec!["five".to_owned()]);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_relative_path_is_stored_absolute() -> io::Result<()> {
+    let root = folder("relative")?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    written(store.checkpoint(DocumentId(1), 1, text("notes.txt", "x")))?;
+    crash(store);
+    let next = Store::open(&root, super::DEFAULT_CAP)?;
+    let path = orphans(&next)?[0].path()?;
+    assert_eq!(path, Some(std::env::current_dir()?.join("notes.txt")));
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn what_the_store_did_not_write_is_never_removed() -> io::Result<()> {
+    let root = folder("foreign")?;
+    // A folder of someone else's, one named like a session but without a
+    // lock file, and a crashed session with a file the store did not write.
+    fs::create_dir_all(root.join("photos"))?;
+    fs::write(root.join("photos").join("a.jpg"), "a")?;
+    fs::create_dir_all(root.join("12-34"))?;
+    fs::write(root.join("12-34").join("1-1.checkpoint"), "not ours")?;
+    let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
+    let session = crashed.session.clone();
+    written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "x")))?;
+    fs::write(session.join("notes"), "mine")?;
+    crash(crashed);
+
+    let next = Store::open(&root, super::DEFAULT_CAP)?;
+    // The look-alike session is not offered.
+    let orphans = orphans(&next)?;
+    assert_eq!(orphans.len(), 1);
+    next.discard(&orphans[0])?;
+    next.close()?;
+    assert_eq!(fs::read(root.join("photos").join("a.jpg"))?, b"a");
+    assert_eq!(
+        fs::read(root.join("12-34").join("1-1.checkpoint"))?,
+        b"not ours"
+    );
+    assert_eq!(fs::read(session.join("notes"))?, b"mine");
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_recovered_checkpoint_moves_without_a_second_copy() -> io::Result<()> {
+    let root = folder("adopt")?;
+    // Room for one copy only.
+    let cap = 200;
+    let mut crashed = Store::open(&root, cap)?;
+    written(crashed.checkpoint(DocumentId(1), 7, sized("large", 150)))?;
+    crash(crashed);
+
+    let mut store = Store::open(&root, cap)?;
+    let orphans = orphans(&store)?;
+    let document = DocumentId(1);
+    store.adopt(&orphans[0], document, 1)?;
+    assert_eq!(store.orphans()?, Vec::new());
+    assert_eq!(names(stored(&root)?), ["large"]);
+    // A later edit replaces it within the cap.
+    written(store.checkpoint(document, 2, sized("edited", 150)))?;
+    assert_eq!(names(stored(&root)?), ["edited"]);
+    // The orphan is gone, so a second launch cannot recover it again.
+    assert!(store.adopt(&orphans[0], DocumentId(2), 1).is_err());
+    crash(store);
+    let next = Store::open(&root, cap)?;
+    assert_eq!(names(offered(&next)?), ["edited"]);
+    fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_checkpoint_file_is_private_to_the_user() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = folder("private-file")?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    written(store.checkpoint(DocumentId(1), 1, text("/a.txt", "secret")))?;
+    let (_, _, file) = super::checkpoints_in(&store.session)?.remove(0);
+    assert_eq!(fs::metadata(file)?.permissions().mode() & 0o777, 0o600);
+    fs::remove_dir_all(root)
+}
+
+/// A checkpoint has a protected, owner-only access list, whatever the
+/// folder grants. `icacls` lists it; the names are those of an English
+/// Windows, as on CI.
+#[cfg(windows)]
+#[test]
+fn a_checkpoint_file_is_private_to_the_user() -> io::Result<()> {
+    let root = folder("private-file")?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    written(store.checkpoint(DocumentId(1), 1, text("/a.txt", "secret")))?;
+    let (_, _, file) = super::checkpoints_in(&store.session)?.remove(0);
+    let output = std::process::Command::new("icacls").arg(&file).output()?;
+    let listing = String::from_utf8_lossy(&output.stdout).replace(&root.display().to_string(), "");
+    assert!(listing.contains("OWNER RIGHTS:(F)"), "{listing}");
+    for broad in ["Users", "Everyone", "Authenticated Users"] {
+        assert!(!listing.contains(broad), "{listing}");
+    }
+    fs::remove_dir_all(root)
 }

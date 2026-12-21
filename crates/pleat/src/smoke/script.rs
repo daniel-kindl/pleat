@@ -43,6 +43,9 @@
 //! - `wait <milliseconds>`: waits this long, drawing frames.
 //! - `wait-for-checkpoint`: waits until a recovery checkpoint is written
 //!   after this step starts.
+//! - `expect-checkpoints <count>`: this many recovery checkpoints were
+//!   written so far.
+//! - `blur`: the text loses the keyboard focus.
 //! - `close`: closes the window. It must be the last step.
 //! - `crash`: ends the process at once, as a crash or a kill does: no
 //!   cleanup runs. It may be the last step in place of `close`.
@@ -80,6 +83,8 @@ pub enum Step {
     ExpectStart(String),
     Wait(u64),
     WaitForCheckpoint,
+    ExpectCheckpoints(u64),
+    Blur,
     Close,
     Crash,
 }
@@ -117,6 +122,8 @@ impl fmt::Display for Step {
             Self::ExpectStart(text) => write!(formatter, "expect-start {text}"),
             Self::Wait(milliseconds) => write!(formatter, "wait {milliseconds}"),
             Self::WaitForCheckpoint => write!(formatter, "wait-for-checkpoint"),
+            Self::ExpectCheckpoints(count) => write!(formatter, "expect-checkpoints {count}"),
+            Self::Blur => write!(formatter, "blur"),
             Self::Close => write!(formatter, "close"),
             Self::Crash => write!(formatter, "crash"),
         }
@@ -159,12 +166,11 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             steps.push(step);
             continue;
         }
+        if let Some(step) = number_step(command, argument) {
+            steps.push(step.map_err(error)?);
+            continue;
+        }
         let step = match command {
-            "wait" => Step::Wait(
-                argument
-                    .parse()
-                    .map_err(|_| error(format!("wait needs milliseconds, got {argument:?}")))?,
-            ),
             "expect-marked-pieces" => Step::ExpectMarkedPieces(argument.parse().map_err(|_| {
                 error(format!(
                     "expect-marked-pieces needs a count, got {argument:?}"
@@ -260,6 +266,22 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
     (!argument.is_empty()).then(|| make(argument.to_owned()))
 }
 
+/// A step whose argument is a number, if `command` names one: the step, or
+/// what is wrong with the number.
+fn number_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
+    let (make, what): (fn(u64) -> Step, &str) = match command {
+        "wait" => (Step::Wait, "milliseconds"),
+        "expect-checkpoints" => (Step::ExpectCheckpoints, "a count"),
+        _ => return None,
+    };
+    Some(
+        argument
+            .parse()
+            .map(make)
+            .map_err(|_| format!("{command} needs {what}, got {argument:?}")),
+    )
+}
+
 /// A step without an argument, if `text` is one.
 fn bare_step(text: &str) -> Option<Step> {
     Some(match text {
@@ -268,6 +290,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "expect-unmodified" => Step::ExpectUnmodified,
         "expect-modified" => Step::ExpectModified,
         "wait-for-checkpoint" => Step::WaitForCheckpoint,
+        "blur" => Step::Blur,
         "close" => Step::Close,
         "crash" => Step::Crash,
         _ => return None,
@@ -294,7 +317,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -324,6 +347,8 @@ mod tests {
                 Step::ExpectStart("Xline".to_owned()),
                 Step::Wait(6000),
                 Step::WaitForCheckpoint,
+                Step::ExpectCheckpoints(2),
+                Step::Blur,
                 Step::Close,
             ])
         );

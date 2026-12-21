@@ -1,0 +1,9 @@
+# Losing the focus checkpoints the edits at once (plan increment 8d, R-009):
+# the checkpoint is there before the 2 s after the last edit are up.
+
+type X
+expect-checkpoints 0
+blur
+wait 700
+expect-checkpoints 1
+close

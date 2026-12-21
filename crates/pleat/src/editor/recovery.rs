@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use pleat_files::recovery::{
     Checkpoint, DEFAULT_CAP, DocumentId, Orphan, Outcome, Schedule, Store,
 };
@@ -282,26 +282,31 @@ impl Editor {
             .detach();
     }
 
-    /// Ends the session cleanly when the window closes or the app quits:
-    /// its checkpoints are not offered at the next launch. It waits for a
-    /// checkpoint being written; later ones are not written.
-    pub(super) fn close_recovery(&self) {
-        let Some(store) = self
-            .recovery
-            .store
-            .as_ref()
-            .and_then(|store| lock(store).take())
-        else {
-            return;
-        };
-        if let Err(error) = store.close() {
-            eprintln!("pleat: cannot close the recovery session: {error}");
-        }
+    /// Ends the session cleanly when the app quits: its checkpoints are not
+    /// offered at the next launch. The hook is the app's, not the editor's,
+    /// so it runs even after the window and the editor are gone. The close
+    /// runs on the background executor, after a checkpoint being written;
+    /// GPUI waits for it up to its shutdown timeout. A close cut short leaves
+    /// the session looking crashed: its edits are offered, not lost.
+    pub(super) fn close_recovery_on_quit(&self, cx: &App) {
+        let store = self.recovery.store.clone();
+        cx.on_app_quit(move |cx| {
+            let store = store.clone();
+            cx.background_executor().spawn(async move {
+                let Some(store) = store.and_then(|store| lock(&store).take()) else {
+                    return;
+                };
+                if let Err(error) = store.close() {
+                    eprintln!("pleat: cannot close the recovery session: {error}");
+                }
+            })
+        })
+        .detach();
     }
 
     /// F9: shows the offered edits in place of the document, which must have
-    /// none of its own. They are checkpointed in this session before the
-    /// crashed session's copy goes.
+    /// none of its own. The crashed session's checkpoint moves into this
+    /// session, so the edits stay protected and take no second copy's space.
     pub(super) fn recover(&mut self, _: &Recover, window: &mut Window, cx: &mut Context<Self>) {
         let Some((orphan, _)) = self.recovery.offers.first().cloned() else {
             self.report(
@@ -326,8 +331,7 @@ impl Editor {
         let buffer = Buffer::from_text(&checkpoint.text);
         // Never the buffer's revision: the text differs from the file.
         self.saved_revision = u64::MAX;
-        self.target
-            .recovered(checkpoint.path.clone(), checkpoint.format);
+        self.target.recovered(checkpoint.path, checkpoint.format);
         self.show_buffer(buffer, None, window, cx);
         let name = self.document_name();
         self.status = format!("Recovered the edits of {name}: save to keep them").into();
@@ -341,11 +345,8 @@ impl Editor {
             let Some(store) = guard.as_mut() else {
                 return Ok(Outcome::Stale);
             };
-            let outcome = store.checkpoint(document, revision, checkpoint)?;
-            if outcome == Outcome::Written {
-                store.discard(&orphan)?;
-            }
-            Ok(outcome)
+            store.adopt(&orphan, document, revision)?;
+            Ok(Outcome::Written)
         });
         cx.spawn(async move |this, cx| {
             let outcome = write.await;

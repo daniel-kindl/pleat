@@ -327,7 +327,7 @@ impl Editor {
 
     /// Hooks the recovery checkpoints to `window`: a checkpoint when the
     /// text or the window loses the focus, and a clean end of the session
-    /// when the window closes or the app quits.
+    /// when the app quits.
     pub fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let blur = cx.on_blur(&self.focus_handle, window, |editor, _, cx| {
             editor.checkpoint_on_focus_loss(cx);
@@ -337,12 +337,8 @@ impl Editor {
                 editor.checkpoint_on_focus_loss(cx);
             }
         });
-        let release = cx.on_release(|editor, _| editor.close_recovery());
-        let quit = cx.on_app_quit(|editor, _| {
-            editor.close_recovery();
-            async {}
-        });
-        self.subscriptions = vec![blur, activation, release, quit];
+        self.close_recovery_on_quit(cx);
+        self.subscriptions = vec![blur, activation];
     }
 
     /// The document's name in messages: its file, or "untitled".

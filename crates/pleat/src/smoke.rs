@@ -265,12 +265,36 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectStart(_) => {
             expect_document_state(run, step, cx)?;
         }
-        Step::Wait(_) | Step::WaitForCheckpoint => return Ok(wait(run, step, cx)),
+        Step::Wait(_)
+        | Step::WaitForCheckpoint
+        | Step::ExpectCheckpoints(_)
+        | Step::Blur
+        | Step::Crash => return perform_recovery_step(run, step, window, cx),
         Step::Close => window.remove_window(),
+    }
+    Ok(Flow::Next)
+}
+
+/// The steps of the recovery checkpoints (plan increment 8d).
+fn perform_recovery_step(
+    run: &Run,
+    step: &Step,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Flow, String> {
+    match step {
+        Step::ExpectCheckpoints(expected) => {
+            let actual = run.editor.read(cx).checkpoints_written();
+            if actual != *expected {
+                return Err(format!("{actual} checkpoints were written"));
+            }
+        }
+        Step::Blur => window.blur(cx),
         Step::Crash => {
             eprintln!("smoke: crashing on purpose");
             std::process::abort();
         }
+        _ => return Ok(wait(run, step, cx)),
     }
     Ok(Flow::Next)
 }
