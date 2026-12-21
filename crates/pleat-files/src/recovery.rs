@@ -234,17 +234,7 @@ impl Store {
                 .unwrap_or_default()
                 .as_nanos()
         );
-        // The lock file comes first, so whoever sees the session folder also
-        // finds its lock.
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(root.join(format!("{name}.{LOCK_EXTENSION}")))?;
-        lock.lock()?;
-        let session = root.join(&name);
-        create_private_folder(&session, false)?;
-        sync_folder(root)?;
+        let (session, lock) = start_session(root, &name)?;
         let store = Self {
             root: root.to_path_buf(),
             session,
@@ -730,6 +720,38 @@ fn open_checkpoint(file: &Path) -> io::Result<File> {
         Ok(opened)
     } else {
         Err(damaged())
+    }
+}
+
+/// Creates the session `name` in `root`: its lock file, locked, then its
+/// folder. The lock file comes first, so whoever sees the session folder
+/// also finds its lock.
+fn start_session(root: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+    let lock_path = root.join(format!("{name}.{LOCK_EXTENSION}"));
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)?;
+    let session = root.join(name);
+    let started = lock
+        .lock()
+        .and_then(|()| create_private_folder(&session, false))
+        .and_then(|()| sync_folder(root));
+    match started {
+        Ok(()) => Ok((session, lock)),
+        Err(error) => {
+            // Nothing may stay of a session that never started: a lock file
+            // without its folder is no session, so no launch would remove
+            // it. The folder goes only if this call made it, empty.
+            drop(lock);
+            if fs::symlink_metadata(&session).is_ok_and(|metadata| metadata.is_dir()) {
+                // Fails, as wanted, when something is in it.
+                fs::remove_dir(&session).ok();
+            }
+            remove_if_present(&lock_path).ok();
+            Err(error)
+        }
     }
 }
 
