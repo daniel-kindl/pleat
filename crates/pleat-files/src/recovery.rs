@@ -214,17 +214,18 @@ impl Store {
     /// Fails when the folder cannot be created or written, for example in a
     /// read-only installation.
     pub fn open(root: &Path, cap: u64) -> io::Result<Self> {
-        create_private_folder(root, true)?;
         // The store stays where it was asked for (R-001: under the
         // installation): a link in place of it or of its parent would move
-        // every checkpoint somewhere else.
-        refuse_link(root)?;
-        if let Some(parent) = root
+        // every checkpoint somewhere else. Checked before anything is
+        // created, so nothing is written through such a link either.
+        let parent = root
             .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            refuse_link(parent)?;
+            .filter(|parent| !parent.as_os_str().is_empty());
+        for folder in parent.into_iter().chain([root]) {
+            refuse_link(folder)?;
         }
+        create_private_folder(root, true)?;
+        refuse_link(root)?;
         let name = format!(
             "{}-{}",
             std::process::id(),
@@ -323,12 +324,31 @@ impl Store {
     /// Takes the store's lock, which the processes sharing the store hold
     /// while they count and change its size.
     fn lock_store(&self) -> io::Result<File> {
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.root.join(STORE_LOCK))?;
+        let path = self.root.join(STORE_LOCK);
+        let lock = loop {
+            if let Some(lock) = open_lock(&path)? {
+                break lock;
+            }
+            // Never created through a link, which would create a file
+            // somewhere else.
+            if fs::symlink_metadata(&path).is_ok() {
+                return Err(io::Error::other(format!(
+                    "{} is not a plain file",
+                    path.display()
+                )));
+            }
+            match File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(lock) => break lock,
+                // Another process created it first: open that one.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        };
         lock.lock()?;
         Ok(lock)
     }
@@ -757,9 +777,15 @@ fn real_folder(folder: &Path) -> io::Result<()> {
     }
 }
 
-/// Fails when `path` is a link or junction.
+/// Fails when `path` is a link or junction; a path that does not exist is
+/// none.
 fn refuse_link(path: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.file_type().is_symlink() {
         Err(io::Error::other(format!(
             "{} is a link: the recovery store must not move",
             path.display()

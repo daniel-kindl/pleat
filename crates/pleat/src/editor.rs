@@ -154,6 +154,18 @@ pub fn read_file(path: &Path) -> io::Result<Document> {
 }
 
 /// Reads an existing file in `encoding`, or in the detected one.
+/// Whether `text` differs from what its file holds: `file` is the file's
+/// text, or None for an untitled document. A file that does not exist yet,
+/// like an untitled document, holds nothing; one that cannot be read
+/// counts as different, so nothing is lost on a guess.
+fn differs_from_file(text: &str, file: Option<io::Result<String>>) -> bool {
+    match file {
+        Some(Ok(file)) => file != text,
+        Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => true,
+        None | Some(Err(_)) => !text.is_empty(),
+    }
+}
+
 fn read_file_as(path: &Path, encoding: Option<TextEncoding>) -> io::Result<Document> {
     let decoded = pleat_files::decode(std::fs::read(path)?, encoding);
     Ok(Document {
@@ -684,10 +696,13 @@ impl Editor {
     /// Whether showing other text would lose edits: text that differs from
     /// the file, or any text in an untitled document.
     fn has_edits_to_lose(&self) -> bool {
-        match self.target.path() {
-            Some(path) => self.has_unsaved_edits(path),
-            None => self.is_modified() && !self.buffer.text().is_empty(),
+        if !self.is_modified() {
+            return false;
         }
+        let file = self.target.path().map(|path| {
+            read_file_as(path, Some(self.target.format().encoding)).map(|file| file.buffer.text())
+        });
+        differs_from_file(&self.buffer.text(), file)
     }
 
     /// Whether the buffer changed since it was opened or last saved, for the
@@ -1723,6 +1738,21 @@ fn load_sample_plugin() -> Result<(WasmiRuntime, PluginId), String> {
 #[cfg(test)]
 mod tests {
     use gpui::px;
+
+    #[test]
+    fn text_differs_from_its_file_only_when_edits_would_be_lost() {
+        use std::io;
+        let missing = || Some(Err(io::Error::from(io::ErrorKind::NotFound)));
+        let unreadable = || Some(Err(io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert!(!super::differs_from_file("a", Some(Ok("a".to_owned()))));
+        assert!(super::differs_from_file("a", Some(Ok("b".to_owned()))));
+        // A file not created yet holds nothing, as an untitled document.
+        assert!(!super::differs_from_file("", missing()));
+        assert!(super::differs_from_file("a", missing()));
+        assert!(!super::differs_from_file("", None));
+        assert!(super::differs_from_file("a", None));
+        assert!(super::differs_from_file("", unreadable()));
+    }
 
     use std::io;
 

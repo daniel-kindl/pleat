@@ -714,3 +714,35 @@ fn a_store_behind_a_link_is_refused() -> io::Result<()> {
     assert!(Store::open(&data, super::DEFAULT_CAP).is_err());
     fs::remove_dir_all(place)
 }
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_created_through_a_linked_parent() -> io::Result<()> {
+    let place = folder("parent-link")?;
+    let outside = folder("parent-link-outside")?;
+    let data = place.join("data");
+    std::os::unix::fs::symlink(&outside, &data)?;
+    assert!(Store::open(&data.join("recovery"), super::DEFAULT_CAP).is_err());
+    assert_eq!(fs::read_dir(&outside)?.count(), 0);
+    fs::remove_dir_all(place)?;
+    fs::remove_dir_all(outside)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_store_lock_creates_nothing_elsewhere() -> io::Result<()> {
+    let root = folder("store-lock-link")?;
+    let outside = folder("store-lock-outside")?;
+    let target = outside.join("created");
+    std::os::unix::fs::symlink(&target, root.join(super::STORE_LOCK))?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    assert!(
+        store
+            .checkpoint(DocumentId(1), 1, text("/a.txt", "edits"))
+            .is_err()
+    );
+    assert!(!target.exists());
+    drop(store);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(outside)
+}
