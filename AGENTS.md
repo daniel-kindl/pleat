@@ -71,6 +71,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 &&
   cd /repo && scripts/display-check.sh weston scripts/smoke.sh
   target/release/pleat'`.
+  Before a pull request leaves draft, run the suite locally on both Xvfb
+  and Weston: X11 and Wayland differ in focus and window activation, and a
+  case can pass on one and fail on the other.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
