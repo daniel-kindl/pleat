@@ -1,0 +1,11 @@
+# After a crash, the edits of a deleted file are offered: Pleat saved the
+# text, then the file went, and the text was checkpointed at once (plan
+# increment 8e, R-009, R-011). scripts/smoke.sh saves, deletes the file and
+# crashes the first launch.
+
+expect-status from a crash: F9 recover
+key f9
+expect-start saved kept
+key ctrl-s
+expect-status Saved
+close

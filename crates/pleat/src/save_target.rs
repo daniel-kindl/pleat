@@ -6,6 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use pleat_files::external::{Change, Known, Stamp, change, is_changed_on_disk};
 use pleat_files::{FileFormat, Unrepresentable};
 
 /// Why a save wrote nothing.
@@ -15,6 +16,10 @@ pub enum SaveError {
     Unrepresentable(Unrepresentable),
     /// Writing the file failed.
     Write(io::Error),
+    /// The file changed on disk since it was opened or last saved, and the
+    /// save was not an explicit overwrite: the file was not touched
+    /// (R-011).
+    Conflict,
 }
 
 /// The file a document saves to, its format and the pending offer.
@@ -25,19 +30,45 @@ pub struct SaveTarget {
     /// Where a save went that the format could not represent. Save as
     /// UTF-8 goes there: after Save As, that is not the document's path.
     utf8_offer: Option<PathBuf>,
+    /// Whether the refused save was an explicit overwrite of a file that
+    /// changed on disk (Alt+O): Save as UTF-8 then overwrites it too.
+    utf8_overwrite: bool,
     /// How many documents were opened, so that the answer of a dialog asked
     /// for an earlier one is recognized.
     document: u64,
+    /// What the document knows of its file, to tell an external change.
+    known: Known,
 }
 
 impl SaveTarget {
-    /// A document read from `path`, or a new one without a path.
-    pub fn new(path: Option<PathBuf>, format: FileFormat) -> Self {
+    /// A document read from `path`, whose file was as `known` then, or a
+    /// new one without a path.
+    pub fn new(path: Option<PathBuf>, format: FileFormat, known: Known) -> Self {
         Self {
             path,
             format,
+            known,
             ..Self::default()
         }
+    }
+
+    /// The document now knows its file as `known`: after a reload, or when
+    /// the file was deleted.
+    pub fn set_known(&mut self, known: Known) {
+        self.known = known;
+    }
+
+    /// How the file differs from what the document knows; None without a
+    /// path.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file exists but cannot be looked at.
+    pub fn file_change(&self) -> io::Result<Option<Change>> {
+        self.path
+            .as_deref()
+            .map(|path| Ok(change(self.known, Stamp::at(path)?)))
+            .transpose()
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -58,27 +89,37 @@ impl SaveTarget {
         self.document == document
     }
 
-    /// Another document was opened from `path` in `format`.
-    pub fn opened(&mut self, path: PathBuf, format: FileFormat) {
+    /// Another document was opened from `path` in `format`; its file was
+    /// as `known` then.
+    pub fn opened(&mut self, path: PathBuf, format: FileFormat, known: Known) {
         self.path = Some(path);
         self.format = format;
+        self.known = known;
         self.utf8_offer = None;
         self.document += 1;
     }
 
     /// Recovered edits replace the document: they save to `path`, if any,
-    /// in `format`.
+    /// in `format`. Their file may have changed since they were made, so a
+    /// plain save over an existing file is a conflict.
     pub fn recovered(&mut self, path: Option<PathBuf>, format: FileFormat) {
         self.path = path;
         self.format = format;
+        self.known = Known::Unknown;
         self.utf8_offer = None;
         self.document += 1;
     }
 
     /// A save to `path` was refused because the format cannot represent the
     /// text: Save as UTF-8 now goes there.
-    pub fn refused(&mut self, path: PathBuf) {
+    pub fn refused(&mut self, path: PathBuf, overwrite: bool) {
         self.utf8_offer = Some(path);
+        self.utf8_overwrite = overwrite;
+    }
+
+    /// Whether Save as UTF-8 answers an explicit overwrite.
+    pub fn utf8_overwrite(&self) -> bool {
+        self.utf8_offer.is_some() && self.utf8_overwrite
     }
 
     /// The offer is gone: the user cancelled it or changed the text.
@@ -98,15 +139,38 @@ impl SaveTarget {
     /// atomic ([`pleat_files::save`]): the file is the old one or the new
     /// one, never a mix.
     ///
+    /// A save to the document's own file whose file changed on disk is
+    /// refused, unless `overwrite`: the user chose to replace it, by
+    /// Overwrite or by picking the file in Save As (R-011). A deleted file
+    /// is no conflict: the save writes it again.
+    ///
     /// # Errors
     ///
     /// Fails before touching the file if `format` cannot represent the
-    /// text, and when the write fails.
-    pub fn save(&mut self, path: PathBuf, format: FileFormat, text: &str) -> Result<(), SaveError> {
+    /// text or the file changed, and when the write fails.
+    pub fn save(
+        &mut self,
+        path: PathBuf,
+        format: FileFormat,
+        text: &str,
+        overwrite: bool,
+    ) -> Result<(), SaveError> {
         let bytes = pleat_files::encode(text, format).map_err(SaveError::Unrepresentable)?;
-        pleat_files::save(&path, &bytes).map_err(SaveError::Write)?;
+        let saved = if !overwrite && self.path.as_ref() == Some(&path) {
+            pleat_files::save_checked(&path, &bytes, self.known)
+        } else {
+            pleat_files::save(&path, &bytes)
+        };
+        let stamp = saved.map_err(|error| {
+            if is_changed_on_disk(&error) {
+                SaveError::Conflict
+            } else {
+                SaveError::Write(error)
+            }
+        })?;
         self.path = Some(path);
         self.format = format;
+        self.known = Known::Present(stamp);
         self.utf8_offer = None;
         Ok(())
     }
@@ -117,6 +181,7 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
+    use pleat_files::external::Known;
     use pleat_files::{FileFormat, TextEncoding};
 
     use super::{SaveError, SaveTarget};
@@ -127,21 +192,33 @@ mod tests {
     };
 
     fn shift_jis_file() -> SaveTarget {
-        SaveTarget::new(Some(PathBuf::from("a.txt")), SHIFT_JIS)
+        SaveTarget::new(Some(PathBuf::from("a.txt")), SHIFT_JIS, Known::Absent)
+    }
+
+    #[test]
+    fn save_as_utf8_answers_an_overwrite_as_an_overwrite() {
+        let mut target = SaveTarget::default();
+        target.refused(PathBuf::from("b.txt"), true);
+        assert!(target.utf8_overwrite());
+        target.refused(PathBuf::from("b.txt"), false);
+        assert!(!target.utf8_overwrite());
+        target.refused(PathBuf::from("b.txt"), true);
+        target.withdraw_offer();
+        assert!(!target.utf8_overwrite());
     }
 
     #[test]
     fn save_as_utf8_goes_where_the_refused_save_went() {
         let mut target = shift_jis_file();
         // Save As to b.txt is refused: F8 must not write a.txt.
-        target.refused(PathBuf::from("b.txt"));
+        target.refused(PathBuf::from("b.txt"), false);
         assert_eq!(target.utf8_destination(), Some(PathBuf::from("b.txt")));
     }
 
     #[test]
     fn an_edit_or_cancel_withdraws_the_offer() {
         let mut target = shift_jis_file();
-        target.refused(PathBuf::from("b.txt"));
+        target.refused(PathBuf::from("b.txt"), false);
         target.withdraw_offer();
         // F8 then has nothing to answer, and writes no file.
         assert_eq!(target.utf8_destination(), None);
@@ -166,10 +243,10 @@ mod tests {
     fn a_failed_write_keeps_the_path_and_format() -> io::Result<()> {
         let folder = folder("failed")?;
         let mut target = shift_jis_file();
-        target.refused(folder.join("b.txt"));
+        target.refused(folder.join("b.txt"), false);
         // F8 to a folder that does not exist: the write fails.
         let missing = folder.join("no-such-folder").join("b.txt");
-        let result = target.save(missing, FileFormat::default(), "é\n");
+        let result = target.save(missing, FileFormat::default(), "é\n", false);
         assert!(matches!(result, Err(SaveError::Write(_))));
         assert_eq!(target.format(), SHIFT_JIS);
         assert_eq!(target.path(), Some(PathBuf::from("a.txt").as_path()));
@@ -182,8 +259,8 @@ mod tests {
         let folder = folder("unrepresentable")?;
         let file = folder.join("a.txt");
         std::fs::write(&file, b"old\n")?;
-        let mut target = SaveTarget::new(Some(file.clone()), SHIFT_JIS);
-        let result = target.save(file.clone(), SHIFT_JIS, "é\n");
+        let mut target = SaveTarget::new(Some(file.clone()), SHIFT_JIS, Known::at(&file)?);
+        let result = target.save(file.clone(), SHIFT_JIS, "é\n", false);
         assert!(matches!(result, Err(SaveError::Unrepresentable(_))));
         assert_eq!(std::fs::read(&file)?, b"old\n");
         assert_eq!(target.format(), SHIFT_JIS);
@@ -195,8 +272,12 @@ mod tests {
         let folder = folder("written")?;
         let mut target = shift_jis_file();
         let b = folder.join("b.txt");
-        target.refused(b.clone());
-        assert!(target.save(b.clone(), FileFormat::default(), "é\n").is_ok());
+        target.refused(b.clone(), false);
+        assert!(
+            target
+                .save(b.clone(), FileFormat::default(), "é\n", false)
+                .is_ok()
+        );
         assert_eq!(std::fs::read(&b)?, "é\n".as_bytes());
         assert_eq!(target.format(), FileFormat::default());
         assert_eq!(target.path(), Some(b.as_path()));
@@ -212,8 +293,12 @@ mod tests {
         let mut permissions = std::fs::metadata(&read_only)?.permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&read_only, permissions.clone())?;
-        let mut target = SaveTarget::new(Some(read_only.clone()), FileFormat::default());
-        let result = target.save(read_only.clone(), FileFormat::default(), "new\n");
+        let mut target = SaveTarget::new(
+            Some(read_only.clone()),
+            FileFormat::default(),
+            Known::at(&read_only)?,
+        );
+        let result = target.save(read_only.clone(), FileFormat::default(), "new\n", false);
         assert!(matches!(result, Err(SaveError::Write(_))));
         assert_eq!(std::fs::read(&read_only)?, b"old\n");
         // The document still belongs to a.txt; Save As to b.txt succeeds.
@@ -221,7 +306,7 @@ mod tests {
         let other = folder.join("b.txt");
         assert!(
             target
-                .save(other.clone(), FileFormat::default(), "new\n")
+                .save(other.clone(), FileFormat::default(), "new\n", false)
                 .is_ok()
         );
         assert_eq!(std::fs::read(&other)?, b"new\n");
@@ -237,15 +322,81 @@ mod tests {
         let mut target = shift_jis_file();
         let asked = target.document();
         assert!(target.is_current(asked));
-        target.opened(PathBuf::from("other.txt"), FileFormat::default());
+        target.opened(
+            PathBuf::from("other.txt"),
+            FileFormat::default(),
+            Known::Absent,
+        );
         assert!(!target.is_current(asked));
     }
 
     #[test]
     fn opening_another_document_withdraws_the_offer() {
         let mut target = shift_jis_file();
-        target.refused(PathBuf::from("b.txt"));
-        target.opened(PathBuf::from("other.txt"), FileFormat::default());
+        target.refused(PathBuf::from("b.txt"), false);
+        target.opened(
+            PathBuf::from("other.txt"),
+            FileFormat::default(),
+            Known::Absent,
+        );
         assert_eq!(target.utf8_destination(), None);
+    }
+
+    #[test]
+    fn a_save_over_a_file_changed_on_disk_is_refused_unless_it_overwrites() -> io::Result<()> {
+        let folder = folder("conflict")?;
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"old\n")?;
+        let mut target =
+            SaveTarget::new(Some(file.clone()), FileFormat::default(), Known::at(&file)?);
+        // Someone else writes the file: another size, so another stamp.
+        std::fs::write(&file, b"theirs\n")?;
+        let result = target.save(file.clone(), FileFormat::default(), "mine\n", false);
+        assert!(matches!(result, Err(SaveError::Conflict)));
+        assert_eq!(std::fs::read(&file)?, b"theirs\n");
+        // Overwrite is the explicit choice.
+        assert!(
+            target
+                .save(file.clone(), FileFormat::default(), "mine\n", true)
+                .is_ok()
+        );
+        assert_eq!(std::fs::read(&file)?, b"mine\n");
+        // The save's own stamp is known now: saving again is no conflict.
+        assert!(
+            target
+                .save(file.clone(), FileFormat::default(), "again\n", false)
+                .is_ok()
+        );
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn a_deleted_file_is_saved_again_without_a_conflict() -> io::Result<()> {
+        let folder = folder("deleted")?;
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"old\n")?;
+        let mut target =
+            SaveTarget::new(Some(file.clone()), FileFormat::default(), Known::at(&file)?);
+        std::fs::remove_file(&file)?;
+        assert!(
+            target
+                .save(file.clone(), FileFormat::default(), "kept\n", false)
+                .is_ok()
+        );
+        assert_eq!(std::fs::read(&file)?, b"kept\n");
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn recovered_edits_do_not_silently_replace_an_existing_file() -> io::Result<()> {
+        let folder = folder("recovered")?;
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"on disk\n")?;
+        let mut target = SaveTarget::default();
+        target.recovered(Some(file.clone()), FileFormat::default());
+        let result = target.save(file.clone(), FileFormat::default(), "recovered\n", false);
+        assert!(matches!(result, Err(SaveError::Conflict)));
+        assert_eq!(std::fs::read(&file)?, b"on disk\n");
+        std::fs::remove_dir_all(folder)
     }
 }

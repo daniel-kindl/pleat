@@ -1,0 +1,16 @@
+# Edits and a change on disk: Alt+R twice discards the edits and shows the
+# file as it is on disk, in step with it (plan increment 8e, R-011,
+# AC-011).
+
+type mine 
+write-file theirs
+wait-for-status changed on disk: Alt+C compare
+key alt-r
+expect-status Alt+R again discards the edits
+expect-start mine base
+key alt-r
+expect-status Reloaded
+expect-start theirs
+expect-unmodified
+expect-status-not changed on disk
+close

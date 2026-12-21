@@ -337,6 +337,9 @@ pub fn run(options: &Options) -> Result<Report, String> {
 struct Launch {
     child: Child,
     events: PathBuf,
+    /// The launch's own recovery store, which it created: it goes with the
+    /// launch, so no later run finds it in the way.
+    recovery: PathBuf,
     start_wall_ns: u64,
     start: Instant,
 }
@@ -351,6 +354,7 @@ impl Drop for Launch {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = fs::remove_file(&self.events);
+        let _ = fs::remove_dir_all(&self.recovery);
     }
 }
 
@@ -571,12 +575,17 @@ impl Runner<'_> {
         // Its own process group, so orphans of an early exit can be killed.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let child = command
-            .spawn()
-            .map_err(|error| format!("{}: {error}", self.options.app.display()))?;
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&recovery);
+                return Err(format!("{}: {error}", self.options.app.display()));
+            }
+        };
         Ok(Launch {
             child,
             events,
+            recovery,
             start_wall_ns,
             start,
         })

@@ -92,8 +92,9 @@ check_closed() {
 # Runs one script on a file and checks the exit status, the driver's report,
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one. With click=yes, the
-# script waits for one real click first. Usage: [click=yes] [store=<folder>]
-# run_case <name> <input> <expected> <script>
+# script waits for one real click first; reload= sets PLEAT_RELOAD. Usage:
+# [click=yes] [store=<folder>] [reload=prompt] run_case <name> <input>
+# <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
   local recovery=${store:-$work/recovery-$name}
@@ -109,7 +110,8 @@ run_case() {
     click_when_waiting "$work/$name.log" &
     clicker=$!
   fi
-  PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
+  PLEAT_RELOAD=${reload:-} PLEAT_RECOVERY_DIR=$(native_path "$recovery") \
+    PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
@@ -241,6 +243,8 @@ cp "$fixtures/shift_jis-lf.txt" "$work/unrepresentable-utf8.txt"
 iconv -f SHIFT_JIS -t UTF-8 "$fixtures/shift_jis-lf.txt" |
   sed '2s/^/\xc3\xa9/' >"$work/unrepresentable-utf8-expected.txt"
 run_case unrepresentable-utf8 "$work/unrepresentable-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/unrepresentable-utf8.script"
+cp "$fixtures/shift_jis-lf.txt" "$work/external-overwrite-utf8.txt"
+run_case external-overwrite-utf8 "$work/external-overwrite-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/external-overwrite-utf8.script"
 printf 'abc\n' >"$work/reopen-encoding.txt"
 printf 'X\x00abc\n' >"$work/reopen-encoding-expected.txt"
 run_case reopen-encoding "$work/reopen-encoding.txt" "$work/reopen-encoding-expected.txt" "$here/../tests/smoke/reopen-encoding.script"
@@ -259,20 +263,28 @@ case $compositor in
   *) chmod u+w "$work/write-failure.txt" ;;
 esac
 
+# Runs pleat with the store <store> on <file> and the script steps <steps>
+# (printf format), which must end with crash: the launch must end there.
+# crash_run <name> <store> <file> <steps>
+crash_run() {
+  local name=$1 store=$2 file=$3 steps=$4 status=0
+  # shellcheck disable=SC2059 # The steps are a format: they hold \n.
+  printf "compositor %s\n$steps" "$compositor" >"$work/$name.script"
+  PLEAT_RECOVERY_DIR=$(native_path "$store") PLEAT_SMOKE_SCRIPT=$work/$name.script \
+    timeout 180 "$binary" "$file" >"$work/$name.log" 2>&1 || status=$?
+  cat "$work/$name.log"
+  if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/$name.log"; then
+    echo "smoke: FAIL ($name): pleat did not end at the crash step (status $status)" >&2
+    exit 1
+  fi
+}
+
 # Recovery after a kill (plan increment 8d, R-009, AC-009): the first launch
 # types, waits 6 s after the last edit and ends at once, as a kill does; the
 # next launch offers the edits and recovers them, and the file is unchanged.
 printf 'original text\n' >"$work/recover.txt"
 cp "$work/recover.txt" "$work/recover-expected.txt"
-printf 'compositor %s\ntype edited \nwait 6000\ncrash\n' "$compositor" >"$work/crash.script"
-status=0
-PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-kill") PLEAT_SMOKE_SCRIPT=$work/crash.script \
-  timeout 180 "$binary" "$work/recover.txt" >"$work/crash.log" 2>&1 || status=$?
-cat "$work/crash.log"
-if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/crash.log"; then
-  echo "smoke: FAIL (crash): pleat did not end at the crash step (status $status)" >&2
-  exit 1
-fi
+crash_run crash "$work/recovery-kill" "$work/recover.txt" 'type edited \nwait 6000\ncrash\n'
 store=$work/recovery-kill run_case recover "$work/recover.txt" "$work/recover-expected.txt" "$here/../tests/smoke/recover.script"
 
 # Losing the focus checkpoints the edits at once; they stay unsaved.
@@ -286,6 +298,52 @@ printf 'off\n' >"$work/recovery-off.txt"
 printf 'Xoff\n' >"$work/recovery-off-expected.txt"
 store=$work/recovery-off.txt/recovery run_case recovery-off "$work/recovery-off.txt" "$work/recovery-off-expected.txt" "$here/../tests/smoke/recovery-off.script"
 
+# External changes (plan increment 8e, R-011, AC-011): a clean document
+# reloads, or offers the reload; edits and a change conflict until the user
+# picks a choice; a deleted file is saved again.
+printf 'original text\n' >"$work/external-reload.txt"
+printf 'Xreloaded text\n' >"$work/external-reload-expected.txt"
+run_case external-reload "$work/external-reload.txt" "$work/external-reload-expected.txt" "$here/../tests/smoke/external-reload.script"
+printf 'original text\n' >"$work/external-prompt.txt"
+printf 'theirs\n' >"$work/external-prompt-expected.txt"
+reload=prompt run_case external-prompt "$work/external-prompt.txt" "$work/external-prompt-expected.txt" "$here/../tests/smoke/external-prompt.script"
+printf 'original text\n' >"$work/external-prompt-edit.txt"
+printf 'theirs\n' >"$work/external-prompt-edit-expected.txt"
+reload=prompt run_case external-prompt-edit "$work/external-prompt-edit.txt" "$work/external-prompt-edit-expected.txt" "$here/../tests/smoke/external-prompt-edit.script"
+printf 'base\n' >"$work/external-conflict.txt"
+printf 'mine Ybase\n' >"$work/external-conflict-expected.txt"
+run_case external-conflict "$work/external-conflict.txt" "$work/external-conflict-expected.txt" "$here/../tests/smoke/external-conflict.script"
+# A reload whose bytes are not valid text keeps the read-only warning.
+printf 'base\n' >"$work/external-reload-invalid.txt"
+printf 'bad \377 byte\n' >"$work/external-reload-invalid-expected.txt"
+run_case external-reload-invalid "$work/external-reload-invalid.txt" "$work/external-reload-invalid-expected.txt" "$here/../tests/smoke/external-reload-invalid.script"
+printf 'base\n' >"$work/external-conflict-reload.txt"
+printf 'theirs\n' >"$work/external-conflict-reload-expected.txt"
+run_case external-conflict-reload "$work/external-conflict-reload.txt" "$work/external-conflict-reload-expected.txt" "$here/../tests/smoke/external-conflict-reload.script"
+printf 'kept\n' >"$work/external-deleted.txt"
+cp "$work/external-deleted.txt" "$work/external-deleted-expected.txt"
+run_case external-deleted "$work/external-deleted.txt" "$work/external-deleted-expected.txt" "$here/../tests/smoke/external-deleted.script"
+# A deleted file's text is protected at once, though it was saved by
+# Pleat: a crash after the delete offers the saved text, and Ctrl+S writes
+# the file again.
+printf 'kept\n' >"$work/external-deleted-recover.txt"
+printf 'saved kept\n' >"$work/external-deleted-recover-expected.txt"
+crash_run delete-crash "$work/recovery-deleted" "$work/external-deleted-recover.txt" \
+  'type saved \nkey ctrl-s\nexpect-status Saved\ndelete-file\nwait-for-status was deleted on disk\nwait 1500\nexpect-checkpoints 1\ncrash\n'
+# A copy of the store offers the same edits to the next case.
+cp -R "$work/recovery-deleted" "$work/recovery-discard"
+store=$work/recovery-deleted run_case external-deleted-recover "$work/external-deleted-recover.txt" "$work/external-deleted-recover-expected.txt" "$here/../tests/smoke/external-deleted-recover.script"
+# Edits checkpointed before the file goes stay one document: the edits
+# after the delete replace their checkpoint, and a crash offers the latest.
+printf 'kept\n' >"$work/external-dirty-deleted.txt"
+printf 'dirty more kept\n' >"$work/external-dirty-deleted-expected.txt"
+crash_run dirty-delete-crash "$work/recovery-dirty-deleted" "$work/external-dirty-deleted.txt" \
+  'type dirty \nwait 3000\nexpect-checkpoints 1\ndelete-file\nwait-for-status was deleted on disk\ntype more \nwait 3000\nexpect-checkpoints 2\ncrash\n'
+store=$work/recovery-dirty-deleted run_case external-dirty-deleted "$work/external-dirty-deleted.txt" "$work/external-dirty-deleted-expected.txt" "$here/../tests/smoke/external-dirty-deleted.script"
+# Shift+F9 in a conflict withdraws a reload confirmation like any message.
+printf 'base\n' >"$work/external-discard.txt"
+printf 'mine base\n' >"$work/external-discard-expected.txt"
+store=$work/recovery-discard run_case external-discard "$work/external-discard.txt" "$work/external-discard-expected.txt" "$here/../tests/smoke/external-discard.script"
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"

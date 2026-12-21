@@ -1,0 +1,261 @@
+//! External changes (spec R-011, plan increment 8e): what a document knows
+//! of its file, whether the file changed since, and a watcher that reports
+//! when it may have.
+//!
+//! A file counts as changed when its modification time or its size differ
+//! from the values at open or at the last save. The watcher only hints: on
+//! each hint the file is looked at again, and the same comparison decides.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+
+/// A file's modification time and size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    modified: SystemTime,
+    len: u64,
+}
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> io::Result<Self> {
+        Ok(Self {
+            modified: metadata.modified()?,
+            len: metadata.len(),
+        })
+    }
+
+    /// The stamp of an open file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file's metadata cannot be read.
+    pub fn of_file(file: &File) -> io::Result<Self> {
+        Self::of(&file.metadata()?)
+    }
+
+    /// The stamp of the file at `path`, or None when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path exists but cannot be looked at.
+    pub fn at(path: &Path) -> io::Result<Option<Self>> {
+        match fs::metadata(path) {
+            Ok(metadata) => Self::of(&metadata).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// What a document knows of its file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Known {
+    /// The file had this stamp at open or at the last save.
+    Present(Stamp),
+    /// There was no file: a new document, or one whose file was deleted.
+    #[default]
+    Absent,
+    /// Nothing is known, as for recovered edits: the file may have changed
+    /// since they were made.
+    Unknown,
+}
+
+impl Known {
+    /// What is known of `path` now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path exists but cannot be looked at.
+    pub fn at(path: &Path) -> io::Result<Self> {
+        Ok(Stamp::at(path)?.map_or(Self::Absent, Self::Present))
+    }
+}
+
+/// Reads the file at `path` and what is known of it then. The stamp comes
+/// from the open file, before and after the read; a file that changed
+/// during the read is read again, and after a few tries its state counts
+/// as unknown, so the next look sees a change.
+///
+/// # Errors
+///
+/// Fails when the file cannot be opened or read.
+pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    for _ in 0..3 {
+        let mut file = open_regular(path)?;
+        let before = Stamp::of_file(&file)?;
+        bytes.clear();
+        file.read_to_end(&mut bytes)?;
+        if Stamp::of_file(&file)? == before {
+            return Ok((bytes, Known::Present(before)));
+        }
+    }
+    Ok((bytes, Known::Unknown))
+}
+
+/// Opens a regular file for reading. A FIFO or a device, such as one put
+/// where the file was, must neither block the open nor be read.
+fn open_regular(path: &Path) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(pleat_os::OPEN_WITHOUT_WAITING);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+/// The file a watch on `path` follows: the target of a link, also of one
+/// whose file is missing now, so the watch sees it come back; None when
+/// that cannot be known.
+#[must_use]
+pub fn watched_file(path: &Path) -> Option<PathBuf> {
+    if let Ok(resolved) = fs::canonicalize(path) {
+        return Some(resolved);
+    }
+    let link = fs::read_link(path).ok()?;
+    let link = match path.parent() {
+        Some(folder) if link.is_relative() => folder.join(link),
+        _ => link,
+    };
+    let folder = fs::canonicalize(link.parent()?).ok()?;
+    Some(folder.join(link.file_name()?))
+}
+
+/// The reason of a checked save that found the file changed on disk.
+#[derive(Debug)]
+struct ChangedOnDisk;
+
+impl std::fmt::Display for ChangedOnDisk {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the file changed on disk")
+    }
+}
+
+impl std::error::Error for ChangedOnDisk {}
+
+pub(crate) fn changed_on_disk() -> io::Error {
+    io::Error::other(ChangedOnDisk)
+}
+
+/// Whether a [`crate::save_checked`] failed because the file changed on
+/// disk, and not for another reason.
+#[must_use]
+pub fn is_changed_on_disk(error: &io::Error) -> bool {
+    matches!(error.get_ref(), Some(inner) if inner.is::<ChangedOnDisk>())
+}
+
+/// How the file differs from what the document knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// It is as the document knows it.
+    None,
+    /// It was written, created or replaced by someone else.
+    Changed,
+    /// It is gone.
+    Deleted,
+}
+
+/// How the file, with stamp `current` (None: no file), differs from what
+/// is `known`.
+#[must_use]
+pub fn change(known: Known, current: Option<Stamp>) -> Change {
+    match (known, current) {
+        (Known::Present(known), Some(current)) if known == current => Change::None,
+        (Known::Present(_), None) => Change::Deleted,
+        (Known::Absent | Known::Unknown, None) => Change::None,
+        (_, Some(_)) => Change::Changed,
+    }
+}
+
+/// Watches one file. Its folder is watched, not the file: a save that
+/// replaces the file, as Pleat's own and most editors' do, would end a
+/// watch on the file itself. Dropping it stops the watch.
+pub struct FileWatch {
+    _watcher: RecommendedWatcher,
+}
+
+impl FileWatch {
+    /// Calls `hint` on a thread of the watcher's whenever something may
+    /// have happened to the file at `path`. A hint can be wrong; the caller
+    /// looks at the file again.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folder cannot be watched.
+    pub fn new(path: &Path, hint: impl Fn() + Send + 'static) -> io::Result<Self> {
+        // The file a save replaces: the target of a link, with its name as
+        // the file system spells it, which events use. The path itself too:
+        // a link can be deleted or pointed elsewhere.
+        let resolved = watched_file(path).unwrap_or_else(|| path.to_path_buf());
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let mut names: Vec<std::ffi::OsString> = Vec::new();
+        for watched in [resolved.as_path(), path] {
+            let folder = match watched.parent() {
+                Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
+                _ => PathBuf::from("."),
+            };
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+            if let Some(name) = watched.file_name()
+                && !names.iter().any(|known| known == name)
+            {
+                names.push(name.to_owned());
+            }
+        }
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let concerns_file = match &event {
+                    // An event without paths, or an error such as a lost queue,
+                    // may have hidden a change to the file.
+                    Ok(event) => {
+                        event.paths.is_empty()
+                            || event.paths.iter().any(|changed| {
+                                changed.file_name().is_some_and(|changed| {
+                                    names.iter().any(|name| same_name(changed, name))
+                                })
+                            })
+                    }
+                    Err(_) => true,
+                };
+                if concerns_file {
+                    hint();
+                }
+            })
+            .map_err(io::Error::other)?;
+        for folder in &folders {
+            watcher
+                .watch(folder, RecursiveMode::NonRecursive)
+                .map_err(io::Error::other)?;
+        }
+        Ok(Self { _watcher: watcher })
+    }
+}
+
+/// Whether two file names in one folder name the same file. Windows file
+/// names ignore case: an event may spell the name otherwise than the path
+/// a file was opened by, while it is missing and cannot be resolved.
+fn same_name(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+#[cfg(test)]
+mod tests;

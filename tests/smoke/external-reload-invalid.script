@@ -1,0 +1,10 @@
+# A file changed on disk to bytes that are not valid UTF-8: the reload
+# says so, and the document is read-only with its warning (plan increment
+# 8e, R-008, R-011).
+
+expect-unmodified
+write-file bad \xff byte
+wait-for-status Reloaded
+expect-status Read-only: invalid UTF-8 bytes at byte 4
+expect-unmodified
+close

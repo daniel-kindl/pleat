@@ -1,0 +1,333 @@
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime};
+
+use super::{Change, FileWatch, Known, Stamp, change};
+
+/// A new, empty folder for one test, never reused.
+fn folder(name: &str) -> io::Result<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let folder = std::env::temp_dir().join(format!(
+        "pleat-external-{}-{nanos}-{number}-{name}",
+        std::process::id()
+    ));
+    fs::create_dir(&folder)?;
+    Ok(folder)
+}
+
+fn stamp(seconds: u64, len: u64) -> Stamp {
+    Stamp {
+        modified: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        len,
+    }
+}
+
+#[test]
+fn a_file_changed_when_its_time_or_size_differ() {
+    let known = Known::Present(stamp(10, 5));
+    assert_eq!(change(known, Some(stamp(10, 5))), Change::None);
+    assert_eq!(change(known, Some(stamp(11, 5))), Change::Changed);
+    assert_eq!(change(known, Some(stamp(10, 6))), Change::Changed);
+    assert_eq!(change(known, None), Change::Deleted);
+}
+
+#[test]
+fn a_file_that_was_not_there_changed_when_it_appears() {
+    assert_eq!(change(Known::Absent, None), Change::None);
+    assert_eq!(change(Known::Absent, Some(stamp(1, 1))), Change::Changed);
+}
+
+#[test]
+fn with_nothing_known_any_file_counts_as_changed() {
+    // Recovered edits: a file there may have changed since they were made.
+    assert_eq!(change(Known::Unknown, Some(stamp(1, 1))), Change::Changed);
+    assert_eq!(change(Known::Unknown, None), Change::None);
+}
+
+#[test]
+fn a_stamp_reads_the_file_and_none_without_one() -> io::Result<()> {
+    let root = folder("stamp")?;
+    let file = root.join("a.txt");
+    assert_eq!(Stamp::at(&file)?, None);
+    assert_eq!(Known::at(&file)?, Known::Absent);
+    fs::write(&file, "four")?;
+    let first = Stamp::at(&file)?.ok_or_else(|| io::Error::other("no stamp"))?;
+    assert_eq!(first.len, 4);
+    assert_eq!(Stamp::of_file(&fs::File::open(&file)?)?, first);
+    // A write of the same size at another time is a change: the time is
+    // set, as two writes in a row may share a time stamp.
+    let later = first.modified + Duration::from_secs(2);
+    fs::write(&file, "FOUR")?;
+    fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(later)?;
+    assert_eq!(
+        change(Known::Present(first), Stamp::at(&file)?),
+        Change::Changed
+    );
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn the_watch_hints_at_a_write_a_replace_and_a_delete() -> io::Result<()> {
+    let root = folder("watch")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&file, move || {
+        sender.send(()).ok();
+    })?;
+    // Each step drains the hints before it acts, then needs one more.
+    let hinted = |what: &str, act: &dyn Fn() -> io::Result<()>| -> io::Result<()> {
+        // Settle, then drop hints of earlier steps.
+        std::thread::sleep(Duration::from_millis(100));
+        while hints.try_recv().is_ok() {}
+        act()?;
+        hints
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| io::Error::other(format!("no hint after {what}")))
+    };
+    hinted("a write", &|| fs::write(&file, "two"))?;
+    let replacement = root.join("b.tmp");
+    hinted("a replace", &|| {
+        fs::write(&replacement, "three")?;
+        fs::rename(&replacement, &file)
+    })?;
+    hinted("a delete", &|| fs::remove_file(&file))?;
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn another_file_in_the_folder_gives_no_hint() -> io::Result<()> {
+    let root = folder("watch-other")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&file, move || {
+        sender.send(()).ok();
+    })?;
+    fs::write(root.join("other.txt"), "not it")?;
+    assert!(hints.recv_timeout(Duration::from_millis(500)).is_err());
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_save_returns_the_stamp_the_file_then_has() -> io::Result<()> {
+    let root = folder("save-stamp")?;
+    let file = root.join("a.txt");
+    for text in ["first", "second, longer", "third"] {
+        let saved = crate::save(&file, text.as_bytes())?;
+        // Two saves in a row: the second one's stamp is what is there.
+        assert_eq!(
+            change(Known::Present(saved), Stamp::at(&file)?),
+            Change::None
+        );
+    }
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_read_knows_the_stamp_of_what_it_read() -> io::Result<()> {
+    let root = folder("read")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "text")?;
+    let (bytes, known) = super::read(&file)?;
+    assert_eq!(bytes, b"text");
+    assert_eq!(change(known, Stamp::at(&file)?), Change::None);
+    assert_eq!(
+        super::read(&root.join("missing.txt"))
+            .map_err(|error| error.kind())
+            .err(),
+        Some(io::ErrorKind::NotFound)
+    );
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_write_by_someone_else_during_a_checked_save_is_kept() -> io::Result<()> {
+    let root = folder("checked-save")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "old")?;
+    let known = Known::at(&file)?;
+    // Someone else writes the file while the save's bytes are flushed.
+    let error = crate::save::save_checked_with(&file, b"mine", known, &mut |step| {
+        if step == crate::save::Step::Flushed {
+            fs::write(&file, "theirs, longer")?;
+        }
+        Ok(())
+    })
+    .err()
+    .ok_or_else(|| io::Error::other("the save went through"))?;
+    assert!(super::is_changed_on_disk(&error));
+    assert_eq!(fs::read(&file)?, b"theirs, longer");
+    // No temporary file is left.
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    // A file as known is saved.
+    let known = Known::at(&file)?;
+    crate::save_checked(&file, b"mine", known)?;
+    assert_eq!(fs::read(&file)?, b"mine");
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn names_are_compared_as_the_file_system_does() {
+    use std::ffi::OsStr;
+    assert!(super::same_name(
+        OsStr::new("notes.txt"),
+        OsStr::new("notes.txt")
+    ));
+    assert_eq!(
+        super::same_name(OsStr::new("NOTES.txt"), OsStr::new("notes.txt")),
+        cfg!(windows)
+    );
+    assert!(!super::same_name(
+        OsStr::new("other.txt"),
+        OsStr::new("notes.txt")
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_opened_by_another_spelling_is_watched() -> io::Result<()> {
+    let root = folder("watch-case")?;
+    fs::write(root.join("notes.txt"), "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&root.join("NOTES.TXT"), move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::write(root.join("notes.txt"), "two")?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint after a write"))?;
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_watched_where_it_is() -> io::Result<()> {
+    let root = folder("watch-link")?;
+    let elsewhere = folder("watch-link-target")?;
+    let target = elsewhere.join("real.txt");
+    fs::write(&target, "one")?;
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&target, &link)?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&link, move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::write(&target, "two, longer")?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint after a write to the link's file"))?;
+    drop(watch);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(elsewhere)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_goes_gives_a_hint() -> io::Result<()> {
+    let root = folder("watch-link-goes")?;
+    let elsewhere = folder("watch-link-goes-target")?;
+    let target = elsewhere.join("real.txt");
+    fs::write(&target, "one")?;
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&target, &link)?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&link, move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::remove_file(&link)?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint after the link was deleted"))?;
+    drop(watch);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(elsewhere)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_whose_file_is_missing_is_watched_where_the_file_was() -> io::Result<()> {
+    let root = folder("watch-dangling")?;
+    let elsewhere = folder("watch-dangling-target")?;
+    let target = elsewhere.join("real.txt");
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&target, &link)?;
+    assert_eq!(
+        super::watched_file(&link),
+        Some(fs::canonicalize(&elsewhere)?.join("real.txt"))
+    );
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&link, move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::write(&target, "back")?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint when the link's file came back"))?;
+    drop(watch);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(elsewhere)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_through_a_link_pointed_elsewhere_meanwhile_is_refused() -> io::Result<()> {
+    let root = folder("save-retarget")?;
+    let first = root.join("first.txt");
+    let second = root.join("second.txt");
+    fs::write(&first, "first")?;
+    fs::write(&second, "second")?;
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&first, &link)?;
+    let known = Known::at(&link)?;
+    let error = crate::save::save_checked_with(&link, b"mine", known, &mut |step| {
+        if step == crate::save::Step::Flushed {
+            fs::remove_file(&link)?;
+            std::os::unix::fs::symlink(&second, &link)?;
+        }
+        Ok(())
+    })
+    .err()
+    .ok_or_else(|| io::Error::other("the save went through"))?;
+    assert!(super::is_changed_on_disk(&error));
+    assert_eq!(fs::read(&first)?, b"first");
+    assert_eq!(fs::read(&second)?, b"second");
+    // No temporary file is left.
+    assert_eq!(fs::read_dir(&root)?.count(), 3);
+    fs::remove_dir_all(root)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fifo_in_place_of_the_file_is_not_read() -> io::Result<()> {
+    let root = folder("read-fifo")?;
+    let fifo = root.join("fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status()?;
+    assert!(made.success(), "mkfifo: {made}");
+    // Without a writer, a blocking open would wait for ever.
+    let error = super::read(&fifo)
+        .err()
+        .ok_or_else(|| io::Error::other("a FIFO was read"))?;
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    fs::remove_dir_all(root)
+}

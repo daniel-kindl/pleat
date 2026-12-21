@@ -226,7 +226,8 @@ Depends on: 8b, 8d
 Tests first: before each save, the file's modification time and size are compared with the values at open or last save; a clean buffer whose file changed reloads and says so (or prompts, by parameter); a dirty buffer keeps its edits and offers Compare, Reload (after a confirmation that discards the edits), Save As and Overwrite; a deleted file leaves the buffer open, marked dirty and deleted; a save after a conflict happens only through one of those explicit choices; autosave (off by default) saves 30 s after the last edit and never overwrites a conflict.
 Work: notify 9.0.0 (CC0-1.0, released 2026-11-21; 9.0.1 is held back by the 14-day rule) watches the open file, and the check before each save covers what a watcher can miss; the prototype shows the conflict in the status line with the choices on keys. Compare opens the file's current text read-only in a second window.
 Verification: tests; smoke cases for a clean reload, a dirty conflict and a deleted file.
-Needs OK: none expected (new dependency notify, CC0-1.0, already allowed).
+Needs OK: none expected (new dependency notify, CC0-1.0, already allowed). Given: notify always pulls xxhash-rust (BSL-1.0); the owner allowed BSL-1.0 (2026-12-21).
+Delivery: two pull requests. External changes first; autosave second, on top of the save check.
 
 #### 8f. Single instance (R-047)
 Depends on: none in 8

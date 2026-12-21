@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
+# Watches open files for external changes (plan increment 8e, R-011).
+notify = { version = "=9.0.0", default-features = false }
 
 # The atomic save (plan increment 8b): ReplaceFileW, MoveFileExW and a
 # private file on Windows, the POSIX access list on Linux.

@@ -8,6 +8,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::external::{Change, Known, Stamp, change};
+
 /// The steps of a save, for the test hook that stops a save between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -30,21 +32,39 @@ pub(crate) const TEMPORARY_SUFFIX: &str = ".pleat-save";
 /// Saves `bytes` to `path` atomically, keeping the file's permissions. A
 /// symbolic link stays a link: the file it points to is replaced.
 ///
+/// Returns the saved file's stamp, to tell a later external change from
+/// this save.
+///
 /// # Errors
 ///
 /// Fails without changing the file when the file is read-only or not
 /// writable for this user, the folder is not writable, the disk is full or
 /// another write error occurs. The error names the reason; the temporary
 /// file is removed.
-pub fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
     save_with(path, bytes, &mut |_| Ok(()))
+}
+
+/// [`save`] over a file the document knows as `expected`: when the file
+/// changed on disk since, it is not replaced, and the error is one that
+/// [`crate::external::is_changed_on_disk`] recognizes (R-011). The file is
+/// looked at just before the replace, after the bytes are on disk, so a
+/// write by someone else during the save is not overwritten; one in the
+/// instant between that look and the rename still is, as no rename can
+/// depend on the file it replaces.
+///
+/// # Errors
+///
+/// As [`save`], and when the file changed on disk.
+pub fn save_checked(path: &Path, bytes: &[u8], expected: Known) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Some(expected), &mut |_| Ok(()))
 }
 
 /// [`save`] for a file only this user may read, even when it is new: a
 /// recovery checkpoint, which holds a document's text. Without `private`,
 /// a new file gets the folder's default permissions.
 pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    save_steps(path, bytes, true, &mut |_| Ok(()))
+    save_steps(path, bytes, true, None, &mut |_| Ok(())).map(|_| ())
 }
 
 /// [`save`], calling `hook` after each step. An error from the hook stops
@@ -53,16 +73,28 @@ pub(crate) fn save_with(
     path: &Path,
     bytes: &[u8],
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-) -> io::Result<()> {
-    save_steps(path, bytes, false, hook)
+) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, None, hook)
+}
+
+/// [`save_checked`], calling `hook` after each step.
+#[cfg(test)]
+pub(crate) fn save_checked_with(
+    path: &Path,
+    bytes: &[u8],
+    expected: Known,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Some(expected), hook)
 }
 
 fn save_steps(
     path: &Path,
     bytes: &[u8],
     private: bool,
+    expected: Option<Known>,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Stamp> {
     let target = resolve(path)?;
     let existing = open_existing(&target)?;
     let existed = existing.is_some();
@@ -83,6 +115,21 @@ fn save_steps(
     drop(existing);
     let result = written
         .and_then(|(file, identity)| {
+            // The saved file's stamp, from the written file itself: a stat
+            // of the path after the rename would take in a write by someone
+            // else that lands in between. Neither the rename nor
+            // ReplaceFileW changes the time or the size.
+            let stamp = Stamp::of_file(&file)?;
+            if let Some(expected) = expected
+                && change(expected, Stamp::at(&target)?) == Change::Changed
+            {
+                return Err(crate::external::changed_on_disk());
+            }
+            // A link pointed elsewhere meanwhile: the save would go to the
+            // file it pointed to, no longer the path's.
+            if resolve(path).ok().as_deref() != Some(target.as_path()) {
+                return Err(crate::external::changed_on_disk());
+            }
             // Windows moves only a file nobody holds. Its file ids carry a
             // sequence number, so a file made later never gets this one's.
             #[cfg(windows)]
@@ -102,9 +149,9 @@ fn save_steps(
             // its inode between the checks.
             #[cfg(unix)]
             drop(file);
-            Ok(())
+            Ok(stamp)
         })
-        .and_then(|()| hook(Step::Renamed));
+        .and_then(|stamp| hook(Step::Renamed).map(|()| stamp));
     match result {
         Err(error) if existed && !target.exists() => {
             // The OS removed the old file without putting the new one in its
@@ -119,12 +166,12 @@ fn save_steps(
             let _ = fs::remove_file(&temporary);
             Err(error)
         }
-        Ok(()) => Ok(()),
+        Ok(stamp) => Ok(stamp),
     }
 }
 
 /// The file to replace: the target of a symbolic link, else `path`.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(resolved) => Ok(resolved),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
