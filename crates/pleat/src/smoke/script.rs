@@ -46,7 +46,14 @@
 //! - `expect-checkpoints <count>`: this many recovery checkpoints were
 //!   written so far.
 //! - `blur`: the text loses the keyboard focus.
-//! - `close`: closes the window. It must be the last step.
+//! - `write-file <text>`: another program writes `text` and a line break to
+//!   the open file, with a modification time 2 s ahead, so the change is
+//!   seen even where two writes share a time stamp.
+//! - `delete-file`: another program deletes the open file.
+//! - `wait-for-status <text>`: waits until the status line contains `text`.
+//! - `expect-windows <count>`: this many windows are open.
+//! - `close`: closes the window, and any other window the run opened. It
+//!   must be the last step.
 //! - `crash`: ends the process at once, as a crash or a kill does: no
 //!   cleanup runs. It may be the last step in place of `close`.
 //!
@@ -85,6 +92,10 @@ pub enum Step {
     WaitForCheckpoint,
     ExpectCheckpoints(u64),
     Blur,
+    WriteFile(String),
+    DeleteFile,
+    WaitForStatus(String),
+    ExpectWindows(u64),
     Close,
     Crash,
 }
@@ -124,6 +135,10 @@ impl fmt::Display for Step {
             Self::WaitForCheckpoint => write!(formatter, "wait-for-checkpoint"),
             Self::ExpectCheckpoints(count) => write!(formatter, "expect-checkpoints {count}"),
             Self::Blur => write!(formatter, "blur"),
+            Self::WriteFile(text) => write!(formatter, "write-file {text}"),
+            Self::DeleteFile => write!(formatter, "delete-file"),
+            Self::WaitForStatus(text) => write!(formatter, "wait-for-status {text}"),
+            Self::ExpectWindows(count) => write!(formatter, "expect-windows {count}"),
             Self::Close => write!(formatter, "close"),
             Self::Crash => write!(formatter, "crash"),
         }
@@ -261,6 +276,8 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "expect-status" => Step::ExpectStatus,
         "expect-status-not" => Step::ExpectStatusNot,
         "expect-start" => Step::ExpectStart,
+        "write-file" => Step::WriteFile,
+        "wait-for-status" => Step::WaitForStatus,
         _ => return None,
     };
     (!argument.is_empty()).then(|| make(argument.to_owned()))
@@ -272,6 +289,7 @@ fn number_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
     let (make, what): (fn(u64) -> Step, &str) = match command {
         "wait" => (Step::Wait, "milliseconds"),
         "expect-checkpoints" => (Step::ExpectCheckpoints, "a count"),
+        "expect-windows" => (Step::ExpectWindows, "a count"),
         _ => return None,
     };
     Some(
@@ -291,6 +309,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "expect-modified" => Step::ExpectModified,
         "wait-for-checkpoint" => Step::WaitForCheckpoint,
         "blur" => Step::Blur,
+        "delete-file" => Step::DeleteFile,
         "close" => Step::Close,
         "crash" => Step::Crash,
         _ => return None,
@@ -317,7 +336,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nexpect-windows 2\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -349,6 +368,10 @@ mod tests {
                 Step::WaitForCheckpoint,
                 Step::ExpectCheckpoints(2),
                 Step::Blur,
+                Step::WriteFile("theirs".to_owned()),
+                Step::DeleteFile,
+                Step::WaitForStatus("changed on disk".to_owned()),
+                Step::ExpectWindows(2),
                 Step::Close,
             ])
         );

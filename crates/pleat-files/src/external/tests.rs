@@ -84,21 +84,23 @@ fn the_watch_hints_at_a_write_a_replace_and_a_delete() -> io::Result<()> {
     let watch = FileWatch::new(&file, move || {
         sender.send(()).ok();
     })?;
-    let hinted = |what: &str| -> io::Result<()> {
-        // Earlier hints may still arrive; one after this step is enough.
+    // Each step drains the hints before it acts, then needs one more.
+    let hinted = |what: &str, act: &dyn Fn() -> io::Result<()>| -> io::Result<()> {
+        // Settle, then drop hints of earlier steps.
+        std::thread::sleep(Duration::from_millis(100));
         while hints.try_recv().is_ok() {}
+        act()?;
         hints
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| io::Error::other(format!("no hint after {what}")))
     };
-    fs::write(&file, "two")?;
-    hinted("a write")?;
+    hinted("a write", &|| fs::write(&file, "two"))?;
     let replacement = root.join("b.tmp");
-    fs::write(&replacement, "three")?;
-    fs::rename(&replacement, &file)?;
-    hinted("a replace")?;
-    fs::remove_file(&file)?;
-    hinted("a delete")?;
+    hinted("a replace", &|| {
+        fs::write(&replacement, "three")?;
+        fs::rename(&replacement, &file)
+    })?;
+    hinted("a delete", &|| fs::remove_file(&file))?;
     drop(watch);
     fs::remove_dir_all(root)
 }

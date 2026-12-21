@@ -49,11 +49,6 @@ impl SaveTarget {
         }
     }
 
-    /// What the document knows of its file.
-    pub const fn known(&self) -> Known {
-        self.known
-    }
-
     /// The document now knows its file as `known`: after a reload, or when
     /// the file was deleted.
     pub fn set_known(&mut self, known: Known) {

@@ -84,8 +84,9 @@ check_closed() {
 # Runs one script on a file and checks the exit status, the driver's report,
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one. With click=yes, the
-# script waits for one real click first. Usage: [click=yes] [store=<folder>]
-# run_case <name> <input> <expected> <script>
+# script waits for one real click first; reload= sets PLEAT_RELOAD. Usage:
+# [click=yes] [store=<folder>] [reload=prompt] run_case <name> <input>
+# <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
   local recovery=${store:-$work/recovery-$name}
@@ -101,7 +102,8 @@ run_case() {
     click_when_waiting "$work/$name.log" &
     clicker=$!
   fi
-  PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
+  PLEAT_RELOAD=${reload:-} PLEAT_RECOVERY_DIR=$(native_path "$recovery") \
+    PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
@@ -277,6 +279,22 @@ run_case focus-loss "$work/focus-loss.txt" "$work/focus-loss-expected.txt" "$her
 printf 'off\n' >"$work/recovery-off.txt"
 printf 'Xoff\n' >"$work/recovery-off-expected.txt"
 store=$work/recovery-off.txt/recovery run_case recovery-off "$work/recovery-off.txt" "$work/recovery-off-expected.txt" "$here/../tests/smoke/recovery-off.script"
+
+# External changes (plan increment 8e, R-011, AC-011): a clean document
+# reloads, or offers the reload; edits and a change conflict until the user
+# picks a choice; a deleted file is saved again.
+printf 'original text\n' >"$work/external-reload.txt"
+printf 'Xreloaded text\n' >"$work/external-reload-expected.txt"
+run_case external-reload "$work/external-reload.txt" "$work/external-reload-expected.txt" "$here/../tests/smoke/external-reload.script"
+printf 'original text\n' >"$work/external-prompt.txt"
+printf 'theirs\n' >"$work/external-prompt-expected.txt"
+reload=prompt run_case external-prompt "$work/external-prompt.txt" "$work/external-prompt-expected.txt" "$here/../tests/smoke/external-prompt.script"
+printf 'base\n' >"$work/external-conflict.txt"
+printf 'mine base\n' >"$work/external-conflict-expected.txt"
+run_case external-conflict "$work/external-conflict.txt" "$work/external-conflict-expected.txt" "$here/../tests/smoke/external-conflict.script"
+printf 'kept\n' >"$work/external-deleted.txt"
+cp "$work/external-deleted.txt" "$work/external-deleted-expected.txt"
+run_case external-deleted "$work/external-deleted.txt" "$work/external-deleted-expected.txt" "$here/../tests/smoke/external-deleted.script"
 
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.

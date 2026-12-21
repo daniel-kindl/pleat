@@ -89,6 +89,12 @@ impl Recovery {
         }
     }
 
+    /// No recovery and no warning: the Compare window, which shows a file
+    /// as it is on disk and has nothing to protect.
+    pub(super) fn none() -> Self {
+        Self::off(String::new())
+    }
+
     fn off(warning: String) -> Self {
         Self {
             store: None,
@@ -390,6 +396,7 @@ impl Editor {
         self.saved_revision = u64::MAX;
         self.target.recovered(checkpoint.path, checkpoint.format);
         self.show_buffer(buffer, None, window, cx);
+        self.in_step(window, cx);
         let name = self.document_name();
         self.status = format!("Recovered the edits of {name}: save to keep them").into();
         let Some(store) = self.recovery.store.clone() else {

@@ -1,0 +1,12 @@
+# A file deleted on disk: the document stays open with its text, counts as
+# edited, and Ctrl+S writes the file again (plan increment 8e, R-011).
+
+expect-unmodified
+delete-file
+wait-for-status was deleted on disk: Ctrl+S saves it again
+expect-modified
+expect-start kept
+key ctrl-s
+expect-status Saved
+expect-status-not was deleted on disk
+close

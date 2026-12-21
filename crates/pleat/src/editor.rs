@@ -6,6 +6,7 @@
 //! The kernel owns the text and the selection. This view lays out only the
 //! visible lines and keeps the scroll position.
 
+mod external;
 mod recovery;
 
 use std::io;
@@ -20,12 +21,14 @@ use gpui::{
     Style, Subscription, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*,
     px, relative, rgb, rgba, size,
 };
+use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
+use external::External;
 pub use recovery::Recovery;
 
 actions!(
@@ -64,6 +67,9 @@ actions!(
         Dismiss,
         Recover,
         DiscardRecovery,
+        ReloadFromDisk,
+        Overwrite,
+        CompareWithDisk,
         Open,
         Copy,
         Cut,
@@ -110,6 +116,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, None),
         KeyBinding::new("f9", Recover, None),
         KeyBinding::new("shift-f9", DiscardRecovery, None),
+        KeyBinding::new("alt-r", ReloadFromDisk, None),
+        KeyBinding::new("alt-o", Overwrite, None),
+        KeyBinding::new("alt-c", CompareWithDisk, None),
         KeyBinding::new("ctrl-o", Open, None),
         KeyBinding::new("ctrl-c", Copy, None),
         KeyBinding::new("ctrl-x", Cut, None),
@@ -126,6 +135,8 @@ pub struct Document {
     format: FileFormat,
     /// Set when the file must not be saved over (spec R-008).
     read_only: Option<ReadOnlyReason>,
+    /// What was known of the file when it was read.
+    known: Known,
 }
 
 /// Reads the file named at startup. A missing file gives an empty UTF-8
@@ -153,7 +164,6 @@ pub fn read_file(path: &Path) -> io::Result<Document> {
     read_file_as(path, None)
 }
 
-/// Reads an existing file in `encoding`, or in the detected one.
 /// Whether `text` differs from what its file holds: `file` is the file's
 /// text, or None for an untitled document. A file that does not exist yet,
 /// like an untitled document, holds nothing; one that cannot be read
@@ -166,12 +176,15 @@ fn differs_from_file(text: &str, file: Option<io::Result<String>>) -> bool {
     }
 }
 
+/// Reads an existing file in `encoding`, or in the detected one.
 fn read_file_as(path: &Path, encoding: Option<TextEncoding>) -> io::Result<Document> {
-    let decoded = pleat_files::decode(std::fs::read(path)?, encoding);
+    let (bytes, known) = pleat_files::external::read(path)?;
+    let decoded = pleat_files::decode(bytes, encoding);
     Ok(Document {
         buffer: Buffer::from_text(&decoded.text),
         format: decoded.format,
         read_only: decoded.read_only,
+        known,
     })
 }
 
@@ -258,6 +271,11 @@ pub struct Editor {
     recovery: Recovery,
     /// The focus, window and quit hooks of the recovery checkpoints.
     subscriptions: Vec<Subscription>,
+    /// The watch on the file and what a change on disk did.
+    external: External,
+    /// Set in the window that shows the file as it is on disk, for Compare:
+    /// edits and saves are refused.
+    comparison: bool,
 }
 
 /// The status line: the position, then the recovery notice, which stays
@@ -316,7 +334,7 @@ impl Editor {
         Self {
             saved_revision: document.buffer.revision(),
             buffer: document.buffer,
-            target: SaveTarget::new(path, document.format),
+            target: SaveTarget::new(path, document.format, document.known),
             read_only: document.read_only,
             focus_handle: cx.focus_handle(),
             marked_range: None,
@@ -334,6 +352,18 @@ impl Editor {
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
+            external: External::new(),
+            comparison: false,
+        }
+    }
+
+    /// A read-only view of `document`, the file at `path` as it is on disk,
+    /// for Compare. It has no recovery and no watch.
+    fn comparison(document: Document, path: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self {
+            comparison: true,
+            status: "Read-only: the file as it is on disk now".into(),
+            ..Self::new(document, Some(path), Recovery::none(), cx)
         }
     }
 
@@ -345,7 +375,11 @@ impl Editor {
             editor.checkpoint_on_focus_loss(cx);
         });
         let activation = cx.observe_window_activation(window, |editor, window, cx| {
-            if !window.is_window_active() {
+            if window.is_window_active() {
+                // Back from another program, which may have changed the
+                // file while the watch missed it.
+                editor.check_file(window, cx);
+            } else {
                 editor.checkpoint_on_focus_loss(cx);
             }
         });
@@ -356,6 +390,7 @@ impl Editor {
             editor.checkpoint_on_focus_loss(cx);
         });
         self.close_recovery_on_quit(cx);
+        self.watch_file(window, cx);
         self.subscriptions = vec![blur, activation, focus_lost];
     }
 
@@ -374,7 +409,11 @@ impl Editor {
             .path()
             .and_then(Path::file_name)
             .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
-        format!("{name} - pleat")
+        if self.comparison {
+            format!("{name} on disk - pleat")
+        } else {
+            format!("{name} - pleat")
+        }
     }
 
     /// The first visible line, counted from 0.
@@ -603,7 +642,7 @@ impl Editor {
         }
         let format = self.target.format();
         match self.target.path().map(Path::to_path_buf) {
-            Some(path) => self.write_to(path, format, window, cx),
+            Some(path) => self.write_to(path, format, false, window, cx),
             None => self.prompt_save(format, window, cx),
         }
     }
@@ -639,7 +678,9 @@ impl Editor {
                         cx,
                     );
                 }
-                Ok(Ok(Some(path))) => editor.write_to(path, format, window, cx),
+                // Picked in the dialog: an explicit choice, also over a
+                // file that changed on disk.
+                Ok(Ok(Some(path))) => editor.write_to(path, format, true, window, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     editor.report(format!("Cannot show the save dialog: {error:#}"), cx);
@@ -755,7 +796,7 @@ impl Editor {
     /// user did not just try to save.
     fn save_as_utf8(&mut self, _: &SaveAsUtf8, window: &mut Window, cx: &mut Context<Self>) {
         match self.target.utf8_destination() {
-            Some(path) => self.write_to(path, FileFormat::default(), window, cx),
+            Some(path) => self.write_to(path, FileFormat::default(), false, window, cx),
             None => self.report(
                 "F8 answers a save that was refused: save first".to_owned(),
                 cx,
@@ -776,6 +817,13 @@ impl Editor {
 
     /// Says why the document cannot change, if it is read-only.
     fn refuse_read_only(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.comparison {
+            self.report(
+                "Read-only: this window shows the file as it is on disk".to_owned(),
+                cx,
+            );
+            return true;
+        }
         let Some(reason) = self.read_only else {
             return false;
         };
@@ -793,8 +841,9 @@ impl Editor {
     ) {
         self.start_recovery_document(cx);
         self.saved_revision = document.buffer.revision();
-        self.target.opened(path, document.format);
+        self.target.opened(path, document.format, document.known);
         self.show_buffer(document.buffer, document.read_only, window, cx);
+        self.in_step(window, cx);
         self.status = match self.read_only {
             Some(reason) => read_only_warning(reason, self.target.format()),
             None => format!("Opened {}", self.path_display()),
@@ -844,10 +893,13 @@ impl Editor {
     /// Writes the text to `path` in `format`, and on success makes them the
     /// document's path and format. When the format cannot represent the
     /// text, nothing is written and the status line offers Save as UTF-8.
+    /// Over the document's file that changed on disk it writes only when
+    /// `overwrite`, an explicit choice (R-011).
     fn write_to(
         &mut self,
         path: PathBuf,
         format: FileFormat,
+        overwrite: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -855,14 +907,19 @@ impl Editor {
             return;
         }
         let shown = path.display().to_string();
-        match self.target.save(path.clone(), format, &self.buffer.text()) {
+        match self
+            .target
+            .save(path.clone(), format, &self.buffer.text(), overwrite)
+        {
             Ok(()) => {
                 self.saved_revision = self.buffer.revision();
                 self.forget_checkpoints(self.saved_revision, cx);
+                self.in_step(window, cx);
                 self.status = format!("Saved {shown} as {}", format_name(format)).into();
                 window.set_window_title(&self.title());
                 cx.notify();
             }
+            Err(SaveError::Conflict) => self.save_conflicted(cx),
             Err(SaveError::Unrepresentable(error)) => {
                 self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
                 // After the report, which withdraws any earlier offer.
@@ -1034,6 +1091,7 @@ impl Editor {
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);
+        self.withdraw_reload_confirmation();
         cx.notify();
     }
 
@@ -1284,6 +1342,9 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::dismiss))
                     .on_action(cx.listener(Self::recover))
                     .on_action(cx.listener(Self::discard_recovery))
+                    .on_action(cx.listener(Self::reload_from_disk))
+                    .on_action(cx.listener(Self::overwrite))
+                    .on_action(cx.listener(Self::compare_with_disk))
                     .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
                     .on_action(cx.listener(Self::copy))
                     .on_action(cx.listener(Self::cut))
@@ -1312,7 +1373,7 @@ impl Editor {
     fn status_line(&self) -> SharedString {
         let selection = self.buffer.selection();
         let line = self.buffer.line_of(selection.head()).unwrap_or(0) + 1;
-        let read_only = if self.read_only.is_some() {
+        let read_only = if self.read_only.is_some() || self.comparison {
             "  ·  read-only"
         } else {
             ""
@@ -1322,7 +1383,12 @@ impl Editor {
             self.buffer.line_count(),
             format_name(self.target.format())
         );
-        status_text(position, self.recovery_notice().as_deref(), &self.status).into()
+        let notices: Vec<String> = [self.external_notice(), self.recovery_notice()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let notice = (!notices.is_empty()).then(|| notices.join("  ·  "));
+        status_text(position, notice.as_deref(), &self.status).into()
     }
 }
 

@@ -1,0 +1,12 @@
+# A clean document whose file changes on disk reloads it and says so (plan
+# increment 8e, R-011, AC-011).
+
+expect-start original text
+write-file reloaded text
+wait-for-status Reloaded
+expect-start reloaded text
+expect-unmodified
+type X
+key ctrl-s
+expect-status Saved
+close

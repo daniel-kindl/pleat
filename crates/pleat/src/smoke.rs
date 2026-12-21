@@ -231,21 +231,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Compose(text) => run.editor.update(cx, |editor, cx| {
             editor.replace_and_mark_text_in_range(None, text, None, window, cx);
         }),
-        Step::WaitForClick => {
-            let (downs, ups) = run.editor.read(cx).mouse_clicks();
-            let mut before = run.clicks_before.borrow_mut();
-            match *before {
-                None => {
-                    // scripts/smoke.sh clicks once when it reads this line.
-                    eprintln!("smoke: waiting for a click");
-                    *before = Some((downs, ups));
-                    return Ok(Flow::Again);
-                }
-                // A press and its release, so no drag goes on later.
-                Some((down, up)) if downs == down || ups == up => return Ok(Flow::Again),
-                Some(_) => *before = None,
-            }
-        }
+        Step::WaitForClick => return Ok(wait_for_click(run, cx)),
         Step::Commit => run
             .editor
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),
@@ -270,7 +256,10 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectCheckpoints(_)
         | Step::Blur
         | Step::Crash => return perform_recovery_step(run, step, window, cx),
-        Step::Close => window.remove_window(),
+        Step::WriteFile(_) | Step::DeleteFile | Step::WaitForStatus(_) | Step::ExpectWindows(_) => {
+            return perform_file_step(run, step, cx);
+        }
+        Step::Close => close_all(window, cx)?,
     }
     Ok(Flow::Next)
 }
@@ -295,6 +284,84 @@ fn perform_recovery_step(
             std::process::abort();
         }
         _ => return Ok(wait(run, step, cx)),
+    }
+    Ok(Flow::Next)
+}
+
+/// Waits for one real click on the text: a press and its release.
+fn wait_for_click(run: &Run, cx: &App) -> Flow {
+    let (downs, ups) = run.editor.read(cx).mouse_clicks();
+    let mut before = run.clicks_before.borrow_mut();
+    match *before {
+        None => {
+            // scripts/smoke.sh clicks once when it reads this line.
+            eprintln!("smoke: waiting for a click");
+            *before = Some((downs, ups));
+            Flow::Again
+        }
+        // A press and its release, so no drag goes on later.
+        Some((down, up)) if downs == down || ups == up => Flow::Again,
+        Some(_) => {
+            *before = None;
+            Flow::Next
+        }
+    }
+}
+
+/// Closes `window` and every other window, such as a Compare window: the
+/// app ends with its last window. The others go first.
+fn close_all(window: &mut Window, cx: &mut App) -> Result<(), String> {
+    let main = window.window_handle();
+    for other in cx.windows() {
+        if other != main {
+            other
+                .update(cx, |_, window, _| window.remove_window())
+                .map_err(|error| format!("cannot close a window: {error:#}"))?;
+        }
+    }
+    window.remove_window();
+    Ok(())
+}
+
+/// The steps of external changes (plan increment 8e): another program
+/// writes or deletes the open file, and what the window then shows.
+fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
+    let file = || {
+        run.editor
+            .read(cx)
+            .path()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "the document has no file".to_owned())
+    };
+    match step {
+        Step::WriteFile(text) => {
+            let file = file()?;
+            std::fs::write(&file, format!("{text}\n"))
+                .and_then(|()| {
+                    std::fs::File::options()
+                        .write(true)
+                        .open(&file)?
+                        .set_modified(std::time::SystemTime::now() + Duration::from_secs(2))
+                })
+                .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+        }
+        Step::DeleteFile => {
+            let file = file()?;
+            std::fs::remove_file(&file)
+                .map_err(|error| format!("cannot delete {}: {error}", file.display()))?;
+        }
+        Step::WaitForStatus(text) => {
+            if !run.editor.read(cx).status().contains(text.as_str()) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::ExpectWindows(expected) => {
+            let open = cx.windows().len();
+            if u64::try_from(open).ok() != Some(*expected) {
+                return Err(format!("{open} windows are open"));
+            }
+        }
+        _ => unreachable!("not a file step: {step}"),
     }
     Ok(Flow::Next)
 }

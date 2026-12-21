@@ -41,6 +41,9 @@ and Windows:
 | Esc | Dismiss the offer in the status line |
 | F9 | Recover the edits a crashed session left, offered in the status line at launch; refused with unsaved edits |
 | Shift+F9 | Discard the offered edits for good |
+| Alt+R | Reload a file that changed on disk; with edits, a second Alt+R discards them |
+| Alt+O | Save over a file that changed on disk |
+| Alt+C | Show the file as it is on disk, read-only, in another window |
 | Ctrl+W | Close the window |
 
 Increment 7c added the word, line and page keys; the checklist items predate
