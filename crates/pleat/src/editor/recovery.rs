@@ -149,6 +149,31 @@ fn warning_after(outcome: &io::Result<Outcome>, superseded: bool, name: &str) ->
     ))
 }
 
+/// What F9 got from the first offer.
+#[derive(Debug)]
+enum Taken {
+    /// Its text: the offer is taken.
+    Recovered(Orphan, Checkpoint),
+    /// Another launch, offered the same edits, recovered or discarded them:
+    /// the offer is dropped, so the next one comes up.
+    Gone,
+    /// It cannot be read now: the offer stays.
+    Failed(io::Error),
+}
+
+/// Reads the first offer, which must exist, and takes it out unless it
+/// failed.
+fn take_offer(offers: &mut Vec<(Orphan, String)>) -> Taken {
+    match offers[0].0.read() {
+        Ok(checkpoint) => Taken::Recovered(offers.remove(0).0, checkpoint),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            offers.remove(0);
+            Taken::Gone
+        }
+        Err(error) => Taken::Failed(error),
+    }
+}
+
 /// The status after Shift+F9: the edits stay offered when they could not go.
 fn discard_status(result: &io::Result<()>) -> String {
     match result {
@@ -334,34 +359,31 @@ impl Editor {
     /// none of its own. The crashed session's checkpoint moves into this
     /// session, so the edits stay protected and take no second copy's space.
     pub(super) fn recover(&mut self, _: &Recover, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((orphan, _)) = self.recovery.offers.first().cloned() else {
+        if self.recovery.offers.is_empty() {
             self.report(
                 "F9 recovers edits after a crash: there are none".to_owned(),
                 cx,
             );
             return;
-        };
+        }
         if self.has_edits_to_lose() {
             self.report("Save or undo the edits before recovering".to_owned(), cx);
             return;
         }
-        let checkpoint = match orphan.read() {
-            Ok(checkpoint) => checkpoint,
-            // Another launch, offered the same edits, took or dropped them.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.recovery.offers.remove(0);
+        let (orphan, checkpoint) = match take_offer(&mut self.recovery.offers) {
+            Taken::Recovered(orphan, checkpoint) => (orphan, checkpoint),
+            Taken::Gone => {
                 self.report(
                     "The edits are gone: another Pleat recovered or discarded them".to_owned(),
                     cx,
                 );
                 return;
             }
-            Err(error) => {
+            Taken::Failed(error) => {
                 self.report(format!("Cannot recover the edits: {error}"), cx);
                 return;
             }
         };
-        self.recovery.offers.remove(0);
         self.start_recovery_document(cx);
         let buffer = Buffer::from_text(&checkpoint.text);
         // Never the buffer's revision: the text differs from the file.
@@ -459,7 +481,7 @@ mod tests {
 
     use pleat_files::recovery::{DocumentId, Outcome};
 
-    use super::{WarningChange, discard_status, warning_after};
+    use super::{Taken, WarningChange, discard_status, take_offer, warning_after};
 
     #[test]
     fn a_skipped_or_failed_checkpoint_warns_until_one_is_written() {
@@ -495,6 +517,60 @@ mod tests {
             warning_after(&Err(io::Error::other("disk full")), true, "/a.txt"),
             WarningChange::Keep
         );
+    }
+
+    #[test]
+    fn an_offer_another_launch_took_gives_way_to_the_next() -> io::Result<()> {
+        use pleat_files::recovery::{Checkpoint, DEFAULT_CAP, Store};
+        let root = std::env::temp_dir().join(format!(
+            "pleat-editor-offers-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos())
+        ));
+        std::fs::create_dir(&root)?;
+        for text in ["older", "newer"] {
+            let mut crashed = Store::open(&root, DEFAULT_CAP)?;
+            let checkpoint = Checkpoint {
+                path: None,
+                format: pleat_files::FileFormat::default(),
+                text: text.to_owned(),
+            };
+            assert_eq!(
+                crashed.checkpoint(DocumentId(1), 1, checkpoint)?,
+                Outcome::Written
+            );
+            // Dropped without closing, as a crash leaves it.
+            drop(crashed);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let store = Store::open(&root, DEFAULT_CAP)?;
+        let mut offers = Vec::new();
+        for _ in 0..200 {
+            offers = store.orphans()?;
+            if offers.len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut offers: Vec<_> = offers
+            .into_iter()
+            .map(|orphan| (orphan, String::new()))
+            .collect();
+        assert_eq!(offers.len(), 2);
+        // Another launch discards the first offer.
+        let other = Store::open(&root, DEFAULT_CAP)?;
+        other.discard(&offers[0].0)?;
+        assert!(matches!(take_offer(&mut offers), Taken::Gone));
+        assert_eq!(offers.len(), 1);
+        match take_offer(&mut offers) {
+            Taken::Recovered(_, checkpoint) => assert_eq!(checkpoint.text, "older"),
+            taken => panic!("not recovered: {taken:?}"),
+        }
+        assert_eq!(offers.len(), 0);
+        drop((store, other));
+        std::fs::remove_dir_all(root)
     }
 
     #[test]
