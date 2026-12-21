@@ -23,6 +23,7 @@ use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
+use crate::save_target::SaveTarget;
 
 actions!(
     editor,
@@ -198,18 +199,14 @@ struct LaidOutLine {
 /// The text view.
 pub struct Editor {
     buffer: Buffer,
-    path: Option<PathBuf>,
-    /// The encoding and BOM a save writes.
-    format: FileFormat,
+    /// The file, the encoding and BOM a save writes, and the Save as UTF-8
+    /// offer.
+    target: SaveTarget,
     /// Set when the file opened with bytes a save would not keep: edits and
     /// saves are refused.
     read_only: Option<ReadOnlyReason>,
     /// The buffer's revision when it was opened or last saved.
     saved_revision: u64,
-    /// Where a save went that the format could not represent: F8 saves
-    /// there as UTF-8. It is not always the file's path, since Save As may
-    /// have picked another.
-    utf8_offer: Option<PathBuf>,
     focus_handle: FocusHandle,
     /// The text that an input method is composing, as a byte range.
     marked_range: Option<Range<usize>>,
@@ -234,11 +231,19 @@ pub struct Editor {
     /// The sample plugin, loaded by its first run, with the runtime that
     /// holds it: the Wasmi engine is created only then (R-013).
     plugin: Option<(WasmiRuntime, PluginId)>,
-    /// How many documents this view has opened, for [`Self::content_key`].
-    documents_opened: u64,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
+}
+
+/// The encoding's name, and whether a BOM is written.
+fn format_name(format: FileFormat) -> String {
+    let name = format.encoding.name();
+    if format.bom {
+        format!("{name} with BOM")
+    } else {
+        name.to_owned()
+    }
 }
 
 /// The warning a read-only document shows. Offsets count bytes from the
@@ -269,10 +274,8 @@ impl Editor {
         Self {
             saved_revision: document.buffer.revision(),
             buffer: document.buffer,
-            path,
-            format: document.format,
+            target: SaveTarget::new(path, document.format),
             read_only: document.read_only,
-            utf8_offer: None,
             focus_handle: cx.focus_handle(),
             marked_range: None,
             scroll_lines: 0.,
@@ -286,7 +289,6 @@ impl Editor {
             mouse_downs: 0,
             mouse_ups: 0,
             plugin: None,
-            documents_opened: 0,
             painted_content: ((u64::MAX, u64::MAX), 0),
         }
     }
@@ -294,8 +296,8 @@ impl Editor {
     /// The window title: the file name, or "untitled".
     pub fn title(&self) -> String {
         let name = self
-            .path
-            .as_deref()
+            .target
+            .path()
             .and_then(Path::file_name)
             .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
         format!("{name} - pleat")
@@ -525,14 +527,15 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        match self.path.clone() {
-            Some(path) => self.write_to(path, self.format, window, cx),
-            None => self.prompt_save(self.format, window, cx),
+        let format = self.target.format();
+        match self.target.path().map(Path::to_path_buf) {
+            Some(path) => self.write_to(path, format, window, cx),
+            None => self.prompt_save(format, window, cx),
         }
     }
 
     fn save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt_save(self.format, window, cx);
+        self.prompt_save(self.target.format(), window, cx);
     }
 
     /// Asks for a file name in the platform's save dialog, then saves there
@@ -542,21 +545,21 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        let document = self.documents_opened;
-        let directory = self.path.as_deref().and_then(Path::parent).map_or_else(
+        let document = self.target.document();
+        let directory = self.target.path().and_then(Path::parent).map_or_else(
             || std::env::current_dir().unwrap_or_default(),
             Path::to_path_buf,
         );
         let name = self
-            .path
-            .as_deref()
+            .target
+            .path()
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned());
         let chosen = cx.prompt_for_new_path(&directory, name.as_deref());
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
             this.update_in(cx, |editor, window, cx| match chosen {
-                Ok(Ok(Some(_))) if editor.documents_opened != document => {
+                Ok(Ok(Some(_))) if !editor.target.is_current(document) => {
                     editor.report(
                         "Not saved: another document was opened during Save As".to_owned(),
                         cx,
@@ -603,7 +606,7 @@ impl Editor {
 
     /// The file the text is saved to, if any.
     pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+        self.target.path()
     }
 
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -618,7 +621,7 @@ impl Editor {
     /// counts as a revision, the file is read again and compared.
     fn has_unsaved_edits(&self, path: &Path) -> bool {
         self.buffer.revision() != self.saved_revision
-            && !read_file_as(path, Some(self.format.encoding))
+            && !read_file_as(path, Some(self.target.format().encoding))
                 .is_ok_and(|file| file.buffer.text() == self.buffer.text())
     }
 
@@ -637,7 +640,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.path.clone() else {
+        let Some(path) = self.target.path().map(Path::to_path_buf) else {
             self.report("Save the file before reopening it".to_owned(), cx);
             return;
         };
@@ -650,7 +653,7 @@ impl Editor {
         }
         let next = TextEncoding::ALL
             .iter()
-            .position(|&encoding| encoding == self.format.encoding)
+            .position(|&encoding| encoding == self.target.format().encoding)
             .map_or(TextEncoding::Utf8, |index| {
                 TextEncoding::ALL[(index + 1) % TextEncoding::ALL.len()]
             });
@@ -664,7 +667,7 @@ impl Editor {
     /// that the file's encoding cannot represent. It goes where that save
     /// went, else to the file's path, else through the save dialog.
     fn save_as_utf8(&mut self, _: &SaveAsUtf8, window: &mut Window, cx: &mut Context<Self>) {
-        match self.utf8_offer.clone().or_else(|| self.path.clone()) {
+        match self.target.utf8_destination() {
             Some(path) => self.write_to(path, FileFormat::default(), window, cx),
             None => self.prompt_save(FileFormat::default(), window, cx),
         }
@@ -672,10 +675,11 @@ impl Editor {
 
     /// Cancels the offer in the status line; a read-only warning stays.
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
-        self.utf8_offer = None;
+        self.target.withdraw_offer();
+        let format = self.target.format();
         self.status = self
             .read_only
-            .map_or_default(|reason| read_only_warning(reason, self.format))
+            .map_or_default(|reason| read_only_warning(reason, format))
             .into();
         cx.notify();
     }
@@ -685,7 +689,7 @@ impl Editor {
         let Some(reason) = self.read_only else {
             return false;
         };
-        self.report(read_only_warning(reason, self.format), cx);
+        self.report(read_only_warning(reason, self.target.format()), cx);
         true
     }
 
@@ -699,18 +703,15 @@ impl Editor {
     ) {
         self.saved_revision = document.buffer.revision();
         self.buffer = document.buffer;
-        self.format = document.format;
+        self.target.opened(path, document.format);
         self.read_only = document.read_only;
-        self.utf8_offer = None;
-        self.path = Some(path);
-        self.documents_opened += 1;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
         self.layout = None;
         window.set_window_title(&self.title());
         self.text_changed(window, cx);
         self.status = match self.read_only {
-            Some(reason) => read_only_warning(reason, self.format),
+            Some(reason) => read_only_warning(reason, self.target.format()),
             None => format!("Opened {}", self.path_display()),
         }
         .into();
@@ -719,7 +720,7 @@ impl Editor {
     /// Identifies what the view shows: the document and its revision. Each
     /// edit and each opened document gives a new key.
     pub fn content_key(&self) -> (u64, u64) {
-        (self.documents_opened, self.buffer.revision())
+        (self.target.document(), self.buffer.revision())
     }
 
     /// The first frame that showed the content with `key`, as GPUI numbers
@@ -755,32 +756,20 @@ impl Editor {
         let bytes = match pleat_files::encode(&self.buffer.text(), format) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.utf8_offer = Some(path);
+                self.target.refused(path);
                 self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
                 return;
             }
         };
         match std::fs::write(&path, bytes) {
             Ok(()) => {
-                self.format = format;
-                self.utf8_offer = None;
                 self.saved_revision = self.buffer.revision();
-                self.status = format!("Saved {} as {}", path.display(), self.format_name()).into();
-                self.path = Some(path);
+                self.status = format!("Saved {} as {}", path.display(), format_name(format)).into();
+                self.target.written(path, format);
                 window.set_window_title(&self.title());
                 cx.notify();
             }
             Err(error) => self.report(format!("Cannot save {}: {error}", path.display()), cx),
-        }
-    }
-
-    /// The encoding's name, and whether a BOM is written.
-    fn format_name(&self) -> String {
-        let name = self.format.encoding.name();
-        if self.format.bom {
-            format!("{name} with BOM")
-        } else {
-            name.to_owned()
         }
     }
 
@@ -790,8 +779,8 @@ impl Editor {
     }
 
     fn path_display(&self) -> String {
-        self.path
-            .as_deref()
+        self.target
+            .path()
             .map_or_else(String::new, |path| path.display().to_string())
     }
 
@@ -923,9 +912,12 @@ impl Editor {
         }
     }
 
+    /// Clears the status line, and with it a pending Save as UTF-8 offer:
+    /// the offer was for the text as it was.
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.marked_range = None;
         self.status = SharedString::default();
+        self.target.withdraw_offer();
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -986,6 +978,7 @@ impl Editor {
             eprintln!("pleat: rejected edit: {error}");
         }
         self.status = SharedString::default();
+        self.target.withdraw_offer();
         self.scroll_to_caret();
     }
 }
@@ -1208,7 +1201,7 @@ impl Editor {
         let position = format!(
             "Line {line}, {} lines  ·  {}{read_only}",
             self.buffer.line_count(),
-            self.format_name()
+            format_name(self.target.format())
         );
         if self.status.is_empty() {
             position.into()

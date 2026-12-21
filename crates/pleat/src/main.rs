@@ -7,6 +7,7 @@
 mod bench;
 mod caret;
 mod editor;
+mod save_target;
 mod smoke;
 
 use std::cell::RefCell;
