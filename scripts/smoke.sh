@@ -243,6 +243,8 @@ cp "$fixtures/shift_jis-lf.txt" "$work/unrepresentable-utf8.txt"
 iconv -f SHIFT_JIS -t UTF-8 "$fixtures/shift_jis-lf.txt" |
   sed '2s/^/\xc3\xa9/' >"$work/unrepresentable-utf8-expected.txt"
 run_case unrepresentable-utf8 "$work/unrepresentable-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/unrepresentable-utf8.script"
+cp "$fixtures/shift_jis-lf.txt" "$work/external-overwrite-utf8.txt"
+run_case external-overwrite-utf8 "$work/external-overwrite-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/external-overwrite-utf8.script"
 printf 'abc\n' >"$work/reopen-encoding.txt"
 printf 'X\x00abc\n' >"$work/reopen-encoding-expected.txt"
 run_case reopen-encoding "$work/reopen-encoding.txt" "$work/reopen-encoding-expected.txt" "$here/../tests/smoke/reopen-encoding.script"

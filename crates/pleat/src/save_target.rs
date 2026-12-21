@@ -30,6 +30,9 @@ pub struct SaveTarget {
     /// Where a save went that the format could not represent. Save as
     /// UTF-8 goes there: after Save As, that is not the document's path.
     utf8_offer: Option<PathBuf>,
+    /// Whether the refused save was an explicit overwrite of a file that
+    /// changed on disk (Alt+O): Save as UTF-8 then overwrites it too.
+    utf8_overwrite: bool,
     /// How many documents were opened, so that the answer of a dialog asked
     /// for an earlier one is recognized.
     document: u64,
@@ -109,8 +112,14 @@ impl SaveTarget {
 
     /// A save to `path` was refused because the format cannot represent the
     /// text: Save as UTF-8 now goes there.
-    pub fn refused(&mut self, path: PathBuf) {
+    pub fn refused(&mut self, path: PathBuf, overwrite: bool) {
         self.utf8_offer = Some(path);
+        self.utf8_overwrite = overwrite;
+    }
+
+    /// Whether Save as UTF-8 answers an explicit overwrite.
+    pub fn utf8_overwrite(&self) -> bool {
+        self.utf8_offer.is_some() && self.utf8_overwrite
     }
 
     /// The offer is gone: the user cancelled it or changed the text.
@@ -187,17 +196,29 @@ mod tests {
     }
 
     #[test]
+    fn save_as_utf8_answers_an_overwrite_as_an_overwrite() {
+        let mut target = SaveTarget::default();
+        target.refused(PathBuf::from("b.txt"), true);
+        assert!(target.utf8_overwrite());
+        target.refused(PathBuf::from("b.txt"), false);
+        assert!(!target.utf8_overwrite());
+        target.refused(PathBuf::from("b.txt"), true);
+        target.withdraw_offer();
+        assert!(!target.utf8_overwrite());
+    }
+
+    #[test]
     fn save_as_utf8_goes_where_the_refused_save_went() {
         let mut target = shift_jis_file();
         // Save As to b.txt is refused: F8 must not write a.txt.
-        target.refused(PathBuf::from("b.txt"));
+        target.refused(PathBuf::from("b.txt"), false);
         assert_eq!(target.utf8_destination(), Some(PathBuf::from("b.txt")));
     }
 
     #[test]
     fn an_edit_or_cancel_withdraws_the_offer() {
         let mut target = shift_jis_file();
-        target.refused(PathBuf::from("b.txt"));
+        target.refused(PathBuf::from("b.txt"), false);
         target.withdraw_offer();
         // F8 then has nothing to answer, and writes no file.
         assert_eq!(target.utf8_destination(), None);
@@ -222,7 +243,7 @@ mod tests {
     fn a_failed_write_keeps_the_path_and_format() -> io::Result<()> {
         let folder = folder("failed")?;
         let mut target = shift_jis_file();
-        target.refused(folder.join("b.txt"));
+        target.refused(folder.join("b.txt"), false);
         // F8 to a folder that does not exist: the write fails.
         let missing = folder.join("no-such-folder").join("b.txt");
         let result = target.save(missing, FileFormat::default(), "é\n", false);
@@ -251,7 +272,7 @@ mod tests {
         let folder = folder("written")?;
         let mut target = shift_jis_file();
         let b = folder.join("b.txt");
-        target.refused(b.clone());
+        target.refused(b.clone(), false);
         assert!(
             target
                 .save(b.clone(), FileFormat::default(), "é\n", false)
@@ -312,7 +333,7 @@ mod tests {
     #[test]
     fn opening_another_document_withdraws_the_offer() {
         let mut target = shift_jis_file();
-        target.refused(PathBuf::from("b.txt"));
+        target.refused(PathBuf::from("b.txt"), false);
         target.opened(
             PathBuf::from("other.txt"),
             FileFormat::default(),

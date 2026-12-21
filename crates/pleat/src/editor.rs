@@ -796,7 +796,11 @@ impl Editor {
     /// user did not just try to save.
     fn save_as_utf8(&mut self, _: &SaveAsUtf8, window: &mut Window, cx: &mut Context<Self>) {
         match self.target.utf8_destination() {
-            Some(path) => self.write_to(path, FileFormat::default(), false, window, cx),
+            Some(path) => {
+                // An Alt+O refused for its encoding stays an overwrite.
+                let overwrite = self.target.utf8_overwrite();
+                self.write_to(path, FileFormat::default(), overwrite, window, cx);
+            }
             None => self.report(
                 "F8 answers a save that was refused: save first".to_owned(),
                 cx,
@@ -924,7 +928,7 @@ impl Editor {
             Err(SaveError::Unrepresentable(error)) => {
                 self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
                 // After the report, which withdraws any earlier offer.
-                self.target.refused(path);
+                self.target.refused(path, overwrite);
             }
             Err(SaveError::Write(error)) => {
                 // The text stays unsaved, so nothing is lost: R-011.
