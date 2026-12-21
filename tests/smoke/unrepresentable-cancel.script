@@ -1,0 +1,13 @@
+# A save whose text the file's encoding cannot represent aborts before the
+# file is touched, names the character and its line, and offers Save as UTF-8
+# or cancel (R-008, plan increment 8a). scripts/smoke.sh opens a Shift_JIS
+# file and checks that its bytes are unchanged at the end.
+
+expect-status Shift_JIS
+key down
+type é
+key ctrl-s
+expect-status 'é' (U+00E9) on line 2 cannot be saved as Shift_JIS. F8: save as UTF-8, Esc: cancel
+key escape
+expect-status-not F8
+close

@@ -1,0 +1,11 @@
+# F6 reopens the file with the next encoding, and a save keeps that encoding
+# (R-008, plan increment 8a). scripts/smoke.sh opens the UTF-8 bytes
+# `abc\n`, which F6 reads as two UTF-16LE characters, and compares the saved
+# bytes: `X` in UTF-16LE, then the file as it was.
+
+expect-status UTF-8
+key f6
+expect-status UTF-16LE
+type X
+key ctrl-s
+close

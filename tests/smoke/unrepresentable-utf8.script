@@ -1,0 +1,11 @@
+# Save as UTF-8 after a refused save writes the text as UTF-8 (R-008, plan
+# increment 8a). scripts/smoke.sh opens a Shift_JIS file and compares the
+# saved bytes with the text in UTF-8.
+
+key down
+type é
+key ctrl-s
+expect-status cannot be saved as Shift_JIS
+key f8
+expect-status UTF-8
+close

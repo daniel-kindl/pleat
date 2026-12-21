@@ -112,6 +112,27 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     });
 }
 
+/// Opens `path` inside the open file's folder, so the step never touches a
+/// file elsewhere.
+fn open_beside(run: &Run, path: &str, window: &mut Window, cx: &mut App) {
+    run.editor.update(cx, |editor, cx| {
+        let folder = editor.path().and_then(Path::parent).map(Path::to_path_buf);
+        let path = folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path));
+        editor.open_path(path, window, cx);
+    });
+}
+
+/// Checks that the status line contains `text`, or with `contains` false,
+/// that it does not.
+fn expect_status(run: &Run, text: &str, contains: bool, cx: &App) -> Result<(), String> {
+    let status = run.editor.read(cx).status();
+    if status.contains(text) == contains {
+        Ok(())
+    } else {
+        Err(format!("the status line is {status:?}"))
+    }
+}
+
 fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<Flow, String> {
     match step {
         Step::Compositor(expected) => {
@@ -207,13 +228,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
                 ));
             }
         }
-        Step::Open(path) => run.editor.update(cx, |editor, cx| {
-            // Inside the open file's folder, so the step never touches a
-            // file elsewhere.
-            let folder = editor.path().and_then(Path::parent).map(Path::to_path_buf);
-            let path = folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path));
-            editor.open_path(path, window, cx);
-        }),
+        Step::Open(path) => open_beside(run, path, window, cx),
+        Step::ExpectStatus(text) => expect_status(run, text, true, cx)?,
+        Step::ExpectStatusNot(text) => expect_status(run, text, false, cx)?,
         Step::Close => window.remove_window(),
     }
     Ok(Flow::Next)
