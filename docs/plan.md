@@ -181,9 +181,9 @@ Depends on: 7a, 7c (it benchmarks word movement)
 Tests first: an injected regression: a pull request on a scratch branch that makes one kernel benchmark > 5 % slower in instruction count; CI flags it. A change of ≤ 5 % passes. Three negative cases of the exception path: a `docs/perf-exceptions.md` row without a rationale, a row with a rationale but without the owner's approval, and an approved row for another metric (such as binary size); each leaves the job failing. The existing size-gate tests (`scripts/test-gates.sh`) cover the same path, extended to the new metric.
 Work: iai-callgrind benchmarks of the kernel (insert and delete in the 10,000-line fixture, grapheme and word movement, undo of 1,000 edits), run in Linux CI on every pull request against the `main` baseline; > 5 % worse fails the job unless `docs/perf-exceptions.md` has a row for that metric and pull request with the owner's approval, through the size gate's exception path; `scripts/perf-exception.sh`, which today ignores the metric, learns to match it. iai-callgrind and valgrind versions follow the 14-day rule; a new exception needs the owner.
 Verification: the injected-regression run is flagged, then closed unmerged; the gate passes on 7d's own pull request.
-Needs OK: a required-check change on `main` (adding the job as a required check is a branch-protection change).
+Needs OK: a required-check change on `main` (adding the job as a required check is a branch-protection change). Given 2026-12-21.
 
-Done (2026-12-21): 7a–7d merged (#37, #38, #40, #41). AC-005 and AC-006 are PASS. The `instructions` CI job runs on every pull request; the injected +10 % regression in scratch pull request #42 was flagged and closed unmerged. Making the job a required check waits for the owner's OK.
+Done (2026-12-21): 7a–7d merged (#37, #38, #40, #41). AC-005 and AC-006 are PASS. The `instructions` CI job runs on every pull request; the injected +10 % regression in scratch pull request #42 was flagged and closed unmerged. With the owner's OK (2026-12-21), `instructions` is a required check on `main`, next to `rust (ubuntu-22.04)`, `rust (windows-latest)` and `validate`.
 
 ### 8. Files and persistence (R-008, R-009, R-010a, R-011, R-047)
 Depends on: 7
@@ -204,7 +204,7 @@ Depends on: 8a
 Tests first: a save writes a temporary file in the target directory, flushes it and renames it over the target; the file's permissions are kept (Unix mode; on Windows the attributes `ReplaceFileW` keeps); killing the process at each point of a save (a test hook between write, flush and rename, and a loop of kills at random times in a child process) leaves either the old or the new file complete, never a mix, and no stray temporary file is mistaken for the document; a read-only path, a permission error and a full disk (a small tmpfs on Linux in CI) each keep the buffer dirty, give an error that names the path and the reason, and offer Save As; Save As to a writable path then succeeds. 8d tests that such a buffer is also recoverable.
 Work: `pleat-files::save` with the temporary-file protocol; on Windows `ReplaceFileW` for an existing target and `MoveFileExW` for a new one; the editor keeps the buffer dirty on failure, says why in the status line and offers Save As by key.
 Verification: `cargo test -p pleat-files` on Linux and Windows CI; the kill loop on Linux.
-Needs OK: `ReplaceFileW` has no safe wrapper in std, so the slice needs the owner to extend the `pleat-os` unsafe exception (AGENTS.md, today clock and input only) to file replacement. Without it, the slice stops before the Windows part.
+Needs OK: `ReplaceFileW` has no safe wrapper in std, so the slice extends the `pleat-os` unsafe exception (AGENTS.md, today clock and input only) to file replacement. Given by the owner 2026-12-21.
 
 #### 8c. Undo budget (R-010a)
 Depends on: none in 8 (kernel only)
@@ -232,7 +232,7 @@ Depends on: none in 8
 Tests first: a second launch with a file argument forwards it to the running process and exits; after the first process is killed, the next launch becomes the running process (no lock file); forwarding works from a read-only installation directory; a failed forward shows an error and writes no shared state; separate installation directories are independent; within one process one canonical path maps to one buffer.
 Work: an endpoint keyed by the hash of the canonical installation path. Linux: an abstract Unix domain socket; both peers check `SO_PEERCRED` before any application data and close connections from other users; if another user holds the endpoint, the launch shows an error and does not run. Windows: a named pipe whose security descriptor allows only the current user. The credential and pipe calls go in `pleat-os`. Whichever of 8e and 8f merges second also carries AC-047's two-installation test: the same file open from two installation directories, saved in one, shows R-011's behavior in the other.
 Verification: tests on Linux and Windows CI. The other-user case runs on Linux CI with a second local user (`sudo useradd`); on Windows it runs on the notebook if the owner allows a second local account, else it becomes a release-gate check.
-Needs OK: `SO_PEERCRED` and the pipe's security descriptor have no safe API in std, so the slice needs the owner to extend the `pleat-os` unsafe exception to this IPC. A second local user on the Windows notebook only if the owner wants that case run before the release gates.
+Needs OK: `SO_PEERCRED` and the pipe's security descriptor have no safe API in std, so the slice extends the `pleat-os` unsafe exception to this IPC (given by the owner 2026-12-21). A second local user on the Windows notebook only if the owner wants that case run before the release gates.
 
 ## Phase C: plugin platform (detail after increment 6 and 5)
 
