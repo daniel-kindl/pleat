@@ -6,7 +6,18 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
-use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW};
+use std::fs::File;
+use std::os::windows::io::FromRawHandle;
+
+use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Storage::FileSystem::{
+    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    ReplaceFileW,
+};
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_X,
@@ -122,4 +133,65 @@ pub fn move_new_file(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// A protected access list: full access for the file's owner and for the
+/// system, nothing inherited from the folder.
+const PRIVATE_FILE: &str = "D:P(A;;FA;;;OW)(A;;FA;;;SY)";
+
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    let sddl: Vec<u16> = PRIVATE_FILE.encode_utf16().chain(Some(0)).collect();
+    let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: `sddl` is a NUL-terminated UTF-16 string that lives until the
+    // call returns; `descriptor` is a valid place for the returned pointer,
+    // and the size output may be null.
+    let converted = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &raw mut descriptor,
+            ptr::null_mut(),
+        )
+    } != 0;
+    if !converted {
+        return Err(io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(u32::MAX),
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    let name = wide(path);
+    #[allow(unsafe_code)]
+    // SAFETY: `name` is a NUL-terminated UTF-16 string and `attributes`
+    // points to the descriptor converted above; both live until the call
+    // returns. The template handle may be null.
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &raw const attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        )
+    };
+    let created = if handle == INVALID_HANDLE_VALUE {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(handle)
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: `descriptor` was allocated by the conversion above with
+    // LocalAlloc, is freed once, and is not used after this.
+    unsafe {
+        LocalFree(descriptor);
+    }
+    let handle = created?;
+    #[allow(unsafe_code)]
+    // SAFETY: `handle` is a valid file handle that CreateFileW just
+    // returned; the File becomes its only owner and closes it.
+    Ok(unsafe { File::from_raw_handle(handle) })
 }

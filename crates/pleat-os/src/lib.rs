@@ -52,6 +52,18 @@ pub fn replace_file(
     platform::replace_file(target, replacement, backup)
 }
 
+/// Creates the new file `path` for writing, readable and writable by its
+/// owner and the system only, whatever the folder's inherited permissions
+/// say: the temporary file of a save that replaces a private document.
+///
+/// # Errors
+///
+/// The OS error, also when a file at `path` exists.
+#[cfg(windows)]
+pub fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    platform::create_private_file(path)
+}
+
 /// Moves `from` to the new path `to` and flushes the move to disk:
 /// `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. It does not replace a file
 /// at `to`.

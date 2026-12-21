@@ -121,34 +121,46 @@ fn folder_of(target: &Path) -> &Path {
     }
 }
 
-/// Creates a new temporary file next to `target`. When it replaces an
-/// existing file, only the owner may read it until it takes the file's
-/// mode: a crash must not leave a private text readable by others.
+/// Creates a new temporary file next to `target`. Its name is short and
+/// does not repeat the document's, so a name at the file system's length
+/// limit still leaves room for it. When it replaces an existing file, only
+/// the owner may read it until it takes the file's permissions: a crash
+/// must not leave a private text readable by others.
 fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)> {
-    let name = target
-        .file_name()
-        .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
     loop {
         let number = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
         let temporary = folder_of(target).join(format!(
-            ".{name}.{}.{number}{TEMPORARY_SUFFIX}",
+            ".pleat-{}-{number}{TEMPORARY_SUFFIX}",
             std::process::id()
         ));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if existing {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        #[cfg(not(unix))]
-        let _ = existing;
-        match options.open(&temporary) {
+        match create_new(&temporary, existing) {
             Ok(file) => return Ok((temporary, file)),
             // A leftover of an earlier crash of a process with the same id.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
+    }
+}
+
+#[cfg(unix)]
+fn create_new(path: &Path, private: bool) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    if private {
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// A private file gets an owner-only access list. `ReplaceFileW` then gives
+/// the new file the old file's access list.
+#[cfg(windows)]
+fn create_new(path: &Path, private: bool) -> io::Result<File> {
+    if private {
+        pleat_os::create_private_file(path)
+    } else {
+        OpenOptions::new().write(true).create_new(true).open(path)
     }
 }
 
@@ -620,6 +632,48 @@ mod tests {
             assert_eq!(fs::read(&file)?, b"old");
             assert_eq!(temporaries(&folder)?, Vec::<PathBuf>::new());
         }
+        fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn a_name_at_the_length_limit_still_saves() -> io::Result<()> {
+        let folder = folder("long-name")?;
+        // 255 bytes, the limit of ext4 and NTFS for one name.
+        let file = folder.join(format!("{}.txt", "n".repeat(251)));
+        save(&file, b"new")?;
+        save(&file, b"newer")?;
+        assert_eq!(fs::read(&file)?, b"newer");
+        fs::remove_dir_all(folder)
+    }
+
+    /// The temporary file of a save over an existing file has a protected,
+    /// owner-only access list, whatever the folder grants. `icacls` lists
+    /// it; the names are those of an English Windows, as on CI.
+    #[cfg(windows)]
+    #[test]
+    fn a_temporary_file_is_private_until_it_replaces_the_file() -> io::Result<()> {
+        let folder = folder("private")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        let mut listings = Vec::new();
+        save_with(&file, b"new", &mut |step| {
+            if step == Step::Written {
+                for temporary in temporaries(&folder)? {
+                    let output = std::process::Command::new("icacls")
+                        .arg(&temporary)
+                        .output()?;
+                    listings.push(String::from_utf8_lossy(&output.stdout).into_owned());
+                }
+            }
+            Ok(())
+        })?;
+        assert_eq!(listings.len(), 1);
+        let listing = &listings[0];
+        assert!(listing.contains("OWNER RIGHTS:(F)"), "{listing}");
+        for broad in ["Users", "Everyone", "Authenticated Users"] {
+            assert!(!listing.contains(broad), "{listing}");
+        }
+        assert_eq!(fs::read(&file)?, b"new");
         fs::remove_dir_all(folder)
     }
 }
