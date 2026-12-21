@@ -101,6 +101,18 @@ pub fn file_id(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
     platform::file_id(file)
 }
 
+/// The volume serial number and the file id of the file at `path` itself:
+/// a symbolic link or other reparse point there is not followed, so it has
+/// its own id, never the id of the file it points to.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(windows)]
+pub fn file_id_at(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
+    platform::file_id_at(path)
+}
+
 /// Moves `from` to the new path `to` and flushes the move to disk:
 /// `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. It does not replace a file
 /// at `to`.
@@ -176,5 +188,28 @@ mod tests {
         assert!(second >= first);
         // The same clock as Instant: the two spans agree within 5 ms.
         assert!((second - first).abs_diff(elapsed) < 5_000_000);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_id_at_a_link_is_the_links_own() -> std::io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("pleat-os-id-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        let file = folder.join("file.txt");
+        let link = folder.join("link.txt");
+        std::fs::write(&file, "text")?;
+        let _ = std::fs::remove_file(&link);
+        match std::os::windows::fs::symlink_file(&file, &link) {
+            // Symbolic links need Developer Mode or an elevated process.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::fs::remove_dir_all(&folder)?;
+                return Ok(());
+            }
+            result => result?,
+        }
+        let file_id = super::file_id(&std::fs::File::open(&file)?)?;
+        assert_eq!(super::file_id_at(&file)?, file_id);
+        assert_ne!(super::file_id_at(&link)?, file_id);
+        std::fs::remove_dir_all(&folder)
     }
 }

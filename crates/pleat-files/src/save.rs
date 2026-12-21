@@ -310,7 +310,7 @@ fn identity(file: &File) -> io::Result<Identity> {
 
 #[cfg(windows)]
 fn identity_at(path: &Path) -> io::Result<Identity> {
-    pleat_os::file_id(&File::open(path)?)
+    pleat_os::file_id_at(path)
 }
 
 /// Fails unless the file at `path` is the temporary file this save wrote.
