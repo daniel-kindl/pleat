@@ -261,3 +261,73 @@ fn a_link_that_goes_gives_a_hint() -> io::Result<()> {
     fs::remove_dir_all(root)?;
     fs::remove_dir_all(elsewhere)
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_whose_file_is_missing_is_watched_where_the_file_was() -> io::Result<()> {
+    let root = folder("watch-dangling")?;
+    let elsewhere = folder("watch-dangling-target")?;
+    let target = elsewhere.join("real.txt");
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&target, &link)?;
+    assert_eq!(
+        super::watched_file(&link),
+        Some(fs::canonicalize(&elsewhere)?.join("real.txt"))
+    );
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&link, move || {
+        sender.send(()).ok();
+    })?;
+    std::thread::sleep(Duration::from_millis(100));
+    while hints.try_recv().is_ok() {}
+    fs::write(&target, "back")?;
+    hints
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| io::Error::other("no hint when the link's file came back"))?;
+    drop(watch);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(elsewhere)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_through_a_link_pointed_elsewhere_meanwhile_is_refused() -> io::Result<()> {
+    let root = folder("save-retarget")?;
+    let first = root.join("first.txt");
+    let second = root.join("second.txt");
+    fs::write(&first, "first")?;
+    fs::write(&second, "second")?;
+    let link = root.join("link.txt");
+    std::os::unix::fs::symlink(&first, &link)?;
+    let known = Known::at(&link)?;
+    let error = crate::save::save_checked_with(&link, b"mine", known, &mut |step| {
+        if step == crate::save::Step::Flushed {
+            fs::remove_file(&link)?;
+            std::os::unix::fs::symlink(&second, &link)?;
+        }
+        Ok(())
+    })
+    .err()
+    .ok_or_else(|| io::Error::other("the save went through"))?;
+    assert!(super::is_changed_on_disk(&error));
+    assert_eq!(fs::read(&first)?, b"first");
+    assert_eq!(fs::read(&second)?, b"second");
+    // No temporary file is left.
+    assert_eq!(fs::read_dir(&root)?.count(), 3);
+    fs::remove_dir_all(root)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fifo_in_place_of_the_file_is_not_read() -> io::Result<()> {
+    let root = folder("read-fifo")?;
+    let fifo = root.join("fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status()?;
+    assert!(made.success(), "mkfifo: {made}");
+    // Without a writer, a blocking open would wait for ever.
+    let error = super::read(&fifo)
+        .err()
+        .ok_or_else(|| io::Error::other("a FIFO was read"))?;
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    fs::remove_dir_all(root)
+}

@@ -125,6 +125,11 @@ fn save_steps(
             {
                 return Err(crate::external::changed_on_disk());
             }
+            // A link pointed elsewhere meanwhile: the save would go to the
+            // file it pointed to, no longer the path's.
+            if resolve(path).ok().as_deref() != Some(target.as_path()) {
+                return Err(crate::external::changed_on_disk());
+            }
             // Windows moves only a file nobody holds. Its file ids carry a
             // sequence number, so a file made later never gets this one's.
             #[cfg(windows)]
@@ -166,7 +171,7 @@ fn save_steps(
 }
 
 /// The file to replace: the target of a symbolic link, else `path`.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(resolved) => Ok(resolved),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

@@ -106,7 +106,7 @@ impl Editor {
             self.external.watch = None;
             return;
         };
-        let resolved = std::fs::canonicalize(&path).ok();
+        let resolved = pleat_files::external::watched_file(&path);
         if self
             .external
             .watch

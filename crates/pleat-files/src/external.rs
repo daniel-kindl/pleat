@@ -87,7 +87,7 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
     use std::io::Read;
     let mut bytes = Vec::new();
     for _ in 0..3 {
-        let mut file = File::open(path)?;
+        let mut file = open_regular(path)?;
         let before = Stamp::of_file(&file)?;
         bytes.clear();
         file.read_to_end(&mut bytes)?;
@@ -96,6 +96,43 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
         }
     }
     Ok((bytes, Known::Unknown))
+}
+
+/// Opens a regular file for reading. A FIFO or a device, such as one put
+/// where the file was, must neither block the open nor be read.
+fn open_regular(path: &Path) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(pleat_os::OPEN_WITHOUT_WAITING);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+/// The file a watch on `path` follows: the target of a link, also of one
+/// whose file is missing now, so the watch sees it come back; None when
+/// that cannot be known.
+#[must_use]
+pub fn watched_file(path: &Path) -> Option<PathBuf> {
+    if let Ok(resolved) = fs::canonicalize(path) {
+        return Some(resolved);
+    }
+    let link = fs::read_link(path).ok()?;
+    let link = match path.parent() {
+        Some(folder) if link.is_relative() => folder.join(link),
+        _ => link,
+    };
+    let folder = fs::canonicalize(link.parent()?).ok()?;
+    Some(folder.join(link.file_name()?))
 }
 
 /// The reason of a checked save that found the file changed on disk.
@@ -163,7 +200,7 @@ impl FileWatch {
         // The file a save replaces: the target of a link, with its name as
         // the file system spells it, which events use. The path itself too:
         // a link can be deleted or pointed elsewhere.
-        let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let resolved = watched_file(path).unwrap_or_else(|| path.to_path_buf());
         let mut folders: Vec<PathBuf> = Vec::new();
         let mut names: Vec<std::ffi::OsString> = Vec::new();
         for watched in [resolved.as_path(), path] {
