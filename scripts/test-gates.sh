@@ -50,11 +50,15 @@ for arg in "$@"; do
 done
 [[ -n "$home" ]] || exit 92
 mkdir -p "$home"
+# Each run must happen in its own tree: the base run in gate-base, the head
+# run in gate-head.
 if [[ -n "$save" ]]; then
+  [[ "$PWD" == */gate-base ]] || exit 94
   printf 'kernel::kernel::move_by_word start:\n  Instructions:  %s|N/A\n' "${BASE_IR:-100}"
   echo "${BASE_IR:-100}" > "$home/base"
   exit 0
 fi
+[[ "$PWD" == */gate-head ]] || exit 95
 [[ -z "${HEAD_FAIL:-}" ]] || exit "$HEAD_FAIL"
 ir="${HEAD_IR:-100}"
 if [[ -z "$baseline" ]]; then
