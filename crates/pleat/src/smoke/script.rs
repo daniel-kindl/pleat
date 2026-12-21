@@ -39,7 +39,13 @@
 //!   last saved (its revision is the same).
 //! - `expect-modified`: the text has changed since then, as after a failed
 //!   save.
+//! - `expect-start <text>`: the text starts with `text`.
+//! - `wait <milliseconds>`: waits this long, drawing frames.
+//! - `wait-for-checkpoint`: waits until a recovery checkpoint is written
+//!   after this step starts.
 //! - `close`: closes the window. It must be the last step.
+//! - `crash`: ends the process at once, as a crash or a kill does: no
+//!   cleanup runs. It may be the last step in place of `close`.
 //!
 //! Empty lines and lines that start with `#` are ignored.
 
@@ -71,7 +77,11 @@ pub enum Step {
     ExpectStatusNot(String),
     ExpectUnmodified,
     ExpectModified,
+    ExpectStart(String),
+    Wait(u64),
+    WaitForCheckpoint,
     Close,
+    Crash,
 }
 
 impl fmt::Display for Step {
@@ -104,7 +114,11 @@ impl fmt::Display for Step {
             Self::ExpectStatusNot(text) => write!(formatter, "expect-status-not {text}"),
             Self::ExpectUnmodified => write!(formatter, "expect-unmodified"),
             Self::ExpectModified => write!(formatter, "expect-modified"),
+            Self::ExpectStart(text) => write!(formatter, "expect-start {text}"),
+            Self::Wait(milliseconds) => write!(formatter, "wait {milliseconds}"),
+            Self::WaitForCheckpoint => write!(formatter, "wait-for-checkpoint"),
             Self::Close => write!(formatter, "close"),
+            Self::Crash => write!(formatter, "crash"),
         }
     }
 }
@@ -124,8 +138,8 @@ impl fmt::Display for ParseError {
     }
 }
 
-/// Parses a smoke script. The script must end with `close`, and `close`
-/// must not appear before the end.
+/// Parses a smoke script. The script must end with `close` or `crash`, and
+/// neither may appear before the end.
 pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     let mut steps = Vec::new();
     let mut last_line = 0;
@@ -137,17 +151,20 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             continue;
         }
         let error = |message: String| ParseError { line, message };
-        if steps.last() == Some(&Step::Close) {
-            return Err(error("a step after close".to_owned()));
+        if let Some(last @ (Step::Close | Step::Crash)) = steps.last() {
+            return Err(error(format!("a step after {last}")));
         }
         let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
-        if let Some(step) = text_step(command, argument) {
+        if let Some(step) = text_step(command, argument).or_else(|| bare_step(text)) {
             steps.push(step);
             continue;
         }
         let step = match command {
-            "commit" if argument.is_empty() => Step::Commit,
-            "wait-for-click" if argument.is_empty() => Step::WaitForClick,
+            "wait" => Step::Wait(
+                argument
+                    .parse()
+                    .map_err(|_| error(format!("wait needs milliseconds, got {argument:?}")))?,
+            ),
             "expect-marked-pieces" => Step::ExpectMarkedPieces(argument.parse().map_err(|_| {
                 error(format!(
                     "expect-marked-pieces needs a count, got {argument:?}"
@@ -206,24 +223,21 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
                     })?;
                 Step::Resize(width, height)
             }
-            "expect-unmodified" if argument.is_empty() => Step::ExpectUnmodified,
-            "expect-modified" if argument.is_empty() => Step::ExpectModified,
-            "close" if argument.is_empty() => Step::Close,
             "caret" | "click" => {
                 return Err(error(format!("{command} needs one caret name")));
             }
             "compositor" | "type" | "key" | "compose" | "open" | "expect-status"
-            | "expect-status-not" => {
+            | "expect-status-not" | "expect-start" => {
                 return Err(error(format!("{command} needs an argument")));
             }
             _ => return Err(error(format!("unknown step {text:?}"))),
         };
         steps.push(step);
     }
-    if steps.last() != Some(&Step::Close) {
+    if !matches!(steps.last(), Some(Step::Close | Step::Crash)) {
         return Err(ParseError {
             line: last_line,
-            message: "the script must end with close".to_owned(),
+            message: "the script must end with close or crash".to_owned(),
         });
     }
     Ok(steps)
@@ -240,9 +254,24 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "open" => Step::Open,
         "expect-status" => Step::ExpectStatus,
         "expect-status-not" => Step::ExpectStatusNot,
+        "expect-start" => Step::ExpectStart,
         _ => return None,
     };
     (!argument.is_empty()).then(|| make(argument.to_owned()))
+}
+
+/// A step without an argument, if `text` is one.
+fn bare_step(text: &str) -> Option<Step> {
+    Some(match text {
+        "commit" => Step::Commit,
+        "wait-for-click" => Step::WaitForClick,
+        "expect-unmodified" => Step::ExpectUnmodified,
+        "expect-modified" => Step::ExpectModified,
+        "wait-for-checkpoint" => Step::WaitForCheckpoint,
+        "close" => Step::Close,
+        "crash" => Step::Crash,
+        _ => return None,
+    })
 }
 
 /// A caret name: letters, digits, `-` and `_`.
@@ -265,7 +294,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -292,6 +321,9 @@ mod tests {
                 Step::ExpectStatusNot("F8".to_owned()),
                 Step::ExpectUnmodified,
                 Step::ExpectModified,
+                Step::ExpectStart("Xline".to_owned()),
+                Step::Wait(6000),
+                Step::WaitForCheckpoint,
                 Step::Close,
             ])
         );
@@ -331,8 +363,14 @@ mod tests {
                 "resize needs a width and a height, got \"0 10\"",
             ),
             ("close\nkey a", 2, "a step after close"),
-            ("key a\n", 1, "the script must end with close"),
-            ("", 0, "the script must end with close"),
+            ("key a\n", 1, "the script must end with close or crash"),
+            ("", 0, "the script must end with close or crash"),
+            ("crash\nclose", 2, "a step after crash"),
+            (
+                "wait soon\nclose",
+                1,
+                "wait needs milliseconds, got \"soon\"",
+            ),
         ];
         for (source, line, message) in cases {
             assert_eq!(

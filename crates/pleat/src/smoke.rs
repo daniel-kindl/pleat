@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, MouseButton, MouseDownEvent,
@@ -57,6 +57,7 @@ pub fn start(steps: Vec<Step>, editor: Entity<Editor>, outcome: Outcome, window:
         carets: RefCell::new(HashMap::new()),
         resizing: RefCell::new(None),
         clicks_before: RefCell::new(None),
+        waiting: RefCell::new(None),
     });
     schedule(run, 0, window);
 }
@@ -74,6 +75,15 @@ struct Run {
     /// The editor's mouse press and release counts when a `wait-for-click`
     /// step started.
     clicks_before: RefCell<Option<(u64, u64)>>,
+    /// When a `wait` step ends, or the checkpoint count when a
+    /// `wait-for-checkpoint` step started.
+    waiting: RefCell<Option<Waiting>>,
+}
+
+#[derive(Clone, Copy)]
+enum Waiting {
+    Until(Instant),
+    CheckpointsAbove(u64),
 }
 
 /// What the driver does after a step.
@@ -145,6 +155,7 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
         Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
         Step::ExpectUnmodified => !editor.is_modified(),
         Step::ExpectModified => editor.is_modified(),
+        Step::ExpectStart(text) => editor.text_starts_with(text),
         _ => true,
     };
     if passed {
@@ -153,6 +164,8 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
         Err("the text changed".to_owned())
     } else if *step == Step::ExpectModified {
         Err("the text is unchanged".to_owned())
+    } else if let Step::ExpectStart(_) = step {
+        Err("the text starts otherwise".to_owned())
     } else {
         Err(format!("the status line is {status:?}"))
     }
@@ -248,12 +261,41 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::ExpectStatus(_)
         | Step::ExpectStatusNot(_)
         | Step::ExpectUnmodified
-        | Step::ExpectModified => {
+        | Step::ExpectModified
+        | Step::ExpectStart(_) => {
             expect_document_state(run, step, cx)?;
         }
+        Step::Wait(_) | Step::WaitForCheckpoint => return Ok(wait(run, step, cx)),
         Step::Close => window.remove_window(),
+        Step::Crash => {
+            eprintln!("smoke: crashing on purpose");
+            std::process::abort();
+        }
     }
     Ok(Flow::Next)
+}
+
+/// Waits for the time a `wait` step names, or for the next recovery
+/// checkpoint; the watchdog ends a wait that never ends.
+fn wait(run: &Run, step: &Step, cx: &App) -> Flow {
+    let checkpoints = run.editor.read(cx).checkpoints_written();
+    let mut waiting = run.waiting.borrow_mut();
+    let state = *waiting.get_or_insert(match step {
+        Step::Wait(milliseconds) => {
+            Waiting::Until(Instant::now() + Duration::from_millis(*milliseconds))
+        }
+        _ => Waiting::CheckpointsAbove(checkpoints),
+    });
+    let done = match state {
+        Waiting::Until(end) => Instant::now() >= end,
+        Waiting::CheckpointsAbove(before) => checkpoints > before,
+    };
+    if done {
+        *waiting = None;
+        Flow::Next
+    } else {
+        Flow::Again
+    }
 }
 
 /// Scrolls the mouse wheel over the text by `lines`.

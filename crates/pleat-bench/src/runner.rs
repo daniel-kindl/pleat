@@ -534,10 +534,23 @@ impl Runner<'_> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("{}: {error}", events.display())),
         }
+        // A recovery store of its own per launch (plan increment 8d): a
+        // launch the harness ended must not leave an offer in the next one.
+        let recovery = self.options.work_dir.join(format!(
+            "recovery-{}-{}",
+            std::process::id(),
+            self.launches
+        ));
+        match fs::remove_dir_all(&recovery) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", recovery.display())),
+        }
         let protocol = &self.options.protocol;
         let mut command = Command::new(&self.options.app);
         command
             .env(EVENTS_ENV, &events)
+            .env("PLEAT_RECOVERY_DIR", &recovery)
             .env(MODE_ENV, mode.as_str())
             .env(COUNT_ENV, protocol.keystrokes.to_string())
             .env(INPUT_ENV, self.options.input.as_str())

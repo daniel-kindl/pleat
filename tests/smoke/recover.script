@@ -1,0 +1,15 @@
+# The launch after a crash offers the edits it left (plan increment 8d,
+# R-009, AC-009). scripts/smoke.sh crashes the first launch 6 s after its
+# last edit, then checks that the file is unchanged and that the crashed
+# session is gone once the edits are recovered.
+
+expect-status Unsaved edits of
+expect-status recover.txt from a crash: F9 recover, Shift+F9 discard
+expect-unmodified
+expect-start original text
+key f9
+expect-status Recovered the edits of
+expect-start edited original text
+expect-modified
+expect-status-not from a crash
+close

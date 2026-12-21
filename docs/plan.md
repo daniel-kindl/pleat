@@ -217,7 +217,7 @@ Needs OK: none.
 #### 8d. Recovery checkpoints (R-009 recovery)
 Depends on: 8b
 Tests first, headless with a controllable clock: a dirty document (also untitled) is checkpointed 2 s after the last edit, at most 5 s after any edit while typing goes on, and on focus loss; each checkpoint is flushed to disk; at the 256 MB cap, eviction removes checkpoints of closed or saved documents first, then older revisions of dirty documents, never the latest checkpoint of a dirty document; when eviction cannot free enough, the existing checkpoints stay, the new one is skipped, a warning names the documents whose latest edits are unprotected, and checkpointing resumes when space is free; the warning stays until then, and unrelated status messages do not replace it; a buffer whose save failed (8b) is still checkpointed and recoverable. E2E: kill the prototype 6 s after the last edit; the relaunch offers recovery with the latest text, and the original file is unchanged.
-Work: a checkpoint store in the per-user data directory (XDG data home on Linux, `%LOCALAPPDATA%` on Windows), one directory per installation; the editor's timers and focus hook; a recovery offer at launch (keys: recover or discard).
+Work: a checkpoint store in `data/recovery` in the installation directory (spec R-001, D-004: all recovery data stays under the installation directory; a store that cannot be written turns recovery off with a persistent warning), with one session per process and a lock that shows which sessions crashed; the editor's timers and focus hook; a recovery offer at launch (keys: recover or discard).
 Verification: tests; a smoke case with the kill and the recovery.
 Needs OK: none.
 

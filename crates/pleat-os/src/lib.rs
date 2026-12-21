@@ -193,12 +193,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_id_at_a_link_is_the_links_own() -> std::io::Result<()> {
-        let folder = std::env::temp_dir().join(format!("pleat-os-id-{}", std::process::id()));
-        std::fs::create_dir_all(&folder)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let folder =
+            std::env::temp_dir().join(format!("pleat-os-id-{}-{nanos}", std::process::id()));
+        // Created here, never reused: the test deletes only what it made.
+        std::fs::create_dir(&folder)?;
         let file = folder.join("file.txt");
         let link = folder.join("link.txt");
         std::fs::write(&file, "text")?;
-        let _ = std::fs::remove_file(&link);
         match std::os::windows::fs::symlink_file(&file, &link) {
             // Symbolic links need Developer Mode or an elevated process.
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {

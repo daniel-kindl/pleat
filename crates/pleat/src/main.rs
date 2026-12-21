@@ -113,7 +113,11 @@ fn open_window(
         ..WindowOptions::default()
     };
     let opening = cx.open_window(options, |window, cx| {
-        let editor = cx.new(|cx| Editor::new(document, path, cx));
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(document, path, editor::Recovery::start(), cx);
+            editor.watch(window, cx);
+            editor
+        });
         window.set_window_title(&editor.read(cx).title());
         // Focus before the first frame, so that frame accepts input.
         window.focus(&editor.focus_handle(cx), cx);

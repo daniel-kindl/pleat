@@ -39,6 +39,8 @@ and Windows:
 | F6 | Reopen the file with the next encoding (UTF-8, UTF-16LE, UTF-16BE, Windows-1252, Shift_JIS, GB18030, EUC-KR); refused with unsaved edits |
 | F8 | After a save the file's encoding cannot represent: save there as UTF-8 without a BOM. Does nothing once another message replaced the offer |
 | Esc | Dismiss the offer in the status line |
+| F9 | Recover the edits a crashed session left, offered in the status line at launch; refused with unsaved edits |
+| Shift+F9 | Discard the offered edits for good |
 | Ctrl+W | Close the window |
 
 Increment 7c added the word, line and page keys; the checklist items predate

@@ -430,13 +430,20 @@ mod tests {
 
     use super::{Step, TEMPORARY_SUFFIX, same_name, save, save_with};
 
-    /// A fresh, empty folder for one test.
+    /// A new, empty folder for one test. It is created here, never reused: a
+    /// folder that exists already is an error, so a test never deletes what
+    /// it did not make.
     fn folder(name: &str) -> io::Result<PathBuf> {
-        let folder = std::env::temp_dir().join(format!("pleat-save-{}-{name}", std::process::id()));
-        if folder.exists() {
-            fs::remove_dir_all(&folder)?;
-        }
-        fs::create_dir_all(&folder)?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "pleat-save-{}-{nanos}-{number}-{name}",
+            std::process::id()
+        ));
+        fs::create_dir(&folder)?;
         Ok(folder)
     }
 
