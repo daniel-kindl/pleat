@@ -69,7 +69,7 @@ fn move_by_grapheme(mut buffer: Buffer) -> Buffer {
 #[library_benchmark]
 #[bench::start(fixture_buffer(0))]
 fn move_by_word(mut buffer: Buffer) -> Buffer {
-    for _ in 0..2_000 {
+    for _ in 0..2_200 {
         buffer.move_word_right(false);
     }
     buffer
