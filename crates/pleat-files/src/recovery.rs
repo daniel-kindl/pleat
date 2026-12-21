@@ -215,6 +215,16 @@ impl Store {
     /// read-only installation.
     pub fn open(root: &Path, cap: u64) -> io::Result<Self> {
         create_private_folder(root, true)?;
+        // The store stays where it was asked for (R-001: under the
+        // installation): a link in place of it or of its parent would move
+        // every checkpoint somewhere else.
+        refuse_link(root)?;
+        if let Some(parent) = root
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            refuse_link(parent)?;
+        }
         let name = format!(
             "{}-{}",
             std::process::id(),
@@ -364,6 +374,7 @@ impl Store {
         revision: u64,
     ) -> io::Result<()> {
         let _store = self.lock_store()?;
+        real_folder(&orphan.session)?;
         let id = document.0;
         fs::rename(&orphan.file, self.session.join(file_name(id, revision)))?;
         sync_folder(&self.session)?;
@@ -415,6 +426,7 @@ impl Store {
     ///
     /// Fails when a checkpoint cannot be removed.
     pub fn discard(&self, orphan: &Orphan) -> io::Result<()> {
+        real_folder(&orphan.session)?;
         remove_document(&orphan.session, orphan.document, u64::MAX)?;
         self.remove_empty_sessions()
     }
@@ -488,14 +500,8 @@ impl Store {
         if session == self.session {
             return Ok(Some(State::Own));
         }
-        let lock = match File::options()
-            .read(true)
-            .write(true)
-            .open(lock_file(session))
-        {
-            Ok(lock) => lock,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+        let Some(lock) = open_lock(&lock_file(session))? else {
+            return Ok(None);
         };
         // Only a regular file marks a clean end: a link or anything else in
         // its place must not hide a crash's edits.
@@ -537,6 +543,10 @@ fn is_session_name(session: &Path) -> bool {
 /// Removes a session: the files the store writes there, then the folder and
 /// its lock file. A file the store did not write keeps the folder.
 fn remove_session(session: &Path) -> io::Result<()> {
+    match real_folder(session) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        checked => checked?,
+    }
     let items = match fs::read_dir(session) {
         Ok(items) => items,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -695,6 +705,67 @@ fn open_checkpoint(file: &Path) -> io::Result<File> {
         Ok(opened)
     } else {
         Err(damaged())
+    }
+}
+
+/// Opens a session's lock file: a regular file at that very name, never one
+/// a link leads to. None when there is none, so the folder is no session.
+fn open_lock(path: &Path) -> io::Result<Option<File>> {
+    let named = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let lock = match File::options().read(true).write(true).open(path) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    // The name may have changed to a link since it was looked at.
+    Ok(same_file(&lock, &named, path)?.then_some(lock))
+}
+
+#[cfg(unix)]
+fn same_file(opened: &File, named: &fs::Metadata, _path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let opened = opened.metadata()?;
+    Ok(opened.dev() == named.dev() && opened.ino() == named.ino())
+}
+
+#[cfg(windows)]
+fn same_file(opened: &File, _named: &fs::Metadata, path: &Path) -> io::Result<bool> {
+    Ok(pleat_os::file_id(opened)? == pleat_os::file_id_at(path)?)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn same_file(opened: &File, _named: &fs::Metadata, _path: &Path) -> io::Result<bool> {
+    Ok(opened.metadata()?.is_file())
+}
+
+/// Fails unless `folder` is a folder itself, not a link or junction to one:
+/// removing through a link would remove files somewhere else. The store is
+/// private to its user, so only that user could swap one in afterwards.
+fn real_folder(folder: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(folder)?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{} is not a plain folder",
+            folder.display()
+        )))
+    }
+}
+
+/// Fails when `path` is a link or junction.
+fn refuse_link(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        Err(io::Error::other(format!(
+            "{} is a link: the recovery store must not move",
+            path.display()
+        )))
+    } else {
+        Ok(())
     }
 }
 

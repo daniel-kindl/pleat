@@ -7,6 +7,10 @@ expect-status Unsaved edits of
 expect-status recover.txt from a crash: F9 recover, Shift+F9 discard
 expect-unmodified
 expect-start original text
+# An edit undone leaves nothing to lose, so F9 still recovers.
+type X
+key ctrl-z
+expect-start original text
 key f9
 expect-status Recovered the edits of
 expect-start edited original text

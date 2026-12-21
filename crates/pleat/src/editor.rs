@@ -681,6 +681,15 @@ impl Editor {
                 .is_ok_and(|file| file.buffer.text() == self.buffer.text())
     }
 
+    /// Whether showing other text would lose edits: text that differs from
+    /// the file, or any text in an untitled document.
+    fn has_edits_to_lose(&self) -> bool {
+        match self.target.path() {
+            Some(path) => self.has_unsaved_edits(path),
+            None => self.is_modified() && !self.buffer.text().is_empty(),
+        }
+    }
+
     /// Whether the buffer changed since it was opened or last saved, for the
     /// smoke driver.
     pub fn is_modified(&self) -> bool {

@@ -319,7 +319,7 @@ impl Editor {
             );
             return;
         };
-        if self.is_modified() {
+        if self.has_edits_to_lose() {
             self.report("Save or undo the edits before recovering".to_owned(), cx);
             return;
         }

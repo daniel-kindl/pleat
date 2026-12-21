@@ -541,11 +541,9 @@ impl Runner<'_> {
             std::process::id(),
             self.launches
         ));
-        match fs::remove_dir_all(&recovery) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", recovery.display())),
-        }
+        // A new folder, never one that exists: that may hold another run's
+        // or someone else's files.
+        fs::create_dir(&recovery).map_err(|error| format!("{}: {error}", recovery.display()))?;
         let protocol = &self.options.protocol;
         let mut command = Command::new(&self.options.app);
         command

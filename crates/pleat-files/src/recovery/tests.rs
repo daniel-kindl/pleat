@@ -659,3 +659,57 @@ fn each_number_in_a_name_fits_its_writers_type() {
         ".pleat-4294967296-1{suffix}"
     )));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_lock_file_that_is_a_link_makes_no_session() -> io::Result<()> {
+    let root = folder("lock-link")?;
+    let target = root.join("target-file");
+    fs::write(&target, "anything")?;
+    let session = root.join("12-34");
+    fs::create_dir(&session)?;
+    std::os::unix::fs::symlink(&target, root.join("12-34.lock"))?;
+    let leftover = session.join(".pleat-1-2.pleat-save");
+    fs::write(&leftover, "not ours")?;
+    let store = Store::open(&root, super::DEFAULT_CAP)?;
+    assert_eq!(store.orphans()?.len(), 0);
+    assert_eq!(fs::read(&leftover)?, b"not ours");
+    drop(store);
+    fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_session_swapped_for_a_link_is_not_emptied() -> io::Result<()> {
+    let root = folder("session-swap")?;
+    let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
+    let session = crashed.session.clone();
+    written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "edits")))?;
+    crash(crashed);
+    let store = Store::open(&root, super::DEFAULT_CAP)?;
+    assert_eq!(offered(&store)?, vec!["edits".to_owned()]);
+    let orphan = store.orphans()?.remove(0);
+    let elsewhere = folder("session-swap-elsewhere")?;
+    let victim = elsewhere.join(super::file_name(1, 1));
+    fs::write(&victim, "someone else's")?;
+    fs::rename(&session, root.join("moved"))?;
+    std::os::unix::fs::symlink(&elsewhere, &session)?;
+    assert!(store.discard(&orphan).is_err());
+    assert_eq!(fs::read(&victim)?, b"someone else's");
+    drop(store);
+    fs::remove_dir_all(elsewhere)?;
+    fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_behind_a_link_is_refused() -> io::Result<()> {
+    let place = folder("store-link")?;
+    let real = place.join("real");
+    fs::create_dir(&real)?;
+    let data = place.join("data");
+    std::os::unix::fs::symlink(&real, &data)?;
+    assert!(Store::open(&data.join("recovery"), super::DEFAULT_CAP).is_err());
+    assert!(Store::open(&data, super::DEFAULT_CAP).is_err());
+    fs::remove_dir_all(place)
+}
