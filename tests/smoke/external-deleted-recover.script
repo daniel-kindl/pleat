@@ -1,0 +1,11 @@
+# After a crash, the edits of a deleted file are offered: its text was
+# checkpointed when the file went, though it was saved before (plan
+# increment 8e, R-009, R-011). scripts/smoke.sh deletes the file and
+# crashes the first launch.
+
+expect-status from a crash: F9 recover
+key f9
+expect-start kept
+key ctrl-s
+expect-status Saved
+close

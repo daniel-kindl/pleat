@@ -182,7 +182,9 @@ impl Editor {
         // Never the buffer's revision: the text is not on disk.
         self.saved_revision = u64::MAX;
         self.set_standing(Standing::Deleted, cx);
-        self.schedule_checkpoint(cx);
+        // The store counts the text as saved: a checkpoint of it under the
+        // same document would be stale. A new one protects it at once.
+        self.protect_as_new_document(cx);
     }
 
     /// A save failed because the file changed on disk.

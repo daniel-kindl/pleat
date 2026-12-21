@@ -306,6 +306,20 @@ run_case external-conflict "$work/external-conflict.txt" "$work/external-conflic
 printf 'kept\n' >"$work/external-deleted.txt"
 cp "$work/external-deleted.txt" "$work/external-deleted-expected.txt"
 run_case external-deleted "$work/external-deleted.txt" "$work/external-deleted-expected.txt" "$here/../tests/smoke/external-deleted.script"
+# A deleted file's text is protected at once, though it was saved: a crash
+# after the delete offers it, and Ctrl+S writes the file again.
+printf 'kept\n' >"$work/external-deleted-recover.txt"
+cp "$work/external-deleted-recover.txt" "$work/external-deleted-recover-expected.txt"
+printf 'compositor %s\ndelete-file\nwait-for-status was deleted on disk\nwait 1500\nexpect-checkpoints 1\ncrash\n' "$compositor" >"$work/delete-crash.script"
+status=0
+PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-deleted") PLEAT_SMOKE_SCRIPT=$work/delete-crash.script \
+  timeout 180 "$binary" "$work/external-deleted-recover.txt" >"$work/delete-crash.log" 2>&1 || status=$?
+cat "$work/delete-crash.log"
+if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/delete-crash.log"; then
+  echo "smoke: FAIL (delete-crash): pleat did not end at the crash step (status $status)" >&2
+  exit 1
+fi
+store=$work/recovery-deleted run_case external-deleted-recover "$work/external-deleted-recover.txt" "$work/external-deleted-recover-expected.txt" "$here/../tests/smoke/external-deleted-recover.script"
 
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.

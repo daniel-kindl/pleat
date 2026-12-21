@@ -324,6 +324,14 @@ impl Editor {
         self.recovery.saved = None;
     }
 
+    /// The text, as it is, is protected by a checkpoint of a new document:
+    /// the file it was saved to is gone, so the store's record of that
+    /// save no longer protects it.
+    pub(super) fn protect_as_new_document(&mut self, cx: &mut Context<Self>) {
+        self.start_recovery_document(cx);
+        self.checkpoint(cx);
+    }
+
     fn forget_in_background(&self, document: DocumentId, revision: u64, cx: &Context<Self>) {
         let Some(store) = self.recovery.store.clone() else {
             return;

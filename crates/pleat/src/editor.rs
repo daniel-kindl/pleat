@@ -957,6 +957,9 @@ impl Editor {
     /// acts only on an offer the user can see.
     fn report(&mut self, message: String, cx: &mut Context<Self>) {
         self.target.withdraw_offer();
+        // Likewise a reload confirmation: Alt+R discards edits only right
+        // after the message that says so.
+        self.withdraw_reload_confirmation();
         eprintln!("pleat: {message}");
         self.status = message.into();
         cx.notify();
