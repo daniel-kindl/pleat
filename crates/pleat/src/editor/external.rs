@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Focusable, Window, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, Context, Focusable, SharedString, Window, WindowBounds, WindowOptions,
+    px, size,
 };
 use pleat_files::external::{Change, FileWatch, Known};
 
@@ -76,9 +77,10 @@ pub struct External {
     /// The watch on the file, and the path it watches.
     watch: Option<(PathBuf, FileWatch)>,
     standing: Standing,
-    /// Set by a first Alt+R in a conflict: the second one discards the
-    /// edits.
-    confirming_reload: bool,
+    /// The message of a first Alt+R in a conflict: a second one discards
+    /// the edits only while that message is the status, so any later
+    /// message, from any path, withdraws it.
+    reload_confirmation: Option<SharedString>,
     prompt: bool,
 }
 
@@ -167,7 +169,7 @@ impl Editor {
     fn set_standing(&mut self, standing: Standing, cx: &mut Context<Self>) {
         if self.external.standing != standing {
             self.external.standing = standing;
-            self.external.confirming_reload = false;
+            self.external.reload_confirmation = None;
             cx.notify();
         }
     }
@@ -206,7 +208,12 @@ impl Editor {
     /// Esc, or an edit, withdraws a pending reload confirmation: the
     /// confirmation was for the edits as they were.
     pub(super) fn withdraw_reload_confirmation(&mut self) {
-        self.external.confirming_reload = false;
+        self.external.reload_confirmation = None;
+    }
+
+    /// Whether the status still asks to confirm the reload.
+    fn reload_confirmed(&self) -> bool {
+        self.external.reload_confirmation.as_ref() == Some(&self.status)
     }
 
     /// The text changed: a pending confirmation goes, and a file that
@@ -256,13 +263,13 @@ impl Editor {
             Standing::InStep | Standing::Deleted => {
                 self.report(format!("{name} did not change on disk"), cx);
             }
-            Standing::Conflict if !self.external.confirming_reload => {
+            Standing::Conflict if !self.reload_confirmed() => {
                 self.report(
                     format!("Alt+R again discards the edits and reloads {name}"),
                     cx,
                 );
                 // After the report, which would withdraw it.
-                self.external.confirming_reload = true;
+                self.external.reload_confirmation = Some(self.status.clone());
             }
             Standing::Changed | Standing::Conflict => {
                 if self.reload(window, cx) {

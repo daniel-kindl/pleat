@@ -47,6 +47,10 @@ pub struct Recovery {
     /// a checkpoint of that revision or an earlier one that ends later
     /// changes nothing, since the save protects its text.
     saved: Option<u64>,
+    /// A document the shown one replaced without a save, and its revision:
+    /// its checkpoint goes once the shown one's first checkpoint is
+    /// written, so the text is protected all along.
+    replaced: Option<(DocumentId, u64)>,
 }
 
 impl Recovery {
@@ -105,6 +109,7 @@ impl Recovery {
             offers: Vec::new(),
             written: 0,
             saved: None,
+            replaced: None,
         }
     }
 }
@@ -292,6 +297,9 @@ impl Editor {
         let superseded = self.recovery.saved.is_some_and(|saved| saved >= revision);
         if matches!(outcome, Ok(Outcome::Written)) {
             self.recovery.written += 1;
+            if let Some((replaced, revision)) = self.recovery.replaced.take() {
+                self.forget_in_background(replaced, revision, cx);
+            }
         }
         self.recovery.warning = match warning_after(outcome, superseded, &self.document_name()) {
             WarningChange::Clear => None,
@@ -309,6 +317,9 @@ impl Editor {
     pub(super) fn forget_checkpoints(&mut self, revision: u64, cx: &mut Context<Self>) {
         self.recovery.schedule.clear();
         self.recovery.saved = Some(revision);
+        if let Some((replaced, revision)) = self.recovery.replaced.take() {
+            self.forget_in_background(replaced, revision, cx);
+        }
         // Without a store, the warning says that recovery is off: it stays.
         if self.recovery.store.is_some() {
             self.recovery.warning = None;
@@ -326,9 +337,13 @@ impl Editor {
 
     /// The text, as it is, is protected by a checkpoint of a new document:
     /// the file it was saved to is gone, so the store's record of that
-    /// save no longer protects it.
+    /// save no longer protects it. The old document's checkpoint, if it
+    /// has one, stays until the new one is written.
     pub(super) fn protect_as_new_document(&mut self, cx: &mut Context<Self>) {
-        self.start_recovery_document(cx);
+        let old = self.recovery.document;
+        self.recovery.replaced = Some((old, self.buffer.revision()));
+        self.recovery.document = DocumentId(old.0 + 1);
+        self.recovery.saved = None;
         self.checkpoint(cx);
     }
 

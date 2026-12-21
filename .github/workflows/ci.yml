@@ -445,6 +445,13 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP" --strip-components=1 "cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
           "$RUNNER_TEMP/cargo-deny" --locked check
 
+      # AGENTS.md: a dependency change must not re-resolve unrelated crates.
+      - name: Check Cargo.lock for re-resolved crates
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/check-lock.sh "$BASE_SHA"
+
       # The binary is fixed by version and SHA-256. The runner image has shellcheck.
       - name: Check the workflows with actionlint and shellcheck
         if: ${{ !cancelled() }}

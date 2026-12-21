@@ -1,0 +1,18 @@
+# A reload confirmation is withdrawn by any later message, here the one
+# of Shift+F9: Alt+R asks again and the edits stay (plan increment 8e,
+# R-011). scripts/smoke.sh gives this case a store with edits to offer.
+
+expect-status from a crash: F9 recover
+type mine 
+write-file theirs
+wait-for-status changed on disk
+key alt-r
+expect-status Alt+R again discards the edits
+key shift-f9
+wait-for-status Discarded the edits
+key alt-r
+expect-status Alt+R again discards the edits
+expect-start mine base
+key alt-o
+expect-status Saved
+close
