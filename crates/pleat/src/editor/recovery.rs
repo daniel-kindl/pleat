@@ -43,6 +43,10 @@ pub struct Recovery {
     offers: Vec<(Orphan, String)>,
     /// How many checkpoints were written, for the smoke driver.
     written: u64,
+    /// The revision at which the shown document was last saved, if it was:
+    /// a checkpoint of that revision or an earlier one that ends later
+    /// changes nothing, since the save protects its text.
+    saved: Option<u64>,
 }
 
 impl Recovery {
@@ -94,6 +98,7 @@ impl Recovery {
             warning: (!warning.is_empty()).then_some(warning),
             offers: Vec::new(),
             written: 0,
+            saved: None,
         }
     }
 }
@@ -126,7 +131,10 @@ enum WarningChange {
     Keep,
 }
 
-fn warning_after(outcome: &io::Result<Outcome>, name: &str) -> WarningChange {
+fn warning_after(outcome: &io::Result<Outcome>, superseded: bool, name: &str) -> WarningChange {
+    if superseded {
+        return WarningChange::Keep;
+    }
     let reason = match outcome {
         Ok(Outcome::Written) => return WarningChange::Clear,
         Ok(Outcome::Stale) => return WarningChange::Keep,
@@ -139,6 +147,14 @@ fn warning_after(outcome: &io::Result<Outcome>, name: &str) -> WarningChange {
     WarningChange::Set(format!(
         "Warning: {reason}; the latest edits of {name} are not protected"
     ))
+}
+
+/// The status after Shift+F9: the edits stay offered when they could not go.
+fn discard_status(result: &io::Result<()>) -> String {
+    match result {
+        Ok(()) => "Discarded the edits".to_owned(),
+        Err(error) => format!("Cannot discard the edits: {error}; they are still offered"),
+    }
 }
 
 fn lock(store: &Shared) -> MutexGuard<'_, Option<Store>> {
@@ -221,8 +237,10 @@ impl Editor {
         });
         cx.spawn(async move |this, cx| {
             let outcome = write.await;
-            this.update(cx, |editor, cx| editor.checkpointed(document, &outcome, cx))
-                .ok();
+            this.update(cx, |editor, cx| {
+                editor.checkpointed(document, revision, &outcome, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -233,16 +251,18 @@ impl Editor {
     fn checkpointed(
         &mut self,
         document: DocumentId,
+        revision: u64,
         outcome: &io::Result<Outcome>,
         cx: &mut Context<Self>,
     ) {
         if document != self.recovery.document {
             return;
         }
+        let superseded = self.recovery.saved.is_some_and(|saved| saved >= revision);
         if matches!(outcome, Ok(Outcome::Written)) {
             self.recovery.written += 1;
         }
-        self.recovery.warning = match warning_after(outcome, &self.document_name()) {
+        self.recovery.warning = match warning_after(outcome, superseded, &self.document_name()) {
             WarningChange::Clear => None,
             WarningChange::Set(warning) => Some(warning),
             WarningChange::Keep => return,
@@ -257,6 +277,7 @@ impl Editor {
     /// The document was saved at `revision`: its checkpoints go.
     pub(super) fn forget_checkpoints(&mut self, revision: u64, cx: &mut Context<Self>) {
         self.recovery.schedule.clear();
+        self.recovery.saved = Some(revision);
         // Without a store, the warning says that recovery is off: it stays.
         if self.recovery.store.is_some() {
             self.recovery.warning = None;
@@ -269,6 +290,7 @@ impl Editor {
     pub(super) fn start_recovery_document(&mut self, cx: &mut Context<Self>) {
         self.forget_checkpoints(self.buffer.revision(), cx);
         self.recovery.document = DocumentId(self.recovery.document.0 + 1);
+        self.recovery.saved = None;
     }
 
     fn forget_in_background(&self, document: DocumentId, revision: u64, cx: &Context<Self>) {
@@ -354,8 +376,10 @@ impl Editor {
         });
         cx.spawn(async move |this, cx| {
             let outcome = write.await;
-            this.update(cx, |editor, cx| editor.checkpointed(document, &outcome, cx))
-                .ok();
+            this.update(cx, |editor, cx| {
+                editor.checkpointed(document, revision, &outcome, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -374,20 +398,32 @@ impl Editor {
             );
             return;
         }
-        let (orphan, _) = self.recovery.offers.remove(0);
-        if let Some(store) = self.recovery.store.clone() {
-            cx.background_executor()
-                .spawn(async move {
-                    if let Some(store) = lock(&store).as_ref()
-                        && let Err(error) = store.discard(&orphan)
-                    {
-                        eprintln!("pleat: cannot discard the recovered edits: {error}");
-                    }
-                })
-                .detach();
-        }
-        self.status = "Discarded the edits".into();
+        let Some(store) = self.recovery.store.clone() else {
+            return;
+        };
+        // Out of the offers while it goes, so a second press does not
+        // discard it twice; back if it cannot go.
+        let offer = self.recovery.offers.remove(0);
+        let orphan = offer.0.clone();
+        let discard = cx.background_executor().spawn(async move {
+            lock(&store)
+                .as_ref()
+                .map_or(Ok(()), |store| store.discard(&orphan))
+        });
+        self.status = "Discarding the edits".into();
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = discard.await;
+            this.update(cx, |editor, cx| {
+                if result.is_err() {
+                    editor.recovery.offers.insert(0, offer);
+                }
+                editor.status = discard_status(&result).into();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The warning and the recovery offer for the status line, if any.
@@ -414,11 +450,11 @@ mod tests {
 
     use pleat_files::recovery::{DocumentId, Outcome};
 
-    use super::{WarningChange, warning_after};
+    use super::{WarningChange, discard_status, warning_after};
 
     #[test]
     fn a_skipped_or_failed_checkpoint_warns_until_one_is_written() {
-        let skipped = warning_after(&Ok(Outcome::Skipped(vec![DocumentId(1)])), "/a.txt");
+        let skipped = warning_after(&Ok(Outcome::Skipped(vec![DocumentId(1)])), false, "/a.txt");
         assert_eq!(
             skipped,
             WarningChange::Set(
@@ -427,7 +463,7 @@ mod tests {
                     .to_owned()
             )
         );
-        let failed = warning_after(&Err(io::Error::other("disk full")), "/a.txt");
+        let failed = warning_after(&Err(io::Error::other("disk full")), false, "/a.txt");
         assert_eq!(
             failed,
             WarningChange::Set(
@@ -438,12 +474,26 @@ mod tests {
         );
         // A stale checkpoint changes nothing; a written one ends the warning.
         assert_eq!(
-            warning_after(&Ok(Outcome::Stale), "/a.txt"),
+            warning_after(&Ok(Outcome::Stale), false, "/a.txt"),
             WarningChange::Keep
         );
         assert_eq!(
-            warning_after(&Ok(Outcome::Written), "/a.txt"),
+            warning_after(&Ok(Outcome::Written), false, "/a.txt"),
             WarningChange::Clear
+        );
+        // A checkpoint that a save overtook changes nothing, even failed.
+        assert_eq!(
+            warning_after(&Err(io::Error::other("disk full")), true, "/a.txt"),
+            WarningChange::Keep
+        );
+    }
+
+    #[test]
+    fn a_failed_discard_says_the_edits_are_still_offered() {
+        assert_eq!(discard_status(&Ok(())), "Discarded the edits");
+        assert_eq!(
+            discard_status(&Err(io::Error::other("denied"))),
+            "Cannot discard the edits: denied; they are still offered"
         );
     }
 }
