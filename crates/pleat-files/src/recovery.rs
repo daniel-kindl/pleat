@@ -429,7 +429,12 @@ impl Store {
         if checkpoints_in(&self.session)?.is_empty() {
             return remove_session(&self.session);
         }
-        let marker = File::create(self.session.join(CLOSED))?;
+        // A new file, never one in its place: a link there must not lead the
+        // write to another file.
+        let marker = File::options()
+            .write(true)
+            .create_new(true)
+            .open(self.session.join(CLOSED))?;
         marker.sync_all()?;
         sync_folder(&self.session)
     }
@@ -522,12 +527,7 @@ fn is_session_name(session: &Path) -> bool {
     session
         .file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| name.split_once('-'))
-        .is_some_and(|(process, started)| {
-            [process, started]
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-        })
+        .is_some_and(is_number_pair)
 }
 
 /// Removes a session: the files the store writes there, then the folder and
@@ -665,12 +665,18 @@ fn checkpoint_name(name: &str) -> Option<(u64, u64)> {
 fn temporary_name(name: &str) -> bool {
     name.strip_prefix(".pleat-")
         .and_then(|rest| rest.strip_suffix(crate::save::TEMPORARY_SUFFIX))
-        .and_then(|rest| rest.split_once('-'))
-        .is_some_and(|(process, number)| {
-            [process, number]
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        .is_some_and(is_number_pair)
+}
+
+/// Whether `text` is two numbers joined by `-`, each written as the store
+/// and the save write numbers: digits only, no leading zero.
+fn is_number_pair(text: &str) -> bool {
+    text.split_once('-').is_some_and(|(first, second)| {
+        [first, second].iter().all(|part| {
+            part.parse::<u128>()
+                .is_ok_and(|number| number.to_string() == *part)
         })
+    })
 }
 
 /// Opens a checkpoint for reading without waiting, and only if it is a
@@ -790,7 +796,10 @@ fn decode_header(bytes: &[u8]) -> io::Result<(Option<PathBuf>, FileFormat, usize
     let path = match field("path")?.as_str() {
         "-" => None,
         text => Some(path_from_bytes(&unhex(text).ok_or_else(damaged)?).ok_or_else(damaged)?),
-    };
+    }
+    // A relative path names a file against a working folder that is gone:
+    // the text is recovered as untitled rather than saved over another file.
+    .filter(|path| path.is_absolute());
     let encoding_name = field("encoding")?;
     let encoding = TextEncoding::ALL
         .into_iter()

@@ -515,18 +515,23 @@ fn a_checkpoint_file_is_private_to_the_user() -> io::Result<()> {
     fs::remove_dir_all(root)
 }
 
+/// Names the store never writes, though they look like its own.
+const FOREIGN: [&str; 6] = [
+    "notes.checkpoint",
+    "01-1.checkpoint",
+    "+1-2.checkpoint",
+    ".pleat-x.pleat-save",
+    ".pleat-01-02.pleat-save",
+    ".pleat-1-+2.pleat-save",
+];
+
 #[test]
 fn only_the_names_the_store_writes_are_removed() -> io::Result<()> {
     let root = folder("names")?;
     let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
     let session = crashed.session.clone();
     written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "x")))?;
-    for name in [
-        "notes.checkpoint",
-        "01-1.checkpoint",
-        "+1-2.checkpoint",
-        ".pleat-x.pleat-save",
-    ] {
+    for name in FOREIGN {
         fs::write(session.join(name), "not ours")?;
     }
     crash(crashed);
@@ -534,12 +539,7 @@ fn only_the_names_the_store_writes_are_removed() -> io::Result<()> {
     let found = orphans(&next)?;
     assert_eq!(found.len(), 1);
     next.discard(&found[0])?;
-    for name in [
-        "notes.checkpoint",
-        "01-1.checkpoint",
-        "+1-2.checkpoint",
-        ".pleat-x.pleat-save",
-    ] {
+    for name in FOREIGN {
         assert_eq!(fs::read(session.join(name))?, b"not ours", "{name}");
     }
     fs::remove_dir_all(root)
@@ -596,4 +596,31 @@ fn older_revisions_of_a_running_session_make_room_its_latest_stays() -> io::Resu
     );
     drop(running);
     fs::remove_dir_all(root)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_closed_marker_is_not_followed() -> io::Result<()> {
+    let root = folder("closed-link")?;
+    let document = root.join("document.txt");
+    fs::write(&document, "precious")?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    written(store.checkpoint(DocumentId(1), 1, text("/a.txt", "x")))?;
+    std::os::unix::fs::symlink(&document, store.session.join("closed"))?;
+    assert!(store.close().is_err());
+    assert_eq!(fs::read(&document)?, b"precious");
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_relative_path_in_a_checkpoint_is_recovered_as_untitled() -> io::Result<()> {
+    let checkpoint = Checkpoint {
+        path: Some(PathBuf::from("notes.txt")),
+        format: FileFormat::default(),
+        text: "x".to_owned(),
+    };
+    let decoded = decode(encode(checkpoint))?;
+    assert_eq!(decoded.path, None);
+    assert_eq!(decoded.text, "x");
+    Ok(())
 }
