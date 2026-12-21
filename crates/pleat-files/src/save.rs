@@ -133,6 +133,11 @@ fn create_temporary(target: &Path, existing: bool) -> io::Result<(PathBuf, File)
             ".pleat-{}-{number}{TEMPORARY_SUFFIX}",
             std::process::id()
         ));
+        if temporary.file_name() == target.file_name() {
+            // A document may carry a temporary file's name; writing it in
+            // place would not be atomic.
+            continue;
+        }
         match create_new(&temporary, existing) {
             Ok(file) => return Ok((temporary, file)),
             // A leftover of an earlier crash of a process with the same id.
@@ -173,10 +178,12 @@ fn write_temporary(
 ) -> io::Result<()> {
     file.write_all(bytes)?;
     hook(Step::Written)?;
-    // On Unix this keeps the mode; on Windows ReplaceFileW keeps the
-    // attributes.
+    // On Unix this keeps the group and the mode; on Windows ReplaceFileW
+    // keeps the attributes and the access list.
     #[cfg(unix)]
     if let Some(metadata) = existing {
+        keep_group(&file, metadata)?;
+        // After the group: changing it can clear the set-id bits.
         file.set_permissions(metadata.permissions())?;
     }
     #[cfg(not(unix))]
@@ -184,6 +191,25 @@ fn write_temporary(
     file.sync_all()?;
     drop(file);
     hook(Step::Flushed)
+}
+
+/// Gives the temporary file the old file's group. The mode alone would
+/// grant its group bits to the writer's own group instead. When the group
+/// cannot be kept (the user is not in it), the save fails rather than
+/// widen who may read the file.
+#[cfg(unix)]
+fn keep_group(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let group = metadata.gid();
+    if file.metadata()?.gid() == group {
+        return Ok(());
+    }
+    std::os::unix::fs::fchown(file, None, Some(group)).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("the file's group {group} cannot be kept: {error}"),
+        )
+    })
 }
 
 /// Renames `temporary` over `target` and flushes the rename to disk.
@@ -668,12 +694,62 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(listings.len(), 1);
-        let listing = &listings[0];
+        // icacls prints the path first; only the entries matter.
+        let listing = listings[0].replace(&folder.display().to_string(), "");
+        let listing = &listing;
         assert!(listing.contains("OWNER RIGHTS:(F)"), "{listing}");
         for broad in ["Users", "Everyone", "Authenticated Users"] {
             assert!(!listing.contains(broad), "{listing}");
         }
         assert_eq!(fs::read(&file)?, b"new");
+        fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn a_document_named_like_a_temporary_file_is_saved_atomically() -> io::Result<()> {
+        let folder = folder("temporary-name")?;
+        let mut steps = Vec::new();
+        // The next names this process may pick; none may be the target.
+        for number in 0..4 {
+            let name = format!(".pleat-{}-{number}{TEMPORARY_SUFFIX}", std::process::id());
+            let file = folder.join(name);
+            save_with(&file, b"new", &mut |step| {
+                if step == Step::Written {
+                    // Until the rename, the document does not exist.
+                    steps.push(file.exists());
+                }
+                Ok(())
+            })?;
+            assert_eq!(fs::read(&file)?, b"new");
+        }
+        assert_eq!(steps, [false; 4]);
+        fs::remove_dir_all(folder)
+    }
+
+    /// A file of a group other than the user's primary one keeps its group.
+    /// Needs a user in a second group (CI's runner is); else it says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_the_group() -> io::Result<()> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let folder = folder("group")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        let primary = fs::metadata(&file)?.gid();
+        let output = std::process::Command::new("id").arg("-G").output()?;
+        let other = String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .filter_map(|group| group.parse::<u32>().ok())
+            .find(|&group| group != primary);
+        let Some(other) = other else {
+            eprintln!("not checked: this user is in one group only");
+            return fs::remove_dir_all(folder);
+        };
+        std::os::unix::fs::chown(&file, None, Some(other))?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640))?;
+        save(&file, b"new")?;
+        assert_eq!(fs::metadata(&file)?.gid(), other);
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o640);
         fs::remove_dir_all(folder)
     }
 }

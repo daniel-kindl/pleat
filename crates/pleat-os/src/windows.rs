@@ -92,14 +92,30 @@ fn key(flags: u32) -> INPUT {
 }
 
 /// The path as a NUL-terminated UTF-16 string, as the wide Win32 calls take.
-fn wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain(Some(0)).collect()
+/// The path as a NUL-terminated UTF-16 string in the extended form
+/// (`\\?\C:\...` or `\\?\UNC\server\...`), which the wide calls take
+/// past `MAX_PATH` without the long-path opt-in.
+fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    let absolute: Vec<u16> = std::path::absolute(path)?
+        .as_os_str()
+        .encode_wide()
+        .collect();
+    let text = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let mut extended = if absolute.starts_with(&text(r"\\?\")) {
+        absolute
+    } else if let Some(share) = absolute.strip_prefix(text(r"\\").as_slice()) {
+        [text(r"\\?\UNC\").as_slice(), share].concat()
+    } else {
+        [text(r"\\?\").as_slice(), &absolute].concat()
+    };
+    extended.push(0);
+    Ok(extended)
 }
 
 pub fn replace_file(target: &Path, replacement: &Path, backup: &Path) -> io::Result<()> {
-    let target = wide(target);
-    let replacement = wide(replacement);
-    let backup = wide(backup);
+    let target = wide(target)?;
+    let replacement = wide(replacement)?;
+    let backup = wide(backup)?;
     #[allow(unsafe_code)]
     // SAFETY: the three names are NUL-terminated UTF-16 buffers that live
     // until the call returns. The exclude and reserved arguments are null,
@@ -122,8 +138,8 @@ pub fn replace_file(target: &Path, replacement: &Path, backup: &Path) -> io::Res
 }
 
 pub fn move_new_file(from: &Path, to: &Path) -> io::Result<()> {
-    let from = wide(from);
-    let to = wide(to);
+    let from = wide(from)?;
+    let to = wide(to)?;
     #[allow(unsafe_code)]
     // SAFETY: both names are NUL-terminated UTF-16 buffers that live until
     // the call returns.
@@ -162,7 +178,7 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
         lpSecurityDescriptor: descriptor,
         bInheritHandle: 0,
     };
-    let name = wide(path);
+    let name = wide(path)?;
     #[allow(unsafe_code)]
     // SAFETY: `name` is a NUL-terminated UTF-16 string and `attributes`
     // points to the descriptor converted above; both live until the call
