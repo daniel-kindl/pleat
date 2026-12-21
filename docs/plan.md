@@ -1,9 +1,9 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.3, APPROVED (requirement text @ f8fa092).
+Specification: [spec.md](spec.md) 0.3.4, APPROVED (requirement text @ 378acf0).
 Repository state: bootstrap merged at 33d8322 (workspace, CI gates, no feature code).
-Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
@@ -135,7 +135,7 @@ Work: functional checks per R-003 environment, each recorded with its OS build:
 
 Numeric gates with the prototype profile on both reference installations: startup, idle memory, binary size, idle CPU, keystroke p95, scrolling. If any 4-increment exceeded 20 MB, measure the combined unmerged candidate head (see Risks). Write `docs/feasibility-report.md` and update AC-048 in `docs/evidence.md`.
 Verification: the report lists every check with PASS or FAIL, its environment manifest and build; no PASS without a recorded run.
-Needs OK: owner runs or hosts the Windows dual-boot measurements and manual checklist, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL.
+Needs OK: owner runs or hosts the Windows dual-boot measurements and manual checklist, provides the Windows 11 notebook runs, and records a disposition in the spec for each FAIL. D-017 (spec 0.3.4) replaced the owner-run checks and the reference Windows measurement at the gate: see Done.
 Done when: the report exists and either every check passes or the owner has recorded dispositions. Phase B starts only then.
 Done (2026-12-21): the owner approved disposition D-017 (spec 0.3.4): agent runs and the notebook's numbers stand in at the gate, the Windows keystroke latency is to be optimized, and the manual runs and the reference Windows numbers move to the release gates. See [feasibility-report.md](feasibility-report.md).
 

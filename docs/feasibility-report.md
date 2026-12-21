@@ -4,7 +4,10 @@ The feasibility gate of spec R-048, AC-048 (plan, increment 5): the
 prototype checked by the smoke suite on every R-003 environment, by the
 manual checklist on the reference machine and the owner's notebook, and
 measured with the R-041 protocol in the prototype profile on both reference
-installations. No PASS here is without a recorded run.
+installations. Disposition D-017 (spec 0.3.4) changes this at the gate: agent
+runs with injected input on Bazzite and the notebook stand in for the manual
+checklist, and the notebook stands in for the reference machine's Windows
+installation. No PASS here is without a recorded run.
 
 ## Status
 
@@ -79,20 +82,20 @@ the OS (`--input os`), 30 s of scrolling, 20 opens of the 100 MB fixture,
 nearest-rank percentiles. The distribution is a folder with the binary and
 `uppercase.wasm`, because the packaged layout comes in increment 6.
 
-| Metric | Max | Bazzite (reference machine) | Windows on the reference machine | Windows 11 notebook (finding) |
+| Metric | Max | Bazzite (reference machine) | Windows on the reference machine | Windows 11 notebook (stands in for reference Windows, D-017) |
 | --- | --- | --- | --- | --- |
-| Core binary size | 20 MB | PASS 16.16 MB | not run | 7.41 MB |
-| Distribution size | 50 MB | PASS 16.16 MB | not run | 7.41 MB |
+| Core binary size | 20 MB | PASS 16.16 MB | not run | PASS 7.41 MB |
+| Distribution size | 50 MB | PASS 16.16 MB | not run | PASS 7.41 MB |
 | Distribution archive | reported | 6.94 MB (tar.gz) | not run | 3.23 MB (zip) |
-| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not run | 234 ms (median 220) |
+| Cold startup p95 | 300 ms | PASS 214 ms (median 198) | not run | PASS 234 ms (median 220) |
 | Warm startup p95 | reported | 183 ms | not run | 236 ms |
-| Idle memory max | 60 MB | PASS 57.7 MB (PSS) | not run | 7.4 MB (private working set) |
-| Idle CPU | 0.5 % of one core | PASS 0.00 % | not run | 0.21 % |
-| Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | not run | over the ceiling: 20.16 ms |
-| Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | not run | 16.66 ms |
-| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not run | 151 ms (full load 120) |
+| Idle memory max | 60 MB | PASS 57.7 MB (PSS) | not run | PASS 7.4 MB (private working set) |
+| Idle CPU | 0.5 % of one core | PASS 0.00 % | not run | PASS 0.21 % |
+| Keystroke-to-display p95 | 16 ms | PASS 6.68 ms | not run | FAIL 20.16 ms (disposition: optimize, D-017) |
+| Scroll frame time p95 | 16.7 ms | PASS 6.95 ms | not run | PASS 16.66 ms |
+| Open 100 MB p95 | 1000 ms | PASS 229 ms (full load 204) | not run | PASS 151 ms (full load 120) |
 | Harness gate evidence (protocol held) | | yes | | yes |
-| Reference installation for the numeric gate | | yes | yes | no |
+| Gate evidence for Windows | | | deferred to AC-041 (D-017) | yes (D-017) |
 
 Every run verified the `fixtures-v1` files against their manifest, with the
 same SHA-256 hashes:
