@@ -102,6 +102,10 @@ impl Recovery {
 /// unless [`DIRECTORY_ENV`] names another folder.
 fn store_root() -> io::Result<PathBuf> {
     if let Some(folder) = std::env::var_os(DIRECTORY_ENV) {
+        if folder.is_empty() {
+            // Not the working folder: a store there would be written anywhere.
+            return Err(io::Error::other(format!("{DIRECTORY_ENV} is empty")));
+        }
         return Ok(PathBuf::from(folder));
     }
     let program = std::env::current_exe()?;

@@ -59,7 +59,10 @@ click_when_waiting() {
 # Usage: native_path <path>
 native_path() {
   if [[ $compositor == Windows ]]; then
-    cygpath -w "$1"
+    # cygpath fails on a path under a regular file (the recovery-off case):
+    # convert the parent, then add the last name.
+    cygpath -w "$1" 2>/dev/null ||
+      printf '%s\\%s\n' "$(native_path "$(dirname "$1")")" "$(basename "$1")"
   else
     printf '%s\n' "$1"
   fi

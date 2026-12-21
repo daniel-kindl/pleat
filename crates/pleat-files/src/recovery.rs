@@ -497,7 +497,10 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        if session.join(CLOSED).try_exists()? {
+        // Only a regular file marks a clean end: a link or anything else in
+        // its place must not hide a crash's edits.
+        let marker = session.join(CLOSED);
+        if fs::symlink_metadata(&marker).is_ok_and(|metadata| metadata.is_file()) {
             return Ok(Some(State::Closed));
         }
         match lock.try_lock() {
@@ -527,7 +530,8 @@ fn is_session_name(session: &Path) -> bool {
     session
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(is_number_pair)
+        .and_then(|name| name.split_once('-'))
+        .is_some_and(|(process, started)| written_as::<u32>(process) && written_as::<u128>(started))
 }
 
 /// Removes a session: the files the store writes there, then the folder and
@@ -665,18 +669,15 @@ fn checkpoint_name(name: &str) -> Option<(u64, u64)> {
 fn temporary_name(name: &str) -> bool {
     name.strip_prefix(".pleat-")
         .and_then(|rest| rest.strip_suffix(crate::save::TEMPORARY_SUFFIX))
-        .is_some_and(is_number_pair)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(process, number)| written_as::<u32>(process) && written_as::<u64>(number))
 }
 
-/// Whether `text` is two numbers joined by `-`, each written as the store
-/// and the save write numbers: digits only, no leading zero.
-fn is_number_pair(text: &str) -> bool {
-    text.split_once('-').is_some_and(|(first, second)| {
-        [first, second].iter().all(|part| {
-            part.parse::<u128>()
-                .is_ok_and(|number| number.to_string() == *part)
-        })
-    })
+/// Whether `text` is a number of type `T` written as the store and the save
+/// write it: in range, digits only, no sign and no leading zero.
+fn written_as<T: std::str::FromStr + ToString>(text: &str) -> bool {
+    text.parse::<T>()
+        .is_ok_and(|number| number.to_string() == text)
 }
 
 /// Opens a checkpoint for reading without waiting, and only if it is a

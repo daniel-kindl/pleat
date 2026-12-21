@@ -516,8 +516,10 @@ fn a_checkpoint_file_is_private_to_the_user() -> io::Result<()> {
 }
 
 /// Names the store never writes, though they look like its own.
-const FOREIGN: [&str; 6] = [
+const FOREIGN: [&str; 8] = [
     "notes.checkpoint",
+    "1-18446744073709551616.checkpoint",
+    ".pleat-1-18446744073709551616.pleat-save",
     "01-1.checkpoint",
     "+1-2.checkpoint",
     ".pleat-x.pleat-save",
@@ -623,4 +625,37 @@ fn a_relative_path_in_a_checkpoint_is_recovered_as_untitled() -> io::Result<()> 
     assert_eq!(decoded.path, None);
     assert_eq!(decoded.text, "x");
     Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_closed_marker_does_not_hide_a_crash() -> io::Result<()> {
+    let root = folder("closed-link-crash")?;
+    let document = root.join("document.txt");
+    fs::write(&document, "anything")?;
+    let mut crashed = Store::open(&root, super::DEFAULT_CAP)?;
+    let session = crashed.session.clone();
+    written(crashed.checkpoint(DocumentId(1), 1, text("/a.txt", "edits")))?;
+    std::os::unix::fs::symlink(&document, session.join("closed"))?;
+    crash(crashed);
+    let next = Store::open(&root, super::DEFAULT_CAP)?;
+    assert_eq!(offered(&next)?, vec!["edits".to_owned()]);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn each_number_in_a_name_fits_its_writers_type() {
+    assert!(super::is_session_name(Path::new("4294967295-1")));
+    assert!(!super::is_session_name(Path::new("4294967296-1")));
+    assert!(!super::is_session_name(Path::new("01-1")));
+    let suffix = crate::save::TEMPORARY_SUFFIX;
+    assert!(super::temporary_name(&format!(
+        ".pleat-1-18446744073709551615{suffix}"
+    )));
+    assert!(!super::temporary_name(&format!(
+        ".pleat-1-18446744073709551616{suffix}"
+    )));
+    assert!(!super::temporary_name(&format!(
+        ".pleat-4294967296-1{suffix}"
+    )));
 }
