@@ -52,9 +52,10 @@ pub fn replace_file(
     platform::replace_file(target, replacement, backup)
 }
 
-/// Gives `to` the POSIX access list of `from`, if it has one: a save's
-/// temporary file takes the old file's named-user and named-group entries,
-/// which its mode cannot carry.
+/// Gives `to` the POSIX access list of `from`: a save's temporary file
+/// takes the old file's named-user and named-group entries, which its mode
+/// cannot carry. When `from` has none, `to` loses any it inherited from its
+/// folder's default list.
 ///
 /// # Errors
 ///

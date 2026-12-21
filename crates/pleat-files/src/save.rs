@@ -190,26 +190,25 @@ fn write_temporary(
 ) -> io::Result<()> {
     file.write_all(bytes)?;
     hook(Step::Written)?;
-    // On Unix this keeps the group and the mode; on Windows ReplaceFileW
-    // keeps the attributes and the access list.
+    // On Unix this keeps the owner, the group, the access list and the
+    // mode, in that order: the file stays private (0600) until the last
+    // step gives it the old file's access. On Windows ReplaceFileW keeps
+    // the attributes and the access list.
     #[cfg(unix)]
     if let Some(metadata) = existing {
-        keep_group(&file, metadata)?;
-        // After the group: changing it can clear the set-id bits.
-        file.set_permissions(metadata.permissions())?;
-    }
-    // After the mode: the access list carries its own mask entry.
-    #[cfg(not(target_os = "linux"))]
-    let _ = target;
-    #[cfg(target_os = "linux")]
-    if existing.is_some() {
+        keep_owner(&file, metadata)?;
+        #[cfg(target_os = "linux")]
         pleat_os::copy_access_list(&File::open(target)?, &file).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("the file's access list cannot be kept: {error}"),
             )
         })?;
+        // Last: changing the owner can clear the set-id bits.
+        file.set_permissions(metadata.permissions())?;
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = target;
     #[cfg(not(unix))]
     let _ = existing;
     file.sync_all()?;
@@ -217,22 +216,27 @@ fn write_temporary(
     hook(Step::Flushed)
 }
 
-/// Gives the temporary file the old file's group. The mode alone would
-/// grant its group bits to the writer's own group instead. When the group
-/// cannot be kept (the user is not in it), the save fails rather than
-/// widen who may read the file.
+/// Gives the temporary file the old file's owner and group. The mode alone
+/// would grant its owner and group bits to the writer instead. When they
+/// cannot be kept (another user's file, or a group the user is not in;
+/// only root may give a file away), the save fails rather than change who
+/// may read the file: Save As writes a copy of the user's own.
 #[cfg(unix)]
-fn keep_group(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
+fn keep_owner(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
-    let group = metadata.gid();
-    if file.metadata()?.gid() == group {
+    let current = file.metadata()?;
+    let owner = (current.uid() != metadata.uid()).then_some(metadata.uid());
+    let group = (current.gid() != metadata.gid()).then_some(metadata.gid());
+    if owner.is_none() && group.is_none() {
         return Ok(());
     }
-    std::os::unix::fs::fchown(file, None, Some(group)).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("the file's group {group} cannot be kept: {error}"),
-        )
+    std::os::unix::fs::fchown(file, owner, group).map_err(|error| {
+        let whose = if owner.is_some() {
+            format!("the file belongs to user {}", metadata.uid())
+        } else {
+            format!("the file's group {} cannot be kept", metadata.gid())
+        };
+        io::Error::new(error.kind(), format!("{whose}: {error}"))
     })
 }
 
@@ -835,6 +839,56 @@ mod tests {
         save(&file, b"new")?;
         assert_eq!(fs::metadata(&file)?.gid(), other);
         assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o640);
+        fs::remove_dir_all(folder)
+    }
+
+    /// A file without an access list stays without one, though the folder
+    /// has a default list that a new file would inherit.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_save_does_not_inherit_the_folders_access_list() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        let folder = folder("default-acl")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640))?;
+        let set = Command::new("setfacl")
+            .args(["-d", "-m", "u:nobody:r"])
+            .arg(&folder)
+            .status();
+        if !set.is_ok_and(|status| status.success()) {
+            eprintln!("not checked: setfacl is missing or the file system has no access lists");
+            return fs::remove_dir_all(folder);
+        }
+        save(&file, b"new")?;
+        let output = Command::new("getfacl")
+            .args(["--omit-header", "--absolute-names"])
+            .arg(&file)
+            .output()?;
+        let list = String::from_utf8_lossy(&output.stdout);
+        assert!(!list.contains("nobody"), "{list}");
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o640);
+        fs::remove_dir_all(folder)
+    }
+
+    /// Another user's file keeps its owner when root saves it. A normal
+    /// user cannot give a file away, so there the save fails instead; that
+    /// case needs a second user and is not checked here.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_the_owner() -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let folder = folder("owner")?;
+        let file = folder.join("a.txt");
+        fs::write(&file, b"old")?;
+        if std::os::unix::fs::chown(&file, Some(65_534), None).is_err() {
+            eprintln!("not checked: only root can give a file to another user");
+            return fs::remove_dir_all(folder);
+        }
+        save(&file, b"new")?;
+        assert_eq!(fs::metadata(&file)?.uid(), 65_534);
+        assert_eq!(fs::read(&file)?, b"new");
         fs::remove_dir_all(folder)
     }
 }
