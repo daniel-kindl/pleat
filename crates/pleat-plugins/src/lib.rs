@@ -20,11 +20,14 @@
 //! Each call of a WASM plugin gets a budget of fuel, and its memory, tables
 //! and messages have limits (R-014). A plugin that exhausts one is stopped.
 //!
-//! Not here yet: capability grants by configuration, cancellation, and every
-//! request but `text_read`, `edit` and `register` of a command (plan
-//! increments 10 and 11).
+//! A plugin gets only the capabilities that its manifest declares and
+//! configuration grants (R-014).
+//!
+//! Not here yet: cancellation, and every request but `text_read`, `edit` and
+//! `register` of a command (plan increments 10 to 12).
 
 mod call;
+mod grants;
 mod graph;
 mod json;
 mod limits;
@@ -48,6 +51,7 @@ use section::Target;
 use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
+pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
 pub use manifest::{Command, Dependency, Kind, Manifest, Service};
@@ -174,7 +178,7 @@ pub enum Mode {
 }
 
 /// What configuration says about one plugin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// When it starts.
     pub mode: Mode,
@@ -185,6 +189,9 @@ pub struct Settings {
     pub native_trusted: bool,
     /// How much it may use.
     pub limits: Limits,
+    /// What it may do. This binds the requests of a native plugin too, but
+    /// its code can do anything that Pleat can.
+    pub grants: Grants,
 }
 
 /// Something that starts the lazy plugins whose manifest names it (R-015).
@@ -299,6 +306,7 @@ struct Plugin {
     path: PathBuf,
     mode: Mode,
     limits: Limits,
+    grants: Arc<Grants>,
     state: State,
 }
 
@@ -318,6 +326,7 @@ enum State {
 struct Active {
     manifest: Arc<Manifest>,
     limits: Limits,
+    grants: Arc<Grants>,
     program: Box<dyn Program>,
     commands: Vec<Command>,
     /// Its handle of the open document, once it received one.
@@ -422,6 +431,7 @@ impl PluginHost {
                 digest,
                 native_trusted,
                 limits,
+                grants,
             } = settings(&manifest.id);
             let trusted = || {
                 policy.check(&file.bytes, digest, file.signature.as_deref())?;
@@ -444,6 +454,7 @@ impl PluginHost {
             plugins.push(Plugin {
                 mode,
                 limits,
+                grants: Arc::new(grants),
                 manifest: Arc::new(manifest),
                 path: file.path,
                 state: State::Ready(file.bytes),
@@ -568,9 +579,11 @@ impl PluginHost {
         };
         let manifest = Arc::clone(&plugin.manifest);
         let limits = plugin.limits;
+        let grants = Arc::clone(&plugin.grants);
         let mut active = Active {
             manifest: Arc::clone(&manifest),
             limits,
+            grants,
             program: match manifest.kind {
                 Kind::Wasm => self.wasm.load(file, limits)?,
                 Kind::Native => native::load(&plugin.path, file)?,
@@ -786,7 +799,8 @@ impl Active {
     fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
         let call = call
             .with_message_limit(self.limits.message)
-            .with_own_commands(&self.commands);
+            .with_own_commands(&self.commands)
+            .with_grants(Arc::clone(&self.grants));
         let (call, result) = self.program.call(function, call);
         for &deprecation in call.iter().flat_map(Call::deprecated) {
             if !self

@@ -5,7 +5,7 @@ use pleat_plugin_api::{ABI_VERSION, Status, request};
 use super::{API, Api, Date, Deprecation, keep_the_promise};
 use crate::call::Call;
 use crate::manifest_section::{blob, with_section};
-use crate::tests::{ACTIVATE, MANIFEST, RUN, abc, module_text};
+use crate::tests::{ACTIVATE, MANIFEST, RUN, abc, module_text, sample_grants};
 use crate::{
     Diagnostic, Digest, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem,
     Settings,
@@ -49,6 +49,7 @@ fn with_plugin(file: Vec<u8>, mode: Mode, api: &'static Api) -> PluginHost {
             digest,
             native_trusted: false,
             limits: Limits::default(),
+            grants: sample_grants(),
         },
         api,
     )

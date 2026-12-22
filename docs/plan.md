@@ -318,7 +318,12 @@ Verification: `cargo test -p pleat-plugins`; the smoke cases `plugin-limit` and 
 Needs OK: none, unless a gate grows by more than 5 %.
 
 #### 10b. Capabilities need a grant (R-014)
-One line until it is next: configuration grants what a manifest declares, everything else is `PLEAT_ERR_DENIED` before a request has an effect; a hostile WASM plugin tries each capability undeclared and declared without a grant; F5 takes the grants from the environment until 12.
+Depends on: 10a
+Tests first: a hostile WASM plugin makes each request and uses each extension point of API 0.1 without a declaration, with a declaration but no grant, and with a grant but no declaration: each is `PLEAT_ERR_DENIED`, and the document stays as it was. With both, the request goes on. The sample without one of its three grants fails with a message that names it. An unknown capability cannot be granted.
+Work: `Grants`, a parameter of the host for each plugin, empty by default; a request needs the declaration and the grant. The check also binds the requests of a native plugin, whose code can do anything that Pleat can all the same (C-002).
+Not in 10b: the grants in `pleat.toml`, and showing the declared capabilities to the user (12); until then F5 takes them from `PLEAT_PLUGIN_GRANTS`. The scopes of files and origins come with the requests that use them.
+Verification: `cargo test -p pleat-plugins`; the smoke case `plugin-ungranted`; the size gate; the Windows gate on the notebook.
+Needs OK: none.
 
 #### 10c. A plugin that keeps failing is quarantined (R-022)
 One line until it is next: three traps, activation errors or exhausted limits in 10 minutes of an injected clock disable the plugin and write `data/quarantine.toml`, which holds after a restart until the user enables it again. Check first which TOML crate it can use without a new one in `Cargo.lock`.
