@@ -277,8 +277,21 @@ fn ready_before_launch_is_a_failed_run() {
     );
 }
 
+/// The names in the launcher's own work directory, which outlives a test run.
+fn work_dir_names() -> BTreeSet<String> {
+    match std::fs::read_dir("target/bench") {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(error) => panic!("target/bench: {error}"),
+    }
+}
+
 #[test]
 fn launcher_command_writes_a_report() {
+    let before = work_dir_names();
     let out = test_dir("launcher").join("report.json");
     let fixtures = fixtures().to_string_lossy().into_owned();
     let mut child = Command::new(LAUNCHER)
@@ -303,13 +316,12 @@ fn launcher_command_writes_a_report() {
         .wait()
         .unwrap_or_else(|error| panic!("launcher: {error}"));
     assert!(status.success(), "{status}");
-    // Each launch's recovery store goes with it: a later run with the same
-    // process id, as in a container, must not find it in the way.
-    let left: Vec<_> = std::fs::read_dir("target/bench")
-        .unwrap_or_else(|error| panic!("target/bench: {error}"))
-        .filter_map(Result::ok)
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    // Each launch's recovery store goes with it. An earlier run that was
+    // killed may have left some, even with this launcher's process id.
+    let left: Vec<_> = work_dir_names()
+        .difference(&before)
         .filter(|name| name.starts_with(&format!("recovery-{launcher}-")))
+        .cloned()
         .collect();
     assert_eq!(left, Vec::<String>::new());
     let text = std::fs::read_to_string(&out).unwrap_or_else(|error| panic!("{error}"));
@@ -317,6 +329,35 @@ fn launcher_command_writes_a_report() {
     assert_eq!(report.manifest.display_mode, "test");
     assert_eq!(report.manifest.session_state, "not checked");
     assert_eq!(metric(&report, "cold_startup_p95").status, Status::Pass);
+}
+
+/// A killed run leaves its recovery stores, and the system gives process ids
+/// out again: such a store must neither fail a later run nor be touched by it.
+#[test]
+fn a_recovery_store_left_by_an_earlier_run_is_not_in_the_way() {
+    let options = options("left-store", &[Group::Startup], None);
+    let left = [1, 2, 4].map(|launch| {
+        options
+            .work_dir
+            .join(format!("recovery-{}-{launch}", std::process::id()))
+    });
+    for store in &left {
+        std::fs::create_dir(store).unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(store.join("kept"), "kept").unwrap_or_else(|error| panic!("{error}"));
+    }
+    let report = run(&options);
+    for name in ["cold_startup_p95", "warm_startup_p95"] {
+        let metric = metric(&report, name);
+        assert_ne!(metric.status, Status::Failed, "{:?}", metric.note);
+    }
+    for store in &left {
+        let kept = std::fs::read_to_string(store.join("kept"));
+        assert_eq!(kept.ok().as_deref(), Some("kept"), "{}", store.display());
+    }
+    let stores = std::fs::read_dir(&options.work_dir)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .count();
+    assert_eq!(stores, left.len(), "the run left files of its own");
 }
 
 #[test]

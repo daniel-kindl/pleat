@@ -526,8 +526,31 @@ fn percentiles_ms(samples: &Result<Vec<u64>, String>) -> (Measured, Measured) {
 }
 
 impl Runner<'_> {
+    /// Counts the launch and creates its own recovery store (plan increment
+    /// 8d): a launch the harness ended must not leave an offer in the next
+    /// one.
+    ///
+    /// Always a new folder. One that exists may hold another run's or someone
+    /// else's files: a killed run leaves its stores, and the system gives
+    /// process ids out again. Its number is skipped.
+    fn new_recovery_store(&mut self) -> Result<PathBuf, String> {
+        loop {
+            self.launches += 1;
+            let recovery = self.options.work_dir.join(format!(
+                "recovery-{}-{}",
+                std::process::id(),
+                self.launches
+            ));
+            match fs::create_dir(&recovery) {
+                Ok(()) => return Ok(recovery),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(format!("{}: {error}", recovery.display())),
+            }
+        }
+    }
+
     fn launch(&mut self, mode: Mode, fixture: Option<&Path>) -> Result<Launch, String> {
-        self.launches += 1;
+        let recovery = self.new_recovery_store()?;
         let events = self.options.work_dir.join(format!(
             "events-{}-{}.txt",
             std::process::id(),
@@ -536,18 +559,11 @@ impl Runner<'_> {
         match fs::remove_file(&events) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", events.display())),
+            Err(error) => {
+                let _ = fs::remove_dir_all(&recovery);
+                return Err(format!("{}: {error}", events.display()));
+            }
         }
-        // A recovery store of its own per launch (plan increment 8d): a
-        // launch the harness ended must not leave an offer in the next one.
-        let recovery = self.options.work_dir.join(format!(
-            "recovery-{}-{}",
-            std::process::id(),
-            self.launches
-        ));
-        // A new folder, never one that exists: that may hold another run's
-        // or someone else's files.
-        fs::create_dir(&recovery).map_err(|error| format!("{}: {error}", recovery.display()))?;
         let protocol = &self.options.protocol;
         let mut command = Command::new(&self.options.app);
         command
