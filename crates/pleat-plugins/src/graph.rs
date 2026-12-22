@@ -153,6 +153,11 @@ pub fn resolve(plugins: &[(&Manifest, bool)]) -> Graph {
         problems.push((index, unavailable(false, id, Unavailable::Blocked)));
     }
 
+    // A blocked plugin does not run without an optional one: it does not run.
+    problems.retain(|(index, problem)| {
+        may_start[*index] || !matches!(problem, DependencyProblem::Optional { .. })
+    });
+
     // Only plugins that may start are left, so every required edge is good.
     for (index, usable) in edges.iter_mut().enumerate() {
         if !may_start[index] {

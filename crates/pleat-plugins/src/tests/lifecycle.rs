@@ -50,6 +50,7 @@ fn started(host: &PluginHost) -> Vec<&str> {
     plugins.map(|plugin| plugin.manifest.id.as_str()).collect()
 }
 
+const UPPER: &str = "example.upper";
 const A: &str = "example.aaaaa";
 const B: &str = "example.bbbbb";
 const C: &str = "example.ccccc";
@@ -212,16 +213,17 @@ fn a_blocked_plugin_loads_nothing_and_the_others_run() {
 }
 
 #[test]
-fn a_command_that_another_plugin_registered_is_taken() {
+fn a_command_that_a_required_plugin_registered_first_is_taken() {
     // `example.upper.run` is an identifier of `example.upper` and also one
-    // of `example`.
-    let first = module(ACTIVATE, "(i32.const 0)");
-    let manifest = MANIFEST.replace(r#""id": "example.upper","#, r#""id": "example","#);
-    assert_ne!(manifest, MANIFEST);
-    let second = with_section(bare(ACTIVATE, "(i32.const 0)"), &blob(&manifest));
-    let mut host = host(&[first, second]);
+    // of `example`, so the plugin that starts second cannot register it.
+    let id = r#""id": "example.upper","#;
+    assert!(MANIFEST.contains(id));
+    let dependencies = format!(r#""id": "example", "dependencies": [{}],"#, needs(UPPER));
+    let manifest = MANIFEST.replace(id, &dependencies);
+    let dependent = with_section(bare(ACTIVATE, "(i32.const 0)"), &blob(&manifest));
+    let mut host = host(&[dependent, module(ACTIVATE, "(i32.const 0)")]);
     host.trigger(Trigger::Command(RUN));
-    assert_eq!(started(&host), ["example.upper"]);
+    assert_eq!(started(&host), [UPPER]);
     match host.diagnostics() {
         [
             Diagnostic {
@@ -232,6 +234,20 @@ fn a_command_that_another_plugin_registered_is_taken() {
             assert_eq!(plugin, "example");
             assert_eq!(*status, Status::InvalidArgument.code());
         }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_command_says_why_its_plugin_did_not_start() {
+    // The manifest need not list the command (`contributes` is optional).
+    let start = MANIFEST.find(",\n  \"contributes\"").unwrap_or_default();
+    assert_ne!(start, 0);
+    let manifest = format!("{}}}", &MANIFEST[..start]);
+    let file = with_section(bare("(i32.const -19)", "(i32.const 0)"), &blob(&manifest));
+    let mut host = host(&[file]);
+    match host.run_command(RUN, &mut abc()) {
+        Err(PluginError::Failed { status, .. }) => assert_eq!(status, -19),
         other => panic!("{other:?}"),
     }
 }
@@ -308,10 +324,26 @@ fn disabling_a_plugin_stops_the_ones_that_require_it_first() {
         problem,
     });
     assert_eq!(host.diagnostics(), expected);
-    host.disable(C);
+    // All three have stopped, so nothing more is said about them.
+    for id in [A, B, C] {
+        host.disable(id);
+    }
     assert_eq!(host.diagnostics().len(), 5);
     host.trigger(Trigger::Language("rust"));
     assert_eq!(host.stores_created(), 3);
     // The unrelated plugin still runs.
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+}
+
+#[test]
+fn disabling_a_plugin_says_nothing_about_dependents_that_have_stopped() {
+    let mut host = host(&[
+        plugin(A, "", &needs(B)),
+        plugin(B, "", &needs(C)),
+        plugin(C, "", ""),
+    ]);
+    host.disable(B);
+    assert_eq!(host.diagnostics().len(), 1);
+    host.disable(C);
+    assert_eq!(host.diagnostics().len(), 1);
 }

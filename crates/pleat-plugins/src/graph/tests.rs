@@ -175,6 +175,21 @@ fn a_blocked_plugin_blocks_who_requires_it() {
 }
 
 #[test]
+fn a_blocked_plugin_does_not_run_without_an_optional_one() {
+    for optional in ["gone?", "a?", "blocked?"] {
+        check(
+            &[("a", &["needed", optional]), ("blocked", &["needed"])],
+            &[],
+            &[
+                ("a", required("needed", Unavailable::Missing)),
+                ("blocked", required("needed", Unavailable::Missing)),
+            ],
+        );
+    }
+    check(&[("a", &["a", "gone?"])], &[], &[("a", cycle(&["a"]))]);
+}
+
+#[test]
 fn a_required_cycle_blocks_every_plugin_in_it() {
     check(&[("a", &["a"])], &[], &[("a", cycle(&["a"]))]);
     check(

@@ -493,10 +493,12 @@ impl PluginHost {
         let mut active = self.plugins.iter_mut().filter_map(Plugin::active_mut);
         let Some(active) = active.find(|active| active.commands.iter().any(|c| c.id == command))
         else {
-            // The plugin that lists the command says why it is not there.
+            // The command's identifier starts with its plugin's, which says
+            // why the command is not there.
             let mut failed = failed.into_iter().filter(|(index, _)| {
-                let listed = &self.plugins[*index].manifest.commands;
-                listed.iter().any(|c| c.id == command)
+                let id = &self.plugins[*index].manifest.id;
+                let rest = command.strip_prefix(id.as_str());
+                rest.is_some_and(|rest| rest.starts_with('.'))
             });
             let unknown = || PluginError::UnknownCommand(command.to_owned());
             return Err(failed.next().map_or_else(unknown, |(_, error)| error));
@@ -549,6 +551,9 @@ impl PluginHost {
         // Each plugin comes after the ones it requires.
         let mut stopping = vec![disabled];
         for &index in &self.order {
+            if matches!(self.plugins[index].state, State::Off) {
+                continue;
+            }
             let requires = &self.requires[index];
             if let Some(&required) = requires.iter().find(|other| stopping.contains(other)) {
                 stopping.push(index);
