@@ -113,8 +113,32 @@ pub fn canonical(path: &Path) -> PathBuf {
     };
     // Windows takes both spellings for one file, once it exists.
     #[cfg(windows)]
-    let name = name.to_string_lossy().to_lowercase();
+    let name = {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        std::ffi::OsString::from_wide(&uppercase_units(name.encode_wide()))
+    };
     canonical(folder).join(name)
+}
+
+/// A Windows file name in upper case, one UTF-16 unit for each, as Windows
+/// compares names: without the context or the longer results of a text's
+/// upper case, and with what is not valid Unicode kept. Where this table is
+/// newer than the file system's, two names that differ may count as one,
+/// but never the other way round, which would give a file two buffers.
+#[cfg(any(windows, test))]
+fn uppercase_units(name: impl Iterator<Item = u16>) -> Vec<u16> {
+    name.map(|unit| {
+        let Some(character) = char::from_u32(u32::from(unit)) else {
+            // Half of a pair: those have no case for Windows.
+            return unit;
+        };
+        let mut upper = character.to_uppercase();
+        match (upper.next(), upper.next()) {
+            (Some(upper), None) => u16::try_from(u32::from(upper)).unwrap_or(unit),
+            _ => unit,
+        }
+    })
+    .collect()
 }
 
 /// Opens a regular file for reading. A FIFO or a device, such as one put

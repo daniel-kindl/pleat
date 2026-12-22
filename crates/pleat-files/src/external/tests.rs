@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, canonical, change};
+use super::{Change, FileWatch, Known, Stamp, canonical, change, uppercase_units};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -416,5 +416,53 @@ fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
             canonical(&root.join("there.txt"))
         );
     }
+    fs::remove_dir_all(&root)
+}
+
+#[test]
+fn windows_names_compare_unit_by_unit_in_upper_case() {
+    let upper = |name: &str| uppercase_units(name.encode_utf16());
+    // A text's lower case would make the last letter of the first another.
+    assert_eq!(upper("\u{391}\u{3a3}.txt"), upper("\u{3b1}\u{3c3}.TXT"));
+    assert_eq!(upper("\u{3a3}"), upper("\u{3c2}"));
+    assert_eq!(upper("\u{17d}"), upper("\u{17e}"));
+    // No longer results, and no change to what is not valid Unicode.
+    assert_ne!(upper("stra\u{df}e"), upper("STRASSE"));
+    assert_eq!(
+        upper("\u{1f40e}"),
+        "\u{1f40e}".encode_utf16().collect::<Vec<_>>()
+    );
+    assert_eq!(uppercase_units([0xd800, 0x61].into_iter()), [0xd800, 0x41]);
+}
+
+/// Every letter that the file system takes for another one must also give
+/// one canonical path while neither file exists.
+#[cfg(windows)]
+#[test]
+fn missing_names_that_windows_takes_for_one_have_one_path() -> io::Result<()> {
+    let root = folder("case")?;
+    let mut same = 0;
+    for unit in 0x80..=0xffff_u32 {
+        let Some(letter) = char::from_u32(unit) else {
+            continue;
+        };
+        let others = letter
+            .to_lowercase()
+            .chain(letter.to_uppercase())
+            .filter(|&other| other != letter);
+        for other in others {
+            let (one, two) = (
+                root.join(format!("{letter}.txt")),
+                root.join(format!("{other}.txt")),
+            );
+            let alike = canonical(&one) == canonical(&two);
+            fs::write(&one, "")?;
+            let is_one_file = two.exists();
+            fs::remove_file(&one)?;
+            assert!(alike || !is_one_file, "{letter:?} and {other:?}");
+            same += u32::from(is_one_file);
+        }
+    }
+    assert!(same > 500, "{same}");
     fs::remove_dir_all(&root)
 }
