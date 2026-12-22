@@ -201,18 +201,51 @@ fn a_deprecated_request_is_reported_also_if_its_call_fails() {
 }
 
 #[test]
+fn a_deprecated_request_is_reported_also_if_its_command_traps() {
+    static OLD_READ: Api = Api {
+        version: (1, 2),
+        deprecations: &[TEXT_READ],
+    };
+    let read = "(drop (call $request (local.get $call) (i32.const 0x0101)
+        (i32.const 0) (i32.const 0) (i32.const 1000))) unreachable";
+    let module = module_text(ACTIVATE, "(i32.const 0)", read);
+    let module = wat::parse_str(module).unwrap_or_else(|error| panic!("{error}"));
+    let manifest = MANIFEST.replace(r#""api": "0.1""#, r#""api": "1.2""#);
+    let file = PluginFile {
+        name: "sample.wasm".to_owned(),
+        bytes: with_section(module, &blob(&manifest)),
+    };
+    let mut host = PluginHost::with_api(vec![file], |_| Mode::Lazy, &OLD_READ);
+    let result = host.run_command(RUN, &mut abc());
+    assert!(matches!(result, Err(PluginError::Trap(_))), "{result:?}");
+    match host.diagnostics() {
+        [diagnostic] => {
+            assert!(matches!(diagnostic.problem, Problem::Deprecated { .. }));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_table_with_an_early_removal_breaks_the_promise() {
     let removed = |version, day| Deprecation {
         removed: Some((version, day)),
         ..TEXT_READ
     };
     let late = (2031, 3, 1);
-    assert!(keep_the_promise(&[TEXT_READ, removed((2, 0), late)]));
-    assert!(!keep_the_promise(&[TEXT_READ, removed((1, 3), late)]));
-    assert!(!keep_the_promise(&[
-        removed((2, 0), late),
-        removed((2, 0), NOTICE)
-    ]));
+    for host in [(2, 0), (2, 1), (3, 0)] {
+        assert!(keep_the_promise(host, &[TEXT_READ, removed((2, 0), late)]));
+    }
+    let after = |version| [TEXT_READ, removed(version, late)];
+    assert!(!keep_the_promise((2, 0), &after((1, 3))));
+    assert!(!keep_the_promise(
+        (2, 0),
+        &[removed((2, 0), late), removed((2, 0), NOTICE)]
+    ));
+    // Planned for a version that this host does not have yet.
+    for (host, version) in [((1, 9), (2, 0)), ((2, 0), (2, 1)), ((2, 9), (3, 0))] {
+        assert!(!keep_the_promise(host, &after(version)), "{host:?}");
+    }
 }
 
 #[test]

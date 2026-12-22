@@ -22,7 +22,7 @@ pub static API: Api = Api {
 };
 // A request that goes too early does not compile.
 const _: () = assert!(
-    keep_the_promise(DEPRECATIONS),
+    keep_the_promise(API_VERSION, DEPRECATIONS),
     "a deprecated request was removed too early (R-020)"
 );
 
@@ -80,19 +80,24 @@ impl Deprecation {
     }
 }
 
-/// Whether each removed request was one that could go.
-const fn keep_the_promise(deprecations: &[Deprecation]) -> bool {
+/// Whether each removed request was one that could go, and is gone from the
+/// API version `host`: a removal is not entered before its version.
+const fn keep_the_promise(host: ApiVersion, deprecations: &[Deprecation]) -> bool {
     let mut index = 0;
     while index < deprecations.len() {
         let deprecation = &deprecations[index];
         if let Some((version, day)) = deprecation.removed
-            && !deprecation.may_go(version, day)
+            && !(deprecation.may_go(version, day) && has_reached(host, version))
         {
             return false;
         }
         index += 1;
     }
     true
+}
+
+const fn has_reached(host: ApiVersion, version: ApiVersion) -> bool {
+    host.0 > version.0 || (host.0 == version.0 && host.1 >= version.1)
 }
 
 /// A number that is larger for a later day.
