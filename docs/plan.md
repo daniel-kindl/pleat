@@ -242,7 +242,46 @@ Needs OK: `SO_PEERCRED` and the pipe's security descriptor have no safe API in s
 
 ### 9. Plugin host core (R-012, R-013, R-015, R-019, R-020, R-021, R-025)
 Depends on: 5, 6
-Work: metadata reading without loading code, trust and digests, dependency resolution, API version checks, Wasmi adapter behind the runtime trait, native adapter, ABI conformance and fuzzing.
+Done when: 9a–9f are merged; AC-012, AC-013, AC-015, AC-019, AC-020, AC-021 and AC-025 are PASS in `docs/evidence.md`, or each part that needs the shell names the increment that completes it (AC map).
+
+`pleat-plugins` stays the host: the ABI records, the runtimes behind the internal trait and the plugin rules, without GPUI. The prototype's F5 command is the way to see each slice in the window until the shell has commands (increment 12). Values that configuration sets later (trust policy, digests, activation mode) are parameters of the host. Capability grants, limits, quarantine, services and events stay in increment 10, extension points other than commands in increment 11. Six slices, each one pull request.
+
+#### 9a. Refuse a plugin from its metadata, before any of its code loads (R-015, R-020)
+Depends on: none in 9
+Tests first: the golden manifest in a WASM custom section reads back with every field; a missing, duplicated, truncated or malformed section, non-zero bytes after the blob, and each malformed header or span fail with the status of `docs/abi/v1.md` sections 3.4 and 12; a file cut at every length and with every value of every byte never panics; the JSON rules of 11.1 and 11.2 (unknown and duplicate keys, nesting, identifiers, capability names, triggers, versions); another ABI version, another `0.MINOR` and a manifest for a native plugin in a WASM file are refused. A refused plugin creates no Wasmi engine.
+Work: a reader for the WASM section and the manifest blob, the manifest with its rules, the version check; the runtime reads the manifest before it creates the engine or the module; the sample plugin carries the golden manifest. The module interface behind it is still the prototype's until 9b.
+Verification: `cargo test -p pleat-plugins`; the smoke case `plugin` still runs the sample, and the new case `plugin-refused` shows the refusal of an incompatible sample in the window; the size gate, `cargo deny` and `scripts/check-lock.sh`; the Windows gate on the notebook.
+Needs OK: none expected. serde and serde_json become dependencies of a shipped crate (they are in the binary through GPUI); semver 1.0.28 is new in the binary.
+
+#### 9b. A WASM plugin runs its command through ABI v1 (R-012, R-013, R-021)
+Depends on: 9a
+The host functions, `activate`, `register` of a command, `text_read` and `edit` with staged, all-or-nothing effects replace the prototype interface; the sample plugin is ported. Each record reader comes with its malformed payloads (the `bad-*` goldens) and the same damage test as 9a.
+
+#### 9c. Only a trusted plugin loads (R-025)
+Depends on: 9a
+The `digest` and `signed` policies checked before any code loads; a modified file and an unknown signer are refused. Needs OK: a signature crate (Ed25519, minisign format).
+
+#### 9d. A native plugin runs the same command (R-012, R-015)
+Depends on: 9b, 9c
+Metadata from ELF and PE without loading the library, the native adapter, and the same sample as WASM, C11 and Rust with identical results. A wrong format or architecture, and a native plugin without explicit trust, are refused; a fixture whose load-time initializer writes a file leaves none after discovery and after a failed trust check. Needs OK: `unsafe` for the adapter's FFI, a second exception to the workspace ban.
+
+#### 9e. Several plugins with dependencies and lazy start (R-013, R-015, R-019, R-020)
+Depends on: 9b
+Disabled, eager and lazy activation, the dependency graph and its diagnostics, deprecated API and the compatibility matrix.
+
+#### 9f. The long ABI runs of AC-021 (R-021)
+Depends on: 9d
+Rust and C11 fixtures exchange valid and malformed payloads; one hour of fuzzing per entry point under AddressSanitizer; balanced allocation counts. Needs OK: AddressSanitizer needs a nightly toolchain next to the pinned stable one.
+
+| AC | Slices |
+| --- | --- |
+| AC-012 | 9b (WASM), 9d (native, identical results, wrong format and architecture); wrong ABI version 9a and 9d |
+| AC-013 | 9b (`cargo tree` of the API crate), 9e (no engine and no store at startup without an eager WASM plugin); `cargo tree` of the SDK crate with increment 11, which adds it |
+| AC-015 | 9a and 9d (metadata without running code), 9e (disabled, eager, lazy) |
+| AC-019 | 9e |
+| AC-020 | 9a (refusal before execution), 9e (deprecation, matrix) |
+| AC-021 | 9a, 9b, 9d (malformed payloads per reader), 9f |
+| AC-025 | 9c, 9d (native); the wording in the UI with the shell (increment 12) |
 
 ### 10. Sandboxing and failure handling (R-014, R-022, R-018)
 Depends on: 9

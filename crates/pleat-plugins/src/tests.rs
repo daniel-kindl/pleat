@@ -1,9 +1,15 @@
 use pleat_kernel::{Buffer, Selection};
 
-use crate::{PluginError, Runtime, WasmiRuntime, run_on_selection};
+use crate::manifest_section::{blob, with_section};
+use crate::{PluginError, Runtime, Status, WasmiRuntime, run_on_selection};
 
+/// The golden manifest of the ABI document, which the sample carries.
+const MANIFEST: &str = include_str!("../../../docs/abi/golden/manifest.json");
+
+/// The compiled module, with the sample's manifest.
 fn wasm(text: &str) -> Vec<u8> {
-    wat::parse_str(text).unwrap_or_else(|error| panic!("{error}"))
+    let wasm = wat::parse_str(text).unwrap_or_else(|error| panic!("{error}"));
+    with_section(wasm, &blob(MANIFEST))
 }
 
 fn sample() -> Vec<u8> {
@@ -101,8 +107,34 @@ fn engine_is_created_only_when_the_first_plugin_loads() {
 
 #[test]
 fn invalid_module_is_rejected() {
-    let error = failure(b"\0asm but not really");
+    // A good manifest, but a type section that is cut off inside.
+    let error = failure(&with_section(
+        b"\0asm\x01\0\0\0\x01\x01\x05".to_vec(),
+        &blob(MANIFEST),
+    ));
     assert!(matches!(error, PluginError::Load(_)), "{error}");
+}
+
+#[test]
+fn a_refused_plugin_loads_nothing() {
+    // The module itself is good: only its manifest is for another version.
+    let sample = wat::parse_str(include_str!("../samples/uppercase.wat"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let other_api = MANIFEST.replace(r#""api": "0.1""#, r#""api": "0.9""#);
+    let mut runtime = WasmiRuntime::new();
+    for (file, status) in [
+        (sample.clone(), Status::InvalidArgument),
+        (
+            with_section(sample, &blob(&other_api)),
+            Status::Incompatible,
+        ),
+    ] {
+        match runtime.load(&file) {
+            Err(PluginError::Refused(refusal)) => assert_eq!(refusal.status(), status),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(runtime.engines_created(), 0);
 }
 
 #[test]

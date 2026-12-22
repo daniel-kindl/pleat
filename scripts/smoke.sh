@@ -532,6 +532,19 @@ if ! diff "$work/installed-before" "$work/installed-after"; then
 fi
 [[ $compositor == Windows ]] || chmod u+w "$work/installed-read-only"
 
+# A sample plugin made for another plugin API is refused from its manifest
+# (plan increment 9a, R-020): the text stays, and the window says why. The
+# new version has the same length, so the module stays whole.
+install_copy "$work/installed-other-api"
+LC_ALL=C sed 's/"api": "0\.1"/"api": "0.9"/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-other-api/uppercase.wasm"
+if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-other-api/uppercase.wasm"; then
+  echo "smoke: FAIL (plugin-refused): the sample plugin has no API version to change" >&2
+  exit 1
+fi
+printf 'abc\n' >"$work/plugin-refused.txt"
+cp "$work/plugin-refused.txt" "$work/plugin-refused-expected.txt"
+binary=$work/installed-other-api/$program run_case plugin-refused "$work/plugin-refused.txt" "$work/plugin-refused-expected.txt" "$here/../tests/smoke/plugin-refused.script"
+
 # Two installations with one file: two processes, and each sees the other's
 # save as a change on disk (R-011).
 install_copy "$work/installed-one"

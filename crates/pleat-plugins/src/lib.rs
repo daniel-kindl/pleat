@@ -1,15 +1,18 @@
-//! Plugin host of Pleat: the feasibility prototype (plan increment 4c,
-//! spec R-013, R-048).
+//! Plugin host of Pleat (plan increments 4c and 9; spec R-012, R-013, R-015,
+//! R-020, R-048).
 //!
 //! WASM plugins run in Wasmi behind the internal [`Runtime`] trait, so
 //! another runtime can replace it and no Wasmi type appears in this crate's
 //! public interface. The Wasmi engine is created only when the first plugin
 //! loads.
 //!
+//! Before any of a plugin's code loads, the host reads its [`Manifest`] from
+//! the file and refuses one that is malformed or made for another version.
+//!
 //! # Prototype interface (unstable)
 //!
 //! This interface is throwaway: the plugin ABI v1 (`docs/abi/v1.md`) replaces
-//! it in plan increment 9. A plugin is one WASM core module that imports
+//! it in plan increment 9b. A plugin is one WASM core module that imports
 //! nothing and exports:
 //!
 //! - `memory`: its linear memory;
@@ -25,15 +28,23 @@
 //! memory or message limits; the sandbox limits of R-014 come with plan
 //! increment 10.
 
+mod json;
+mod manifest;
+mod section;
+
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pleat_kernel::Buffer;
 use wasmi::{Engine, Instance, Memory, Module, Store, TypedFunc};
 
+pub use manifest::{Command, Dependency, Manifest, Refusal, Service, Status};
+
 /// Why a plugin could not load or run. The buffer is unchanged after each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PluginError {
+    /// The host refused the plugin before it loaded any of its code.
+    Refused(Refusal),
     /// The module is not valid WASM, imports something or does not start.
     Load(String),
     /// The module does not export this item with the prototype's type.
@@ -54,6 +65,7 @@ pub enum PluginError {
 impl fmt::Display for PluginError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Refused(refusal) => write!(formatter, "the plugin was refused: {refusal}"),
             Self::Load(reason) => write!(formatter, "the plugin did not load: {reason}"),
             Self::MissingExport(name) => write!(
                 formatter,
@@ -85,8 +97,8 @@ pub trait Runtime {
     ///
     /// # Errors
     ///
-    /// A [`PluginError`] if the module is invalid, imports anything or lacks
-    /// a prototype export.
+    /// A [`PluginError`] if the manifest is refused, or if the module is
+    /// invalid, imports anything or lacks a prototype export.
     fn load(&mut self, wasm: &[u8]) -> Result<PluginId, PluginError>;
 
     /// Runs the plugin's text command on `input` and returns its output.
@@ -189,6 +201,8 @@ impl WasmiRuntime {
 
 impl Runtime for WasmiRuntime {
     fn load(&mut self, wasm: &[u8]) -> Result<PluginId, PluginError> {
+        // Before the engine and the module: a refused plugin loads nothing.
+        Manifest::from_wasm(wasm).map_err(PluginError::Refused)?;
         let engine = self.engine();
         let module =
             Module::new(&engine, wasm).map_err(|error| PluginError::Load(error.to_string()))?;
@@ -272,5 +286,8 @@ fn unpack(packed: u64) -> (usize, usize) {
     )
 }
 
+#[cfg(test)]
+#[path = "../samples/manifest_section.rs"]
+mod manifest_section;
 #[cfg(test)]
 mod tests;
