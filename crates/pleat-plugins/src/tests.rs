@@ -416,6 +416,8 @@ fn each_plugin_gets_its_own_handle_of_the_document() {
     let handles: Vec<_> = active.map(|active| active.document).collect();
     assert!(handles[0].is_some() && handles[1].is_some());
     assert_ne!(handles[0], handles[1]);
+    // Both run in one engine, each in its own store.
+    assert_eq!((host.engines_created(), host.stores_created()), (1, 2));
 }
 
 #[test]
