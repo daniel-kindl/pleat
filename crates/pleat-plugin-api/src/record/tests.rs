@@ -278,6 +278,17 @@ fn the_text_size_of_an_edit_counts_each_entry() {
     assert_eq!(edit_text_size(&edit), 2);
     let batch = write_batch(Edit::MAGIC, &[edit.clone(), edit.clone(), edit.clone()]);
     assert_eq!(edit_text_size(&batch), 6);
+    // What is refused before its first text costs nothing: another magic
+    // number, a wrong size, a span outside the record.
+    let changed = |at: usize, value: u8| {
+        let mut bytes = edit.clone();
+        bytes[at] = value;
+        edit_text_size(&bytes)
+    };
+    assert_eq!([changed(0, b'X'), changed(8, 1), changed(56, 0xff)], [0; 3]);
+    let mut second = batch.clone();
+    second[24 + edit.len().next_multiple_of(8)] = b'X';
+    assert_eq!(edit_text_size(&second), 2);
     // It never panics, whatever the plugin sends.
     for bytes in [&edit, &batch] {
         for length in 0..bytes.len() {
