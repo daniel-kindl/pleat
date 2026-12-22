@@ -3920,6 +3920,9 @@ name = "pleat-plugins"
 version = "0.0.0"
 dependencies = [
  "pleat-kernel",
+ "semver",
+ "serde",
+ "serde_json",
  "wasmi",
  "wat",
 ]

@@ -25,12 +25,12 @@ whole criterion is checked.
 | AC-012 | Initial | SDK conformance tests | NOT RUN | | |
 | AC-013 | Initial | instrumentation and dependency check | NOT RUN | | |
 | AC-014 | Initial | security and fault tests | NOT RUN | | |
-| AC-015 | Initial | lifecycle tests | NOT RUN | | |
+| AC-015 | Initial | lifecycle tests | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 9a): the manifest of a WASM plugin is read from the file without creating a Wasmi engine or module, and a refused plugin creates neither | plan increment 9a | `cargo test -p pleat-plugins` |
 | AC-016 | Foundation | contract tests | NOT RUN | | |
 | AC-017 | Initial | UI and API conformance | NOT RUN | | |
 | AC-018 | Initial | integration and security tests | NOT RUN | | |
 | AC-019 | Initial | dependency graph fixtures | NOT RUN | | |
-| AC-020 | Initial | API compatibility suite | NOT RUN | | |
+| AC-020 | Initial | API compatibility suite | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 9a): a WASM plugin for another API or ABI version fails before any of its code loads, and the window names both versions | plan increment 9a | `cargo test -p pleat-plugins`; smoke case plugin-refused |
 | AC-021 | Foundation | ABI conformance and fuzzing | NOT RUN | | |
 | AC-022 | Initial | fault injection | NOT RUN | | |
 | AC-023 | Initial | clean-environment SDK E2E | NOT RUN | | |

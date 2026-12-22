@@ -1,0 +1,226 @@
+//! JSON as the plugin ABI allows it (`docs/abi/v1.md`, section 11.1): RFC
+//! 8259 with an object at the top, no duplicate key at any depth, at most 64
+//! levels and no U+0000. `serde_json` does the parsing; it would keep the last
+//! of two duplicate keys, so the values are collected here.
+
+use std::cell::Cell;
+use std::fmt;
+
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+
+use crate::{Refusal, Status};
+
+/// The most levels a message may nest, the top object included.
+const MAX_DEPTH: usize = 64;
+
+/// The largest integer in a field that the ABI defines, 2^53 - 1.
+const MAX_INTEGER: i64 = (1 << 53) - 1;
+
+/// A parsed value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    /// An integer within ±(2^53 − 1), written without fraction or exponent.
+    Integer(i64),
+    /// Any other number: not allowed in a field that the ABI defines.
+    OtherNumber,
+    String(String),
+    Array(Vec<Self>),
+    Object(Object),
+}
+
+/// The keys and values of an object, in the order they were written.
+pub type Object = Vec<(String, Value)>;
+
+/// Parses a message, whose top level must be an object.
+pub fn parse(json: &str) -> Result<Object, Refusal> {
+    let too_deep = Cell::new(false);
+    let mut parser = serde_json::Deserializer::from_str(json);
+    let value = Seed {
+        depth: 0,
+        too_deep: &too_deep,
+    }
+    .deserialize(&mut parser)
+    .and_then(|value| parser.end().map(|()| value));
+    match value {
+        Ok(Value::Object(object)) => Ok(object),
+        Ok(_) => Err(Refusal::new(
+            Status::BadJson,
+            "the JSON is not an object".to_owned(),
+        )),
+        Err(_) if too_deep.get() => Err(Refusal::new(
+            Status::LimitExceeded,
+            format!("the JSON nests deeper than {MAX_DEPTH} levels"),
+        )),
+        Err(error) => Err(Refusal::new(Status::BadJson, format!("bad JSON: {error}"))),
+    }
+}
+
+/// Reads one value that `depth` levels surround.
+#[derive(Clone, Copy)]
+struct Seed<'a> {
+    depth: usize,
+    too_deep: &'a Cell<bool>,
+}
+
+impl Seed<'_> {
+    /// The seed for the values inside an array or object at this place.
+    fn inside<E: Error>(self) -> Result<Self, E> {
+        if self.depth == MAX_DEPTH {
+            self.too_deep.set(true);
+            return Err(E::custom("too deep"));
+        }
+        Ok(Self {
+            depth: self.depth + 1,
+            ..self
+        })
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Seed<'_> {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Seed<'_> {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_unit<E: Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E: Error>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E: Error>(self, value: i64) -> Result<Value, E> {
+        Ok(if (-MAX_INTEGER..=MAX_INTEGER).contains(&value) {
+            Value::Integer(value)
+        } else {
+            Value::OtherNumber
+        })
+    }
+
+    fn visit_u64<E: Error>(self, value: u64) -> Result<Value, E> {
+        i64::try_from(value).map_or(Ok(Value::OtherNumber), |value| self.visit_i64(value))
+    }
+
+    fn visit_f64<E: Error>(self, _: f64) -> Result<Value, E> {
+        Ok(Value::OtherNumber)
+    }
+
+    fn visit_str<E: Error>(self, value: &str) -> Result<Value, E> {
+        without_nul(value.to_owned()).map(Value::String)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Value, A::Error> {
+        let inside = self.inside()?;
+        let mut array = Vec::new();
+        while let Some(value) = items.next_element_seed(inside)? {
+            array.push(value);
+        }
+        Ok(Value::Array(array))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Value, A::Error> {
+        let inside = self.inside()?;
+        let mut object = Object::new();
+        let mut keys = std::collections::HashSet::new();
+        while let Some(key) = entries.next_key::<String>()? {
+            let key = without_nul(key)?;
+            if !keys.insert(key.clone()) {
+                return Err(A::Error::custom(format_args!("duplicate key {key:?}")));
+            }
+            object.push((key, entries.next_value_seed(inside)?));
+        }
+        Ok(Value::Object(object))
+    }
+}
+
+fn without_nul<E: Error>(text: String) -> Result<String, E> {
+    if text.contains('\0') {
+        return Err(E::custom("a string contains U+0000"));
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Value, parse};
+    use crate::Status;
+
+    fn status(json: &str) -> Option<Status> {
+        parse(json).err().map(|refusal| refusal.status())
+    }
+
+    /// The cases of `check_json_rules` in `tests/abi/check_golden.c`, and
+    /// the same inside a nested object.
+    #[test]
+    fn what_the_abi_rejects_is_bad_json() {
+        for json in [
+            "",
+            "{",
+            "[1]",
+            "1",
+            "{} {}",
+            "\u{feff}{}",
+            r#"{"a":1,"a":2}"#,
+            r#"{"b":[{"a":1,"a":2}]}"#,
+            r#"{"title":1,"tit\u006ce":2}"#,
+            r#"{"a":[1,]}"#,
+            r#"{"a":tru}"#,
+            r#"{"a":1e999}"#,
+            r#"{"a":"\ud800"}"#,
+            r#"{"a":"\u0000"}"#,
+            r#"{"\u0000":1}"#,
+            "{\"a\":\"\0\"}",
+            "{\"a\":\"b\\\0\"}",
+        ] {
+            assert_eq!(status(json), Some(Status::BadJson), "{json:?}");
+        }
+    }
+
+    #[test]
+    fn nesting_ends_at_64_levels() {
+        let nested =
+            |levels: usize| format!("{{\"a\":{}{}}}", "[".repeat(levels), "]".repeat(levels));
+        assert_eq!(status(&nested(63)), None);
+        assert_eq!(status(&nested(64)), Some(Status::LimitExceeded));
+        // Far past the parser's own limit too, and without a stack overflow.
+        assert_eq!(status(&nested(100_000)), Some(Status::LimitExceeded));
+    }
+
+    #[test]
+    fn only_an_integer_that_a_double_holds_is_an_integer() {
+        let number = |text: &str| match parse(&format!("{{\"a\":{text}}}")).as_deref() {
+            Ok([(_, value)]) => value.clone(),
+            other => panic!("{text}: {other:?}"),
+        };
+        assert_eq!(
+            number("9007199254740991"),
+            Value::Integer(9_007_199_254_740_991)
+        );
+        assert_eq!(
+            number("-9007199254740991"),
+            Value::Integer(-9_007_199_254_740_991)
+        );
+        for text in [
+            "9007199254740992",
+            "-9007199254740992",
+            "18446744073709551615",
+            "1.5",
+            "1.0",
+            "1e0",
+        ] {
+            assert_eq!(number(text), Value::OtherNumber, "{text}");
+        }
+    }
+}
