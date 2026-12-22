@@ -422,6 +422,12 @@ fn texts_for_the_host_are_checked() {
     }
     let long = "x".repeat(4_097);
     assert_eq!(status(call.log(CALL, 4, long.as_bytes())), None);
+    // The cut is before a character that does not fit, and what follows it is
+    // not read.
+    let cut = [&long.as_bytes()[..4_095], "\u{e9}\0".as_bytes(), b"\xff"].concat();
+    assert_eq!(status(call.log(CALL, 4, &cut)), None);
+    let bad = [&long.as_bytes()[..4_094], b"\xffxx"].concat();
+    assert_eq!(status(call.log(CALL, 4, &bad)), Some(Status::InvalidUtf8));
     for level in [0, 5] {
         assert_eq!(
             status(call.log(CALL, level, b"x")),
@@ -456,4 +462,34 @@ fn an_input_over_the_message_limit_exhausts_the_call() {
         Err(Status::LimitExceeded)
     );
     assert_eq!(call.exhausted(), Some(Limit::Message(MESSAGE_LIMIT)));
+}
+
+#[test]
+fn one_chunk_fills_a_message_limit_that_is_no_multiple_of_8() {
+    let read = |limit| {
+        let mut call = call("abcdefghijkl").with_message_limit(limit);
+        ask(&mut call, request::TEXT_READ, &range(0, 0, 12))
+    };
+    assert_eq!(read(71).map(|chunk| chunk.len()), Ok(71));
+    assert_eq!(read(64).map(|chunk| chunk.len()), Ok(64));
+    assert_eq!(read(63), Err(Status::LimitExceeded));
+}
+
+/// Each registration looks through all commands, so its cost grows with them.
+#[test]
+fn a_registration_costs_fuel_for_each_command_there_is() {
+    let commands = |count: usize| {
+        let command = |index| Command {
+            id: format!("example.other.{index}"),
+            title: String::new(),
+        };
+        (0..count).map(command).collect::<Vec<_>>()
+    };
+    let mut call = Call::new(CALL, manifest(MANIFEST), commands(500), Vec::new(), None);
+    call.set_fuel(700);
+    assert!(ask(&mut call, request::REGISTER, REGISTER.as_bytes()).is_ok());
+    assert_eq!(call.fuel(), Some(200));
+    let second = REGISTER.replace("upper.run", "upper.two");
+    let second = ask(&mut call, request::REGISTER, second.as_bytes());
+    assert_eq!((second, call.fuel()), (Err(Status::LimitExceeded), None));
 }

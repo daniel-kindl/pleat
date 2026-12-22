@@ -1,5 +1,5 @@
 use super::{Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk};
-use super::{read_items, write_batch};
+use super::{edit_text_size, read_items, write_batch};
 use crate::Status;
 
 /// The document handle of the golden payloads.
@@ -258,6 +258,34 @@ fn damaged_records_never_panic() {
                 let damaged = with(&bytes, at, &[value]);
                 damage::<Range>(&damaged);
                 damage::<Edit>(&damaged);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_text_size_of_an_edit_counts_each_entry() {
+    let edit = golden!("edit");
+    let size = |bytes: &[u8]| {
+        let edit = Edit::read(bytes).unwrap_or_else(|refusal| panic!("{refusal}"));
+        let texts = edit
+            .replacements
+            .iter()
+            .map(|entry| entry.text.len() as u64);
+        texts.sum::<u64>()
+    };
+    assert_eq!(size(&edit), 2);
+    assert_eq!(edit_text_size(&edit), 2);
+    let batch = write_batch(Edit::MAGIC, &[edit.clone(), edit.clone(), edit.clone()]);
+    assert_eq!(edit_text_size(&batch), 6);
+    // It never panics, whatever the plugin sends.
+    for bytes in [&edit, &batch] {
+        for length in 0..bytes.len() {
+            let _ = edit_text_size(&bytes[..length]);
+            for value in [0, 1, 0x7f, 0xff] {
+                let mut changed = bytes.clone();
+                changed[length] = value;
+                let _ = edit_text_size(&changed);
             }
         }
     }

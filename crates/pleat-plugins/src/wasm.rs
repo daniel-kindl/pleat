@@ -4,13 +4,14 @@
 
 use std::ops::Range;
 
-use pleat_plugin_api::{Refusal, Status};
+use pleat_plugin_api::{MAX_ERROR_LENGTH, MAX_LOG_LENGTH, Refusal, Status};
 use wasmi::{
     Caller, CompilationMode, Config, Engine, Error, Extern, ExternType, Func, Instance, Memory,
-    Module, ResourceLimiter, Store, TrapCode, TypedFunc, errors::LimiterError,
+    Module, ResourceLimiter, Store, TrapCode, TypedFunc,
+    errors::{LimiterError, TableError},
 };
 
-use crate::call::{Answer, Call, stale_call};
+use crate::call::{Answer, Call, fuel_for, stale_call};
 use crate::limits::{Limit, Limits};
 use crate::{Function, PluginError, Program, Runtime, Stop};
 
@@ -21,11 +22,6 @@ const HOST_MODULE: &str = "pleat_v1";
 /// too, or a loop of cheap calls could keep the host busy, and staged edits
 /// could fill its memory, within a small budget.
 const FUEL_PER_CALL: u64 = 100;
-/// How many bytes to or from the host cost one unit of fuel: as many as one
-/// WASM instruction moves.
-const BYTES_PER_FUEL: usize = 8;
-/// The fuel that each range read and each replacement of an edit costs.
-const FUEL_PER_ITEM: u64 = 20;
 
 /// The Wasmi runtime. The first plugin that starts creates the engine
 /// (R-013).
@@ -134,6 +130,7 @@ impl State {
             usage: Usage {
                 limits,
                 table_elements: 0,
+                before: 0,
                 exhausted: None,
             },
         }
@@ -146,6 +143,8 @@ struct Usage {
     limits: Limits,
     /// The elements of all its tables together.
     table_elements: usize,
+    /// What it was before the last table grew.
+    before: usize,
     /// The memory or table limit that the plugin exhausted.
     exhausted: Option<Limit>,
 }
@@ -196,9 +195,15 @@ impl ResourceLimiter for Usage {
         let limited = (limit, Limit::TableElements(limit));
         let grows = self.grow(desired, maximum, total, limited)?;
         if grows {
-            self.table_elements = total;
+            self.before = std::mem::replace(&mut self.table_elements, total);
         }
         Ok(grows)
+    }
+
+    /// The table did not grow after all, for example for lack of fuel.
+    fn table_grow_failed(&mut self, _error: &TableError) -> Result<(), LimiterError> {
+        self.table_elements = self.before;
+        Ok(())
     }
 
     fn instances(&self) -> usize {
@@ -206,7 +211,8 @@ impl ResourceLimiter for Usage {
     }
 
     fn tables(&self) -> usize {
-        self.limits.table_elements
+        // Their elements count. Wasmi allows a module 100 tables.
+        usize::MAX
     }
 
     fn memories(&self) -> usize {
@@ -364,7 +370,10 @@ fn request(
     length: u32,
     out: u32,
 ) -> Result<i32, Error> {
-    charge_input(&mut caller, length)?;
+    // One that is longer than a message may be is refused unread.
+    let read = caller.data().usage.limits.message.min(length as usize);
+    charge(&mut caller, FUEL_PER_CALL + fuel_for(read as u64))?;
+    let fuel = caller.get_fuel()?;
     let (memory, state) = split(&mut caller);
     let answer = running(&mut state.call).and_then(|running| {
         // Before the request, so a bad place for its length has no effect.
@@ -373,22 +382,26 @@ fn request(
             Ok(_) => region(memory, at, length).map(|input| &memory[input]),
             Err(refusal) => Err(refusal.clone()),
         };
+        running.set_fuel(fuel);
         let result = running.request(call, kind, input)?;
         write_length(memory, out?, result);
         Ok(result)
     });
-    match (answer, &state.call) {
-        (Err(refusal), Some(call)) if call.exhausted().is_some() => {
-            Err(Error::new(refusal.to_string()))
+    let left = match &state.call {
+        Some(call) if call.exhausted().is_some() => {
+            return Err(Error::new(answer.map_or_else(
+                |refusal| refusal.to_string(),
+                |length| length.to_string(),
+            )));
         }
-        (answer, _) => {
-            // The host did this, whether the plugin reads the result or not.
-            let made = answer.as_ref().map_or(0, |&length| fuel_for(length));
-            let items = state.call.as_mut().map_or(0, Call::take_items);
-            charge(&mut caller, made + items * FUEL_PER_ITEM)?;
-            Ok(code(answer.map(drop)))
-        }
-    }
+        Some(call) => call.fuel().ok_or(TrapCode::OutOfFuel)?,
+        None => fuel,
+    };
+    caller.set_fuel(left)?;
+    // The host made the result, whether the plugin reads it or not.
+    let made = answer.as_ref().map_or(0, |&length| fuel_for(length as u64));
+    charge(&mut caller, made)?;
+    Ok(code(answer.map(drop)))
 }
 
 /// Runs `read` on the plugin's buffer and tells the plugin the length that
@@ -410,7 +423,7 @@ fn copy_out(
         write_length(memory, out, copied);
         Ok(())
     }));
-    charge(caller, fuel_for(copied.min(room as usize)))?;
+    charge(caller, fuel_for(copied.min(room as usize) as u64))?;
     Ok(code)
 }
 
@@ -428,24 +441,13 @@ fn with_bytes(
     length: u32,
     take: impl FnOnce(&mut Call, &[u8]) -> Answer<()>,
 ) -> Result<i32, Error> {
-    charge_input(caller, length)?;
+    // The host reads no more of an error or a log message.
+    let read = MAX_ERROR_LENGTH.max(MAX_LOG_LENGTH).min(length as usize);
+    charge(caller, FUEL_PER_CALL + fuel_for(read as u64))?;
     let (memory, state) = split(caller);
     Ok(code(running(&mut state.call).and_then(|running| {
         take(running, &memory[region(memory, at, length)?])
     })))
-}
-
-/// The fuel for `bytes` that the host reads or writes.
-const fn fuel_for(bytes: usize) -> u64 {
-    (bytes / BYTES_PER_FUEL) as u64
-}
-
-/// Takes the fuel for a host function with an input of `length` bytes. One
-/// that is longer than a message may be is refused unread, so it costs no
-/// more than the longest message.
-fn charge_input(caller: &mut Caller<'_, State>, length: u32) -> Result<(), Error> {
-    let read = caller.data().usage.limits.message.min(length as usize);
-    charge(caller, FUEL_PER_CALL + fuel_for(read))
 }
 
 /// Takes `cost` from the plugin's fuel, or traps it if it has too little

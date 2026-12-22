@@ -144,6 +144,7 @@ fn all_tables_together_have_a_limit() {
     };
     assert_eq!(first("(table 4096 funcref)"), None);
     assert_eq!(first("(table 4097 funcref)"), Some(TABLES));
+    assert_eq!(first(&"(table 41 funcref)".repeat(100)), Some(TABLES));
     assert_eq!(first("(table 4000 funcref) (table 96 funcref)"), None);
     assert_eq!(
         first("(table 4000 funcref) (table 97 funcref)"),
@@ -215,8 +216,7 @@ fn work_of_the_host_uses_fuel() {
         range.extend(field.to_le_bytes());
     }
     let batch = write_batch(*b"PRNG", &vec![range; 4_096]);
-    let bytes: Vec<_> = batch.iter().map(|byte| format!("\\{byte:02x}")).collect();
-    let data = format!("(data (i32.const 65536) \"{}\")", bytes.concat());
+    let data = format!("(data (i32.const 65536) \"{}\")", quoted(&batch));
     let read = format!(
         "(if (call $request (local.get $call) (i32.const 0x0101) (i32.const 65536)
            (i32.const {}) (i32.const 1000)) (then unreachable))",
@@ -224,6 +224,81 @@ fn work_of_the_host_uses_fuel() {
     );
     assert_eq!(repeated(&data, &read, 70), Ok(()));
     assert_eq!(repeated(&data, &read, 73), Err(FUEL));
+}
+
+/// The bytes as a string of the WASM text format.
+fn quoted(bytes: &[u8]) -> String {
+    let bytes: Vec<_> = bytes.iter().map(|byte| format!("\\{byte:02x}")).collect();
+    bytes.concat()
+}
+
+/// Spans may overlap, so 4,096 entries that share one text of 900,000 bytes
+/// would make 3.7 GB of edits out of one message.
+#[test]
+fn an_edit_pays_for_the_text_of_each_entry() {
+    let edit = |entries: u32| {
+        let mut bytes = b"PEDT\x01\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+        for field in [2_u64, 1, entries.into()] {
+            bytes.extend(field.to_le_bytes());
+        }
+        let text = 40 + 24 * entries;
+        for _ in 0..entries {
+            bytes.extend([0; 16]);
+            bytes.extend(text.to_le_bytes());
+            bytes.extend(900_000_u32.to_le_bytes());
+        }
+        let size = text + 900_000;
+        bytes[8..12].copy_from_slice(&size.to_le_bytes());
+        // The text is the memory after them, which holds zeros.
+        let data = format!("(data (i32.const 65536) \"{}\")", quoted(&bytes));
+        let send = format!(
+            "(if (call $request (local.get $call) (i32.const 0x0102) (i32.const 65536)
+               (i32.const {size}) (i32.const 1000)) (then unreachable))"
+        );
+        repeated(&data, &send, 1)
+    };
+    // 112,500 units for each text.
+    assert_eq!(edit(80), Ok(()));
+    assert_eq!(edit(90), Err(FUEL));
+    assert_eq!(edit(4_096), Err(FUEL));
+}
+
+/// The host reads 4,096 bytes of a log message and cuts the rest.
+#[test]
+fn a_long_log_message_costs_what_the_host_reads() {
+    let log = "(drop (call $log (local.get $call) (i32.const 1) (i32.const 2000)
+        (i32.const 1200000)))";
+    assert_eq!(repeated("", log, 10_000), Ok(()));
+    assert_eq!(repeated("", log, 17_000), Err(FUEL));
+}
+
+/// A table that did not grow for lack of fuel does not count.
+#[test]
+fn a_failed_growth_does_not_use_up_the_limit() {
+    // The first call grows the table and never returns. A later one finds it
+    // grown, or grows it now.
+    let grow = "(table.grow $t (ref.null func) (i32.const 4000))";
+    let invoke = format!(
+        "(if (i64.eqz (global.get $kept))
+           (then
+             (global.set $kept (i64.const 1))
+             (drop {grow})
+             (loop $l (br $l))))
+         (if (result i32) (table.size $t) (then (i32.const 0)) (else {grow}))"
+    );
+    let text = super::module_text(ACTIVATE, "(i32.const 0)", &invoke);
+    let text = text.replace("(global $kept", "(table $t 0 funcref) (global $kept");
+    let file = [wasm(&text)];
+    // Some of these budgets end inside the first growth. The second call
+    // needs less than the first one had, or runs out of fuel too.
+    for fuel in (100..1_000).step_by(5) {
+        let mut host = with_fuel(&file, fuel);
+        for _ in 0..3 {
+            let result = host.run_command(RUN, &mut abc());
+            let expected = Err(PluginError::Limit(Limit::Fuel(fuel)));
+            assert!(result == Ok(()) || result == expected, "{fuel}: {result:?}");
+        }
+    }
 }
 
 #[test]

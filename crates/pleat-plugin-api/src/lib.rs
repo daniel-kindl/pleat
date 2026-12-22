@@ -10,8 +10,8 @@ mod record;
 mod status;
 
 pub use record::{
-    Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, read_items,
-    write_batch,
+    Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, edit_text_size,
+    read_items, write_batch,
 };
 pub use status::{Refusal, Status};
 
@@ -26,6 +26,8 @@ pub const MESSAGE_LIMIT: usize = 1_000_000;
 pub const MAX_ID_LENGTH: usize = 128;
 /// The most bytes of an error message.
 pub const MAX_ERROR_LENGTH: usize = 4_096;
+/// The most bytes of a log message; the host cuts a longer one.
+pub const MAX_LOG_LENGTH: usize = 4_096;
 /// The most items in a batch.
 pub const MAX_BATCH_COUNT: usize = 4_096;
 /// The most replacements in one edit.

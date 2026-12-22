@@ -121,6 +121,30 @@ fn host(file: PluginFile) -> PluginHost {
     })
 }
 
+/// The message limit holds for a native plugin too: the edit of mode 41 has
+/// 65 bytes.
+#[test]
+fn a_smaller_message_limit_holds_for_native_code() {
+    let run = |message: usize| {
+        let file = written(&format!("message-{message}"), fixture(41));
+        let digest = Some(Digest::of(&file.bytes));
+        let mut host = PluginHost::new(vec![file], &Policy::Digest, |_| Settings {
+            mode: Mode::Lazy,
+            digest,
+            native_trusted: true,
+            limits: Limits {
+                message,
+                ..Limits::default()
+            },
+        });
+        let mut buffer = abc();
+        (host.run_command(RUN, &mut buffer), buffer.text())
+    };
+    assert_eq!(run(75), (Ok(()), "xbc".to_owned()));
+    let limit = PluginError::Limit(Limit::Message(64));
+    assert_eq!(run(64), (Err(limit), "abc".to_owned()));
+}
+
 /// What the command of the fixture in `mode` ends with, and the text of
 /// "abc" after it.
 fn run_fixture(mode: u32) -> (Result<(), PluginError>, String) {

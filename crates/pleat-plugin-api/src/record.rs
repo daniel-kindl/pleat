@@ -159,6 +159,37 @@ pub fn read_items<'a, T: Record<'a>>(bytes: &'a [u8]) -> Result<Items<T>, Refusa
     Ok(Items { items, batch: true })
 }
 
+/// The bytes of all replacement texts in the input of an `edit` request, as
+/// its entries give them. Texts may overlap (section 3.4), so this can be far
+/// more than the input holds, and the host asks before it reads them. Checks
+/// nothing: what [`read_items`] refuses unread may count too.
+#[must_use]
+pub fn edit_text_size(bytes: &[u8]) -> u64 {
+    if !bytes.starts_with(&BATCH) {
+        return texts_size(bytes);
+    }
+    let mut size = 0_u64;
+    let mut at = BATCH_SIZE;
+    while let Some(place) = bytes.get(at..)
+        && let Some(length) = word(place, 8).filter(|&length| length >= HEADER_SIZE)
+        && let Some(item) = place.get(..length)
+    {
+        size = size.saturating_add(texts_size(item));
+        at = (at + length).next_multiple_of(8);
+    }
+    size
+}
+
+/// The bytes of all texts of one edit.
+fn texts_size(edit: &[u8]) -> u64 {
+    let count = word(edit, 32).unwrap_or(0).min(MAX_EDIT_ENTRIES);
+    let entries = edit.get(EDIT_SIZE..).unwrap_or_default();
+    let entries = entries.as_chunks::<EDIT_ENTRY_SIZE>().0.iter().take(count);
+    entries
+        .map(|entry| word(entry, 20).unwrap_or(0).min(edit.len()) as u64)
+        .sum()
+}
+
 /// Writes a batch of written records of the type `magic`.
 #[must_use]
 pub fn write_batch(magic: [u8; 4], items: &[Vec<u8>]) -> Vec<u8> {
