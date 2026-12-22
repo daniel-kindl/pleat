@@ -3,6 +3,7 @@
 //! levels and no U+0000. `serde_json` does the parsing; it would keep the last
 //! of two duplicate keys, so the values are collected here.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
 
@@ -36,7 +37,8 @@ pub type Object = Vec<(String, Value)>;
 /// Parses a message, whose top level must be an object.
 pub fn parse(json: &str) -> Result<Object, Refusal> {
     let too_deep = Cell::new(false);
-    let mut parser = serde_json::Deserializer::from_str(json);
+    let json = minus_zero_as_zero(json);
+    let mut parser = serde_json::Deserializer::from_str(&json);
     let value = Seed {
         depth: 0,
         too_deep: &too_deep,
@@ -55,6 +57,43 @@ pub fn parse(json: &str) -> Result<Object, Refusal> {
         )),
         Err(error) => Err(Refusal::new(Status::BadJson, format!("bad JSON: {error}"))),
     }
+}
+
+/// Writes ` 0` for each number `-0`. The ABI counts it as an integer, but
+/// `serde_json` reads it as the same float as `-0.0`. The length stays, so
+/// the places in the messages are right.
+fn minus_zero_as_zero(json: &str) -> Cow<'_, str> {
+    if !json.contains("-0") {
+        return Cow::Borrowed(json);
+    }
+    let mut text = String::with_capacity(json.len());
+    let mut in_string = false;
+    let mut before = None;
+    let mut characters = json.char_indices();
+    while let Some((index, character)) = characters.next() {
+        let exponent = matches!(before, Some('e' | 'E'));
+        match character {
+            '-' if !in_string && !exponent && starts_with_minus_zero(&json[index..]) => {
+                text.push(' ');
+            }
+            _ => text.push(character),
+        }
+        match character {
+            '"' => in_string = !in_string,
+            // An escaped quote does not end the string.
+            '\\' if in_string => text.extend(characters.next().map(|(_, escaped)| escaped)),
+            _ => {}
+        }
+        before = Some(character);
+    }
+    Cow::Owned(text)
+}
+
+/// Whether the number at the start of `json` is `-0`, not `-0.0` or `-0e0`.
+fn starts_with_minus_zero(json: &str) -> bool {
+    json.strip_prefix("-0").is_some_and(|rest| {
+        !rest.starts_with(|next: char| next.is_ascii_digit() || matches!(next, '.' | 'e' | 'E'))
+    })
 }
 
 /// Reads one value that `depth` levels surround.
@@ -113,9 +152,6 @@ impl<'de> Visitor<'de> for Seed<'_> {
         i64::try_from(value).map_or(Ok(Value::OtherNumber), |value| self.visit_i64(value))
     }
 
-    // serde_json reads `-0` as a float, so it lands here too, though the ABI
-    // counts it as an integer. A plugin writes one integer that the ABI
-    // defines, the manifest's `abi`, and 0 is refused there either way.
     fn visit_f64<E: Error>(self, _: f64) -> Result<Value, E> {
         Ok(Value::OtherNumber)
     }
@@ -222,8 +258,44 @@ mod tests {
             "1.5",
             "1.0",
             "1e0",
+            "-0.0",
+            "-0e0",
+            "-0E0",
+            "1e-0",
         ] {
             assert_eq!(number(text), Value::OtherNumber, "{text}");
+        }
+    }
+
+    #[test]
+    fn minus_zero_is_the_integer_zero() {
+        for json in [r#"{"a":-0}"#, "{\"a\": -0 }", r#"{"\"":"","a":-0}"#] {
+            let object = parse(json).unwrap_or_default();
+            assert_eq!(
+                object.last(),
+                Some(&("a".to_owned(), Value::Integer(0))),
+                "{json}"
+            );
+        }
+        assert_eq!(
+            parse(r#"{"-0":["\"-0",-0]}"#).as_deref(),
+            Ok([(
+                "-0".to_owned(),
+                Value::Array(vec![Value::String("\"-0".to_owned()), Value::Integer(0)])
+            )]
+            .as_slice())
+        );
+        for json in [
+            r#"{"a":--0}"#,
+            r#"{"a":-01}"#,
+            r#"{"a":1-0}"#,
+            r#"{"a":[1-0]}"#,
+            r#"{"a":-0-0}"#,
+            r#"{"a":true-0}"#,
+            r#"{"a":- 0}"#,
+            "-0",
+        ] {
+            assert_eq!(status(json), Some(Status::BadJson), "{json:?}");
         }
     }
 }

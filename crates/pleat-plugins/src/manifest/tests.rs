@@ -203,6 +203,11 @@ fn another_version_or_kind_is_refused_and_named() {
             changed(r#""abi": 1"#, r#""abi": 2"#),
             "it needs plugin ABI 2, but this Pleat has 1",
         ),
+        // An integer too, though serde_json reads it as a float.
+        (
+            changed(r#""abi": 1"#, r#""abi": -0"#),
+            "it needs plugin ABI 0, but this Pleat has 1",
+        ),
         (
             changed(r#""api": "0.1""#, r#""api": "0.2""#),
             "it needs plugin API 0.2, but this Pleat has 0.1",
@@ -254,6 +259,8 @@ fn a_manifest_that_breaks_a_rule_is_refused() {
         changed(r#""api": "0.1""#, r#""api": "0.1.0""#),
         changed(r#""api": "0.1""#, r#""api": "0.""#),
         changed(r#""abi": 1"#, r#""abi": 1.0"#),
+        changed(r#""abi": 1"#, r#""abi": -0.0"#),
+        changed(r#""abi": 1"#, r#""abi": -0e0"#),
         changed(r#""abi": 1"#, r#""abi": "1""#),
         changed(r#""kind": "wasm""#, r#""kind": "wat""#),
         changed(r#""document.edit""#, r#""document.write""#),
