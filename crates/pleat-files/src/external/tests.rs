@@ -438,39 +438,46 @@ fn windows_names_compare_unit_by_unit_in_one_case() {
     assert_eq!(folded_units([0xd800, 0x41].into_iter()), [0xd800, 0x61]);
 }
 
-/// Every letter that the file system takes for another one must also give
-/// one canonical path while neither file exists.
+/// Names that the file system takes for one must also have one canonical
+/// path while no such file exists. The file system says which: it refuses
+/// to create the second.
 #[cfg(windows)]
 #[test]
 fn missing_names_that_windows_takes_for_one_have_one_path() -> io::Result<()> {
-    let root = folder("case")?;
+    let (missing, root) = (folder("case-missing")?, folder("case")?);
+    let key = |name: &std::ffi::OsStr| canonical(&missing.join(name));
     let mut same = 0;
     let mut missed = Vec::new();
-    for unit in 0x80..=0xffff_u32 {
+    for unit in 0x20..=0xffff_u32 {
+        // Han, Hangul and private use: tens of thousands without case.
+        if matches!(unit, 0x3400..=0x9fff | 0xac00..=0xd7a3 | 0xe000..=0xf8ff) {
+            continue;
+        }
         let Some(letter) = char::from_u32(unit) else {
             continue;
         };
-        let others = letter
-            .to_lowercase()
-            .chain(letter.to_uppercase())
-            .filter(|&other| other != letter);
-        for other in others {
-            let (one, two) = (
-                root.join(format!("{letter}.txt")),
-                root.join(format!("{other}.txt")),
-            );
-            let alike = canonical(&one) == canonical(&two);
-            fs::write(&one, "")?;
-            let is_one_file = two.exists();
-            fs::remove_file(&one)?;
-            if is_one_file && !alike {
-                missed.push((letter, other));
+        if "\"*/:<>?\\|".contains(letter) {
+            continue;
+        }
+        let name = std::ffi::OsString::from(format!("x{letter}.txt"));
+        let file = root.join(&name);
+        match fs::File::create_new(&file) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                same += 1;
+                let first = fs::canonicalize(&file)?;
+                let first = first.file_name().unwrap_or_default();
+                if key(first) != key(&name) {
+                    missed.push((first.to_owned(), name));
+                }
             }
-            same += u32::from(is_one_file);
+            Err(error) => return Err(error),
         }
     }
     assert_eq!(missed, []);
     assert!(same > 500, "{same}");
+    assert_eq!(key("Q.txt".as_ref()), key("q.txt".as_ref()));
+    fs::remove_dir(&missing)?;
     fs::remove_dir_all(&root)
 }
 
