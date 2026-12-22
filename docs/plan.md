@@ -276,7 +276,7 @@ Rust and C11 fixtures exchange valid and malformed payloads; one hour of fuzzing
 | AC | Slices |
 | --- | --- |
 | AC-012 | 9b (WASM), 9d (native, identical results, wrong format and architecture); wrong ABI version 9a and 9d |
-| AC-013 | 9b (`cargo tree` of the API crates), 9e (no engine without an eager WASM plugin) |
+| AC-013 | 9b (`cargo tree` of the API crate), 9e (no engine and no store at startup without an eager WASM plugin); `cargo tree` of the SDK crate with increment 11, which adds it |
 | AC-015 | 9a and 9d (metadata without running code), 9e (disabled, eager, lazy) |
 | AC-019 | 9e |
 | AC-020 | 9a (refusal before execution), 9e (deprecation, matrix) |

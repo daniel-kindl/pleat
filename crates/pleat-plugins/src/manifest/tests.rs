@@ -290,6 +290,23 @@ fn names_end_at_128_bytes() {
     assert_eq!(status, Some(Status::LimitExceeded));
 }
 
+#[test]
+fn a_refusal_that_quotes_the_file_stays_short() {
+    // Two bytes a character, at an odd offset: the limit is inside one.
+    let json = changed(
+        r#""abi": 1"#,
+        &format!(r#""abi": 1, "{}": 1"#, "é".repeat(20_000)),
+    );
+    let message = read(&json).err().map(|refusal| refusal.to_string());
+    let message = message.unwrap_or_default();
+    assert!(
+        (4_093..=4_096).contains(&message.len()),
+        "{}",
+        message.len()
+    );
+    assert!(message.starts_with("the manifest has an unknown key \"éé"));
+}
+
 /// Damaged files are refused or read, and never panic: a release build ends
 /// on a panic, with the user's edits.
 #[test]

@@ -15,6 +15,8 @@ const ABI: i64 = 1;
 const API: (u64, u64) = (0, 1);
 /// The most bytes of an identifier or a plugin's name.
 const MAX_NAME: usize = 128;
+/// The most bytes of an error message (section 6).
+const MAX_MESSAGE: usize = 4_096;
 /// The capability names (section 13).
 const CAPABILITIES: [&str; 17] = [
     "document.read",
@@ -67,7 +69,10 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    pub(crate) const fn new(status: Status, reason: String) -> Self {
+    /// The reason can quote the plugin's file, so it is cut to the limit of
+    /// a message.
+    pub(crate) fn new(status: Status, mut reason: String) -> Self {
+        reason.truncate(reason.floor_char_boundary(MAX_MESSAGE));
         Self { status, reason }
     }
 

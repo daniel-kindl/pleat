@@ -113,6 +113,9 @@ impl<'de> Visitor<'de> for Seed<'_> {
         i64::try_from(value).map_or(Ok(Value::OtherNumber), |value| self.visit_i64(value))
     }
 
+    // serde_json reads `-0` as a float, so it lands here too, though the ABI
+    // counts it as an integer. A plugin writes one integer that the ABI
+    // defines, the manifest's `abi`, and 0 is refused there either way.
     fn visit_f64<E: Error>(self, _: f64) -> Result<Value, E> {
         Ok(Value::OtherNumber)
     }
