@@ -1,0 +1,224 @@
+# Caret movement over clusters of several characters, in one text (R-008,
+# AC-008): combining accents, an emoji joined by zero width joiners, and
+# Hebrew and Arabic words with vowel marks between Latin words.
+# scripts/smoke.sh writes the text. One key press moves over one cluster;
+# each caret is named by its byte offset in the text (the caret model is in
+# bidi-hebrew.script).
+
+# Combining accents: the base letter and its accent are one step.
+key home
+expect-selection 0 0
+caret o0
+key right
+expect-selection 1 1
+caret o1
+key right
+expect-selection 4 4
+caret o4
+key right
+expect-selection 7 7
+caret o7
+key right
+expect-selection 8 8
+caret o8
+expect-left o0 o1
+expect-left o1 o4
+expect-left o4 o7
+expect-left o7 o8
+key left
+expect-selection 7 7
+key left
+expect-selection 4 4
+key left
+expect-selection 1 1
+key left
+expect-selection 0 0
+click o4
+expect-selection 4 4
+
+# The joined emoji is one step, forward and back.
+key down
+key home
+expect-selection 9 9
+caret o9
+key right
+expect-selection 10 10
+caret o10
+key right
+expect-selection 28 28
+caret o28
+key right
+expect-selection 29 29
+caret o29
+expect-left o9 o10
+expect-left o10 o28
+expect-left o28 o29
+key left
+expect-selection 28 28
+key left
+expect-selection 10 10
+key left
+expect-selection 9 9
+click o28
+expect-selection 28 28
+
+# Hebrew with vowel marks: right to left on screen inside the word.
+key down
+key home
+expect-selection 30 30
+caret o30
+key right
+expect-selection 31 31
+caret o31
+key right
+expect-selection 32 32
+caret o32
+key right
+expect-selection 33 33
+caret o33
+key right
+expect-selection 34 34
+caret o34
+key right
+expect-selection 40 40
+caret o40
+key right
+expect-selection 42 42
+caret o42
+key right
+expect-selection 46 46
+caret o46
+key right
+expect-selection 48 48
+caret o48
+key right
+expect-selection 49 49
+caret o49
+key right
+expect-selection 50 50
+caret o50
+key right
+expect-selection 51 51
+caret o51
+key right
+expect-selection 52 52
+caret o52
+expect-left o30 o31
+expect-left o31 o32
+expect-left o32 o33
+expect-left o33 o46
+expect-left o46 o42
+expect-left o42 o40
+expect-left o40 o34
+expect-same o34 o48
+expect-left o48 o49
+key left
+expect-selection 51 51
+key left
+expect-selection 50 50
+key left
+expect-selection 49 49
+key left
+expect-selection 48 48
+key left
+expect-selection 46 46
+key left
+expect-selection 42 42
+key left
+expect-selection 40 40
+key left
+expect-selection 34 34
+key left
+expect-selection 33 33
+key left
+expect-selection 32 32
+key left
+expect-selection 31 31
+key left
+expect-selection 30 30
+click o40
+expect-selection 40 40
+
+# Arabic with vowel marks: the same.
+key down
+key home
+expect-selection 53 53
+caret o53
+key right
+expect-selection 54 54
+caret o54
+key right
+expect-selection 55 55
+caret o55
+key right
+expect-selection 56 56
+caret o56
+key right
+expect-selection 57 57
+caret o57
+key right
+expect-selection 61 61
+caret o61
+key right
+expect-selection 65 65
+caret o65
+key right
+expect-selection 69 69
+caret o69
+key right
+expect-selection 70 70
+caret o70
+key right
+expect-selection 71 71
+caret o71
+key right
+expect-selection 72 72
+caret o72
+key right
+expect-selection 73 73
+caret o73
+expect-left o53 o54
+expect-left o54 o55
+expect-left o55 o56
+expect-left o56 o65
+expect-left o65 o61
+expect-left o61 o57
+expect-same o57 o69
+expect-left o69 o70
+key left
+expect-selection 72 72
+key left
+expect-selection 71 71
+key left
+expect-selection 70 70
+key left
+expect-selection 69 69
+key left
+expect-selection 65 65
+key left
+expect-selection 61 61
+key left
+expect-selection 57 57
+key left
+expect-selection 56 56
+key left
+expect-selection 55 55
+key left
+expect-selection 54 54
+key left
+expect-selection 53 53
+click o61
+expect-selection 61 61
+
+# Typing goes to the start of the Hebrew line, and Backspace after the emoji
+# removes all of it.
+key up
+key home
+type X
+key up
+key home
+key right
+key right
+key backspace
+key ctrl-s
+close
