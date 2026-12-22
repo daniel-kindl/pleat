@@ -358,6 +358,8 @@ autosave=on run_case autosave-conflict "$work/autosave-conflict.txt" "$work/auto
 printf 'base\n' >"$work/autosave-deleted.txt"
 printf 'mine base\n' >"$work/autosave-deleted-expected.txt"
 autosave=on run_case autosave-deleted "$work/autosave-deleted.txt" "$work/autosave-deleted-expected.txt" "$here/../tests/smoke/autosave-deleted.script"
+cp "$fixtures/shift_jis-lf.txt" "$work/autosave-unrepresentable.txt"
+autosave=on run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"

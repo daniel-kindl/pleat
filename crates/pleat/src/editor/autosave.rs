@@ -6,6 +6,7 @@
 //! conflict, a deleted file, recovered edits and an untitled document wait
 //! for the user.
 
+use std::fmt::Display;
 use std::time::Instant;
 
 use gpui::{Context, Window};
@@ -124,14 +125,42 @@ impl Editor {
                     self.schedule_autosave(window, cx);
                 }
             }
-            Err(SaveError::Unrepresentable(error)) => self.report(
-                format!("Not autosaved: {error}. Ctrl+S: save another way"),
-                cx,
-            ),
-            Err(SaveError::Write(error)) => self.report(
-                format!("Cannot autosave {name}: {error}. Ctrl+Shift+S: save as"),
-                cx,
-            ),
+            Err(SaveError::Unrepresentable(error)) => {
+                self.report(failure(&name, &error, "Ctrl+S: save another way"), cx);
+            }
+            Err(SaveError::Write(error)) => {
+                self.report(failure(&name, &error, "Ctrl+Shift+S: save as"), cx);
+            }
         }
+    }
+}
+
+/// Says that the file `name` was not autosaved, why, and what the user can
+/// do (AC-009: the path and the reason).
+fn failure(name: &str, reason: &dyn Display, choice: &str) -> String {
+    format!("Cannot autosave {name}: {reason}. {choice}")
+}
+
+#[cfg(test)]
+mod tests {
+    use pleat_files::{FileFormat, TextEncoding, encode};
+
+    use super::failure;
+
+    #[test]
+    fn a_failed_autosave_names_the_path_and_the_reason() {
+        let format = FileFormat {
+            encoding: TextEncoding::ShiftJis,
+            bom: false,
+        };
+        let Err(error) = encode("é\n", format) else {
+            panic!("Shift_JIS has no é");
+        };
+        let message = failure("/a.txt", &error, "Ctrl+S: save another way");
+        assert_eq!(
+            message,
+            format!("Cannot autosave /a.txt: {error}. Ctrl+S: save another way")
+        );
+        assert!(message.contains('é'), "{message}");
     }
 }

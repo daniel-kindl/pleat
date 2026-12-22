@@ -92,6 +92,10 @@ pub fn save_checked(path: &Path, bytes: &[u8], expected: Known) -> io::Result<St
 /// that was deleted since counts as changed too, and is not written again.
 /// Only an explicit save does that.
 ///
+/// The limit of [`save_checked`] holds here too: a write or a delete by
+/// someone else in the instant between the last look and the rename is not
+/// seen.
+///
 /// # Errors
 ///
 /// As [`save_checked`], and when the file is gone.
