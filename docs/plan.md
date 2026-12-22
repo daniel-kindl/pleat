@@ -263,7 +263,11 @@ Needs OK: none.
 
 #### 9c. Only a trusted plugin loads (R-025)
 Depends on: 9a
-The `digest` and `signed` policies checked before any code loads; a modified file and an unknown signer are refused. Needs OK: a signature crate (Ed25519, minisign format).
+Tests first: under `digest`, a file loads only with its recorded SHA-256; no record and one changed byte are refused. Under `signed`, a file loads only with a `.minisig` by a configured publisher; no signature, an unknown publisher, another file, a changed trusted comment, a malformed signature, a signature that is not pre-hashed and a key that is not Ed25519 are refused. The fixture signatures come from minisign itself. An untrusted plugin creates no engine and no store, lists no command, and blocks the plugins that require it.
+Work: the policy, the publisher keys and the recorded digests are parameters of the host, as the modes are. The host checks the bytes that it loads later and never reads the file again. A digest is recorded for a plugin identifier, so the host reads the manifest first, as data; a disabled plugin is not checked. An untrusted file still counts for a duplicate identifier (R-019).
+Not in 9c: the settings in `pleat.toml` and the wording for digest-only trust in the window come with 12, the digests of the bundled plugins from the signed release manifest with 15, and `native_trusted` with 9d. Until 12, F5 takes the digest of the sample plugin from `PLEAT_PLUGIN_DIGEST` and refuses the plugin without it.
+Verification: `cargo test -p pleat-plugins`; the smoke cases `plugin`, `plugin-refused` and `plugin-dependency` with the digest of each copy, and the new case `plugin-modified`; the size gate, `cargo deny` and `scripts/check-lock.sh`; the Windows gate on the notebook.
+Needs OK: a signature crate (given by the owner 2026-12-22): minisign-verify 0.3.0.
 
 #### 9d. A native plugin runs the same command (R-012, R-015)
 Depends on: 9b, 9c

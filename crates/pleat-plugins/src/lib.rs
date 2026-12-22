@@ -2,14 +2,14 @@
 //! R-019, R-020, R-021).
 //!
 //! Before any plugin code loads, the host reads every [`Manifest`] from its
-//! file, refuses one that is malformed or made for another version, and
-//! resolves the dependencies. A plugin starts with the host, or on its first
-//! trigger if it is lazy, after the plugins it requires. It runs through the
-//! plugin ABI v1 (`docs/abi/v1.md`): it
-//! registers its commands when it is activated, and a command reads and edits
-//! the document through host requests. The edits of one call are staged, and
-//! the host makes them as one undo step after the call succeeded, or not at
-//! all.
+//! file, refuses one that is malformed or made for another version, checks
+//! that the user trusts the file (R-025), and resolves the dependencies. A
+//! plugin starts with the host, or on its first trigger if it is lazy, after
+//! the plugins it requires. It runs through the plugin ABI v1
+//! (`docs/abi/v1.md`): it registers its commands when it is activated, and a
+//! command reads and edits the document through host requests. The edits of
+//! one call are staged, and the host makes them as one undo step after the
+//! call succeeded, or not at all.
 //!
 //! WASM plugins run in Wasmi behind an internal runtime trait, so another
 //! runtime can replace it and no Wasmi type appears in this crate's public
@@ -24,6 +24,7 @@ mod graph;
 mod json;
 mod manifest;
 mod section;
+mod trust;
 mod versions;
 mod wasm;
 
@@ -41,6 +42,7 @@ use wasm::WasmiRuntime;
 pub use graph::{DependencyProblem, Unavailable};
 pub use manifest::{Command, Dependency, Manifest, Service};
 pub use pleat_plugin_api::{Refusal, Status};
+pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 
 /// Why a plugin could not load or run. The buffer is unchanged after each.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +148,15 @@ pub enum Mode {
     Lazy,
 }
 
+/// What configuration says about one plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// When it starts.
+    pub mode: Mode,
+    /// The SHA-256 of its file, recorded when the user installed it.
+    pub digest: Option<Digest>,
+}
+
 /// Something that starts the lazy plugins whose manifest names it (R-015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger<'a> {
@@ -182,6 +193,8 @@ pub struct PluginFile {
     pub name: String,
     /// What the file holds.
     pub bytes: Vec<u8>,
+    /// What the `.minisig` next to it holds, if there is one.
+    pub signature: Option<Vec<u8>>,
 }
 
 /// Something about one plugin that the user should know.
@@ -205,6 +218,8 @@ impl fmt::Display for Diagnostic {
 pub enum Problem {
     /// The manifest was refused, so the plugin does not load.
     Refused(Refusal),
+    /// The file is not trusted, so the plugin does not load.
+    Untrusted(Distrust),
     /// Something is wrong with its dependencies.
     Dependency(DependencyProblem),
     /// It did not start. The next trigger tries again.
@@ -227,6 +242,9 @@ impl fmt::Display for Problem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(refusal) => PluginError::Refused(refusal.clone()).fmt(formatter),
+            Self::Untrusted(reason) => {
+                write!(formatter, "the plugin does not load: {reason}")
+            }
             Self::Dependency(problem) => problem.fmt(formatter),
             Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
             Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
@@ -251,7 +269,7 @@ struct Plugin {
 }
 
 enum State {
-    /// Disabled, blocked by its dependencies, or stopped.
+    /// Disabled, not trusted, blocked by its dependencies, or stopped.
     Off,
     /// It may start: its file.
     Ready(Vec<u8>),
@@ -325,35 +343,62 @@ impl fmt::Debug for PluginHost {
 }
 
 impl PluginHost {
-    /// Reads the manifests of the installed WASM plugins and resolves their
-    /// dependencies. `mode` says for an identifier when that plugin starts.
+    /// Reads the manifests of the installed WASM plugins, checks the files
+    /// under `policy` and resolves the dependencies. `settings` gives what
+    /// configuration says about the plugin with an identifier.
     /// Runs no plugin code and creates no WASM engine; what is wrong with a
     /// plugin is in [`diagnostics`](Self::diagnostics).
-    pub fn new(files: Vec<PluginFile>, mode: impl Fn(&str) -> Mode) -> Self {
-        Self::with_api(files, mode, &API)
+    pub fn new(
+        files: Vec<PluginFile>,
+        policy: &Policy,
+        settings: impl Fn(&str) -> Settings,
+    ) -> Self {
+        Self::with_api(files, policy, settings, &API)
     }
 
     /// [`new`](Self::new) with another plugin API than this Pleat's.
-    fn with_api(files: Vec<PluginFile>, mode: impl Fn(&str) -> Mode, api: &'static Api) -> Self {
+    fn with_api(
+        files: Vec<PluginFile>,
+        policy: &Policy,
+        settings: impl Fn(&str) -> Settings,
+        api: &'static Api,
+    ) -> Self {
         let mut diagnostics = Vec::new();
         let mut plugins = Vec::new();
+        // For each plugin, why it may not start.
+        let mut out = Vec::new();
         for file in files {
-            match Manifest::for_api(&file.bytes, api) {
-                Ok(manifest) => plugins.push(Plugin {
-                    mode: mode(&manifest.id),
-                    manifest: Arc::new(manifest),
-                    state: State::Ready(file.bytes),
-                }),
-                Err(refusal) => diagnostics.push(Diagnostic {
-                    plugin: file.name,
-                    problem: Problem::Refused(refusal),
-                }),
-            }
+            let manifest = match Manifest::for_api(&file.bytes, api) {
+                Ok(manifest) => manifest,
+                Err(refusal) => {
+                    diagnostics.push(Diagnostic {
+                        plugin: file.name,
+                        problem: Problem::Refused(refusal),
+                    });
+                    continue;
+                }
+            };
+            let Settings { mode, digest } = settings(&manifest.id);
+            out.push(if mode == Mode::Disabled {
+                Some(Unavailable::Disabled)
+            } else if let Err(reason) = policy.check(&file.bytes, digest, file.signature.as_deref())
+            {
+                diagnostics.push(Diagnostic {
+                    plugin: manifest.id.clone(),
+                    problem: Problem::Untrusted(reason),
+                });
+                Some(Unavailable::Untrusted)
+            } else {
+                None
+            });
+            plugins.push(Plugin {
+                mode,
+                manifest: Arc::new(manifest),
+                state: State::Ready(file.bytes),
+            });
         }
-        let nodes: Vec<_> = plugins
-            .iter()
-            .map(|plugin| (&*plugin.manifest, plugin.mode != Mode::Disabled))
-            .collect();
+        let manifests = plugins.iter().map(|plugin| &*plugin.manifest);
+        let nodes: Vec<_> = manifests.zip(out).collect();
         let Graph {
             order,
             requires,

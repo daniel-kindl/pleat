@@ -43,6 +43,11 @@ fn needs(id: &str) -> String {
     format!(r#"{{"id": "{id}", "version": "^0.1", "optional": false}}"#)
 }
 
+/// A plugin `id` that requires `other`.
+pub fn dependent(id: &str, other: &str) -> Vec<u8> {
+    plugin(id, "", &needs(other))
+}
+
 /// The identifiers of the plugins that have started.
 fn started(host: &PluginHost) -> Vec<&str> {
     let started = |plugin: &&crate::Plugin| matches!(plugin.state, State::Active(_));

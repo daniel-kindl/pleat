@@ -33,10 +33,13 @@ fn resolved(plugins: &[(&str, &[&str])]) -> (Vec<String>, Vec<(String, Dependenc
         .iter()
         .map(|(id, dependencies)| {
             let manifest = plugin(id.trim_start_matches('!'), dependencies);
-            (manifest, !id.starts_with('!'))
+            (
+                manifest,
+                id.starts_with('!').then_some(Unavailable::Disabled),
+            )
         })
         .collect();
-    let input: Vec<_> = manifests.iter().map(|(m, enabled)| (m, *enabled)).collect();
+    let input: Vec<_> = manifests.iter().map(|(m, out)| (m, out.clone())).collect();
     let Graph {
         order, problems, ..
     } = resolve(&input);

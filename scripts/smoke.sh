@@ -89,13 +89,19 @@ check_closed() {
   done
 }
 
+# The SHA-256 of the sample plugin in a folder.
+plugin_digest() {
+  sha256sum <"$1/uppercase.wasm" | cut -d ' ' -f 1
+}
+
 # Runs one script on a file and checks the exit status, the driver's report,
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one. With click=yes, the
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
-# autosave= sets PLEAT_AUTOSAVE. launches= names a function that runs next to
+# autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
+# plugin, by default the right one. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>]
-# [reload=prompt] [autosave=on] [launches=<function>] run_case <name> <input> <expected> <script>
+# [reload=prompt] [autosave=on] [digest=<sha256>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name}
@@ -116,6 +122,7 @@ run_case() {
     launcher=$!
   fi
   PLEAT_RELOAD=${reload:-} PLEAT_AUTOSAVE=${autosave:-} \
+    PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")")} \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
@@ -561,6 +568,18 @@ fi
 printf 'abc\n' >"$work/plugin-dependency.txt"
 cp "$work/plugin-dependency.txt" "$work/plugin-dependency-expected.txt"
 binary=$work/installed-dependency/$program run_case plugin-dependency "$work/plugin-dependency.txt" "$work/plugin-dependency-expected.txt" "$here/../tests/smoke/plugin-dependency.script"
+
+# A sample plugin that changed after its SHA-256 was recorded does not load
+# (plan increment 9c, R-025). It is a good plugin otherwise.
+install_copy "$work/installed-modified"
+LC_ALL=C sed 's/"name": "Upper case"/"name": "Lower case"/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-modified/uppercase.wasm"
+if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-modified/uppercase.wasm"; then
+  echo "smoke: FAIL (plugin-modified): the sample plugin has no name to change" >&2
+  exit 1
+fi
+printf 'abc\n' >"$work/plugin-modified.txt"
+cp "$work/plugin-modified.txt" "$work/plugin-modified-expected.txt"
+digest=$(plugin_digest "$(dirname "$binary")") binary=$work/installed-modified/$program run_case plugin-modified "$work/plugin-modified.txt" "$work/plugin-modified-expected.txt" "$here/../tests/smoke/plugin-modified.script"
 
 # Two installations with one file: two processes, and each sees the other's
 # save as a change on disk (R-011).

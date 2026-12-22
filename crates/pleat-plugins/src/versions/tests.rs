@@ -4,7 +4,9 @@ use super::{API, Api, Date, Deprecation, keep_the_promise};
 use crate::call::Call;
 use crate::manifest_section::{blob, with_section};
 use crate::tests::{ACTIVATE, MANIFEST, RUN, abc, module_text};
-use crate::{Diagnostic, Mode, PluginError, PluginFile, PluginHost, Problem};
+use crate::{
+    Diagnostic, Digest, Mode, PluginError, PluginFile, PluginHost, Policy, Problem, Settings,
+};
 
 const MATRIX: &str = include_str!("../../../../docs/plugin-compatibility.md");
 const NOTICE: Date = (2030, 8, 31);
@@ -24,11 +26,23 @@ fn host(api: &'static Api, plugin: &str) -> PluginHost {
     let manifest = MANIFEST.replace(r#""api": "0.1""#, &format!(r#""api": "{plugin}""#));
     let sample = wat::parse_str(include_str!("../../samples/uppercase.wat"))
         .unwrap_or_else(|error| panic!("{error}"));
+    with_plugin(with_section(sample, &blob(&manifest)), Mode::Lazy, api)
+}
+
+/// A host for `api` with one trusted plugin.
+fn with_plugin(file: Vec<u8>, mode: Mode, api: &'static Api) -> PluginHost {
+    let digest = Some(Digest::of(&file));
     let file = PluginFile {
         name: "sample.wasm".to_owned(),
-        bytes: with_section(sample, &blob(&manifest)),
+        bytes: file,
+        signature: None,
     };
-    PluginHost::with_api(vec![file], |_| Mode::Lazy, api)
+    PluginHost::with_api(
+        vec![file],
+        &Policy::Digest,
+        |_| Settings { mode, digest },
+        api,
+    )
 }
 
 #[test]
@@ -186,11 +200,8 @@ fn a_deprecated_request_is_reported_also_if_its_call_fails() {
     ] {
         let module = module_text(activate, deactivate, "(i32.const 0)");
         let module = wat::parse_str(module).unwrap_or_else(|error| panic!("{error}"));
-        let file = PluginFile {
-            name: "sample.wasm".to_owned(),
-            bytes: with_section(module, &blob(&manifest)),
-        };
-        let mut host = PluginHost::with_api(vec![file], |_| Mode::Eager, &REGISTER);
+        let file = with_section(module, &blob(&manifest));
+        let mut host = with_plugin(file, Mode::Eager, &REGISTER);
         host.start();
         host.stop();
         let deprecated =
@@ -211,11 +222,8 @@ fn a_deprecated_request_is_reported_also_if_its_command_traps() {
     let module = module_text(ACTIVATE, "(i32.const 0)", read);
     let module = wat::parse_str(module).unwrap_or_else(|error| panic!("{error}"));
     let manifest = MANIFEST.replace(r#""api": "0.1""#, r#""api": "1.2""#);
-    let file = PluginFile {
-        name: "sample.wasm".to_owned(),
-        bytes: with_section(module, &blob(&manifest)),
-    };
-    let mut host = PluginHost::with_api(vec![file], |_| Mode::Lazy, &OLD_READ);
+    let file = with_section(module, &blob(&manifest));
+    let mut host = with_plugin(file, Mode::Lazy, &OLD_READ);
     let result = host.run_command(RUN, &mut abc());
     assert!(matches!(result, Err(PluginError::Trap(_))), "{result:?}");
     match host.diagnostics() {

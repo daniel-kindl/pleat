@@ -26,7 +26,7 @@ use gpui::{
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::{Mode, PluginFile, PluginHost};
+use pleat_plugins::{Mode, PluginFile, PluginHost, Policy, Settings};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
@@ -325,6 +325,10 @@ fn read_only_warning(reason: ReadOnlyReason, format: FileFormat) -> String {
 /// The file name of the compiled sample plugin, which the prototype loads
 /// from the folder of its own binary (plan increment 4c).
 const SAMPLE_PLUGIN: &str = "uppercase.wasm";
+/// Gives the SHA-256 of the sample plugin until `pleat.toml` records the
+/// digests of the installed plugins (plan increment 12). Without it, the
+/// plugin is not trusted (R-025).
+const PLUGIN_DIGEST_ENV: &str = "PLEAT_PLUGIN_DIGEST";
 /// The command that the sample plugin registers.
 const SAMPLE_COMMAND: &str = "example.upper.run";
 
@@ -1847,7 +1851,22 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
     let bytes = std::fs::read(&path)
         .map_err(|error| format!("Cannot read the sample plugin {}: {error}", path.display()))?;
     let name = SAMPLE_PLUGIN.to_owned();
-    let host = PluginHost::new(vec![PluginFile { name, bytes }], |_| Mode::Lazy);
+    let digest = match std::env::var(PLUGIN_DIGEST_ENV) {
+        Ok(text) => Some(
+            text.parse()
+                .map_err(|error| format!("{PLUGIN_DIGEST_ENV}: {error}"))?,
+        ),
+        Err(_) => None,
+    };
+    let file = PluginFile {
+        name,
+        bytes,
+        signature: None,
+    };
+    let host = PluginHost::new(vec![file], &Policy::Digest, |_| Settings {
+        mode: Mode::Lazy,
+        digest,
+    });
     match host.diagnostics().first() {
         None => Ok(host),
         Some(diagnostic) => Err(format!(

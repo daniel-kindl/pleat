@@ -1,7 +1,9 @@
 use pleat_kernel::{Buffer, Selection};
 
 use crate::manifest_section::{blob, with_section};
-use crate::{Command, Mode, PluginError, PluginFile, PluginHost, Problem, Status};
+use crate::{
+    Command, Digest, Mode, PluginError, PluginFile, PluginHost, Policy, Problem, Settings, Status,
+};
 
 /// The golden manifest of the ABI document, which the sample carries.
 pub const MANIFEST: &str = include_str!("../../../docs/abi/golden/manifest.json");
@@ -14,7 +16,7 @@ fn wasm(text: &str) -> Vec<u8> {
     with_section(wasm, &blob(MANIFEST))
 }
 
-fn sample() -> Vec<u8> {
+pub fn sample() -> Vec<u8> {
     wasm(include_str!("../samples/uppercase.wat"))
 }
 
@@ -77,7 +79,7 @@ pub fn module_text(activate: &str, deactivate: &str, invoke: &str) -> String {
 
 /// `file` with another plugin identifier of the same length in its manifest
 /// and its data.
-fn named(file: &[u8], id: &str) -> Vec<u8> {
+pub fn named(file: &[u8], id: &str) -> Vec<u8> {
     let old = b"example.upper";
     assert_eq!(id.len(), old.len());
     let mut file = file.to_vec();
@@ -104,11 +106,34 @@ fn host(files: &[Vec<u8>]) -> PluginHost {
 }
 
 fn host_with(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> PluginHost {
+    let settings = trusted(files, mode);
+    PluginHost::new(named_files(files), &Policy::Digest, settings)
+}
+
+/// The files with the names `0.wasm`, `1.wasm` and so on.
+pub fn named_files(files: &[Vec<u8>]) -> Vec<PluginFile> {
     let files = files.iter().enumerate().map(|(index, bytes)| PluginFile {
         name: format!("{index}.wasm"),
         bytes: bytes.clone(),
+        signature: None,
     });
-    PluginHost::new(files.collect(), mode)
+    files.collect()
+}
+
+/// Settings with the right digest for each file.
+pub fn trusted(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> impl Fn(&str) -> Settings {
+    move |id| {
+        // How a manifest begins; a dependency has its identifier elsewhere.
+        let quoted = format!("{{\n  \"id\": \"{id}\",");
+        let has_id = |file: &&Vec<u8>| {
+            let mut parts = file.windows(quoted.len());
+            parts.any(|part| part == quoted.as_bytes())
+        };
+        Settings {
+            mode: mode(id),
+            digest: files.iter().find(has_id).map(|file| Digest::of(file)),
+        }
+    }
 }
 
 /// Runs the command of `file` on "abc" and returns the error; the buffer
@@ -534,4 +559,4 @@ fn an_unknown_command_is_rejected() {
     assert_eq!(buffer.text(), "abc");
 }
 
-mod lifecycle;
+pub mod lifecycle;
