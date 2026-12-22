@@ -1,7 +1,8 @@
 //! OS calls of Pleat that have no safe API: the monotonic clock that the
 //! benchmark harness and the editor share, OS-level key injection (uinput on
-//! Linux, `SendInput` on Windows; plan increment 4d), and replacing a file
-//! on Windows and keeping its access list on Linux (plan increment 8b).
+//! Linux, `SendInput` on Windows; plan increment 4d), replacing a file on
+//! Windows and keeping its access list on Linux (plan increment 8b), and who
+//! is at the other end of a local connection (plan increment 8f).
 //!
 //! This is the only crate of the workspace that may use `unsafe` (project
 //! exception in `AGENTS.md`). Each unsafe block does one FFI call and states
@@ -123,6 +124,65 @@ pub fn file_id_at(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
 #[cfg(windows)]
 pub fn move_new_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     platform::move_new_file(from, to)
+}
+
+/// Whether the process at the other end of `stream` runs as this process's
+/// user: `SO_PEERCRED`, which the kernel fills in when the connection is
+/// made, or for the connecting side when the other one starts to listen.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(target_os = "linux")]
+pub fn is_own_user(stream: &std::os::unix::net::UnixStream) -> std::io::Result<bool> {
+    platform::is_own_user(stream)
+}
+
+/// Creates an instance of the named pipe `\\.\pipe\<name>`, which only
+/// the current user can open, and only from this machine. With `first`, it
+/// fails when the pipe exists already, whoever created it: the first
+/// instance is a lock, which the OS releases when the process ends.
+///
+/// # Errors
+///
+/// The OS error: access denied when the pipe exists.
+#[cfg(windows)]
+pub fn create_pipe(name: &str, first: bool) -> std::io::Result<std::fs::File> {
+    platform::create_pipe(name, first)
+}
+
+/// Waits until a client opens this instance of a pipe.
+///
+/// # Errors
+///
+/// The OS error, also when a client came and went already.
+#[cfg(windows)]
+pub fn wait_for_client(pipe: &std::fs::File) -> std::io::Result<()> {
+    platform::wait_for_client(pipe)
+}
+
+/// Opens the named pipe `\\.\pipe\<name>` as a client. Its server can
+/// learn who this process is, but not act as this user.
+///
+/// # Errors
+///
+/// The OS error: not found when no process holds the pipe, access denied
+/// when another user does, and `ERROR_PIPE_BUSY` (231) while every instance
+/// has a client.
+#[cfg(windows)]
+pub fn open_pipe(name: &str) -> std::io::Result<std::fs::File> {
+    platform::open_pipe(name)
+}
+
+/// Whether the current user owns `pipe`, as opened by [`open_pipe`]:
+/// [`create_pipe`] makes the user the owner, and no other user can.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(windows)]
+pub fn is_own_pipe(pipe: &std::fs::File) -> std::io::Result<bool> {
+    platform::is_own_pipe(pipe)
 }
 
 /// Types the X key through the OS, as a keyboard would. The keys go to the

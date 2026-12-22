@@ -1,5 +1,5 @@
-//! Windows: `QueryPerformanceCounter`, `SendInput`, `ReplaceFileW` and
-//! `MoveFileExW`.
+//! Windows: `QueryPerformanceCounter`, `SendInput`, `ReplaceFileW`,
+//! `MoveFileExW` and named pipes.
 
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -8,19 +8,32 @@ use std::ptr;
 
 use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
-use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
-use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+use windows_sys::Win32::Foundation::{
+    ERROR_PIPE_CONNECTED, ERROR_SUCCESS, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree,
 };
-use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Globalization::lstrlenW;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, GetFileInformationByHandle,
-    MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW, PIPE_ACCESS_DUPLEX,
+    ReplaceFileW, SECURITY_IDENTIFICATION,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_X,
 };
@@ -157,8 +170,23 @@ pub fn move_new_file(from: &Path, to: &Path) -> io::Result<()> {
 /// system, nothing inherited from the folder.
 const PRIVATE_FILE: &str = "D:P(A;;FA;;;OW)(A;;FA;;;SY)";
 
-pub fn create_private_file(path: &Path) -> io::Result<File> {
-    let sddl: Vec<u16> = PRIVATE_FILE.encode_utf16().chain(Some(0)).collect();
+/// Memory that a Win32 call allocated with `LocalAlloc`, freed once.
+struct Local(*mut core::ffi::c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        // SAFETY: the pointer came from a call that allocates with
+        // LocalAlloc and passes the ownership on; this is its only owner.
+        unsafe {
+            LocalFree(self.0);
+        }
+    }
+}
+
+/// The security descriptor that the string form `sddl` describes.
+fn descriptor(sddl: &str) -> io::Result<Local> {
+    let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
     #[allow(unsafe_code)]
     // SAFETY: `sddl` is a NUL-terminated UTF-16 string that lives until the
@@ -172,14 +200,25 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
             ptr::null_mut(),
         )
     } != 0;
-    if !converted {
-        return Err(io::Error::last_os_error());
+    if converted {
+        Ok(Local(descriptor))
+    } else {
+        Err(io::Error::last_os_error())
     }
-    let attributes = SECURITY_ATTRIBUTES {
+}
+
+/// Attributes of a new object with `descriptor`, which must outlive them.
+fn attributes(descriptor: &Local) -> SECURITY_ATTRIBUTES {
+    SECURITY_ATTRIBUTES {
         nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(u32::MAX),
-        lpSecurityDescriptor: descriptor,
+        lpSecurityDescriptor: descriptor.0,
         bInheritHandle: 0,
-    };
+    }
+}
+
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    let descriptor = descriptor(PRIVATE_FILE)?;
+    let attributes = attributes(&descriptor);
     let name = wide(path)?;
     #[allow(unsafe_code)]
     // SAFETY: `name` is a NUL-terminated UTF-16 string and `attributes`
@@ -196,21 +235,18 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
             ptr::null_mut(),
         )
     };
-    let created = if handle == INVALID_HANDLE_VALUE {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(handle)
-    };
-    #[allow(unsafe_code)]
-    // SAFETY: `descriptor` was allocated by the conversion above with
-    // LocalAlloc, is freed once, and is not used after this.
-    unsafe {
-        LocalFree(descriptor);
+    owned_file(handle)
+}
+
+/// The new file or pipe `handle`, or the error of the call that failed to
+/// create it.
+fn owned_file(handle: windows_sys::Win32::Foundation::HANDLE) -> io::Result<File> {
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
     }
-    let handle = created?;
     #[allow(unsafe_code)]
-    // SAFETY: `handle` is a valid file handle that CreateFileW just
-    // returned; the File becomes its only owner and closes it.
+    // SAFETY: `handle` is a valid handle that the caller just created; the
+    // File becomes its only owner and closes it.
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
@@ -235,4 +271,190 @@ pub fn file_id_at(path: &Path) -> io::Result<(u32, u64)> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     file_id(&file)
+}
+
+fn pipe_path(name: &str) -> String {
+    format!(r"\\.\pipe\{name}")
+}
+
+pub fn create_pipe(name: &str, first: bool) -> io::Result<File> {
+    // The user by name, not as OW: an elevated process's objects belong to
+    // the Administrators group unless the descriptor names the owner.
+    let user = own_user()?;
+    let descriptor = descriptor(&format!("O:{user}D:P(A;;GA;;;{user})"))?;
+    let attributes = attributes(&descriptor);
+    let path: Vec<u16> = pipe_path(name).encode_utf16().chain(Some(0)).collect();
+    let first = if first {
+        FILE_FLAG_FIRST_PIPE_INSTANCE
+    } else {
+        0
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: `path` is a NUL-terminated UTF-16 string and `attributes`
+    // points to the descriptor above; both live until the call returns.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            path.as_ptr(),
+            PIPE_ACCESS_DUPLEX | first,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            4096,
+            4096,
+            0,
+            &raw const attributes,
+        )
+    };
+    owned_file(handle)
+}
+
+pub fn wait_for_client(pipe: &File) -> io::Result<()> {
+    #[allow(unsafe_code)]
+    // SAFETY: the handle belongs to `pipe`, which stays open for the call. It
+    // was created without FILE_FLAG_OVERLAPPED, so the overlapped argument
+    // is null.
+    let connected = unsafe { ConnectNamedPipe(pipe.as_raw_handle(), ptr::null_mut()) } != 0;
+    if connected {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    // The client came between the creation of the pipe and this call.
+    if error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_PIPE_CONNECTED) {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+pub fn open_pipe(name: &str) -> io::Result<File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .open(pipe_path(name))
+}
+
+pub fn is_own_pipe(pipe: &File) -> io::Result<bool> {
+    let mut owner: PSID = ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: the handle belongs to `pipe`, which stays open for the call;
+    // `owner` and `descriptor` are valid places for the returned pointers,
+    // and the outputs not asked for may be null.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status.cast_signed()));
+    }
+    // `owner` points into the descriptor: free it after the last use.
+    let _descriptor = Local(descriptor);
+    if owner.is_null() {
+        return Ok(false);
+    }
+    Ok(sid_text(owner)? == own_user()?)
+}
+
+/// The security identifier of this process's user, as text (`S-1-5-...`).
+fn own_user() -> io::Result<String> {
+    let mut token = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: GetCurrentProcess takes no argument and returns a constant
+    // that needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    #[allow(unsafe_code)]
+    // SAFETY: `process` is this process; `token` is a valid place for the
+    // returned handle.
+    let opened = unsafe { OpenProcessToken(process, TOKEN_QUERY, &raw mut token) } != 0;
+    if !opened {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: `token` is the valid handle just opened; this is its only
+    // owner and closes it.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    // A TOKEN_USER and its identifier, at most 68 bytes, in u64s for the
+    // alignment of the pointer in it.
+    let mut buffer = [0_u64; 32];
+    let mut size = 0;
+    #[allow(unsafe_code)]
+    // SAFETY: `buffer` is writable for the given number of bytes, `size` is
+    // writable, and `token` is open; all live until the call returns.
+    let read = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            u32::try_from(size_of_val(&buffer)).unwrap_or(0),
+            &raw mut size,
+        )
+    } != 0;
+    if !read {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: the call above filled `buffer` with a TOKEN_USER, for which it
+    // is large and aligned enough.
+    let user = unsafe { buffer.as_ptr().cast::<TOKEN_USER>().read() };
+    // The identifier is in `buffer`, which lives until the end of this
+    // function.
+    sid_text(user.User.Sid)
+}
+
+/// The security identifier as text. `sid` must point to a valid one, from
+/// one of the calls above.
+fn sid_text(sid: PSID) -> io::Result<String> {
+    let mut text = ptr::null_mut();
+    #[allow(unsafe_code)]
+    // SAFETY: `sid` points to a valid identifier, as the callers in this
+    // module ensure; `text` is a valid place for the returned pointer.
+    let converted = unsafe { ConvertSidToStringSidW(sid, &raw mut text) } != 0;
+    if !converted {
+        return Err(io::Error::last_os_error());
+    }
+    let owned = Local(text.cast());
+    #[allow(unsafe_code)]
+    // SAFETY: the call above returned a NUL-terminated string.
+    let length = unsafe { lstrlenW(text) };
+    let length = usize::try_from(length).map_err(io::Error::other)?;
+    #[allow(unsafe_code)]
+    // SAFETY: the string has `length` characters before its NUL and lives
+    // until `owned` is dropped, after the copy below.
+    let characters = unsafe { std::slice::from_raw_parts(text, length) };
+    let copied = String::from_utf16_lossy(characters);
+    drop(owned);
+    Ok(copied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{create_pipe, is_own_pipe, open_pipe, own_user, wait_for_client};
+
+    #[test]
+    fn a_pipe_is_this_users_and_has_one_first_instance() -> std::io::Result<()> {
+        assert!(own_user()?.starts_with("S-1-"), "{}", own_user()?);
+        let name = format!("pleat-os-test-{}", std::process::id());
+        assert_eq!(
+            open_pipe(&name).err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
+        let pipe = create_pipe(&name, true)?;
+        assert!(create_pipe(&name, true).is_err());
+        let client = open_pipe(&name)?;
+        wait_for_client(&pipe)?;
+        assert!(is_own_pipe(&client)?);
+        // The end of the last instance releases the name.
+        drop(client);
+        drop(pipe);
+        drop(create_pipe(&name, true)?);
+        Ok(())
+    }
 }

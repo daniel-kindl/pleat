@@ -3873,6 +3873,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-instance"
+version = "0.0.0"
+dependencies = [
+ "pleat-os",
+ "sha2",
+]
+
+[[package]]
 name = "pleat-instrument"
 version = "0.0.0"
 dependencies = [
