@@ -2,11 +2,12 @@
 //! without running it (`docs/abi/v1.md`, sections 2, 6, 11.2 and 13; R-015,
 //! R-020).
 
-use pleat_plugin_api::{ABI_VERSION, API_VERSION as API, MAX_ID_LENGTH, Refusal, Status};
+use pleat_plugin_api::{ABI_VERSION, MAX_ID_LENGTH, Refusal, Status};
 use semver::{Version, VersionReq};
 
 use crate::json::{self, Object, Value};
 use crate::section;
+use crate::versions::{API, Api, ApiVersion};
 
 /// The most bytes of an identifier or a plugin's name.
 const MAX_NAME: usize = MAX_ID_LENGTH;
@@ -92,9 +93,14 @@ impl Manifest {
     /// missing, duplicated or malformed, or if it is for another ABI
     /// version, API version or kind of plugin.
     pub fn from_wasm(file: &[u8]) -> Result<Self, Refusal> {
+        Self::for_api(file, &API)
+    }
+
+    /// [`from_wasm`](Self::from_wasm) for a host with `api`.
+    pub(crate) fn for_api(file: &[u8], api: &Api) -> Result<Self, Refusal> {
         let manifest = json::parse(section::manifest_json(file)?)?;
         // First: a manifest for another version may have other keys.
-        check_versions(&manifest)?;
+        check_versions(&manifest, api)?;
         Self::from_object(manifest)
     }
 
@@ -202,9 +208,8 @@ impl Fields {
     }
 }
 
-/// Checks the two versions of section 2. While the API is 0.x, its minor
-/// must be the host's (R-020).
-fn check_versions(manifest: &Object) -> Result<(), Refusal> {
+/// Checks the two versions of section 2 (R-020).
+fn check_versions(manifest: &Object, host: &Api) -> Result<(), Refusal> {
     let get = |key: &str| {
         let entry = manifest.iter().find(|(name, _)| name == key);
         entry
@@ -229,19 +234,19 @@ fn check_versions(manifest: &Object) -> Result<(), Refusal> {
             "`api` of the manifest is not a version such as \"0.1\"".to_owned(),
         ));
     };
-    if version != API {
+    if !host.runs(version) {
         return Err(Refusal::new(
             Status::Incompatible,
             format!(
                 "it needs plugin API {text}, but this Pleat has {}.{}",
-                API.0, API.1
+                host.version.0, host.version.1
             ),
         ));
     }
     Ok(())
 }
 
-fn api_version(text: &str) -> Option<(u64, u64)> {
+fn api_version(text: &str) -> Option<ApiVersion> {
     let number = |digits: &str| {
         let plain = digits.bytes().all(|byte| byte.is_ascii_digit())
             && (digits == "0" || !digits.starts_with('0'));

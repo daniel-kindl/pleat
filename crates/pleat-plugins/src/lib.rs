@@ -24,6 +24,7 @@ mod graph;
 mod json;
 mod manifest;
 mod section;
+mod versions;
 mod wasm;
 
 use std::fmt;
@@ -34,6 +35,7 @@ use pleat_plugin_api::{Command as CommandInput, invoke};
 
 use call::{Call, Document, Transaction};
 use graph::Graph;
+use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
 pub use graph::{DependencyProblem, Unavailable};
@@ -209,6 +211,16 @@ pub enum Problem {
     Start(PluginError),
     /// It failed when it was told to stop. It is stopped all the same.
     Stop(PluginError),
+    /// It uses a host request that a later plugin API will not have. Said
+    /// once each time the plugin starts.
+    Deprecated {
+        /// The request.
+        request: &'static str,
+        /// What the plugin should use.
+        instead: &'static str,
+        /// The first plugin API that says so, major and minor.
+        since: (u64, u64),
+    },
 }
 
 impl fmt::Display for Problem {
@@ -218,6 +230,15 @@ impl fmt::Display for Problem {
             Self::Dependency(problem) => problem.fmt(formatter),
             Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
             Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
+            Self::Deprecated {
+                request,
+                instead,
+                since: (major, minor),
+            } => write!(
+                formatter,
+                "the plugin uses `{request}`, which is deprecated since plugin API \
+                 {major}.{minor}: use `{instead}`"
+            ),
         }
     }
 }
@@ -245,6 +266,8 @@ struct Active {
     commands: Vec<Command>,
     /// Its handle of the open document, once it received one.
     document: Option<u64>,
+    /// The deprecated requests it has made, each once.
+    deprecated: Vec<&'static Deprecation>,
 }
 
 impl Plugin {
@@ -276,6 +299,7 @@ impl Plugin {
 /// Starts plugins and runs their commands. It knows one open document, the
 /// one of the editor window.
 pub struct PluginHost {
+    api: &'static Api,
     wasm: Box<dyn Runtime>,
     plugins: Vec<Plugin>,
     /// Every plugin that may start, each after the ones it depends on.
@@ -306,10 +330,15 @@ impl PluginHost {
     /// Runs no plugin code and creates no WASM engine; what is wrong with a
     /// plugin is in [`diagnostics`](Self::diagnostics).
     pub fn new(files: Vec<PluginFile>, mode: impl Fn(&str) -> Mode) -> Self {
+        Self::with_api(files, mode, &API)
+    }
+
+    /// [`new`](Self::new) with another plugin API than this Pleat's.
+    fn with_api(files: Vec<PluginFile>, mode: impl Fn(&str) -> Mode, api: &'static Api) -> Self {
         let mut diagnostics = Vec::new();
         let mut plugins = Vec::new();
         for file in files {
-            match Manifest::from_wasm(&file.bytes) {
+            match Manifest::for_api(&file.bytes, api) {
                 Ok(manifest) => plugins.push(Plugin {
                     mode: mode(&manifest.id),
                     manifest: Arc::new(manifest),
@@ -340,6 +369,7 @@ impl PluginHost {
             problem: Problem::Dependency(problem),
         }));
         Self {
+            api,
             wasm: Box::new(WasmiRuntime::default()),
             plugins,
             order,
@@ -430,6 +460,7 @@ impl PluginHost {
             program: self.wasm.load(file)?,
             commands: Vec::new(),
             document: None,
+            deprecated: Vec::new(),
         };
         let call = Call::new(
             next(&mut self.next_handle),
@@ -438,7 +469,9 @@ impl PluginHost {
             Vec::new(),
             None,
         );
-        active.commands = active.run(Function::Activate, call)?.commands;
+        let result = active.run(Function::Activate, call.with_api(self.api));
+        self.report_deprecated(index, &active.deprecated);
+        active.commands = result?.commands;
         self.plugins[index].state = State::Active(active);
         Ok(())
     }
@@ -448,6 +481,19 @@ impl PluginHost {
             plugin: self.plugins[index].manifest.id.clone(),
             problem,
         });
+    }
+
+    fn report_deprecated(&mut self, index: usize, deprecated: &[&Deprecation]) {
+        for deprecation in deprecated {
+            self.report(
+                index,
+                Problem::Deprecated {
+                    request: deprecation.name,
+                    instead: deprecation.instead,
+                    since: deprecation.since,
+                },
+            );
+        }
     }
 
     /// The commands that the plugins have registered.
@@ -490,9 +536,12 @@ impl PluginHost {
         let failed = self.start_where(|plugin| plugin.answers(Trigger::Command(command)));
         let registered = self.registered();
         let handles = &mut self.next_handle;
-        let mut active = self.plugins.iter_mut().filter_map(Plugin::active_mut);
-        let Some(active) = active.find(|active| active.commands.iter().any(|c| c.id == command))
-        else {
+        let mut active = self.plugins.iter_mut().enumerate();
+        let Some((index, active)) = active.find_map(|(index, plugin)| {
+            let active = plugin.active_mut()?;
+            let registered = active.commands.iter().any(|c| c.id == command);
+            registered.then_some((index, active))
+        }) else {
             // Of the plugins that the command starts, the one whose
             // identifier the command begins with says why it is not there.
             let mut failed = failed.into_iter().filter(|(index, _)| {
@@ -522,12 +571,18 @@ impl PluginHost {
             input.write(),
             Some(document),
         );
-        let transaction = active.run(Function::Invoke(invoke::COMMAND), call)?;
-        if let Some(document) = transaction.document {
-            document.commit(buffer).map_err(PluginError::Commit)?;
-        }
-        active.commands.extend(transaction.commands);
-        Ok(())
+        let known = active.deprecated.len();
+        let result = active.run(Function::Invoke(invoke::COMMAND), call.with_api(self.api));
+        let deprecated = active.deprecated[known..].to_vec();
+        let result = result.and_then(|transaction| {
+            if let Some(document) = transaction.document {
+                document.commit(buffer).map_err(PluginError::Commit)?;
+            }
+            active.commands.extend(transaction.commands);
+            Ok(())
+        });
+        self.report_deprecated(index, &deprecated);
+        result
     }
 
     /// Tells the host that the open document closed or that another one took
@@ -599,7 +654,11 @@ impl PluginHost {
             Vec::new(),
             None,
         );
-        if let Err(error) = active.run(Function::Deactivate, call.deactivating()) {
+        let known = active.deprecated.len();
+        let call = call.with_api(self.api).deactivating();
+        let result = active.run(Function::Deactivate, call);
+        self.report_deprecated(index, &active.deprecated[known..]);
+        if let Err(error) = result {
             self.report(index, Problem::Stop(error));
         }
     }
@@ -609,6 +668,15 @@ impl Active {
     /// Runs one call and returns its staged effects if it succeeded.
     fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
         let (call, result) = self.program.call(function, call);
+        for &deprecation in call.iter().flat_map(Call::deprecated) {
+            if !self
+                .deprecated
+                .iter()
+                .any(|d| d.request == deprecation.request)
+            {
+                self.deprecated.push(deprecation);
+            }
+        }
         let status = result.map_err(PluginError::Trap)?;
         let Some(call) = call else {
             return Err(PluginError::Trap("the call was lost".to_owned()));

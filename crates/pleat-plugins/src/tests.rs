@@ -4,9 +4,9 @@ use crate::manifest_section::{blob, with_section};
 use crate::{Command, Mode, PluginError, PluginFile, PluginHost, Problem, Status};
 
 /// The golden manifest of the ABI document, which the sample carries.
-const MANIFEST: &str = include_str!("../../../docs/abi/golden/manifest.json");
+pub const MANIFEST: &str = include_str!("../../../docs/abi/golden/manifest.json");
 /// The sample's command.
-const RUN: &str = "example.upper.run";
+pub const RUN: &str = "example.upper.run";
 
 /// The compiled module, with the sample's manifest.
 fn wasm(text: &str) -> Vec<u8> {
@@ -19,7 +19,7 @@ fn sample() -> Vec<u8> {
 }
 
 /// Registers the command `example.upper.run`.
-const ACTIVATE: &str = "(call $request (local.get $call) (i32.const 0x0201)
+pub const ACTIVATE: &str = "(call $request (local.get $call) (i32.const 0x0201)
     (i32.const 0) (i32.const 60) (i32.const 1000))";
 
 /// A module with every import and export of the ABI. The input of
@@ -29,7 +29,7 @@ fn module(activate: &str, invoke: &str) -> Vec<u8> {
     wasm(&module_text(activate, "(i32.const 0)", invoke))
 }
 
-fn module_text(activate: &str, deactivate: &str, invoke: &str) -> String {
+pub fn module_text(activate: &str, deactivate: &str, invoke: &str) -> String {
     let register = format!(r#"{{"point":"command","id":"{RUN}","title":"Upper"}}"#);
     assert_eq!(register.len(), 60);
     let register = register.replace('"', "\\\"");
@@ -90,7 +90,7 @@ fn named(file: &[u8], id: &str) -> Vec<u8> {
 }
 
 /// "abc" with the selection covering it.
-fn abc() -> Buffer {
+pub fn abc() -> Buffer {
     let mut buffer = Buffer::from_text("abc");
     buffer
         .set_selection(Selection::new(0, 3))

@@ -16,6 +16,7 @@ use pleat_plugin_api::{
 
 use crate::json;
 use crate::manifest::{Command, Fields, Manifest, bad, own_identifier};
+use crate::versions::{API, Api, Deprecation};
 
 /// The size of a batch without items.
 const BATCH_SIZE: usize = 24;
@@ -175,6 +176,9 @@ pub struct Call {
     exhausted: bool,
     /// Whether this is the plugin's last call.
     deactivating: bool,
+    api: &'static Api,
+    /// The deprecated requests it made.
+    deprecated: Vec<&'static Deprecation>,
 }
 
 /// How a host function ends: a number for the plugin, or a refusal.
@@ -202,7 +206,15 @@ impl Call {
             message: None,
             exhausted: false,
             deactivating: false,
+            api: &API,
+            deprecated: Vec::new(),
         }
+    }
+
+    /// The same call on a host with `api`.
+    pub const fn with_api(mut self, api: &'static Api) -> Self {
+        self.api = api;
+        self
     }
 
     /// The same call for `deactivate`, which may create nothing (section
@@ -224,6 +236,11 @@ impl Call {
     /// it returns.
     pub const fn exhausted(&self) -> bool {
         self.exhausted
+    }
+
+    /// The deprecated requests that the plugin made, also if they failed.
+    pub fn deprecated(&self) -> &[&'static Deprecation] {
+        &self.deprecated
     }
 
     /// Ends the call: its staged effects and the message the plugin set.
@@ -331,6 +348,16 @@ impl Call {
                 Status::LimitExceeded,
                 format!("the input of a request is longer than {MESSAGE_LIMIT} bytes"),
             ));
+        }
+        if let Some(deprecation) = self.api.deprecation(kind) {
+            if let Some(((major, minor), _)) = deprecation.removed {
+                let Deprecation { name, instead, .. } = deprecation;
+                return Err(Refusal::new(
+                    Status::Unsupported,
+                    format!("plugin API {major}.{minor} removed `{name}`: use `{instead}`"),
+                ));
+            }
+            self.deprecated.push(deprecation);
         }
         let creates = [
             request::REGISTER,
