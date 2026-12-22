@@ -59,22 +59,24 @@ pub fn parse(json: &str) -> Result<Object, Refusal> {
     }
 }
 
-/// Writes ` 0` for each number `-0`. The ABI counts it as an integer, but
-/// `serde_json` reads it as the same float as `-0.0`. The length stays, so
-/// the places in the messages are right.
+/// Writes `0 ` for each value `-0`. The ABI counts it as an integer, but
+/// `serde_json` reads it as the same float as `-0.0`. The length and the
+/// start stay, so an error message names the right place.
 fn minus_zero_as_zero(json: &str) -> Cow<'_, str> {
     if !json.contains("-0") {
         return Cow::Borrowed(json);
     }
     let mut text = String::with_capacity(json.len());
     let mut in_string = false;
+    // The last character that is not whitespace.
     let mut before = None;
     let mut characters = json.char_indices();
     while let Some((index, character)) = characters.next() {
-        let exponent = matches!(before, Some('e' | 'E'));
+        let value_starts = !in_string && matches!(before, Some(':' | ',' | '['));
         match character {
-            '-' if !in_string && !exponent && starts_with_minus_zero(&json[index..]) => {
-                text.push(' ');
+            '-' if value_starts && starts_with_minus_zero(&json[index..]) => {
+                text.push_str("0 ");
+                characters.next();
             }
             _ => text.push(character),
         }
@@ -84,7 +86,9 @@ fn minus_zero_as_zero(json: &str) -> Cow<'_, str> {
             '\\' if in_string => text.extend(characters.next().map(|(_, escaped)| escaped)),
             _ => {}
         }
-        before = Some(character);
+        if !character.is_ascii_whitespace() {
+            before = Some(character);
+        }
     }
     Cow::Owned(text)
 }
@@ -285,16 +289,30 @@ mod tests {
             )]
             .as_slice())
         );
+        // Bad JSON stays bad, and the message names the same place in it.
         for json in [
             r#"{"a":--0}"#,
             r#"{"a":-01}"#,
             r#"{"a":1-0}"#,
             r#"{"a":[1-0]}"#,
+            r#"{"a":[1 -0]}"#,
             r#"{"a":-0-0}"#,
+            r#"{"a":[-0 -0]}"#,
+            r#"{"a":-0x}"#,
+            r#"{"a":-0"#,
             r#"{"a":true-0}"#,
             r#"{"a":- 0}"#,
-            "-0",
+            r#"{"a":1,-0}"#,
+            r#"{"a"-0}"#,
+            "{-0:1}",
+            "{}-0",
         ] {
+            let expected = serde_json::from_str::<serde_json::Value>(json).err();
+            assert_eq!(
+                parse(json).err().map(|refusal| refusal.to_string()),
+                expected.map(|error| format!("bad JSON: {error}")),
+                "{json:?}"
+            );
             assert_eq!(status(json), Some(Status::BadJson), "{json:?}");
         }
     }
