@@ -253,6 +253,29 @@ fn a_command_says_why_its_plugin_did_not_start() {
 }
 
 #[test]
+fn a_command_names_the_required_plugin_that_did_not_start() {
+    // The command is also one that `example` could register, but it is not
+    // the plugin that the command starts.
+    let id = r#""id": "example.upper","#;
+    let trigger = r#""on_command:example.upper.run""#;
+    assert!(MANIFEST.contains(id) && MANIFEST.contains(trigger));
+    let contributes = MANIFEST.find(",\n  \"contributes\"").unwrap_or_default();
+    assert_ne!(contributes, 0);
+    let required = format!("{}}}", &MANIFEST[..contributes])
+        .replace(id, r#""id": "example","#)
+        .replace(trigger, "");
+    let required = with_section(bare("(i32.const -19)", "(i32.const 0)"), &blob(&required));
+    let dependencies = format!(r#"{id} "dependencies": [{}],"#, needs("example"));
+    let dependent = MANIFEST.replace(id, &dependencies);
+    let dependent = with_section(bare(ACTIVATE, "(i32.const 0)"), &blob(&dependent));
+    let mut host = host(&[dependent, required]);
+    match host.run_command(RUN, &mut abc()) {
+        Err(PluginError::Dependency { id, .. }) => assert_eq!(id, "example"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_plugin_is_deactivated_once_and_can_create_nothing_then() {
     let mut host = host(&[plugin_that(A, RUST, "", ACTIVATE, ACTIVATE)]);
     host.trigger(Trigger::Language("rust"));

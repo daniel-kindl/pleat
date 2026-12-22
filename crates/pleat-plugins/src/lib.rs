@@ -493,12 +493,13 @@ impl PluginHost {
         let mut active = self.plugins.iter_mut().filter_map(Plugin::active_mut);
         let Some(active) = active.find(|active| active.commands.iter().any(|c| c.id == command))
         else {
-            // The command's identifier starts with its plugin's, which says
-            // why the command is not there.
+            // Of the plugins that the command starts, the one whose
+            // identifier the command begins with says why it is not there.
             let mut failed = failed.into_iter().filter(|(index, _)| {
-                let id = &self.plugins[*index].manifest.id;
-                let rest = command.strip_prefix(id.as_str());
+                let plugin = &self.plugins[*index];
+                let rest = command.strip_prefix(plugin.manifest.id.as_str());
                 rest.is_some_and(|rest| rest.starts_with('.'))
+                    && plugin.answers(Trigger::Command(command))
             });
             let unknown = || PluginError::UnknownCommand(command.to_owned());
             return Err(failed.next().map_or_else(unknown, |(_, error)| error));
