@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::{Digest, Distrust, Policy, Publisher};
 use crate::tests::lifecycle::dependent;
 use crate::tests::{abc, named, sample};
@@ -161,6 +163,7 @@ fn only_an_ed25519_key_is_a_publisher() {
 fn file(name: &str, bytes: Vec<u8>, signature: Option<&str>) -> PluginFile {
     PluginFile {
         name: name.to_owned(),
+        path: PathBuf::new(),
         bytes,
         signature: signature.map(|text| text.as_bytes().to_vec()),
     }
@@ -169,7 +172,11 @@ fn file(name: &str, bytes: Vec<u8>, signature: Option<&str>) -> PluginFile {
 /// Every plugin is eager, so an untrusted one would start with the host.
 fn eager(files: Vec<PluginFile>, policy: &Policy, digest: Option<Digest>) -> PluginHost {
     let mode = Mode::Eager;
-    let mut host = PluginHost::new(files, policy, |_| Settings { mode, digest });
+    let mut host = PluginHost::new(files, policy, |_| Settings {
+        mode,
+        digest,
+        native_trusted: false,
+    });
     host.start();
     host
 }
@@ -237,6 +244,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
     let mut host = PluginHost::new(files(), &Policy::Digest, |id| Settings {
         mode: Mode::Lazy,
         digest: (id != untrusted).then_some(digest),
+        native_trusted: false,
     });
     assert_eq!(host.commands().len(), 0);
     let problems: Vec<_> = host.diagnostics().iter().map(|d| &d.problem).collect();
@@ -258,6 +266,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
     let disabled = |_: &str| Settings {
         mode: Mode::Disabled,
         digest: None,
+        native_trusted: false,
     };
     let host = PluginHost::new(files(), &Policy::Digest, disabled);
     assert_eq!(host.diagnostics(), []);
@@ -277,4 +286,18 @@ fn an_untrusted_copy_still_counts_as_a_duplicate() {
         diagnostic.problem == Problem::Dependency(DependencyProblem::Duplicate)
     };
     assert_eq!(host.diagnostics().iter().filter(duplicate).count(), 2);
+}
+
+/// Under `signed` too: the signature says who made the file, not that the
+/// user lets it run outside the sandbox.
+#[test]
+fn native_trust_is_for_one_digest() {
+    let file = b"a library";
+    let right = Some(Digest::of(file));
+    let other = Some(Digest::of(b"another library"));
+    let check = |trusted, digest| super::check_native(file, trusted, digest);
+    assert_eq!(check(true, right), Ok(()));
+    assert_eq!(check(true, None), Err(Distrust::NoDigest));
+    assert_eq!(check(true, other), Err(Distrust::Modified));
+    assert_eq!(check(false, right), Err(Distrust::Native));
 }

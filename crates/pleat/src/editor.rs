@@ -325,6 +325,12 @@ fn read_only_warning(reason: ReadOnlyReason, format: FileFormat) -> String {
 /// The file name of the compiled sample plugin, which the prototype loads
 /// from the folder of its own binary (plan increment 4c).
 const SAMPLE_PLUGIN: &str = "uppercase.wasm";
+/// Names another file in that folder, for the native sample, until
+/// `pleat.toml` lists the installed plugins (plan increment 12).
+const PLUGIN_FILE_ENV: &str = "PLEAT_PLUGIN_FILE";
+/// `on` trusts the sample plugin to run as native code, until `pleat.toml`
+/// has `native_trusted` (plan increment 12, R-025).
+const PLUGIN_NATIVE_ENV: &str = "PLEAT_PLUGIN_NATIVE_TRUSTED";
 /// Gives the SHA-256 of the sample plugin until `pleat.toml` records the
 /// digests of the installed plugins (plan increment 12). Without it, the
 /// plugin is not trusted (R-025).
@@ -1845,12 +1851,16 @@ fn line_to_f32(line: usize) -> f32 {
 /// A host with the sample plugin from the folder of the running binary. The
 /// plugin is lazy: its command starts it.
 fn read_sample_plugin() -> Result<PluginHost, String> {
+    let name = std::env::var(PLUGIN_FILE_ENV).unwrap_or_else(|_| SAMPLE_PLUGIN.to_owned());
+    if std::path::Path::new(&name).file_name() != Some(name.as_ref()) {
+        return Err(format!("{PLUGIN_FILE_ENV} is not a file name: {name}"));
+    }
     let path = std::env::current_exe()
         .map_err(|error| format!("Cannot find the sample plugin: {error}"))?
-        .with_file_name(SAMPLE_PLUGIN);
+        .with_file_name(&name);
     let bytes = std::fs::read(&path)
         .map_err(|error| format!("Cannot read the sample plugin {}: {error}", path.display()))?;
-    let name = SAMPLE_PLUGIN.to_owned();
+    let native_trusted = std::env::var(PLUGIN_NATIVE_ENV).is_ok_and(|value| value == "on");
     let digest = match std::env::var(PLUGIN_DIGEST_ENV) {
         Ok(text) => Some(
             text.parse()
@@ -1860,12 +1870,14 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
     };
     let file = PluginFile {
         name,
+        path: path.clone(),
         bytes,
         signature: None,
     };
     let host = PluginHost::new(vec![file], &Policy::Digest, |_| Settings {
         mode: Mode::Lazy,
         digest,
+        native_trusted,
     });
     match host.diagnostics().first() {
         None => Ok(host),

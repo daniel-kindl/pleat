@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use pleat_kernel::{Buffer, Selection};
 
 use crate::manifest_section::{blob, with_section};
@@ -114,6 +116,7 @@ fn host_with(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> PluginHost {
 pub fn named_files(files: &[Vec<u8>]) -> Vec<PluginFile> {
     let files = files.iter().enumerate().map(|(index, bytes)| PluginFile {
         name: format!("{index}.wasm"),
+        path: PathBuf::new(),
         bytes: bytes.clone(),
         signature: None,
     });
@@ -132,6 +135,7 @@ pub fn trusted(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> impl Fn(&str) 
         Settings {
             mode: mode(id),
             digest: files.iter().find(has_id).map(|file| Digest::of(file)),
+            native_trusted: false,
         }
     }
 }
@@ -357,6 +361,23 @@ fn host_functions_report_lengths_and_statuses() {
     assert_eq!(
         returned(&format!("{fail} (drop {get}) (i32.load (i32.const 1000))")),
         Some(24)
+    );
+    // Nothing of it is there.
+    assert_eq!(
+        returned(&format!("{fail} (drop {get}) (i32.load (i32.const 2000))")),
+        Some(0)
+    );
+    // A buffer that is too small for the input gets what fits: "PC" of the
+    // command record's "PCMD", and nothing after it.
+    let part = "(drop (call $input_read (local.get $call) (i32.const 0)
+        (i32.const 2000) (i32.const 2) (i32.const 1000)))";
+    assert_eq!(
+        returned(&format!("{part} (i32.load (i32.const 1000))")),
+        Some(2)
+    );
+    assert_eq!(
+        returned(&format!("{part} (i32.load (i32.const 2000))")),
+        Some(i32::from_le_bytes(*b"PC\0\0"))
     );
 }
 

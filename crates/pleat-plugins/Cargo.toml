@@ -1,6 +1,6 @@
 [package]
 name = "pleat-plugins"
-description = "Plugin host of Pleat: manifests, calls through the plugin ABI, and the WASM runtime behind an internal trait"
+description = "Plugin host of Pleat: manifests, calls through the plugin ABI, the WASM runtime behind an internal trait, and native plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,10 @@ publish.workspace = true
 
 [dependencies]
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
+pleat-native = { path = "../pleat-native", version = "0.0.0" }
 pleat-plugin-api = { path = "../pleat-plugin-api", version = "0.0.0" }
 minisign-verify = "0.3.0"
+object = { version = "0.40.0", default-features = false, features = ["elf", "pe", "read_core", "unaligned"] }
 semver = "1.0.28"
 serde = { version = "1.0.228", default-features = false, features = ["std"] }
 serde_json = "1.0.157"
@@ -19,6 +21,7 @@ sha2 = "0.11.3"
 wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
 
 [dev-dependencies]
+cc = "1.13.0"
 wat = "1.264.0"
 
 [lints]

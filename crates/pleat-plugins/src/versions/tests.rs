@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use pleat_plugin_api::{ABI_VERSION, Status, request};
 
 use super::{API, Api, Date, Deprecation, keep_the_promise};
@@ -34,13 +36,18 @@ fn with_plugin(file: Vec<u8>, mode: Mode, api: &'static Api) -> PluginHost {
     let digest = Some(Digest::of(&file));
     let file = PluginFile {
         name: "sample.wasm".to_owned(),
+        path: PathBuf::new(),
         bytes: file,
         signature: None,
     };
     PluginHost::with_api(
         vec![file],
         &Policy::Digest,
-        |_| Settings { mode, digest },
+        |_| Settings {
+            mode,
+            digest,
+            native_trusted: false,
+        },
         api,
     )
 }
