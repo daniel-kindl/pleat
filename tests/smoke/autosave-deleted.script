@@ -1,0 +1,12 @@
+# Autosave does not write a deleted file again; Ctrl+S does (plan increment
+# 8e, R-011).
+
+type mine 
+delete-file
+wait-for-status was deleted on disk: Ctrl+S saves it again
+wait 33000
+expect-modified
+expect-status was deleted on disk: Ctrl+S saves it again
+key ctrl-s
+expect-status Saved
+close

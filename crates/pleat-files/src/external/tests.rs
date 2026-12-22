@@ -179,6 +179,58 @@ fn a_write_by_someone_else_during_a_checked_save_is_kept() -> io::Result<()> {
 }
 
 #[test]
+fn an_unattended_save_does_not_write_a_deleted_file_again() -> io::Result<()> {
+    let root = folder("unattended-deleted")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "old")?;
+    let known = Known::at(&file)?;
+    // Gone before the save starts.
+    fs::remove_file(&file)?;
+    let error = crate::save_unattended(&file, b"mine", known)
+        .err()
+        .ok_or_else(|| io::Error::other("the save went through"))?;
+    assert!(super::is_changed_on_disk(&error), "{error}");
+    assert_eq!(fs::read_dir(&root)?.count(), 0);
+    // Gone while the save's bytes are flushed.
+    fs::write(&file, "old")?;
+    let known = Known::at(&file)?;
+    let error = crate::save::save_unattended_with(&file, b"mine", known, &mut |step| {
+        if step == crate::save::Step::Flushed {
+            fs::remove_file(&file)?;
+        }
+        Ok(())
+    })
+    .err()
+    .ok_or_else(|| io::Error::other("the save went through"))?;
+    assert!(super::is_changed_on_disk(&error), "{error}");
+    // Neither the file nor a temporary file is left.
+    assert_eq!(fs::read_dir(&root)?.count(), 0);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn an_unattended_save_writes_only_over_the_file_as_known() -> io::Result<()> {
+    let root = folder("unattended")?;
+    let file = root.join("a.txt");
+    // A new document's first save creates its file.
+    let stamp = crate::save_unattended(&file, b"one", Known::Absent)?;
+    assert_eq!(fs::read(&file)?, b"one");
+    let stamp = crate::save_unattended(&file, b"two", Known::Present(stamp))?;
+    assert_eq!(fs::read(&file)?, b"two");
+    // Written by someone else, or not known at all: kept.
+    fs::write(&file, "theirs, longer")?;
+    for known in [Known::Present(stamp), Known::Absent, Known::Unknown] {
+        let error = crate::save_unattended(&file, b"mine", known)
+            .err()
+            .ok_or_else(|| io::Error::other("the save went through"))?;
+        assert!(super::is_changed_on_disk(&error), "{known:?}: {error}");
+    }
+    assert_eq!(fs::read(&file)?, b"theirs, longer");
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    fs::remove_dir_all(root)
+}
+
+#[test]
 fn names_are_compared_as_the_file_system_does() {
     use std::ffi::OsStr;
     assert!(super::same_name(

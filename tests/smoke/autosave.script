@@ -1,0 +1,15 @@
+# With autosave on, the text is saved 30 s after the last edit, without a
+# key press (plan increment 8e, R-009, AC-009). The second edit moves the
+# time: 32 s after the first one nothing is saved yet, 34 s after the
+# second one it is.
+
+type one 
+wait 8000
+type two 
+wait 24000
+expect-modified
+expect-status-not Autosaved
+wait 10000
+expect-status Autosaved
+expect-unmodified
+close

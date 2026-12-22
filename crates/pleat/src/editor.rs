@@ -6,6 +6,7 @@
 //! The kernel owns the text and the selection. This view lays out only the
 //! visible lines and keeps the scroll position.
 
+mod autosave;
 mod external;
 mod recovery;
 
@@ -28,6 +29,7 @@ use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
+use autosave::AutosaveState;
 use external::External;
 pub use recovery::Recovery;
 
@@ -273,6 +275,8 @@ pub struct Editor {
     subscriptions: Vec<Subscription>,
     /// The watch on the file and what a change on disk did.
     external: External,
+    /// When the text is saved without a key press, if autosave is on.
+    autosave: AutosaveState,
     /// Set in the window that shows the file as it is on disk, for Compare:
     /// edits and saves are refused.
     comparison: bool,
@@ -353,6 +357,7 @@ impl Editor {
             recovery,
             subscriptions: Vec::new(),
             external: External::new(),
+            autosave: AutosaveState::new(),
             comparison: false,
         }
     }
@@ -917,12 +922,8 @@ impl Editor {
             .save(path.clone(), format, &self.buffer.text(), overwrite)
         {
             Ok(()) => {
-                self.saved_revision = self.buffer.revision();
-                self.forget_checkpoints(self.saved_revision, cx);
-                self.in_step(window, cx);
-                self.status = format!("Saved {shown} as {}", format_name(format)).into();
-                window.set_window_title(&self.title());
-                cx.notify();
+                let message = format!("Saved {shown} as {}", format_name(format));
+                self.saved(message, window, cx);
             }
             Err(SaveError::Conflict) => self.save_conflicted(cx),
             Err(SaveError::Unrepresentable(error)) => {
@@ -938,6 +939,18 @@ impl Editor {
                 );
             }
         }
+    }
+
+    /// The text is in its file now: nothing waits to be saved or recovered,
+    /// and the status line says so with `message`.
+    fn saved(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved_revision = self.buffer.revision();
+        self.forget_checkpoints(self.saved_revision, cx);
+        self.cancel_autosave();
+        self.in_step(window, cx);
+        self.status = message.into();
+        window.set_window_title(&self.title());
+        cx.notify();
     }
 
     /// Whether the text starts with `prefix`, for the smoke driver.
@@ -1099,7 +1112,7 @@ impl Editor {
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);
-        self.text_edited(cx);
+        self.text_edited(window, cx);
         cx.notify();
     }
 
@@ -1235,7 +1248,7 @@ impl EntityInputHandler for Editor {
         window.notify_text_input_changed(&self.focus_handle);
         // Typed text comes this way, not through text_changed.
         self.schedule_checkpoint(cx);
-        self.text_edited(cx);
+        self.text_edited(window, cx);
         cx.notify();
     }
 
@@ -1267,7 +1280,7 @@ impl EntityInputHandler for Editor {
         }
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);
-        self.text_edited(cx);
+        self.text_edited(window, cx);
         cx.notify();
     }
 

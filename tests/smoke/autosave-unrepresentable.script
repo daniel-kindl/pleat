@@ -1,0 +1,14 @@
+# An autosave that the file's encoding cannot represent names the file and
+# the reason, writes nothing and offers no F8: nobody asked for this save
+# (plan increment 8e, R-009, AC-009).
+
+key down
+type é
+wait 32000
+expect-modified
+expect-status Cannot autosave
+expect-status autosave-unrepresentable.txt
+expect-status Ctrl+S: save another way
+key f8
+expect-status F8 answers a save that was refused
+close

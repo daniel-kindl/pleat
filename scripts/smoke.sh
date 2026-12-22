@@ -92,9 +92,9 @@ check_closed() {
 # Runs one script on a file and checks the exit status, the driver's report,
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one. With click=yes, the
-# script waits for one real click first; reload= sets PLEAT_RELOAD. Usage:
-# [click=yes] [store=<folder>] [reload=prompt] run_case <name> <input>
-# <expected> <script>
+# script waits for one real click first; reload= sets PLEAT_RELOAD and
+# autosave= sets PLEAT_AUTOSAVE. Usage: [click=yes] [store=<folder>]
+# [reload=prompt] [autosave=on] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
   local recovery=${store:-$work/recovery-$name}
@@ -110,8 +110,8 @@ run_case() {
     click_when_waiting "$work/$name.log" &
     clicker=$!
   fi
-  PLEAT_RELOAD=${reload:-} PLEAT_RECOVERY_DIR=$(native_path "$recovery") \
-    PLEAT_SMOKE_SCRIPT=$work/$name.script \
+  PLEAT_RELOAD=${reload:-} PLEAT_AUTOSAVE=${autosave:-} \
+    PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
@@ -344,6 +344,22 @@ store=$work/recovery-dirty-deleted run_case external-dirty-deleted "$work/extern
 printf 'base\n' >"$work/external-discard.txt"
 printf 'mine base\n' >"$work/external-discard-expected.txt"
 store=$work/recovery-discard run_case external-discard "$work/external-discard.txt" "$work/external-discard-expected.txt" "$here/../tests/smoke/external-discard.script"
+# Autosave (plan increment 8e, R-009, AC-009): 30 s after the last edit when
+# on, never over a conflict or a deleted file, and off by default.
+printf 'base\n' >"$work/autosave.txt"
+printf 'one two base\n' >"$work/autosave-expected.txt"
+autosave=on run_case autosave "$work/autosave.txt" "$work/autosave-expected.txt" "$here/../tests/smoke/autosave.script"
+printf 'base\n' >"$work/autosave-off.txt"
+cp "$work/autosave-off.txt" "$work/autosave-off-expected.txt"
+run_case autosave-off "$work/autosave-off.txt" "$work/autosave-off-expected.txt" "$here/../tests/smoke/autosave-off.script"
+printf 'base\n' >"$work/autosave-conflict.txt"
+printf 'theirs\n' >"$work/autosave-conflict-expected.txt"
+autosave=on run_case autosave-conflict "$work/autosave-conflict.txt" "$work/autosave-conflict-expected.txt" "$here/../tests/smoke/autosave-conflict.script"
+printf 'base\n' >"$work/autosave-deleted.txt"
+printf 'mine base\n' >"$work/autosave-deleted-expected.txt"
+autosave=on run_case autosave-deleted "$work/autosave-deleted.txt" "$work/autosave-deleted-expected.txt" "$here/../tests/smoke/autosave-deleted.script"
+cp "$fixtures/shift_jis-lf.txt" "$work/autosave-unrepresentable.txt"
+autosave=on run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"

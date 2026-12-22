@@ -1,0 +1,8 @@
+# Autosave is off by default: 33 s after the last edit the text is still
+# unsaved (plan increment 8e, R-009).
+
+type edited 
+wait 33000
+expect-modified
+expect-status-not Autosaved
+close

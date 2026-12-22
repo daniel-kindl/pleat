@@ -171,6 +171,8 @@ impl Editor {
                         Standing::InStep
                     };
                     self.set_standing(back, cx);
+                    // An autosave skipped during the conflict is due again.
+                    self.schedule_autosave(window, cx);
                 }
             }
             Reaction::Reload => {
@@ -183,6 +185,12 @@ impl Editor {
             Reaction::Conflict => self.set_standing(Standing::Conflict, cx),
             Reaction::Deleted => self.file_deleted(cx),
         }
+    }
+
+    /// Whether, as far as anyone knows, the file is as the document last
+    /// read or saved it: no choice is open.
+    pub(super) fn is_in_step(&self) -> bool {
+        self.external.standing == Standing::InStep
     }
 
     fn set_standing(&mut self, standing: Standing, cx: &mut Context<Self>) {
@@ -237,8 +245,9 @@ impl Editor {
 
     /// The text changed: a pending confirmation goes, and a file that
     /// changed while the document was clean is now a conflict, since a
-    /// reload would discard the edit.
-    pub(super) fn text_edited(&mut self, cx: &mut Context<Self>) {
+    /// reload would discard the edit. An autosave is due after a while.
+    pub(super) fn text_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.schedule_autosave(window, cx);
         self.withdraw_reload_confirmation();
         let clean = self.buffer.revision() == self.saved_revision;
         if let Some(standing) = after_edit(self.external.standing, clean) {
