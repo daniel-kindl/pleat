@@ -3,7 +3,7 @@
 # Hebrew and Arabic words with vowel marks between Latin words.
 # scripts/smoke.sh writes the text. One key press moves over one cluster;
 # each caret is named by its byte offset in the text (the caret model is in
-# bidi-hebrew.script).
+# bidi-hebrew.script), `o` on the way right and `b` on the way back.
 
 # Combining accents: the base letter and its accent are one step.
 key home
@@ -27,12 +27,20 @@ expect-left o4 o7
 expect-left o7 o8
 key left
 expect-selection 7 7
+caret b7
+expect-same b7 o7
 key left
 expect-selection 4 4
+caret b4
+expect-same b4 o4
 key left
 expect-selection 1 1
+caret b1
+expect-same b1 o1
 key left
 expect-selection 0 0
+caret b0
+expect-same b0 o0
 click o4
 expect-selection 4 4
 
@@ -55,10 +63,16 @@ expect-left o10 o28
 expect-left o28 o29
 key left
 expect-selection 28 28
+caret b28
+expect-same b28 o28
 key left
 expect-selection 10 10
+caret b10
+expect-same b10 o10
 key left
 expect-selection 9 9
+caret b9
+expect-same b9 o9
 click o28
 expect-selection 28 28
 
@@ -112,30 +126,57 @@ expect-left o42 o40
 expect-left o40 o34
 expect-same o34 o48
 expect-left o48 o49
+expect-left o49 o50
+expect-left o50 o51
+expect-left o51 o52
 key left
 expect-selection 51 51
+caret b51
+expect-same b51 o51
 key left
 expect-selection 50 50
+caret b50
+expect-same b50 o50
 key left
 expect-selection 49 49
+caret b49
+expect-same b49 o49
 key left
 expect-selection 48 48
+caret b48
+expect-same b48 o48
 key left
 expect-selection 46 46
+caret b46
+expect-same b46 o46
 key left
 expect-selection 42 42
+caret b42
+expect-same b42 o42
 key left
 expect-selection 40 40
+caret b40
+expect-same b40 o40
 key left
 expect-selection 34 34
+caret b34
+expect-same b34 o34
 key left
 expect-selection 33 33
+caret b33
+expect-same b33 o33
 key left
 expect-selection 32 32
+caret b32
+expect-same b32 o32
 key left
 expect-selection 31 31
+caret b31
+expect-same b31 o31
 key left
 expect-selection 30 30
+caret b30
+expect-same b30 o30
 click o40
 expect-selection 40 40
 
@@ -185,28 +226,53 @@ expect-left o65 o61
 expect-left o61 o57
 expect-same o57 o69
 expect-left o69 o70
+expect-left o70 o71
+expect-left o71 o72
+expect-left o72 o73
 key left
 expect-selection 72 72
+caret b72
+expect-same b72 o72
 key left
 expect-selection 71 71
+caret b71
+expect-same b71 o71
 key left
 expect-selection 70 70
+caret b70
+expect-same b70 o70
 key left
 expect-selection 69 69
+caret b69
+expect-same b69 o69
 key left
 expect-selection 65 65
+caret b65
+expect-same b65 o65
 key left
 expect-selection 61 61
+caret b61
+expect-same b61 o61
 key left
 expect-selection 57 57
+caret b57
+expect-same b57 o57
 key left
 expect-selection 56 56
+caret b56
+expect-same b56 o56
 key left
 expect-selection 55 55
+caret b55
+expect-same b55 o55
 key left
 expect-selection 54 54
+caret b54
+expect-same b54 o54
 key left
 expect-selection 53 53
+caret b53
+expect-same b53 o53
 click o61
 expect-selection 61 61
 
