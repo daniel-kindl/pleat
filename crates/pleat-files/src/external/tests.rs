@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, canonical, change, uppercase_units};
+use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -420,19 +420,22 @@ fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
 }
 
 #[test]
-fn windows_names_compare_unit_by_unit_in_upper_case() {
-    let upper = |name: &str| uppercase_units(name.encode_utf16());
+fn windows_names_compare_unit_by_unit_in_one_case() {
+    let folded = |name: &str| folded_units(name.encode_utf16());
     // A text's lower case would make the last letter of the first another.
-    assert_eq!(upper("\u{391}\u{3a3}.txt"), upper("\u{3b1}\u{3c3}.TXT"));
-    assert_eq!(upper("\u{3a3}"), upper("\u{3c2}"));
-    assert_eq!(upper("\u{17d}"), upper("\u{17e}"));
+    assert_eq!(folded("\u{391}\u{3a3}.txt"), folded("\u{3b1}\u{3c3}.TXT"));
+    assert_eq!(folded("\u{3a3}"), folded("\u{3c2}"));
+    assert_eq!(folded("\u{17d}"), folded("\u{17e}"));
+    // Letters whose upper case is two letters in a text.
+    assert_eq!(folded("\u{1f88}"), folded("\u{1f80}"));
+    assert_eq!(folded("\u{1fbc}"), folded("\u{1fb3}"));
     // No longer results, and no change to what is not valid Unicode.
-    assert_ne!(upper("stra\u{df}e"), upper("STRASSE"));
+    assert_ne!(folded("stra\u{df}e"), folded("STRASSE"));
     assert_eq!(
-        upper("\u{1f40e}"),
+        folded("\u{1f40e}"),
         "\u{1f40e}".encode_utf16().collect::<Vec<_>>()
     );
-    assert_eq!(uppercase_units([0xd800, 0x61].into_iter()), [0xd800, 0x41]);
+    assert_eq!(folded_units([0xd800, 0x41].into_iter()), [0xd800, 0x61]);
 }
 
 /// Every letter that the file system takes for another one must also give
@@ -442,6 +445,7 @@ fn windows_names_compare_unit_by_unit_in_upper_case() {
 fn missing_names_that_windows_takes_for_one_have_one_path() -> io::Result<()> {
     let root = folder("case")?;
     let mut same = 0;
+    let mut missed = Vec::new();
     for unit in 0x80..=0xffff_u32 {
         let Some(letter) = char::from_u32(unit) else {
             continue;
@@ -459,10 +463,13 @@ fn missing_names_that_windows_takes_for_one_have_one_path() -> io::Result<()> {
             fs::write(&one, "")?;
             let is_one_file = two.exists();
             fs::remove_file(&one)?;
-            assert!(alike || !is_one_file, "{letter:?} and {other:?}");
+            if is_one_file && !alike {
+                missed.push((letter, other));
+            }
             same += u32::from(is_one_file);
         }
     }
+    assert_eq!(missed, []);
     assert!(same > 500, "{same}");
     fs::remove_dir_all(&root)
 }
