@@ -81,9 +81,8 @@ impl Random {
 
 #[derive(Clone, Debug)]
 struct ModelChange {
-    start: usize,
-    removed: String,
-    inserted: String,
+    text_before: String,
+    text_after: String,
     before: Selection,
     after: Selection,
 }
@@ -133,17 +132,53 @@ impl Model {
             self.selection = Selection::caret(end);
             return;
         }
-        let before = self.selection;
-        self.text.replace_range(start..end, inserted);
-        self.selection = Selection::caret(start + inserted.len());
-        self.revision += 1;
+        let mut text = self.text.clone();
+        text.replace_range(start..end, inserted);
+        self.change(text, Selection::caret(start + inserted.len()));
+    }
+
+    /// Replacements that do not overlap, in text order, as one change: the
+    /// new text is put together from left to right, and each end of the
+    /// selection keeps its place.
+    fn edit_all(&mut self, replacements: &[(Range<usize>, String)]) {
+        let mut text = String::new();
+        let mut copied = 0;
+        for (range, inserted) in replacements {
+            text.push_str(&self.text[copied..range.start]);
+            text.push_str(inserted);
+            copied = range.end;
+        }
+        text.push_str(&self.text[copied..]);
+        let changes = |range: &Range<usize>, inserted: &str| self.text[range.clone()] != *inserted;
+        let map = |offset: usize| {
+            let mut mapped = offset;
+            for (range, inserted) in replacements {
+                if range.end <= offset {
+                    mapped = mapped + inserted.len() - range.len();
+                } else if range.start < offset && changes(range, inserted) {
+                    mapped = mapped + inserted.len() - (offset - range.start);
+                }
+            }
+            mapped
+        };
+        let selection = Selection::new(map(self.selection.anchor()), map(self.selection.head()));
+        if replacements
+            .iter()
+            .any(|(range, inserted)| changes(range, inserted))
+        {
+            self.change(text, selection);
+        }
+    }
+
+    fn change(&mut self, text: String, selection: Selection) {
         self.undo.push(ModelChange {
-            start,
-            removed,
-            inserted: inserted.to_owned(),
-            before,
-            after: self.selection,
+            text_before: std::mem::replace(&mut self.text, text.clone()),
+            text_after: text,
+            before: self.selection,
+            after: selection,
         });
+        self.selection = selection;
+        self.revision += 1;
         self.redo.clear();
     }
 
@@ -151,8 +186,7 @@ impl Model {
         let Some(change) = self.undo.pop() else {
             return false;
         };
-        let end = change.start + change.inserted.len();
-        self.text.replace_range(change.start..end, &change.removed);
+        self.text.clone_from(&change.text_before);
         self.selection = change.before;
         self.revision += 1;
         self.redo.push(change);
@@ -163,8 +197,7 @@ impl Model {
         let Some(change) = self.redo.pop() else {
             return false;
         };
-        let end = change.start + change.removed.len();
-        self.text.replace_range(change.start..end, &change.inserted);
+        self.text.clone_from(&change.text_after);
         self.selection = change.after;
         self.revision += 1;
         self.undo.push(change);
@@ -214,6 +247,7 @@ impl Model {
 enum Operation {
     Insert(String),
     Replace(usize, usize, String),
+    ReplaceAll(Vec<(Range<usize>, String)>),
     DeleteBackward,
     DeleteForward,
     MoveLeft(bool),
@@ -238,7 +272,23 @@ fn operation(random: &mut Random, text: &str) -> Operation {
             };
             Operation::Replace(start, end, text)
         }
-        6 | 7 => Operation::DeleteBackward,
+        6 => {
+            let mut ends: Vec<usize> = (0..2 * (1 + random.below(4)))
+                .map(|_| random.char_boundary(text))
+                .collect();
+            ends.sort_unstable();
+            let replacements = ends.as_chunks::<2>().0.iter().map(|ends| {
+                let range = ends[0]..ends[1];
+                let inserted = match random.below(4) {
+                    0 => String::new(),
+                    1 => text[range.clone()].to_owned(),
+                    _ => random.text(),
+                };
+                (range, inserted)
+            });
+            Operation::ReplaceAll(replacements.collect())
+        }
+        7 => Operation::DeleteBackward,
         8 => Operation::DeleteForward,
         9 | 10 => Operation::MoveLeft(random.below(2) == 0),
         11 | 12 => Operation::MoveRight(random.below(2) == 0),
@@ -265,6 +315,13 @@ fn run<S: TextStorage>(
                 .replace(*start..*end, text)
                 .unwrap_or_else(|error| panic!("{context}: replace {start}..{end}: {error}"));
             model.edit(*start, *end, text);
+        }
+        Operation::ReplaceAll(replacements) => {
+            // From the last to the first, so the ranges stay right.
+            buffer
+                .replace_all(replacements.iter().rev().cloned())
+                .unwrap_or_else(|error| panic!("{context}: replace {replacements:?}: {error}"));
+            model.edit_all(replacements);
         }
         Operation::DeleteBackward => {
             buffer.delete_backward();
