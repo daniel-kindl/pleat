@@ -159,6 +159,58 @@ pub fn read_items<'a, T: Record<'a>>(bytes: &'a [u8]) -> Result<Items<T>, Refusa
     Ok(Items { items, batch: true })
 }
 
+/// The bytes of all the replacement texts that [`read_items`] would read from
+/// the input of an `edit` request. Texts may overlap (section 3.4), so this
+/// can be far more than the input holds, and the host asks before it reads
+/// them. An edit that is refused before its first text counts 0, and so does
+/// what follows it.
+#[must_use]
+pub fn edit_text_size(bytes: &[u8]) -> u64 {
+    if !bytes.starts_with(&BATCH) {
+        return texts_size(bytes).unwrap_or(0);
+    }
+    let batch = View::new(bytes, BATCH, BATCH_SIZE, "the batch");
+    let Ok(count) = batch.and_then(|batch| batch.count(20, MAX_BATCH_COUNT)) else {
+        return 0;
+    };
+    if bytes[16..20] != Edit::MAGIC {
+        return 0;
+    }
+    let mut all = 0_u64;
+    let mut at = BATCH_SIZE;
+    for _ in 0..count {
+        let place = bytes.get(at..).unwrap_or_default();
+        let size = word(place, 8).filter(|&size| size >= HEADER_SIZE);
+        let item = size.and_then(|size| place.get(..size));
+        let Some((item, texts)) = item.and_then(|item| Some((item, texts_size(item)?))) else {
+            break;
+        };
+        all = all.saturating_add(texts);
+        at = (at + item.len()).next_multiple_of(8);
+    }
+    all
+}
+
+/// The bytes of all texts of one edit, if its places are right.
+fn texts_size(edit: &[u8]) -> Option<u64> {
+    let texts = Edit::texts(edit).ok()?;
+    Some(texts.iter().map(|text| text.len() as u64).sum())
+}
+
+impl<'a> Edit<'a> {
+    /// The bytes of each text, not read yet: steps 1 to 7 of section 3.4.
+    fn texts(bytes: &'a [u8]) -> Result<Vec<&'a [u8]>, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, EDIT_SIZE, "the edit")?;
+        let count = view.count(32, MAX_EDIT_ENTRIES)?;
+        let data = EDIT_SIZE + count * EDIT_ENTRY_SIZE;
+        if data > bytes.len() {
+            return Err(view.refuse(Status::BadLength, "ends inside its entries"));
+        }
+        let entries = (EDIT_SIZE..data).step_by(EDIT_ENTRY_SIZE);
+        entries.map(|entry| view.span(entry + 16, data)).collect()
+    }
+}
+
 /// Writes a batch of written records of the type `magic`.
 #[must_use]
 pub fn write_batch(magic: [u8; 4], items: &[Vec<u8>]) -> Vec<u8> {
@@ -198,18 +250,14 @@ impl<'a> Record<'a> for Edit<'a> {
     const MAGIC: [u8; 4] = *b"PEDT";
 
     fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, EDIT_SIZE, "the edit")?;
-        let count = view.count(32, MAX_EDIT_ENTRIES)?;
-        let data = EDIT_SIZE + count * EDIT_ENTRY_SIZE;
-        if data > bytes.len() {
-            return Err(view.refuse(Status::BadLength, "ends inside its entries"));
-        }
-        let entries = (EDIT_SIZE..data).step_by(EDIT_ENTRY_SIZE);
         // All spans are checked before the first text (section 3.4).
-        let texts: Vec<&[u8]> = entries
-            .clone()
-            .map(|entry| view.span(entry + 16, data))
-            .collect::<Result<_, _>>()?;
+        let texts = Self::texts(bytes)?;
+        let view = View {
+            bytes,
+            what: "the edit",
+        };
+        let count = texts.len();
+        let entries = (EDIT_SIZE..EDIT_SIZE + count * EDIT_ENTRY_SIZE).step_by(EDIT_ENTRY_SIZE);
         let texts: Vec<&str> = texts
             .into_iter()
             .map(|text| view.utf8(text))

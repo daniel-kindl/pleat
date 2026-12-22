@@ -26,7 +26,7 @@ use gpui::{
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::{Mode, PluginFile, PluginHost, Policy, Settings};
+use pleat_plugins::{Limits, Mode, PluginFile, PluginHost, Policy, Settings};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
@@ -409,8 +409,33 @@ impl Editor {
             editor.checkpoint_on_focus_loss(cx);
         });
         self.close_recovery_at_the_end(cx);
+        Self::stop_plugins_at_the_end(cx);
         self.watch_file(window, cx);
         self.subscriptions = vec![blur, activation, focus_lost];
+    }
+
+    /// Tells the plugins to stop when the window closes or the app quits.
+    /// The recovery session is closed from its own hooks, whatever a plugin
+    /// does. Fuel ends a WASM plugin that does not return.
+    fn stop_plugins_at_the_end(cx: &Context<Self>) {
+        cx.on_release(|editor, _| editor.stop_plugins()).detach();
+        cx.on_app_quit(|editor, _| {
+            editor.stop_plugins();
+            std::future::ready(())
+        })
+        .detach();
+    }
+
+    fn stop_plugins(&mut self) {
+        let Some(mut host) = self.plugins.take() else {
+            return;
+        };
+        let known = host.diagnostics().len();
+        host.stop();
+        // No window is left to show them.
+        for diagnostic in &host.diagnostics()[known..] {
+            eprintln!("pleat: {diagnostic}");
+        }
     }
 
     /// The document's name in messages: its file, or "untitled".
@@ -1878,6 +1903,7 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
         mode: Mode::Lazy,
         digest,
         native_trusted,
+        limits: Limits::default(),
     });
     match host.diagnostics().first() {
         None => Ok(host),

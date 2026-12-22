@@ -1,0 +1,9 @@
+# The window tells its plugins to stop when it closes (plan increment 10a,
+# R-015). scripts/smoke.sh gives the sample plugin a `deactivate` that fails,
+# and looks for the failure on standard error.
+
+key shift-end
+key f5
+expect-start ABC
+key ctrl-s
+close

@@ -4,7 +4,8 @@ use pleat_kernel::{Buffer, Selection};
 
 use crate::manifest_section::{blob, with_section};
 use crate::{
-    Command, Digest, Mode, PluginError, PluginFile, PluginHost, Policy, Problem, Settings, Status,
+    Command, Digest, Limit, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem,
+    Settings, Status,
 };
 
 /// The golden manifest of the ABI document, which the sample carries.
@@ -136,6 +137,7 @@ pub fn trusted(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> impl Fn(&str) 
             mode: mode(id),
             digest: files.iter().find(has_id).map(|file| Digest::of(file)),
             native_trusted: false,
+            limits: Limits::default(),
         }
     }
 }
@@ -198,7 +200,8 @@ fn the_sample_uppercases_more_than_one_message_in_one_undo_step() {
     buffer
         .set_selection(Selection::new(0, text.len()))
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut host = host(&[sample()]);
+    // More than the default budget: the limits have their own tests.
+    let mut host = limits::with_fuel(&[sample()], 1_000_000_000);
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
     assert_eq!(buffer.text(), "AB\u{65e5}".repeat(500_000));
     assert_eq!(buffer.revision(), 1);
@@ -237,10 +240,7 @@ fn a_call_that_fails_after_an_edit_leaves_the_buffer_unchanged() {
            (i32.const 1000001) (i32.const 1000)))
          (i32.const 0)",
     ));
-    assert!(
-        matches!(&limit, PluginError::Trap(reason) if reason.contains("1000000 bytes")),
-        "{limit}"
-    );
+    assert_eq!(limit, PluginError::Limit(Limit::Message(1_000_000)));
 }
 
 #[test]
@@ -581,3 +581,4 @@ fn an_unknown_command_is_rejected() {
 }
 
 pub mod lifecycle;
+mod limits;

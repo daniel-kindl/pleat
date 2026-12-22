@@ -5,18 +5,31 @@
 //! The effects of a call are staged in its [`Transaction`]; the host commits
 //! them only after the call succeeded (section 8.8).
 
+use std::collections::HashSet;
 use std::ops::Range as ByteRange;
 use std::sync::Arc;
 
 use pleat_kernel::{Buffer, EditError, RopeStorage, TextStorage};
 use pleat_plugin_api::{
-    Edit, EditResult, Items, MAX_ERROR_LENGTH, MESSAGE_LIMIT, Range, Refusal, Status, TextChunk,
-    read_items, request, write_batch,
+    Edit, EditResult, Items, MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Range, Refusal,
+    Status, TextChunk, edit_text_size, read_items, request, write_batch,
 };
 
 use crate::json;
+use crate::limits::Limit;
 use crate::manifest::{Command, Fields, Manifest, bad, own_identifier};
 use crate::versions::{API, Api, Deprecation};
+
+/// How many bytes that the host reads or writes cost one unit of fuel: as
+/// many as one WASM instruction moves.
+const BYTES_PER_FUEL: u64 = 8;
+/// The fuel that each range read and each replacement of an edit costs.
+const FUEL_PER_ITEM: u64 = 20;
+
+/// The fuel for `bytes` that the host reads or writes.
+pub const fn fuel_for(bytes: u64) -> u64 {
+    bytes / BYTES_PER_FUEL
+}
 
 /// The size of a batch without items.
 const BATCH_SIZE: usize = 24;
@@ -103,22 +116,27 @@ impl Document {
         Ok(offset)
     }
 
-    /// The chunk that answers `range` with at most `room` bytes of text.
-    fn read(&self, range: &Range, room: usize) -> Result<Vec<u8>, Refusal> {
+    /// What `range` holds of the text, at most `room` bytes.
+    fn clamp(&self, range: &Range, room: usize) -> Result<ByteRange<usize>, Refusal> {
         let start = self.boundary(range.start)?;
         let end = usize::try_from(range.end).unwrap_or(usize::MAX);
         let mut end = end.min(self.text.len()).min(start.saturating_add(room));
         while !self.text.is_char_boundary(end) {
             end -= 1;
         }
+        Ok(start..end)
+    }
+
+    /// The chunk with the text at `place`.
+    fn read(&self, place: ByteRange<usize>) -> Vec<u8> {
         let chunk = TextChunk {
             document: self.handle,
             revision: self.revision(),
-            start: range.start,
+            start: place.start as u64,
             length: self.text.len() as u64,
-            text: &self.text.slice(start..end),
+            text: &self.text.slice(place),
         };
-        Ok(chunk.write())
+        chunk.write()
     }
 
     /// The replacements of `edit`, from the last to the first, so each is
@@ -138,7 +156,8 @@ impl Document {
     /// nothing, as in the buffer, so the revision is the one after a commit.
     fn stage(&mut self, replacements: Vec<(ByteRange<usize>, String)>) -> EditResult {
         for (range, text) in replacements {
-            if self.text.slice(range.clone()) != text {
+            // The length first: a copy of a long range would cost no fuel.
+            if range.len() != text.len() || self.text.slice(range.clone()) != text {
                 self.text.splice(range.clone(), &text);
                 self.staged.push((range, text));
             }
@@ -173,7 +192,18 @@ pub struct Call {
     failure: Option<Refusal>,
     /// The message that the plugin set.
     message: Option<String>,
-    exhausted: bool,
+    /// The bytes of the commands that the plugin has registered, in this call
+    /// too.
+    own_size: usize,
+    /// The most bytes of one message (R-014).
+    message_limit: usize,
+    /// The limit that the plugin exhausted.
+    exhausted: Option<Limit>,
+    /// The fuel left for the work of the host. A native plugin is not
+    /// metered.
+    fuel: Option<u64>,
+    /// Whether the host's work needed more than that.
+    out_of_fuel: bool,
     /// Whether this is the plugin's last call.
     deactivating: bool,
     api: &'static Api,
@@ -204,7 +234,11 @@ impl Call {
             result: None,
             failure: None,
             message: None,
-            exhausted: false,
+            own_size: 0,
+            message_limit: MESSAGE_LIMIT,
+            exhausted: None,
+            fuel: None,
+            out_of_fuel: false,
             deactivating: false,
             api: &API,
             deprecated: Vec::new(),
@@ -214,6 +248,19 @@ impl Call {
     /// The same call on a host with `api`.
     pub const fn with_api(mut self, api: &'static Api) -> Self {
         self.api = api;
+        self
+    }
+
+    /// The same call of a plugin that has registered these commands. All its
+    /// commands together take no more room than one message.
+    pub fn with_own_commands(mut self, commands: &[Command]) -> Self {
+        self.own_size = commands.iter().map(Command::size).sum();
+        self
+    }
+
+    /// The same call with messages of at most `bytes`.
+    pub const fn with_message_limit(mut self, bytes: usize) -> Self {
+        self.message_limit = bytes;
         self
     }
 
@@ -232,10 +279,36 @@ impl Call {
         self.input.len()
     }
 
-    /// Whether the plugin exhausted a limit, which fails the call whatever
-    /// it returns.
-    pub const fn exhausted(&self) -> bool {
+    /// The limit that the plugin exhausted, which fails the call whatever it
+    /// returns.
+    pub const fn exhausted(&self) -> Option<Limit> {
         self.exhausted
+    }
+
+    /// Gives the host's work `fuel` from now on.
+    pub const fn set_fuel(&mut self, fuel: u64) {
+        self.fuel = Some(fuel);
+    }
+
+    /// The fuel that is left, or `None` if the work needed more.
+    pub const fn fuel(&self) -> Option<u64> {
+        if self.out_of_fuel { None } else { self.fuel }
+    }
+
+    /// Takes the fuel for work, before the host does it.
+    fn charge(&mut self, cost: u64) -> Answer<()> {
+        let Some(fuel) = self.fuel else {
+            return Ok(());
+        };
+        let Some(left) = fuel.checked_sub(cost) else {
+            self.out_of_fuel = true;
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                "the call has too little fuel left".to_owned(),
+            ));
+        };
+        self.fuel = Some(left);
+        Ok(())
     }
 
     /// The deprecated requests that the plugin made, also if they failed.
@@ -321,7 +394,15 @@ impl Call {
                 format!("there is no log level {level}"),
             ));
         }
-        protocol_text(message).map(drop)
+        // A longer message is cut at a character boundary (section 6).
+        let cut = &message[..message.len().min(MAX_LOG_LENGTH)];
+        let whole = match std::str::from_utf8(cut) {
+            Err(error) if cut.len() < message.len() && error.error_len().is_none() => {
+                &cut[..error.valid_up_to()]
+            }
+            _ => cut,
+        };
+        protocol_text(whole).map(drop)
     }
 
     /// `request`: the length of the result. `input` is the refusal if the
@@ -338,11 +419,12 @@ impl Call {
     }
 
     fn answer(&mut self, kind: u32, input: &[u8]) -> Answer<Vec<u8>> {
-        if input.len() > MESSAGE_LIMIT {
-            self.exhausted = true;
+        let limit = self.message_limit;
+        if input.len() > limit {
+            self.exhausted = Some(Limit::Message(limit));
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("the input of a request is longer than {MESSAGE_LIMIT} bytes"),
+                format!("the input of a request is longer than {limit} bytes"),
             ));
         }
         if let Some(deprecation) = self.api.deprecation(kind) {
@@ -403,8 +485,9 @@ impl Call {
         }
     }
 
-    fn text_read(&self, input: &[u8]) -> Answer<Vec<u8>> {
+    fn text_read(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let Items { items, batch } = read_items::<Range>(input)?;
+        self.charge(items.len() as u64 * FUEL_PER_ITEM)?;
         let in_batch = |index| move |refusal: Refusal| item(batch, index, refusal);
         let document = self.transaction.document.as_ref();
         for (index, range) in items.iter().enumerate() {
@@ -422,26 +505,50 @@ impl Call {
         }
         let document = document.ok_or_else(stale_document)?;
         // Every item gets its fixed part; the text shares the rest in order.
-        // The fixed parts always fit: a batch has at most 4,096 items.
         let fixed = if batch { BATCH_SIZE } else { 0 } + items.len() * TextChunk::EMPTY_SIZE;
-        let mut room = MESSAGE_LIMIT.saturating_sub(fixed);
-        let mut chunks = Vec::new();
+        // In a batch every item is a multiple of 8, so the room is one too and
+        // the padding always fits.
+        let limit = if batch {
+            self.message_limit / 8 * 8
+        } else {
+            self.message_limit
+        };
+        let mut room = limit.checked_sub(fixed).ok_or_else(|| {
+            Refusal::new(
+                Status::LimitExceeded,
+                format!(
+                    "the result is longer than {} bytes, also without text",
+                    self.message_limit
+                ),
+            )
+        })?;
+        let mut places = Vec::new();
         for (index, range) in items.iter().enumerate() {
-            let chunk = document.read(range, room).map_err(in_batch(index))?;
-            // The padding of an item counts too. In a batch, the room is a
-            // multiple of 8 before each item, so it always fits.
-            let text = chunk.len() - TextChunk::EMPTY_SIZE;
-            room = room.saturating_sub(text.next_multiple_of(8));
-            chunks.push(chunk);
+            let place = document.clamp(range, room).map_err(in_batch(index))?;
+            // The padding of an item counts too.
+            room = room.saturating_sub(place.len().next_multiple_of(8));
+            places.push(place);
         }
-        Ok(answer_items(batch, TextChunk::MAGIC, chunks))
+        // Nothing is read before all ranges are right and the result is paid
+        // for.
+        self.charge(fuel_for((limit - room) as u64))?;
+        let document = self.transaction.document.as_ref();
+        let document = document.ok_or_else(stale_document)?;
+        let chunks = places.into_iter().map(|place| document.read(place));
+        Ok(answer_items(batch, TextChunk::MAGIC, chunks.collect()))
     }
 
     fn edit(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        // Texts may overlap, so they can be far longer than the input, which
+        // is paid for.
+        let more = edit_text_size(input).saturating_sub(input.len() as u64);
+        self.charge(fuel_for(more))?;
         let Items { items, batch } = read_items::<Edit>(input)?;
+        let replacements = items.iter().map(|edit| edit.replacements.len() as u64);
+        self.charge(replacements.sum::<u64>() * FUEL_PER_ITEM)?;
+        let mut documents = HashSet::new();
         for (index, edit) in items.iter().enumerate() {
-            let before = &items[..index];
-            if before.iter().any(|other| other.document == edit.document) {
+            if !documents.insert(edit.document) {
                 let twice = "an earlier item edits the same document".to_owned();
                 return Err(Refusal::new(Status::InvalidArgument, twice).in_item(index));
             }
@@ -489,6 +596,7 @@ impl Call {
             Some(_) => return Err(bad("`shortcut` is not a string".to_owned())),
         }
         fields.end()?;
+        self.charge((self.registered.len() + self.transaction.commands.len()) as u64)?;
         let staged = &mut self.transaction.commands;
         if self.registered.iter().chain(&*staged).any(|c| c.id == id) {
             return Err(Refusal::new(
@@ -496,7 +604,19 @@ impl Call {
                 format!("the command {id:?} is registered already"),
             ));
         }
-        staged.push(Command { id, title });
+        let command = Command { id, title };
+        let kept = self.own_size + command.size();
+        if kept > self.message_limit {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!(
+                    "the plugin's commands need more than {} bytes",
+                    self.message_limit
+                ),
+            ));
+        }
+        self.own_size = kept;
+        staged.push(command);
         Ok(b"{}".to_vec())
     }
 }

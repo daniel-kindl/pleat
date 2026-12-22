@@ -1,0 +1,21 @@
+# A plugin that runs out of fuel in the window (plan increment 10a, R-014):
+# the sample plugin gets a selection that is too long for one call. The
+# command fails, the text stays, and typing goes on. scripts/smoke.sh opens
+# 250,000 lines of `abcdefg`.
+
+key ctrl-a
+expect-selection 0 2000000
+key f5
+expect-status The sample plugin failed: the plugin used more than its limit of 10000000 units of fuel for one call
+expect-start abcdefg
+expect-unmodified
+expect-selection 0 2000000
+# The next call has fuel again.
+key left
+key shift-end
+key f5
+expect-start ABCDEFG
+key left
+type x
+key ctrl-s
+close

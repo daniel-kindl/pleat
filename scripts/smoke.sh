@@ -110,10 +110,11 @@ plugin_digest() {
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
 # autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
 # plugin, by default the right one. plugin= names its file, by default the WASM
-# one, and trusted=on trusts it as native code. launches= names a function that runs next to
+# one, and trusted=on trusts it as native code. logged= is a line that the
+# program must write once to its output. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>]
 # [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on]
-# [launches=<function>] run_case <name> <input> <expected> <script>
+# [logged=<line>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name}
@@ -152,6 +153,10 @@ run_case() {
   fi
   if ! grep -q -x "smoke: passed ($compositor)" "$work/$name.log"; then
     echo "smoke: FAIL ($name): the driver did not report success" >&2
+    exit 1
+  fi
+  if [[ -n ${logged:-} && $(tr -d '\r' <"$work/$name.log" | grep -c -x -F "$logged") != 1 ]]; then
+    echo "smoke: FAIL ($name): the log does not say once: $logged" >&2
     exit 1
   fi
   if ! cmp -s "$expected" "$input"; then
@@ -601,6 +606,28 @@ fi
 printf 'abc\n' >"$work/plugin-modified.txt"
 cp "$work/plugin-modified.txt" "$work/plugin-modified-expected.txt"
 digest=$(plugin_digest "$(dirname "$binary")") binary=$work/installed-modified/$program run_case plugin-modified "$work/plugin-modified.txt" "$work/plugin-modified-expected.txt" "$here/../tests/smoke/plugin-modified.script"
+
+# A plugin that runs out of fuel fails alone: the text stays and typing goes
+# on (plan increment 10a, R-014).
+awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-limit.txt"
+{
+  printf 'xABCDEFG\n'
+  tail -n +2 "$work/plugin-limit.txt"
+} >"$work/plugin-limit-expected.txt"
+run_case plugin-limit "$work/plugin-limit.txt" "$work/plugin-limit-expected.txt" "$here/../tests/smoke/plugin-limit.script"
+
+# A closed window stops its plugins (plan increment 10a, R-015): this one
+# returns -1 from `deactivate` in place of 0, and Pleat says so.
+install_copy "$work/installed-stop"
+LC_ALL=C sed 's/\x04\x00\x41\x00\x0b/\x04\x00\x41\x7f\x0b/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-stop/uppercase.wasm"
+if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-stop/uppercase.wasm"; then
+  echo "smoke: FAIL (plugin-stop): the sample plugin has no deactivate to change" >&2
+  exit 1
+fi
+printf 'abc\n' >"$work/plugin-stop.txt"
+printf 'ABC\n' >"$work/plugin-stop-expected.txt"
+logged='pleat: example.upper: the plugin failed as it stopped: the plugin returned error -1' \
+  binary=$work/installed-stop/$program run_case plugin-stop "$work/plugin-stop.txt" "$work/plugin-stop-expected.txt" "$here/../tests/smoke/plugin-stop.script"
 
 # Two installations with one file: two processes, and each sees the other's
 # save as a change on disk (R-011).
