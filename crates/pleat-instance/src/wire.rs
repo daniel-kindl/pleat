@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 
 /// The most paths of one request.
 const MOST_PATHS: u32 = 1024;
-/// The most bytes of one path or message. Windows paths have at most 32,767
-/// UTF-16 units, Linux ones 4,096 bytes.
+/// The most bytes of one path. Windows paths have at most 32,767 UTF-16
+/// units, Linux ones 4,096 bytes.
 const MOST_BYTES: u32 = 64 * 1024;
+/// The most bytes of a message. An answer must fit the buffer of a Windows
+/// pipe (`pleat_os::create_pipe`), so that sending it never waits for the launch.
+const MOST_MESSAGE: usize = 8 * 1024;
 
 const OPENED: u8 = 0;
 const REFUSED: u8 = 1;
@@ -96,11 +99,10 @@ pub fn answer(result: &Result<(), String>) -> Vec<u8> {
         Ok(()) => (OPENED, ""),
         Err(message) => (REFUSED, message.as_str()),
     };
-    // Cut at a character, far beyond any real message.
-    let end = message.floor_char_boundary(MOST_BYTES as usize);
+    let end = message.floor_char_boundary(MOST_MESSAGE);
     let message = &message.as_bytes()[..end];
     let mut bytes = vec![kind];
-    bytes.extend_from_slice(&u32::try_from(end).unwrap_or(MOST_BYTES).to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(end).unwrap_or(0).to_le_bytes());
     bytes.extend_from_slice(message);
     bytes
 }
@@ -150,6 +152,17 @@ mod tests {
         for result in [Ok(()), Err("cannot open ž".to_owned())] {
             assert_eq!(read_answer(&mut answer(&result).as_slice())?, result);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_message_is_cut_at_a_character() -> std::io::Result<()> {
+        // 3 bytes each: the limit falls inside one.
+        let long = "€".repeat(4000);
+        let bytes = answer(&Err(long.clone()));
+        assert!(bytes.len() <= 5 + super::MOST_MESSAGE);
+        let read = read_answer(&mut bytes.as_slice())?;
+        assert_eq!(read, Err("€".repeat(super::MOST_MESSAGE / 3)));
         Ok(())
     }
 

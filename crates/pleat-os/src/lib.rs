@@ -141,7 +141,8 @@ pub fn is_own_user(stream: &std::os::unix::net::UnixStream) -> std::io::Result<b
 /// Creates an instance of the named pipe `\\.\pipe\<name>`, which only
 /// the current user can open, and only from this machine. With `first`, it
 /// fails when the pipe exists already, whoever created it: the first
-/// instance is a lock, which the OS releases when the process ends.
+/// instance is a lock, which the OS releases when the process ends. The
+/// pipe holds 16 KiB in each direction before a write waits for the reader.
 ///
 /// # Errors
 ///
@@ -159,6 +160,17 @@ pub fn create_pipe(name: &str, first: bool) -> std::io::Result<std::fs::File> {
 #[cfg(windows)]
 pub fn wait_for_client(pipe: &std::fs::File) -> std::io::Result<()> {
     platform::wait_for_client(pipe)
+}
+
+/// How many bytes wait to be read from `pipe`, without waiting for one.
+///
+/// # Errors
+///
+/// The OS error: a broken pipe when the other end is closed and everything
+/// was read.
+#[cfg(windows)]
+pub fn bytes_waiting(pipe: &std::fs::File) -> std::io::Result<u32> {
+    platform::bytes_waiting(pipe)
 }
 
 /// Opens the named pipe `\\.\pipe\<name>` as a client. Its server can

@@ -2,15 +2,57 @@
 //! in the file system, and anyone may connect to it or bind it first, so
 //! each side checks the other one's user.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
-use std::time::Duration;
+use std::time::Instant;
 
-/// How long a launch may take to send its request.
-const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+pub struct Connection {
+    stream: UnixStream,
+    /// When reads and writes give up. The launch has none: it waits on
+    /// another thread.
+    deadline: Option<Instant>,
+}
 
-pub type Connection = UnixStream;
+impl Connection {
+    pub fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
+    }
+
+    /// The answer was sent: a socket delivers it after it closes.
+    #[allow(
+        clippy::unnecessary_wraps,
+        clippy::unused_self,
+        reason = "on Windows it waits and can fail"
+    )]
+    pub fn finish(self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Connection {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let left = super::time_left(deadline)?;
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let left = super::time_left(deadline)?;
+            self.stream.set_write_timeout(Some(left))?;
+        }
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
 
 pub enum Connected {
     Own(Connection),
@@ -41,8 +83,10 @@ impl Listener {
                     eprintln!("pleat: refused a connection of another user");
                     return Ok(());
                 }
-                stream.set_read_timeout(Some(REQUEST_LIMIT))?;
-                handle(stream)
+                handle(Connection {
+                    stream,
+                    deadline: None,
+                })
             });
             if let Err(error) = taken {
                 eprintln!("pleat: cannot take a second launch: {error}");
@@ -64,14 +108,11 @@ pub fn connect(name: &str) -> io::Result<Connected> {
     };
     // The user that listens, before the first byte goes out.
     if pleat_os::is_own_user(&stream)? {
-        Ok(Connected::Own(stream))
+        Ok(Connected::Own(Connection {
+            stream,
+            deadline: None,
+        }))
     } else {
         Ok(Connected::OtherUser)
     }
-}
-
-/// The answer was sent: a socket delivers it after it closes.
-#[allow(clippy::unnecessary_wraps, reason = "it can fail on Windows")]
-pub fn finish(_: &Connection) -> io::Result<()> {
-    Ok(())
 }

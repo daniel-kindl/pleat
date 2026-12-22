@@ -389,7 +389,7 @@ fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
     let root = folder("canonical")?;
     fs::create_dir(root.join("sub"))?;
     // Also while the file does not exist, as for a new document.
-    for name in ["there.txt", "missing.txt"] {
+    for name in ["there.txt", "missing.txt", "gone/deeper/a.txt"] {
         let file = root.join(name);
         if name == "there.txt" {
             fs::write(&file, "text")?;
@@ -404,7 +404,7 @@ fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&root, root.join("link"))?;
-        for name in ["there.txt", "missing.txt"] {
+        for name in ["there.txt", "missing.txt", "gone/deeper/a.txt"] {
             assert_eq!(
                 canonical(&root.join("link").join(name)),
                 canonical(&root.join(name))
@@ -416,8 +416,5 @@ fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
             canonical(&root.join("there.txt"))
         );
     }
-    // Without its folder there is nothing to resolve.
-    let lost = root.join("gone").join("a.txt");
-    assert_eq!(canonical(&lost), lost);
     fs::remove_dir_all(&root)
 }

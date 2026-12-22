@@ -47,7 +47,9 @@ impl Editor {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.path() == Some(path) || Self::other_window_showing(path, window, cx).is_none() {
+        // Also for the document's own path, which a link or a new folder may
+        // have led to the other window's file since it was opened.
+        if Self::other_window_showing(path, window, cx).is_none() {
             return false;
         }
         self.report(

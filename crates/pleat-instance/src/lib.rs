@@ -14,7 +14,8 @@
 use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -37,6 +38,14 @@ const PREFIX: &str = "pleat-1-";
 /// How long a launch waits before it looks again at an endpoint whose
 /// process is ending.
 const RETRY: Duration = Duration::from_millis(50);
+
+/// How long the running process waits for a launch to send its request, and
+/// again for it to take the answer.
+const PEER_LIMIT: Duration = Duration::from_secs(2);
+
+/// How many launches are served at once. More are closed unread, and try
+/// again.
+const MOST_CONNECTIONS: usize = 64;
 
 /// The endpoint of one installation.
 #[derive(Clone, Debug)]
@@ -215,17 +224,25 @@ impl Server {
     ///
     /// Fails when the thread cannot be started.
     pub fn serve(self, handle: impl Fn(Request) + Send + Sync + 'static) -> io::Result<()> {
-        let handle = std::sync::Arc::new(handle);
+        let handle = Arc::new(handle);
+        let open = Arc::new(AtomicUsize::new(0));
         std::thread::Builder::new()
             .name("instance".to_owned())
             .spawn(move || {
                 self.listener.serve(move |connection| {
-                    let handle = std::sync::Arc::clone(&handle);
+                    let place = Place(Arc::clone(&open));
+                    if open.fetch_add(1, Ordering::Relaxed) >= MOST_CONNECTIONS {
+                        return Ok(());
+                    }
+                    let handle = Arc::clone(&handle);
                     // A client that never sends its request holds only its
-                    // own thread.
+                    // own thread, and only up to the limit.
                     std::thread::Builder::new()
                         .name("request".to_owned())
-                        .spawn(move || answer(connection, &*handle))
+                        .spawn(move || {
+                            answer(connection, &*handle);
+                            drop(place);
+                        })
                         .map(|_| ())
                 });
             })
@@ -233,9 +250,29 @@ impl Server {
     }
 }
 
+/// One of the [`MOST_CONNECTIONS`], free again when dropped.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The time left until `deadline`, for the next read or write.
+fn time_left(deadline: Instant) -> io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err(io::ErrorKind::TimedOut.into())
+    } else {
+        Ok(left)
+    }
+}
+
 /// Reads one request, gives it to `handle` and sends the answer. A request
 /// that makes no sense is dropped, and the connection closed.
 fn answer(mut connection: platform::Connection, handle: &dyn Fn(Request)) {
+    connection.set_deadline(Instant::now() + PEER_LIMIT);
     let Ok(files) = wire::read_request(&mut connection) else {
         return;
     };
@@ -248,8 +285,9 @@ fn answer(mut connection: platform::Connection, handle: &dyn Fn(Request)) {
     let Ok(result) = receiver.recv() else {
         return;
     };
+    connection.set_deadline(Instant::now() + PEER_LIMIT);
     let sent = io::Write::write_all(&mut connection, &wire::answer(&result))
-        .and_then(|()| platform::finish(&connection));
+        .and_then(|()| connection.finish());
     if let Err(error) = sent
         && !is_closed(&error)
     {

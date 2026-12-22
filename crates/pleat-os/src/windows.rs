@@ -31,7 +31,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -273,6 +273,9 @@ pub fn file_id_at(path: &Path) -> io::Result<(u32, u64)> {
     file_id(&file)
 }
 
+/// The bytes a pipe holds before a write waits for the reader.
+const PIPE_BUFFER: u32 = 16 * 1024;
+
 fn pipe_path(name: &str) -> String {
     format!(r"\\.\pipe\{name}")
 }
@@ -298,8 +301,8 @@ pub fn create_pipe(name: &str, first: bool) -> io::Result<File> {
             PIPE_ACCESS_DUPLEX | first,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             PIPE_UNLIMITED_INSTANCES,
-            4096,
-            4096,
+            PIPE_BUFFER,
+            PIPE_BUFFER,
             0,
             &raw const attributes,
         )
@@ -322,6 +325,29 @@ pub fn wait_for_client(pipe: &File) -> io::Result<()> {
         Ok(())
     } else {
         Err(error)
+    }
+}
+
+pub fn bytes_waiting(pipe: &File) -> io::Result<u32> {
+    let mut waiting = 0;
+    #[allow(unsafe_code)]
+    // SAFETY: the handle belongs to `pipe`, which stays open for the call;
+    // no data is copied, so the buffer is null with size 0; `waiting` is
+    // writable, and the outputs not asked for may be null.
+    let looked = unsafe {
+        PeekNamedPipe(
+            pipe.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            &raw mut waiting,
+            ptr::null_mut(),
+        )
+    } != 0;
+    if looked {
+        Ok(waiting)
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 
@@ -436,7 +462,7 @@ fn sid_text(sid: PSID) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_pipe, is_own_pipe, open_pipe, own_user, wait_for_client};
+    use super::{bytes_waiting, create_pipe, is_own_pipe, open_pipe, own_user, wait_for_client};
 
     #[test]
     fn a_pipe_is_this_users_and_has_one_first_instance() -> std::io::Result<()> {
@@ -451,8 +477,18 @@ mod tests {
         let client = open_pipe(&name)?;
         wait_for_client(&pipe)?;
         assert!(is_own_pipe(&client)?);
+        assert_eq!(bytes_waiting(&pipe)?, 0);
+        std::io::Write::write_all(&mut &client, b"abc")?;
+        assert_eq!(bytes_waiting(&pipe)?, 3);
         // The end of the last instance releases the name.
         drop(client);
+        // What was sent can still be read; then the pipe is broken.
+        assert_eq!(bytes_waiting(&pipe)?, 3);
+        std::io::Read::read_exact(&mut &pipe, &mut [0; 3])?;
+        assert_eq!(
+            bytes_waiting(&pipe).err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::BrokenPipe)
+        );
         drop(pipe);
         drop(create_pipe(&name, true)?);
         Ok(())

@@ -108,7 +108,16 @@ fn launches_at_the_same_time_are_all_forwarded() -> io::Result<()> {
     for launched in launches {
         assert!(launched.join().is_ok_and(|forwarded| forwarded));
     }
-    assert_eq!(forwarded.iter().take(8).count(), 8);
+    let mut files = Vec::new();
+    for _ in 0..8 {
+        files.extend(forwarded.recv_timeout(LIMIT).map_err(io::Error::other)?);
+    }
+    files.sort();
+    let expected: Vec<_> = (0..8)
+        .map(|number| folder.join(format!("{number}.txt")))
+        .collect();
+    assert_eq!(files, expected);
+    assert!(forwarded.try_recv().is_err());
     std::fs::remove_dir(folder)
 }
 
@@ -243,4 +252,61 @@ fn a_request_that_makes_no_sense_does_not_end_the_endpoint() -> io::Result<()> {
     assert_eq!(forwarded.recv_timeout(LIMIT).ok(), Some(Vec::new()));
     assert!(forwarded.try_recv().is_err());
     std::fs::remove_dir(folder)
+}
+
+/// Connects as a launch does, without its checks.
+#[cfg(target_os = "linux")]
+fn raw_client(name: &str) -> io::Result<std::os::unix::net::UnixStream> {
+    use std::os::linux::net::SocketAddrExt;
+    let address = std::os::unix::net::SocketAddr::from_abstract_name(name)?;
+    std::os::unix::net::UnixStream::connect_addr(&address)
+}
+
+/// Connects as a launch does, without its checks.
+#[cfg(windows)]
+fn raw_client(name: &str) -> io::Result<std::fs::File> {
+    let start = Instant::now();
+    loop {
+        let opened = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(format!(r"\\.\pipe\{name}"));
+        match opened {
+            // Busy: the next instance comes at once.
+            Err(error) if error.raw_os_error() == Some(231) && start.elapsed() < LIMIT => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Connections that stop after sending `bytes`, and never read or
+/// close, must not keep a later launch out.
+fn launch_past_stalled_clients(name: &str, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let folder = installation(name)?;
+    let _forwarded = serve(first(&folder)?, |_| Ok(()))?;
+    let endpoint = Endpoint::of(&folder)?;
+    let mut clients = Vec::new();
+    for _ in 0..100 {
+        let mut client = raw_client(endpoint.name())?;
+        // Over the limit the connection is closed at once.
+        client.write_all(bytes).ok();
+        clients.push(client);
+    }
+    let result = launch(&folder, &[], LIMIT)?;
+    assert!(matches!(result, Ok(Launch::Forwarded)), "{result:?}");
+    drop(clients);
+    std::fs::remove_dir(folder)
+}
+
+#[test]
+fn clients_that_never_send_a_request_do_not_keep_a_launch_out() -> io::Result<()> {
+    launch_past_stalled_clients("stalled-writers", &[1, 0])
+}
+
+#[test]
+fn clients_that_never_read_the_answer_do_not_keep_a_launch_out() -> io::Result<()> {
+    launch_past_stalled_clients("stalled-readers", &[0; 4])
 }

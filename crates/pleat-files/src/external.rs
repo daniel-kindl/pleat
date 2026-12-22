@@ -99,8 +99,9 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
 }
 
 /// The one path of the file at `path`, whatever its spelling and the links
-/// to it, to tell whether two paths name one file. A file that does not
-/// exist gets its folder's canonical path and its own name.
+/// to it, to tell whether two paths name one file. What does not exist, the
+/// file or folders above it, keeps its name below the canonical path of the
+/// nearest folder that does.
 #[must_use]
 pub fn canonical(path: &Path) -> PathBuf {
     if let Ok(path) = fs::canonicalize(path) {
@@ -113,7 +114,7 @@ pub fn canonical(path: &Path) -> PathBuf {
     // Windows takes both spellings for one file, once it exists.
     #[cfg(windows)]
     let name = name.to_string_lossy().to_lowercase();
-    fs::canonicalize(folder).map_or_else(|_| path.clone(), |folder| folder.join(name))
+    canonical(folder).join(name)
 }
 
 /// Opens a regular file for reading. A FIFO or a device, such as one put
