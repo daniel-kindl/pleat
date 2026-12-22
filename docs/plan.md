@@ -191,7 +191,7 @@ Done when: 8a–8f are merged; AC-008 (its file parts; the Japanese IME stays wi
 
 The kernel stays headless and UTF-8. A new crate `pleat-files` holds the file layer: decoding and encoding, atomic save, recovery checkpoints and external-change checks, all without GPUI, so each behavior has headless tests first. The prototype shows outcomes in its status line and takes choices by key; the full banners and dialogs come with the shell (increment 12). "Configurable" values (recovery cap, undo budget, autosave, reload prompt) are parameters of the file layer with the spec's defaults; the settings UI that sets them comes with the shell. Six slices, each one pull request. 8c and 8f do not depend on the others and can run in parallel.
 
-Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and the external-changes part of 8e (#52). Open: 8e autosave (second pull request), then 8f with AC-047's two-installation test. Notebook leftovers from Windows smoke runs, kept for the owner to check: `C:\tmp\sessions`, four `C:\tmp\tmp.*` folders and an untracked `*.lock` file in the repository root.
+Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and the external-changes part of 8e (#52). Open: 8e autosave (second pull request), then 8f with AC-047's two-installation test.
 
 #### 8a. Encodings, BOM and line endings (R-008)
 Depends on: none in 8
