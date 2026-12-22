@@ -1,9 +1,11 @@
 //! Plugin host of Pleat (plan increments 4c and 9; spec R-012, R-013, R-015,
-//! R-020, R-021).
+//! R-019, R-020, R-021).
 //!
-//! Before any of a plugin's code loads, the host reads its [`Manifest`] from
-//! the file and refuses one that is malformed or made for another version.
-//! Then the plugin runs through the plugin ABI v1 (`docs/abi/v1.md`): it
+//! Before any plugin code loads, the host reads every [`Manifest`] from its
+//! file, refuses one that is malformed or made for another version, and
+//! resolves the dependencies. A plugin starts with the host, or on its first
+//! trigger if it is lazy, after the plugins it requires. It runs through the
+//! plugin ABI v1 (`docs/abi/v1.md`): it
 //! registers its commands when it is activated, and a command reads and edits
 //! the document through host requests. The edits of one call are staged, and
 //! the host makes them as one undo step after the call succeeded, or not at
@@ -11,14 +13,14 @@
 //!
 //! WASM plugins run in Wasmi behind an internal runtime trait, so another
 //! runtime can replace it and no Wasmi type appears in this crate's public
-//! interface. The Wasmi engine is created only when the first plugin loads.
+//! interface. The Wasmi engine is created only when the first plugin starts.
 //!
 //! Not here yet: capability grants by configuration, the limits on fuel,
 //! memory and tables, cancellation, and every request but `text_read`,
-//! `edit` and `register` of a command (plan increments 10 and 11);
-//! `deactivate` (9e).
+//! `edit` and `register` of a command (plan increments 10 and 11).
 
 mod call;
+mod graph;
 mod json;
 mod manifest;
 mod section;
@@ -26,14 +28,15 @@ mod wasm;
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{Command as CommandInput, invoke};
 
 use call::{Call, Document, Transaction};
+use graph::Graph;
 use wasm::WasmiRuntime;
 
+pub use graph::{DependencyProblem, Unavailable};
 pub use manifest::{Command, Dependency, Manifest, Service};
 pub use pleat_plugin_api::{Refusal, Status};
 
@@ -55,9 +58,14 @@ pub enum PluginError {
         /// The message it set; empty if it set none.
         message: String,
     },
-    /// The plugin is not loaded in this host.
-    UnknownPlugin,
-    /// The plugin has not registered this command.
+    /// A plugin that it requires did not start.
+    Dependency {
+        /// The other plugin.
+        id: String,
+        /// Why that one did not start.
+        reason: Box<Self>,
+    },
+    /// No plugin has registered this command.
     UnknownCommand(String),
     /// The plugin's edits could not be made.
     Commit(Refusal),
@@ -79,12 +87,11 @@ impl fmt::Display for PluginError {
             Self::Failed { status, message } => {
                 write!(formatter, "the plugin returned error {status}: {message}")
             }
-            Self::UnknownPlugin => formatter.write_str("the plugin is not loaded in this host"),
+            Self::Dependency { id, reason } => {
+                write!(formatter, "it requires {id}, which did not start: {reason}")
+            }
             Self::UnknownCommand(id) => {
-                write!(
-                    formatter,
-                    "the plugin has not registered the command {id:?}"
-                )
+                write!(formatter, "no plugin has registered the command {id:?}")
             }
             Self::Commit(refusal) => {
                 write!(formatter, "the plugin's edits could not be made: {refusal}")
@@ -102,6 +109,9 @@ trait Runtime {
 
     /// How many engines it has created.
     fn engines_created(&self) -> usize;
+
+    /// How many stores it has created: one for each plugin it tried to load.
+    fn stores_created(&self) -> usize;
 }
 
 /// The loaded code of one plugin.
@@ -118,16 +128,118 @@ enum Function {
     Activate,
     /// `invoke` with this kind.
     Invoke(u32),
+    /// `deactivate`.
+    Deactivate,
 }
 
-/// A loaded plugin, valid only in the host that loaded it.
+/// When a plugin starts (R-015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PluginId {
-    host: u64,
-    index: usize,
+pub enum Mode {
+    /// Never.
+    Disabled,
+    /// With the host.
+    Eager,
+    /// On the first of the triggers in its manifest, or when a plugin that
+    /// requires it starts.
+    Lazy,
 }
 
+/// Something that starts the lazy plugins whose manifest names it (R-015).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger<'a> {
+    /// The command with this identifier runs.
+    Command(&'a str),
+    /// A document in this language opens.
+    Language(&'a str),
+    /// A file with this extension opens.
+    Extension(&'a str),
+    /// This view mode opens.
+    View(&'a str),
+    /// The service with this identifier is used.
+    Service(&'a str),
+}
+
+/// As the manifest writes it.
+impl fmt::Display for Trigger<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, value) = match self {
+            Self::Command(id) => ("command", id),
+            Self::Language(id) => ("language", id),
+            Self::Extension(extension) => ("extension", extension),
+            Self::View(mode) => ("view", mode),
+            Self::Service(id) => ("service", id),
+        };
+        write!(formatter, "on_{kind}:{value}")
+    }
+}
+
+/// An installed plugin that the host has not read yet.
+#[derive(Clone, Debug)]
+pub struct PluginFile {
+    /// The file's name, for the diagnostic if its manifest is refused.
+    pub name: String,
+    /// What the file holds.
+    pub bytes: Vec<u8>,
+}
+
+/// Something about one plugin that the user should know.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// The plugin's identifier, or the name of its file if the manifest was
+    /// refused.
+    pub plugin: String,
+    /// What happened.
+    pub problem: Problem,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.plugin, self.problem)
+    }
+}
+
+/// What a [`Diagnostic`] is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The manifest was refused, so the plugin does not load.
+    Refused(Refusal),
+    /// Something is wrong with its dependencies.
+    Dependency(DependencyProblem),
+    /// It did not start. The next trigger tries again.
+    Start(PluginError),
+    /// It failed when it was told to stop. It is stopped all the same.
+    Stop(PluginError),
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refusal) => PluginError::Refused(refusal.clone()).fmt(formatter),
+            Self::Dependency(problem) => problem.fmt(formatter),
+            Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
+            Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
+        }
+    }
+}
+
+/// A plugin whose manifest was accepted.
 struct Plugin {
+    manifest: Arc<Manifest>,
+    mode: Mode,
+    state: State,
+}
+
+enum State {
+    /// Disabled, blocked by its dependencies, or stopped.
+    Off,
+    /// It may start: its file.
+    Ready(Vec<u8>),
+    /// It has started.
+    Active(Active),
+}
+
+/// A plugin that has started.
+struct Active {
     manifest: Arc<Manifest>,
     program: Box<dyn Program>,
     commands: Vec<Command>,
@@ -135,12 +247,42 @@ struct Plugin {
     document: Option<u64>,
 }
 
-/// Loads plugins and runs their commands. It knows one open document, the
+impl Plugin {
+    const fn active(&self) -> Option<&Active> {
+        match &self.state {
+            State::Active(active) => Some(active),
+            State::Off | State::Ready(_) => None,
+        }
+    }
+
+    const fn active_mut(&mut self) -> Option<&mut Active> {
+        match &mut self.state {
+            State::Active(active) => Some(active),
+            State::Off | State::Ready(_) => None,
+        }
+    }
+
+    const fn is_ready(&self) -> bool {
+        matches!(self.state, State::Ready(_))
+    }
+
+    /// Whether `trigger` is one that its manifest names.
+    fn answers(&self, trigger: Trigger<'_>) -> bool {
+        let trigger = trigger.to_string();
+        self.manifest.activation.contains(&trigger)
+    }
+}
+
+/// Starts plugins and runs their commands. It knows one open document, the
 /// one of the editor window.
 pub struct PluginHost {
-    id: u64,
     wasm: Box<dyn Runtime>,
     plugins: Vec<Plugin>,
+    /// Every plugin that may start, each after the ones it depends on.
+    order: Vec<usize>,
+    /// For each plugin, the ones it requires directly.
+    requires: Vec<Vec<usize>>,
+    diagnostics: Vec<Diagnostic>,
     /// The next handle. Each is used once, so a stale one never comes back
     /// and no plugin gets another one's.
     next_handle: u64,
@@ -150,112 +292,219 @@ impl fmt::Debug for PluginHost {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PluginHost")
-            .field("id", &self.id)
             .field("engines_created", &self.engines_created())
+            .field("stores_created", &self.stores_created())
             .field("plugins", &self.plugins.len())
+            .field("diagnostics", &self.diagnostics)
             .finish_non_exhaustive()
     }
 }
 
-impl Default for PluginHost {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Gives each host its own id, so a [`PluginId`] from another one is
-/// rejected.
-static NEXT_HOST: AtomicU64 = AtomicU64::new(0);
-
 impl PluginHost {
-    /// A host without a WASM engine; the first [`load`](Self::load) creates
-    /// it.
-    #[must_use]
-    pub fn new() -> Self {
+    /// Reads the manifests of the installed WASM plugins and resolves their
+    /// dependencies. `mode` says for an identifier when that plugin starts.
+    /// Runs no plugin code and creates no WASM engine; what is wrong with a
+    /// plugin is in [`diagnostics`](Self::diagnostics).
+    pub fn new(files: Vec<PluginFile>, mode: impl Fn(&str) -> Mode) -> Self {
+        let mut diagnostics = Vec::new();
+        let mut plugins = Vec::new();
+        for file in files {
+            match Manifest::from_wasm(&file.bytes) {
+                Ok(manifest) => plugins.push(Plugin {
+                    mode: mode(&manifest.id),
+                    manifest: Arc::new(manifest),
+                    state: State::Ready(file.bytes),
+                }),
+                Err(refusal) => diagnostics.push(Diagnostic {
+                    plugin: file.name,
+                    problem: Problem::Refused(refusal),
+                }),
+            }
+        }
+        let nodes: Vec<_> = plugins
+            .iter()
+            .map(|plugin| (&*plugin.manifest, plugin.mode != Mode::Disabled))
+            .collect();
+        let Graph {
+            order,
+            requires,
+            problems,
+        } = graph::resolve(&nodes);
+        for (index, plugin) in plugins.iter_mut().enumerate() {
+            if !order.contains(&index) {
+                plugin.state = State::Off;
+            }
+        }
+        diagnostics.extend(problems.into_iter().map(|(index, problem)| Diagnostic {
+            plugin: plugins[index].manifest.id.clone(),
+            problem: Problem::Dependency(problem),
+        }));
         Self {
-            id: NEXT_HOST.fetch_add(1, Ordering::Relaxed),
             wasm: Box::new(WasmiRuntime::default()),
-            plugins: Vec::new(),
+            plugins,
+            order,
+            requires,
+            diagnostics,
             next_handle: 1,
         }
     }
 
     /// How many WASM engines this host has created: 0 before the first
-    /// plugin loads, then 1 (R-013).
+    /// plugin starts, then 1 (R-013).
     #[must_use]
     pub fn engines_created(&self) -> usize {
         self.wasm.engines_created()
     }
 
-    /// Loads the WASM plugin `file` and activates it, which registers its
-    /// commands.
-    ///
-    /// # Errors
-    ///
-    /// A [`PluginError`] if the manifest is refused, if the module is
-    /// invalid, imports or exports other things than the ABI names, or if
-    /// its activation fails. The plugin is then not loaded.
-    pub fn load(&mut self, file: &[u8]) -> Result<PluginId, PluginError> {
-        // Before the engine and the module: a refused plugin loads nothing.
-        let manifest = Manifest::from_wasm(file).map_err(PluginError::Refused)?;
-        let mut plugin = Plugin {
-            manifest: Arc::new(manifest),
+    /// How many WASM stores this host has created: one for each start of a
+    /// plugin (R-013).
+    #[must_use]
+    pub fn stores_created(&self) -> usize {
+        self.wasm.stores_created()
+    }
+
+    /// What went wrong so far, in the order it happened.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    /// Starts the eager plugins, and the ones they require. One that fails
+    /// gives a diagnostic and stops no other but its dependents.
+    pub fn start(&mut self) {
+        self.start_where(|plugin| plugin.mode == Mode::Eager);
+    }
+
+    /// Starts the plugins that name `trigger` in their manifest and have not
+    /// started, and the ones they require. One that fails gives a diagnostic
+    /// and starts anew on its next trigger.
+    pub fn trigger(&mut self, trigger: Trigger<'_>) {
+        self.start_where(|plugin| plugin.answers(trigger));
+    }
+
+    /// Starts the chosen plugins that are ready, each after the ones it
+    /// requires. Returns the ones that failed.
+    fn start_where(&mut self, chosen: impl Fn(&Plugin) -> bool) -> Vec<(usize, PluginError)> {
+        let mut starting = vec![false; self.plugins.len()];
+        // From the last to the first, so a plugin comes before what it
+        // requires.
+        for &index in self.order.iter().rev() {
+            let plugin = &self.plugins[index];
+            if plugin.is_ready() && (starting[index] || chosen(plugin)) {
+                starting[index] = true;
+                for &required in &self.requires[index] {
+                    starting[required] = true;
+                }
+            }
+        }
+        let mut failed: Vec<(usize, PluginError)> = Vec::new();
+        for index in self.order.clone() {
+            if !starting[index] {
+                continue;
+            }
+            let requires = &self.requires[index];
+            let result = match failed.iter().find(|(other, _)| requires.contains(other)) {
+                Some((other, error)) => Err(PluginError::Dependency {
+                    id: self.plugins[*other].manifest.id.clone(),
+                    reason: Box::new(error.clone()),
+                }),
+                None => self.start_one(index),
+            };
+            if let Err(error) = result {
+                self.report(index, Problem::Start(error.clone()));
+                failed.push((index, error));
+            }
+        }
+        failed
+    }
+
+    /// Loads and activates a plugin, unless it has started. If that fails,
+    /// it stays ready, and a new instance gets the next try.
+    fn start_one(&mut self, index: usize) -> Result<(), PluginError> {
+        let State::Ready(file) = &self.plugins[index].state else {
+            return Ok(());
+        };
+        let manifest = Arc::clone(&self.plugins[index].manifest);
+        let mut active = Active {
+            manifest: Arc::clone(&manifest),
             program: self.wasm.load(file)?,
             commands: Vec::new(),
             document: None,
         };
         let call = Call::new(
             next(&mut self.next_handle),
-            Arc::clone(&plugin.manifest),
-            Vec::new(),
+            manifest,
+            self.registered(),
             Vec::new(),
             None,
         );
-        plugin.commands = plugin.run(Function::Activate, call)?.commands;
-        self.plugins.push(plugin);
-        Ok(PluginId {
-            host: self.id,
-            index: self.plugins.len() - 1,
-        })
+        active.commands = active.run(Function::Activate, call)?.commands;
+        self.plugins[index].state = State::Active(active);
+        Ok(())
     }
 
-    /// The commands that the plugin has registered.
-    ///
-    /// # Errors
-    ///
-    /// [`PluginError::UnknownPlugin`] if this host did not load the plugin.
-    pub fn commands(&self, plugin: PluginId) -> Result<&[Command], PluginError> {
-        if plugin.host != self.id {
-            return Err(PluginError::UnknownPlugin);
+    fn report(&mut self, index: usize, problem: Problem) {
+        self.diagnostics.push(Diagnostic {
+            plugin: self.plugins[index].manifest.id.clone(),
+            problem,
+        });
+    }
+
+    /// The commands that the plugins have registered.
+    fn registered(&self) -> Vec<Command> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active
+            .flat_map(|active| active.commands.iter().cloned())
+            .collect()
+    }
+
+    /// The commands that can run: the registered ones, and those that would
+    /// start a plugin that has not started, as its manifest lists them.
+    #[must_use]
+    pub fn commands(&self) -> Vec<&Command> {
+        let mut commands = Vec::new();
+        for plugin in &self.plugins {
+            match &plugin.state {
+                State::Off => {}
+                State::Ready(_) => {
+                    let listed = plugin.manifest.commands.iter();
+                    commands.extend(listed.filter(|c| plugin.answers(Trigger::Command(&c.id))));
+                }
+                State::Active(active) => commands.extend(&active.commands),
+            }
         }
-        let plugin = self.plugins.get(plugin.index);
-        plugin
-            .map(|plugin| plugin.commands.as_slice())
-            .ok_or(PluginError::UnknownPlugin)
+        commands
     }
 
-    /// Runs a command of the plugin on the open document `buffer`. All its
-    /// edits together are one undo step, and the selection keeps its place
+    /// Runs a command on the open document `buffer`, after it started the
+    /// plugins that have the command as a trigger. All the edits of the
+    /// command together are one undo step, and the selection keeps its place
     /// in the text.
     ///
     /// # Errors
     ///
-    /// A [`PluginError`] if the plugin or the command is unknown, or if the
-    /// plugin traps, exhausts a limit or returns an error. The buffer is then
-    /// unchanged.
-    pub fn run_command(
-        &mut self,
-        plugin: PluginId,
-        command: &str,
-        buffer: &mut Buffer,
-    ) -> Result<(), PluginError> {
-        if !self.commands(plugin)?.iter().any(|c| c.id == command) {
-            return Err(PluginError::UnknownCommand(command.to_owned()));
-        }
-        let plugin = &mut self.plugins[plugin.index];
-        let handle = *plugin
-            .document
-            .get_or_insert_with(|| next(&mut self.next_handle));
+    /// A [`PluginError`] if no plugin has the command, or if its plugin does
+    /// not start, traps, exhausts a limit or returns an error. The buffer is
+    /// then unchanged.
+    pub fn run_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        let failed = self.start_where(|plugin| plugin.answers(Trigger::Command(command)));
+        let registered = self.registered();
+        let handles = &mut self.next_handle;
+        let mut active = self.plugins.iter_mut().filter_map(Plugin::active_mut);
+        let Some(active) = active.find(|active| active.commands.iter().any(|c| c.id == command))
+        else {
+            // Of the plugins that the command starts, the one whose
+            // identifier the command begins with says why it is not there.
+            let mut failed = failed.into_iter().filter(|(index, _)| {
+                let plugin = &self.plugins[*index];
+                let rest = command.strip_prefix(plugin.manifest.id.as_str());
+                rest.is_some_and(|rest| rest.starts_with('.'))
+                    && plugin.answers(Trigger::Command(command))
+            });
+            let unknown = || PluginError::UnknownCommand(command.to_owned());
+            return Err(failed.next().map_or_else(unknown, |(_, error)| error));
+        };
+        let handle = *active.document.get_or_insert_with(|| next(handles));
         let document = Document::new(handle, buffer);
         let selection = buffer.selection();
         let input = CommandInput {
@@ -267,30 +516,96 @@ impl PluginHost {
             arguments: "",
         };
         let call = Call::new(
-            next(&mut self.next_handle),
-            Arc::clone(&plugin.manifest),
-            plugin.commands.clone(),
+            next(handles),
+            Arc::clone(&active.manifest),
+            registered,
             input.write(),
             Some(document),
         );
-        let transaction = plugin.run(Function::Invoke(invoke::COMMAND), call)?;
+        let transaction = active.run(Function::Invoke(invoke::COMMAND), call)?;
         if let Some(document) = transaction.document {
             document.commit(buffer).map_err(PluginError::Commit)?;
         }
-        plugin.commands.extend(transaction.commands);
+        active.commands.extend(transaction.commands);
         Ok(())
     }
 
     /// Tells the host that the open document closed or that another one took
     /// its place: the handles that plugins hold of it become stale.
     pub fn close_document(&mut self) {
-        for plugin in &mut self.plugins {
-            plugin.document = None;
+        for active in self.plugins.iter_mut().filter_map(Plugin::active_mut) {
+            active.document = None;
+        }
+    }
+
+    /// Stops the plugin `id`, if it is there, after the plugins that require
+    /// it. Their commands are gone, and they do not start again in this
+    /// host (R-027).
+    pub fn disable(&mut self, id: &str) {
+        let found = |&&index: &&usize| self.plugins[index].manifest.id == id;
+        let Some(&disabled) = self.order.iter().find(found) else {
+            return;
+        };
+        if matches!(self.plugins[disabled].state, State::Off) {
+            return;
+        }
+        // Each plugin comes after the ones it requires.
+        let mut stopping = vec![disabled];
+        for &index in &self.order {
+            if matches!(self.plugins[index].state, State::Off) {
+                continue;
+            }
+            let requires = &self.requires[index];
+            if let Some(&required) = requires.iter().find(|other| stopping.contains(other)) {
+                stopping.push(index);
+                let reason = if required == disabled {
+                    Unavailable::Disabled
+                } else {
+                    Unavailable::Blocked
+                };
+                self.diagnostics.push(Diagnostic {
+                    plugin: self.plugins[index].manifest.id.clone(),
+                    problem: Problem::Dependency(DependencyProblem::Required {
+                        id: self.plugins[required].manifest.id.clone(),
+                        reason,
+                    }),
+                });
+            }
+        }
+        for index in stopping.into_iter().rev() {
+            self.stop_one(index);
+        }
+    }
+
+    /// Stops every plugin, each before the ones it depends on. None starts
+    /// again in this host.
+    pub fn stop(&mut self) {
+        for index in self.order.clone().into_iter().rev() {
+            self.stop_one(index);
+        }
+    }
+
+    /// Deactivates a plugin if it has started, and drops it with everything
+    /// it registered, also if that fails.
+    fn stop_one(&mut self, index: usize) {
+        let state = std::mem::replace(&mut self.plugins[index].state, State::Off);
+        let State::Active(mut active) = state else {
+            return;
+        };
+        let call = Call::new(
+            next(&mut self.next_handle),
+            Arc::clone(&active.manifest),
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+        if let Err(error) = active.run(Function::Deactivate, call.deactivating()) {
+            self.report(index, Problem::Stop(error));
         }
     }
 }
 
-impl Plugin {
+impl Active {
     /// Runs one call and returns its staged effects if it succeeded.
     fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
         let (call, result) = self.program.call(function, call);

@@ -271,7 +271,12 @@ Metadata from ELF and PE without loading the library, the native adapter, and th
 
 #### 9e. Several plugins with dependencies and lazy start (R-013, R-015, R-019, R-020)
 Depends on: 9b
-Disabled, eager and lazy activation, the dependency graph and its diagnostics, deprecated API and the compatibility matrix.
+Tests first: a disabled plugin never starts, an eager one starts when the host starts, a lazy one on its first trigger and only once; without an eager plugin the host creates no Wasmi engine and no store. Graph fixtures for each case of R-019, each with an unrelated plugin that still runs its command: a duplicate identifier; a required dependency that is missing, refused, disabled, of another version or itself blocked; the same for an optional one; a required cycle, also of one plugin; an optional edge in a cycle. `deactivate` is called once and last, a `register` in it is refused, and the plugin's commands are gone after it, also when it fails. Then the version rules from 1.0 (same major, minor at most the host's) and deprecation with version and date fixtures.
+Work: the host takes every plugin file with its mode, reads the manifests, resolves the graph, a pure function over them, and reports each problem with the plugin's name, before any code loads. A trigger starts the lazy plugins that declare it; a command that a lazy plugin contributes is listed before it starts, and running it is its trigger. A plugin's required dependencies start before it, whatever their mode but disabled, and it does not start if one fails; optional ones only come first in the order of the eager start. A plugin that is disabled while it runs is deactivated after the plugins that require it. A failed start gets a new instance on the next trigger until quarantine exists (10). Deprecated API is a table with one rule for removal: the next major version, and 6 months after the notice.
+Delivery: two pull requests. Lifecycle and dependencies first; API versions, deprecation and the compatibility matrix second.
+Not in 9e: the modes come from the caller until `pleat.toml` exists (12), and so do the triggers other than commands; the window calls `deactivate` at exit once fuel limits it (10), so a plugin cannot hang the exit.
+Verification: `cargo test -p pleat-plugins`; the smoke cases `plugin` (the sample is now lazy) and `plugin-refused`, and the new case `plugin-dependency`, which shows a missing dependency in the window; the size and instruction gates; the Windows gate on the notebook.
+Needs OK: none.
 
 #### 9f. The long ABI runs of AC-021 (R-021)
 Depends on: 9d
