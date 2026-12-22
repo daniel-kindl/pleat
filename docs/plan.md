@@ -191,7 +191,7 @@ Done when: 8a–8f are merged; AC-008 (its file parts; the Japanese IME stays wi
 
 The kernel stays headless and UTF-8. A new crate `pleat-files` holds the file layer: decoding and encoding, atomic save, recovery checkpoints and external-change checks, all without GPUI, so each behavior has headless tests first. The prototype shows outcomes in its status line and takes choices by key; the full banners and dialogs come with the shell (increment 12). "Configurable" values (recovery cap, undo budget, autosave, reload prompt) are parameters of the file layer with the spec's defaults; the settings UI that sets them comes with the shell. Six slices, each one pull request. 8c and 8f do not depend on the others and can run in parallel.
 
-Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and 8e (external changes #52, autosave #54). 8f is in its pull request, with AC-047's two-installation test. Open after it: AC-009's storage-full warning and AC-011's Compare content are checked by unit tests only, not in the window; AC-047's other user on Windows is a release-gate check (increment 15).
+Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51), 8e (external changes #52, autosave #54) and 8f (#55, with AC-047's two-installation test). AC-009, AC-010a and AC-011 are PASS. Open: AC-008's combined check of caret movement over combining characters, ZWJ emoji and mixed-direction lines, and AC-047's other user on Windows, a release-gate check (increment 15).
 
 #### 8a. Encodings, BOM and line endings (R-008)
 Depends on: none in 8
