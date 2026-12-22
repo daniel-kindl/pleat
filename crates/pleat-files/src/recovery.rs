@@ -621,8 +621,9 @@ fn evictions<'a>(
         .iter()
         .filter(|entry| entry.state != State::Closed && !is_latest(entry))
         .collect();
-    closed.sort_by_key(|entry| entry.modified);
-    older.sort_by_key(|entry| entry.modified);
+    // Files written close together can share a time: the revision decides.
+    closed.sort_by_key(|entry| (entry.modified, entry.revision));
+    older.sort_by_key(|entry| (entry.modified, entry.revision));
     let replaced = entries
         .iter()
         .filter(|entry| is_this_document(entry) && is_latest(entry));

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::{
-    Checkpoint, DocumentId, LONGEST_DELAY, Outcome, QUIET_DELAY, Schedule, Store, decode, encode,
+    Checkpoint, DocumentId, Entry, LONGEST_DELAY, Outcome, QUIET_DELAY, Schedule, State, Store,
+    decode, encode,
 };
 use crate::{FileFormat, TextEncoding};
 
@@ -313,6 +314,28 @@ fn over_the_cap_closed_sessions_go_first_then_older_revisions() -> io::Result<()
     // The crashed session's latest checkpoint is still offered.
     assert_eq!(names(offered(&store)?), ["crashed-new"]);
     fs::remove_dir_all(root)
+}
+
+/// The file system's clock is coarse, so checkpoints written close together
+/// can share a time; the folder lists them in any order.
+#[test]
+fn revisions_with_the_same_time_go_oldest_first() {
+    let session = Path::new("/store/1-1");
+    for state in [State::Closed, State::Crashed] {
+        let entries = [3, 2, 1].map(|revision| Entry {
+            session: session.to_path_buf(),
+            state,
+            document: 1,
+            revision,
+            file: session.join(super::file_name(1, revision)),
+            size: 100,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        });
+        let (before, after) =
+            super::evictions(&entries, Path::new("/store/2-2"), 1, 100, 300).unwrap_or_default();
+        let gone: Vec<u64> = before.iter().map(|entry| entry.revision).collect();
+        assert_eq!((gone, after.len()), (vec![1], 0), "{state:?}");
+    }
 }
 
 #[test]
