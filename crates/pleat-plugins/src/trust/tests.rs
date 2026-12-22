@@ -4,8 +4,8 @@ use super::{Digest, Distrust, Policy, Publisher};
 use crate::tests::lifecycle::dependent;
 use crate::tests::{abc, named, sample};
 use crate::{
-    DependencyProblem, Diagnostic, Mode, PluginError, PluginFile, PluginHost, Problem, Settings,
-    Trigger, Unavailable,
+    DependencyProblem, Diagnostic, Limits, Mode, PluginError, PluginFile, PluginHost, Problem,
+    Settings, Trigger, Unavailable,
 };
 
 const SIGNED: &str = include_str!("fixtures/signed.hex");
@@ -176,6 +176,7 @@ fn eager(files: Vec<PluginFile>, policy: &Policy, digest: Option<Digest>) -> Plu
         mode,
         digest,
         native_trusted: false,
+        limits: Limits::default(),
     });
     host.start();
     host
@@ -245,6 +246,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
         mode: Mode::Lazy,
         digest: (id != untrusted).then_some(digest),
         native_trusted: false,
+        limits: Limits::default(),
     });
     assert_eq!(host.commands().len(), 0);
     let problems: Vec<_> = host.diagnostics().iter().map(|d| &d.problem).collect();
@@ -267,6 +269,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
         mode: Mode::Disabled,
         digest: None,
         native_trusted: false,
+        limits: Limits::default(),
     };
     let host = PluginHost::new(files(), &Policy::Digest, disabled);
     assert_eq!(host.diagnostics(), []);

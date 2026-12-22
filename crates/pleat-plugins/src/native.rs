@@ -10,7 +10,7 @@ use pleat_native::{ENTRY_SYMBOL, Host, LoadError, Output, Plugin};
 use pleat_plugin_api::{Refusal, Status};
 
 use crate::call::{Answer, Call, stale_call};
-use crate::{Function, PluginError, Program};
+use crate::{Function, PluginError, Program, Stop};
 
 /// Loads the library `file`, which held the trusted bytes `checked`.
 pub fn load(file: &Path, checked: &[u8]) -> Result<Box<dyn Program>, PluginError> {
@@ -31,7 +31,7 @@ struct Loaded {
 }
 
 impl Program for Loaded {
-    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, String>) {
+    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, Stop>) {
         let handle = call.handle();
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);

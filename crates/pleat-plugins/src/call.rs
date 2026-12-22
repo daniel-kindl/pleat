@@ -15,6 +15,7 @@ use pleat_plugin_api::{
 };
 
 use crate::json;
+use crate::limits::Limit;
 use crate::manifest::{Command, Fields, Manifest, bad, own_identifier};
 use crate::versions::{API, Api, Deprecation};
 
@@ -173,7 +174,13 @@ pub struct Call {
     failure: Option<Refusal>,
     /// The message that the plugin set.
     message: Option<String>,
-    exhausted: bool,
+    /// The most bytes of one message (R-014).
+    message_limit: usize,
+    /// The limit that the plugin exhausted.
+    exhausted: Option<Limit>,
+    /// The ranges it read and the replacements it made since
+    /// [`take_items`](Self::take_items).
+    items: u64,
     /// Whether this is the plugin's last call.
     deactivating: bool,
     api: &'static Api,
@@ -204,7 +211,9 @@ impl Call {
             result: None,
             failure: None,
             message: None,
-            exhausted: false,
+            message_limit: MESSAGE_LIMIT,
+            exhausted: None,
+            items: 0,
             deactivating: false,
             api: &API,
             deprecated: Vec::new(),
@@ -214,6 +223,12 @@ impl Call {
     /// The same call on a host with `api`.
     pub const fn with_api(mut self, api: &'static Api) -> Self {
         self.api = api;
+        self
+    }
+
+    /// The same call with messages of at most `bytes`.
+    pub const fn with_message_limit(mut self, bytes: usize) -> Self {
+        self.message_limit = bytes;
         self
     }
 
@@ -232,10 +247,16 @@ impl Call {
         self.input.len()
     }
 
-    /// Whether the plugin exhausted a limit, which fails the call whatever
-    /// it returns.
-    pub const fn exhausted(&self) -> bool {
+    /// The limit that the plugin exhausted, which fails the call whatever it
+    /// returns.
+    pub const fn exhausted(&self) -> Option<Limit> {
         self.exhausted
+    }
+
+    /// How many ranges and replacements the host handled since it was last
+    /// asked, for their cost in fuel.
+    pub const fn take_items(&mut self) -> u64 {
+        std::mem::replace(&mut self.items, 0)
     }
 
     /// The deprecated requests that the plugin made, also if they failed.
@@ -338,11 +359,12 @@ impl Call {
     }
 
     fn answer(&mut self, kind: u32, input: &[u8]) -> Answer<Vec<u8>> {
-        if input.len() > MESSAGE_LIMIT {
-            self.exhausted = true;
+        let limit = self.message_limit;
+        if input.len() > limit {
+            self.exhausted = Some(Limit::Message(limit));
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("the input of a request is longer than {MESSAGE_LIMIT} bytes"),
+                format!("the input of a request is longer than {limit} bytes"),
             ));
         }
         if let Some(deprecation) = self.api.deprecation(kind) {
@@ -403,8 +425,9 @@ impl Call {
         }
     }
 
-    fn text_read(&self, input: &[u8]) -> Answer<Vec<u8>> {
+    fn text_read(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let Items { items, batch } = read_items::<Range>(input)?;
+        self.items += items.len() as u64;
         let in_batch = |index| move |refusal: Refusal| item(batch, index, refusal);
         let document = self.transaction.document.as_ref();
         for (index, range) in items.iter().enumerate() {
@@ -422,14 +445,19 @@ impl Call {
         }
         let document = document.ok_or_else(stale_document)?;
         // Every item gets its fixed part; the text shares the rest in order.
-        // The fixed parts always fit: a batch has at most 4,096 items.
         let fixed = if batch { BATCH_SIZE } else { 0 } + items.len() * TextChunk::EMPTY_SIZE;
-        let mut room = MESSAGE_LIMIT.saturating_sub(fixed);
+        // A multiple of 8, as every item is, so the padding always fits.
+        let limit = self.message_limit / 8 * 8;
+        let mut room = limit.checked_sub(fixed).ok_or_else(|| {
+            Refusal::new(
+                Status::LimitExceeded,
+                format!("the result is longer than {limit} bytes, also without text"),
+            )
+        })?;
         let mut chunks = Vec::new();
         for (index, range) in items.iter().enumerate() {
             let chunk = document.read(range, room).map_err(in_batch(index))?;
-            // The padding of an item counts too. In a batch, the room is a
-            // multiple of 8 before each item, so it always fits.
+            // The padding of an item counts too.
             let text = chunk.len() - TextChunk::EMPTY_SIZE;
             room = room.saturating_sub(text.next_multiple_of(8));
             chunks.push(chunk);
@@ -439,6 +467,8 @@ impl Call {
 
     fn edit(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let Items { items, batch } = read_items::<Edit>(input)?;
+        let replacements = items.iter().map(|edit| edit.replacements.len() as u64);
+        self.items += replacements.sum::<u64>();
         for (index, edit) in items.iter().enumerate() {
             let before = &items[..index];
             if before.iter().any(|other| other.document == edit.document) {

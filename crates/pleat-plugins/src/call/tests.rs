@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::limits::Limit;
 use pleat_kernel::{Buffer, Selection};
 use pleat_plugin_api::{MESSAGE_LIMIT, Status, request, write_batch};
 
@@ -437,7 +438,7 @@ fn texts_for_the_host_are_checked() {
         Some(Status::InvalidArgument)
     );
     assert_eq!(call.is_cancelled(CALL), Ok(false));
-    assert!(!call.exhausted());
+    assert!(call.exhausted().is_none());
     assert_eq!(call.finish().1, Some(long[1..].to_owned()));
 }
 
@@ -449,10 +450,10 @@ fn an_input_over_the_message_limit_exhausts_the_call() {
         ask(&mut call, request::REGISTER, &long[1..]),
         Err(Status::BadJson)
     );
-    assert!(!call.exhausted());
+    assert!(call.exhausted().is_none());
     assert_eq!(
         ask(&mut call, request::REGISTER, &long),
         Err(Status::LimitExceeded)
     );
-    assert!(call.exhausted());
+    assert_eq!(call.exhausted(), Some(Limit::Message(MESSAGE_LIMIT)));
 }

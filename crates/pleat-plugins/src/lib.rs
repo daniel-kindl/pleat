@@ -17,13 +17,17 @@
 //! starts. Native plugins are libraries that run as part of Pleat, so they
 //! need the user's explicit trust; `pleat-native` holds the unsafe code.
 //!
-//! Not here yet: capability grants by configuration, the limits on fuel,
-//! memory and tables, cancellation, and every request but `text_read`,
-//! `edit` and `register` of a command (plan increments 10 and 11).
+//! Each call of a WASM plugin gets a budget of fuel, and its memory, tables
+//! and messages have limits (R-014). A plugin that exhausts one is stopped.
+//!
+//! Not here yet: capability grants by configuration, cancellation, and every
+//! request but `text_read`, `edit` and `register` of a command (plan
+//! increments 10 and 11).
 
 mod call;
 mod graph;
 mod json;
+mod limits;
 mod manifest;
 mod native;
 mod section;
@@ -45,6 +49,7 @@ use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
 pub use graph::{DependencyProblem, Unavailable};
+pub use limits::{Limit, Limits};
 pub use manifest::{Command, Dependency, Kind, Manifest, Service};
 pub use pleat_plugin_api::{Refusal, Status};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
@@ -60,6 +65,8 @@ pub enum PluginError {
     MissingExport(&'static str),
     /// The plugin trapped.
     Trap(String),
+    /// The plugin exhausted this limit, so the host stopped it.
+    Limit(Limit),
     /// The plugin returned an error.
     Failed {
         /// The status it returned.
@@ -90,6 +97,9 @@ impl fmt::Display for PluginError {
                 "the plugin does not export `{name}` with the type of plugin ABI 1"
             ),
             Self::Trap(reason) => write!(formatter, "the plugin trapped: {reason}"),
+            Self::Limit(limit) => {
+                write!(formatter, "the plugin used more than its limit of {limit}")
+            }
             Self::Failed { status, message } if message.is_empty() => {
                 write!(formatter, "the plugin returned error {status}")
             }
@@ -113,8 +123,9 @@ impl std::error::Error for PluginError {}
 
 /// Loads the code of plugins of one kind.
 trait Runtime {
-    /// Loads a plugin whose manifest was accepted. Runs none of its code.
-    fn load(&mut self, file: &[u8]) -> Result<Box<dyn Program>, PluginError>;
+    /// Loads a plugin whose manifest was accepted, to run within `limits`.
+    /// Runs none of its code.
+    fn load(&mut self, file: &[u8], limits: Limits) -> Result<Box<dyn Program>, PluginError>;
 
     /// How many engines it has created.
     fn engines_created(&self) -> usize;
@@ -126,8 +137,17 @@ trait Runtime {
 /// The loaded code of one plugin.
 trait Program {
     /// Calls a function of the plugin. Gives the call back, and the status
-    /// the function returned, or why it trapped.
-    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, String>);
+    /// the function returned, or why it did not return.
+    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, Stop>);
+}
+
+/// Why a plugin function did not return.
+#[derive(Debug)]
+enum Stop {
+    /// It trapped.
+    Trap(String),
+    /// It exhausted a limit.
+    Limit(Limit),
 }
 
 /// The functions of a plugin that the host calls.
@@ -163,6 +183,8 @@ pub struct Settings {
     /// Whether the user trusts it, with that SHA-256, to run as native code
     /// outside the sandbox. It means nothing for a WASM plugin.
     pub native_trusted: bool,
+    /// How much it may use.
+    pub limits: Limits,
 }
 
 /// Something that starts the lazy plugins whose manifest names it (R-015).
@@ -276,6 +298,7 @@ struct Plugin {
     manifest: Arc<Manifest>,
     path: PathBuf,
     mode: Mode,
+    limits: Limits,
     state: State,
 }
 
@@ -294,6 +317,7 @@ enum State {
 /// A plugin that has started.
 struct Active {
     manifest: Arc<Manifest>,
+    limits: Limits,
     program: Box<dyn Program>,
     commands: Vec<Command>,
     /// Its handle of the open document, once it received one.
@@ -397,6 +421,7 @@ impl PluginHost {
                 mode,
                 digest,
                 native_trusted,
+                limits,
             } = settings(&manifest.id);
             let trusted = || {
                 policy.check(&file.bytes, digest, file.signature.as_deref())?;
@@ -418,6 +443,7 @@ impl PluginHost {
             });
             plugins.push(Plugin {
                 mode,
+                limits,
                 manifest: Arc::new(manifest),
                 path: file.path,
                 state: State::Ready(file.bytes),
@@ -541,10 +567,12 @@ impl PluginHost {
             State::Ready(file) => file,
         };
         let manifest = Arc::clone(&plugin.manifest);
+        let limits = plugin.limits;
         let mut active = Active {
             manifest: Arc::clone(&manifest),
+            limits,
             program: match manifest.kind {
-                Kind::Wasm => self.wasm.load(file)?,
+                Kind::Wasm => self.wasm.load(file, limits)?,
                 Kind::Native => native::load(&plugin.path, file)?,
             },
             commands: Vec::new(),
@@ -756,6 +784,7 @@ impl PluginHost {
 impl Active {
     /// Runs one call and returns its staged effects if it succeeded.
     fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
+        let call = call.with_message_limit(self.limits.message);
         let (call, result) = self.program.call(function, call);
         for &deprecation in call.iter().flat_map(Call::deprecated) {
             if !self
@@ -766,13 +795,19 @@ impl Active {
                 self.deprecated.push(deprecation);
             }
         }
-        let status = result.map_err(PluginError::Trap)?;
+        let status = result.map_err(|stop| match stop {
+            Stop::Trap(reason) => PluginError::Trap(reason),
+            Stop::Limit(limit) => PluginError::Limit(limit),
+        })?;
         let Some(call) = call else {
             return Err(PluginError::Trap("the call was lost".to_owned()));
         };
-        let exhausted = call.exhausted();
+        // A native plugin cannot be stopped, so its call fails now.
+        if let Some(limit) = call.exhausted() {
+            return Err(PluginError::Limit(limit));
+        }
         let (transaction, message) = call.finish();
-        if status != 0 || exhausted {
+        if status != 0 {
             return Err(PluginError::Failed {
                 status,
                 message: message.unwrap_or_default(),

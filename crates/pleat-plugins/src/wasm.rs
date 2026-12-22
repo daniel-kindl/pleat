@@ -1,20 +1,31 @@
 //! The WASM adapter (`docs/abi/v1.md`, section 10): Wasmi behind the
 //! [`Runtime`] trait. It checks every offset and length against the plugin's
-//! memory and leaves the rest to [`Call`].
+//! memory, enforces the limits of R-014 and leaves the rest to [`Call`].
 
 use std::ops::Range;
 
 use pleat_plugin_api::{Refusal, Status};
 use wasmi::{
-    Caller, Config, Engine, Error, Extern, ExternType, Func, Instance, Memory, Module, Store,
-    TypedFunc,
+    Caller, CompilationMode, Config, Engine, Error, Extern, ExternType, Func, Instance, Memory,
+    Module, ResourceLimiter, Store, TrapCode, TypedFunc, errors::LimiterError,
 };
 
 use crate::call::{Answer, Call, stale_call};
-use crate::{Function, PluginError, Program, Runtime};
+use crate::limits::{Limit, Limits};
+use crate::{Function, PluginError, Program, Runtime, Stop};
 
 /// The only module a plugin may import from.
 const HOST_MODULE: &str = "pleat_v1";
+
+/// The fuel that each host function costs. A plugin pays for the host's work
+/// too, or a loop of cheap calls could keep the host busy, and staged edits
+/// could fill its memory, within a small budget.
+const FUEL_PER_CALL: u64 = 100;
+/// How many bytes to or from the host cost one unit of fuel: as many as one
+/// WASM instruction moves.
+const BYTES_PER_FUEL: usize = 8;
+/// The fuel that each range read and each replacement of an edit costs.
+const FUEL_PER_ITEM: u64 = 20;
 
 /// The Wasmi runtime. The first plugin that starts creates the engine
 /// (R-013).
@@ -32,17 +43,23 @@ impl WasmiRuntime {
             let mut config = Config::default();
             // No code runs before `activate`, and `memory` is the only one.
             config.allow_start_fn(false).wasm_multi_memory(false);
+            // Compiled when it loads, so what a call costs does not depend on
+            // the calls before it.
+            config
+                .consume_fuel(true)
+                .compilation_mode(CompilationMode::Eager);
             Engine::new(&config)
         })
     }
 }
 
 impl Runtime for WasmiRuntime {
-    fn load(&mut self, wasm: &[u8]) -> Result<Box<dyn Program>, PluginError> {
+    fn load(&mut self, wasm: &[u8], limits: Limits) -> Result<Box<dyn Program>, PluginError> {
         let load_error = |error: Error| PluginError::Load(error.to_string());
         let module = Module::new(self.engine(), wasm).map_err(load_error)?;
         self.stores_created += 1;
-        let mut store = Store::new(self.engine(), State::default());
+        let mut store = Store::new(self.engine(), State::new(limits));
+        store.limiter(|state| &mut state.usage);
         let functions = host_functions(&mut store);
         let mut imports = Vec::new();
         for import in module.imports() {
@@ -65,7 +82,10 @@ impl Runtime for WasmiRuntime {
             })?;
             imports.push(Extern::Func(function));
         }
-        let instance = Instance::new(&mut store, &module, &imports).map_err(load_error)?;
+        let instance = Instance::new(&mut store, &module, &imports).map_err(|error| {
+            let exhausted = store.data().usage.exhausted;
+            exhausted.map_or_else(|| load_error(error), PluginError::Limit)
+        })?;
         let memory = instance
             .get_memory(&store, "memory")
             .ok_or(PluginError::MissingExport("memory"))?;
@@ -98,12 +118,100 @@ impl Runtime for WasmiRuntime {
 }
 
 /// What the host functions of one plugin work on.
-#[derive(Default)]
 struct State {
     /// Set before the first call.
     memory: Option<Memory>,
     /// The running call; none outside one, so every handle is stale then.
     call: Option<Call>,
+    usage: Usage,
+}
+
+impl State {
+    const fn new(limits: Limits) -> Self {
+        Self {
+            memory: None,
+            call: None,
+            usage: Usage {
+                limits,
+                table_elements: 0,
+                exhausted: None,
+            },
+        }
+    }
+}
+
+/// What the plugin uses of its limits. Wasmi asks before a memory or a table
+/// is created or grows.
+struct Usage {
+    limits: Limits,
+    /// The elements of all its tables together.
+    table_elements: usize,
+    /// The memory or table limit that the plugin exhausted.
+    exhausted: Option<Limit>,
+}
+
+impl Usage {
+    /// Whether to grow from `current` to `desired`. Past the module's own
+    /// `maximum`, `grow` fails in the plugin, as WASM says; past `limit`,
+    /// the plugin traps.
+    fn grow(
+        &mut self,
+        desired: usize,
+        maximum: Option<usize>,
+        total: usize,
+        (limit, exhausted): (usize, Limit),
+    ) -> Result<bool, LimiterError> {
+        if maximum.is_some_and(|maximum| desired > maximum) {
+            return Ok(false);
+        }
+        if total > limit {
+            self.exhausted = Some(exhausted);
+            return Err(LimiterError::ResourceLimiterDeniedAllocation);
+        }
+        Ok(true)
+    }
+}
+
+impl ResourceLimiter for Usage {
+    fn memory_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, LimiterError> {
+        // There is only one memory.
+        let limit = self.limits.memory;
+        self.grow(desired, maximum, desired, (limit, Limit::Memory(limit)))
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, LimiterError> {
+        let limit = self.limits.table_elements;
+        let others = self.table_elements.saturating_sub(current);
+        let total = others.saturating_add(desired);
+        let limited = (limit, Limit::TableElements(limit));
+        let grows = self.grow(desired, maximum, total, limited)?;
+        if grows {
+            self.table_elements = total;
+        }
+        Ok(grows)
+    }
+
+    fn instances(&self) -> usize {
+        1
+    }
+
+    fn tables(&self) -> usize {
+        self.limits.table_elements
+    }
+
+    fn memories(&self) -> usize {
+        1
+    }
 }
 
 /// An instance with its own store.
@@ -115,18 +223,32 @@ struct Loaded {
 }
 
 impl Program for Loaded {
-    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, String>) {
+    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, Stop>) {
         let handle = call.handle();
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);
         self.store.data_mut().call = Some(call);
+        self.store.data_mut().usage.exhausted = None;
+        let fuel = self.store.data().usage.limits.fuel;
+        if let Err(error) = self.store.set_fuel(fuel) {
+            return (None, Err(Stop::Trap(error.to_string())));
+        }
         let result = match function {
             Function::Activate => self.activate.call(&mut self.store, handle),
             Function::Deactivate => self.deactivate.call(&mut self.store, handle),
             Function::Invoke(kind) => self.invoke.call(&mut self.store, (handle, kind, length)),
         };
-        let call = self.store.data_mut().call.take();
-        (call, result.map_err(|error| error.to_string()))
+        let state = self.store.data_mut();
+        let call = state.call.take();
+        let exhausted = call.as_ref().and_then(Call::exhausted);
+        let result = result.map_err(|error| {
+            let limit = match error.as_trap_code() {
+                Some(TrapCode::OutOfFuel) => Some(Limit::Fuel(fuel)),
+                _ => exhausted.or(state.usage.exhausted),
+            };
+            limit.map_or_else(|| Stop::Trap(error.to_string()), Stop::Limit)
+        });
+        (call, result)
     }
 }
 
@@ -184,21 +306,22 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
                             copy(message.as_bytes(), buffer);
                         }
                         Ok(length)
-                    });
-                    if length > room as usize {
+                    })?;
+                    Ok::<_, Error>(if length > room as usize {
                         Status::BufferTooSmall.code()
                     } else {
                         code
-                    }
+                    })
                 },
             ),
         ),
         (
             "is_cancelled",
             Func::wrap(&mut *store, |mut caller: Caller<'_, State>, call: u64| {
+                charge(&mut caller, FUEL_PER_CALL)?;
                 let cancelled = running(&mut caller.data_mut().call)
                     .and_then(|running| running.is_cancelled(call));
-                cancelled.map_or_else(|refusal| refusal.status().code(), i32::from)
+                Ok::<_, Error>(cancelled.map_or_else(|refusal| refusal.status().code(), i32::from))
             }),
         ),
         (
@@ -241,6 +364,7 @@ fn request(
     length: u32,
     out: u32,
 ) -> Result<i32, Error> {
+    charge_input(&mut caller, length)?;
     let (memory, state) = split(&mut caller);
     let answer = running(&mut state.call).and_then(|running| {
         // Before the request, so a bad place for its length has no effect.
@@ -251,11 +375,19 @@ fn request(
         };
         let result = running.request(call, kind, input)?;
         write_length(memory, out?, result);
-        Ok(())
+        Ok(result)
     });
-    match (&answer, &state.call) {
-        (Err(refusal), Some(call)) if call.exhausted() => Err(Error::new(refusal.to_string())),
-        _ => Ok(code(answer)),
+    match (answer, &state.call) {
+        (Err(refusal), Some(call)) if call.exhausted().is_some() => {
+            Err(Error::new(refusal.to_string()))
+        }
+        (answer, _) => {
+            // The host did this, whether the plugin reads the result or not.
+            let made = answer.as_ref().map_or(0, |&length| fuel_for(length));
+            let items = state.call.as_mut().map_or(0, Call::take_items);
+            charge(&mut caller, made + items * FUEL_PER_ITEM)?;
+            Ok(code(answer.map(drop)))
+        }
     }
 }
 
@@ -267,15 +399,19 @@ fn copy_out(
     room: u32,
     out: u32,
     read: impl FnOnce(&mut Call, &mut [u8]) -> Answer<usize>,
-) -> i32 {
+) -> Result<i32, Error> {
+    charge(caller, FUEL_PER_CALL)?;
+    let mut copied = 0;
     let (memory, state) = split(caller);
-    code(running(&mut state.call).and_then(|running| {
+    let code = code(running(&mut state.call).and_then(|running| {
         let out = region(memory, out, 4)?;
         let buffer = region(memory, at, room)?;
-        let length = read(running, &mut memory[buffer])?;
-        write_length(memory, out, length);
+        copied = read(running, &mut memory[buffer])?;
+        write_length(memory, out, copied);
         Ok(())
-    }))
+    }));
+    charge(caller, fuel_for(copied.min(room as usize)))?;
+    Ok(code)
 }
 
 /// Copies what `buffer` holds of `bytes` and returns how much that is.
@@ -291,12 +427,32 @@ fn with_bytes(
     at: u32,
     length: u32,
     take: impl FnOnce(&mut Call, &[u8]) -> Answer<()>,
-) -> i32 {
+) -> Result<i32, Error> {
+    charge_input(caller, length)?;
     let (memory, state) = split(caller);
-    code(
-        running(&mut state.call)
-            .and_then(|running| take(running, &memory[region(memory, at, length)?])),
-    )
+    Ok(code(running(&mut state.call).and_then(|running| {
+        take(running, &memory[region(memory, at, length)?])
+    })))
+}
+
+/// The fuel for `bytes` that the host reads or writes.
+const fn fuel_for(bytes: usize) -> u64 {
+    (bytes / BYTES_PER_FUEL) as u64
+}
+
+/// Takes the fuel for a host function with an input of `length` bytes. One
+/// that is longer than a message may be is refused unread, so it costs no
+/// more than the longest message.
+fn charge_input(caller: &mut Caller<'_, State>, length: u32) -> Result<(), Error> {
+    let read = caller.data().usage.limits.message.min(length as usize);
+    charge(caller, FUEL_PER_CALL + fuel_for(read))
+}
+
+/// Takes `cost` from the plugin's fuel, or traps it if it has too little
+/// left.
+fn charge(caller: &mut Caller<'_, State>, cost: u64) -> Result<(), Error> {
+    let left = caller.get_fuel()?.checked_sub(cost);
+    caller.set_fuel(left.ok_or(TrapCode::OutOfFuel)?)
 }
 
 /// The plugin's memory, empty before the instance is ready, and the state.

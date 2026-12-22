@@ -303,8 +303,37 @@ Rust and C11 fixtures exchange valid and malformed payloads; one hour of fuzzing
 | AC-025 | 9c, 9d (native); the wording in the UI with the shell (increment 12) |
 
 ### 10. Sandboxing and failure handling (R-014, R-022, R-018)
-Depends on: 9
-Work: capability grants and limits, quarantine, safe mode and startup sentinel, services and events.
+Depends on: 9b, 9d, 9e. Not on 9f, whose long runs change no behavior.
+Done when: 10a–10f are merged; AC-014, AC-018 and AC-022 are PASS in `docs/evidence.md`, or each part that needs a later increment names it (AC map).
+
+As in 9, values that configuration sets later are parameters of the host, and F5 shows each slice in the window. Six slices, each one pull request.
+
+#### 10a. A plugin that uses too much is stopped (R-014)
+Depends on: 9b, 9d, 9e
+Tests first: an endless loop in `activate`, in a command and in `deactivate` ends with the fuel limit, after a staged edit too, and the document stays as it was; the next call and another plugin still run; each call gets a whole budget. Memory grows to 976 pages and not to 977, at the start or later; a module's own maximum stays an ordinary failure of `memory.grow`. All tables together hold 4,096 elements and not 4,097. A smaller message limit holds, also for a native plugin. Endless recursion traps. Loops of host functions run out of fuel too.
+Work: `Limits` for each plugin, with the defaults of R-014; Wasmi meters fuel and asks the host before a memory or a table grows; `PluginError::Limit` names the limit, so quarantine (10c) can count it. Code is compiled when a plugin loads, so the fuel of a call does not depend on earlier calls. The host's work costs fuel: 100 units for each host function, 1 for each 8 bytes of a message and 20 for each range or replacement. Without that, a loop of large edits could use gigabytes of Pleat's memory within its budget. The window calls `deactivate` when it closes (from 9e).
+Consequence: with 10,000,000 units, the sample plugin uppercases about 350,000 bytes in one command. A longer selection fails and changes nothing.
+Not in 10a: the values in `pleat.toml` (12), the fuel of background jobs (with jobs), and a limit on the time of native code, which the host cannot stop.
+Verification: `cargo test -p pleat-plugins`; the smoke cases `plugin-limit` and `plugin-stop`; the size and instruction gates; the Windows gate on the notebook.
+Needs OK: none, unless a gate grows by more than 5 %.
+
+#### 10b. Capabilities need a grant (R-014)
+One line until it is next: configuration grants what a manifest declares, everything else is `PLEAT_ERR_DENIED` before a request has an effect; a hostile WASM plugin tries each capability undeclared and declared without a grant; F5 takes the grants from the environment until 12.
+
+#### 10c. A plugin that keeps failing is quarantined (R-022)
+One line until it is next: three traps, activation errors or exhausted limits in 10 minutes of an injected clock disable the plugin and write `data/quarantine.toml`, which holds after a restart until the user enables it again. Check first which TOML crate it can use without a new one in `Cargo.lock`.
+
+#### 10d. Safe mode after two failed starts (R-022)
+One line until it is next: a sentinel in `data/` counts the starts that did not reach a ready window; after two, the next start offers safe mode, and `--safe-mode` loads no optional plugin and changes no configuration. Only `crates/pleat` changes, so it can go in parallel with 10b and 10c. A smoke case that kills Pleat must not leave a sentinel for the next one.
+
+#### 10e. Plugins publish and receive events (R-018)
+One line until it is next: subscriptions and published events are staged like edits, and the host delivers them in order after the publishing call returned.
+
+#### 10f. Plugins call each other's services (R-018)
+One line until it is next: `service_find` and `service_call` with a grant and a compatible version, typed errors for the rest, and the provider's effects as a nested step of the caller's transaction.
+Risk: a host function of one plugin must run another one while the host holds the first, and `pleat-native` knows one running call for each thread. Settle that shape before the code; if it needs a change of `docs/abi/v1.md`, ask the owner.
+
+Moved out of 10, which 9b's note named: background jobs and cancellation need the worker pool, so they come with 12; `settings_get` needs the configuration files, also 12. AC-014 names capabilities for which plugin API 0.1 has no request (files, clipboard, workspace, private storage, HTTP); each is checked with the API version that adds it. The local log of R-022 comes with 14; until then a failure is in the host's diagnostics.
 
 ### 11. SDK and extension points (R-016, R-017, R-023, R-024a, R-045)
 Depends on: 10

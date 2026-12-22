@@ -6,8 +6,8 @@ use pleat_kernel::{Buffer, Selection};
 
 use crate::tests::{MANIFEST, RUN, abc, named, sample};
 use crate::{
-    Digest, Distrust, Kind, Manifest, Mode, PluginError, PluginFile, PluginHost, Policy, Problem,
-    Settings, Status,
+    Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
+    Policy, Problem, Settings, Status,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -113,6 +113,11 @@ fn host(file: PluginFile) -> PluginHost {
         mode: Mode::Lazy,
         digest,
         native_trusted: true,
+        // Enough for the long case of the WASM sample.
+        limits: Limits {
+            fuel: 1_000_000_000,
+            ..Limits::default()
+        },
     })
 }
 
@@ -307,7 +312,13 @@ fn a_native_call_that_fails_changes_nothing() {
     // The plugin returned an error after the edit.
     assert_eq!(run_fixture(32), (Err(failed(-19, "")), "abc".to_owned()));
     // It exhausted the message limit and returned success (section 8.8).
-    assert_eq!(run_fixture(33), (Err(failed(0, "")), "abc".to_owned()));
+    assert_eq!(
+        run_fixture(33),
+        (
+            Err(PluginError::Limit(Limit::Message(1_000_000))),
+            "abc".to_owned()
+        )
+    );
 }
 
 /// Its library stays loaded until Pleat ends, and `activate` runs once.
@@ -361,6 +372,7 @@ fn two_native_plugins_run_next_to_each_other() {
         mode: Mode::Lazy,
         digest: Some(digests[usize::from(id == "example.lower")]),
         native_trusted: true,
+        limits: Limits::default(),
     });
     let mut buffer = abc();
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
@@ -401,6 +413,7 @@ fn a_library_loads_only_when_it_is_trusted_as_native_code() {
             mode: Mode::Eager,
             digest,
             native_trusted,
+            limits: Limits::default(),
         });
         host.start();
         let unknown = PluginError::UnknownCommand(RUN.to_owned());
