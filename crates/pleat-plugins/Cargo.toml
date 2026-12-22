@@ -13,7 +13,7 @@ pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
 pleat-native = { path = "../pleat-native", version = "0.0.0" }
 pleat-plugin-api = { path = "../pleat-plugin-api", version = "0.0.0" }
 minisign-verify = "0.3.0"
-object = { version = "0.40.0", default-features = false, features = ["elf", "pe", "read_core", "unaligned"] }
+object = { version = "0.41.0", default-features = false, features = ["elf", "pe", "read_core", "unaligned"] }
 semver = "1.0.28"
 serde = { version = "1.0.228", default-features = false, features = ["std"] }
 serde_json = "1.0.157"
