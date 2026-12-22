@@ -1897,7 +1897,10 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
         ),
         Err(_) => None,
     };
-    let grants = std::env::var(PLUGIN_GRANTS_ENV).unwrap_or_default();
+    let grants = match std::env::var(PLUGIN_GRANTS_ENV) {
+        Err(std::env::VarError::NotPresent) => String::new(),
+        grants => grants.map_err(|error| format!("{PLUGIN_GRANTS_ENV}: {error}"))?,
+    };
     let names = grants.split(',').filter(|name| !name.is_empty());
     let grants = Grants::new(names).map_err(|error| format!("{PLUGIN_GRANTS_ENV}: {error}"))?;
     let file = PluginFile {

@@ -41,10 +41,16 @@ fn with_command<'a>(names: &[&'a str]) -> Vec<&'a str> {
     names
 }
 
-/// The status of the only request that a plugin with these capabilities makes
-/// when its command runs, or what else the command ends with. The document
-/// must not change.
+/// The status of the only request that a plugin with these capabilities, and
+/// what it needs for its command, makes when that command runs, or what else
+/// the command ends with. The document must not change.
 fn status(declared: &[&str], granted: &[&str], kind: u32, input: &str) -> Result<(), Option<i32>> {
+    run(&with_command(declared), &with_command(granted), kind, input)
+}
+
+/// The same with only these capabilities. The plugin registers its command
+/// when it starts.
+fn run(declared: &[&str], granted: &[&str], kind: u32, input: &str) -> Result<(), Option<i32>> {
     let request = format!(
         "(call $request (local.get $call) (i32.const {kind}) (i32.const 3000)
            (i32.const {}) (i32.const 1000))",
@@ -59,11 +65,11 @@ fn status(declared: &[&str], granted: &[&str], kind: u32, input: &str) -> Result
         .unwrap_or_else(|error| panic!("{error}"));
     let old = r#"["document.read", "document.edit", "commands.register"]"#;
     assert_eq!(MANIFEST.matches(old).count(), 1);
-    let manifest = MANIFEST.replace(old, &format!("{:?}", with_command(declared)));
+    let manifest = MANIFEST.replace(old, &format!("{declared:?}"));
     let files = [with_section(wasm, &blob(&manifest))];
     let settings = trusted(&files, |_| Mode::Lazy);
     let mut host = PluginHost::new(named_files(&files), &Policy::Digest, |id| Settings {
-        grants: grants(&with_command(granted)),
+        grants: grants(granted),
         ..settings(id)
     });
     let mut buffer = abc();
@@ -95,7 +101,7 @@ fn an_extension_point_needs_a_declaration_and_a_grant() {
     for (point, needs) in POINTS {
         let input = format!(r#"{{"point":"{point}"}}"#);
         for missing in needs {
-            // The test's own command needs this one.
+            // The next test: the command here needs this one.
             if *missing == "commands.register" {
                 continue;
             }
@@ -106,6 +112,22 @@ fn an_extension_point_needs_a_declaration_and_a_grant() {
         let both = status(needs, needs, 0x0201, &input);
         assert!(both.is_err() && both != denied, "{point}: {both:?}");
     }
+}
+
+#[test]
+fn a_command_needs_a_declaration_and_a_grant() {
+    let denied = Err(Some(Status::Denied.code()));
+    // `document.read`, which the manifest declares and configuration grants,
+    // does not help.
+    let read = &["document.read"][..];
+    let both = &["document.read", "commands.register"][..];
+    let input = r#"{"point":"none"}"#;
+    assert_eq!(run(read, read, 0x0201, input), denied);
+    assert_eq!(run(both, read, 0x0201, input), denied);
+    assert_eq!(run(read, both, 0x0201, input), denied);
+    // With both, the plugin starts and its command makes the bad request.
+    let bad = run(both, both, 0x0201, input);
+    assert!(bad.is_err() && bad != denied, "{bad:?}");
 }
 
 #[test]
