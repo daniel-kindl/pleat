@@ -205,6 +205,11 @@ run_case bidi-arabic "$work/arabic.txt" "$work/arabic-expected.txt" "$here/../te
 printf 'abc \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime.txt"
 printf 'abc X\xd7\xa7\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime-expected.txt"
 run_case ime "$work/ime.txt" "$work/ime-expected.txt" "$here/../tests/smoke/ime.script"
+# Caret movement over combining accents, a joined emoji and vowel marks
+# (AC-008).
+printf 'ae\xcc\x81o\xcc\x88x\na\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7b\nabc \xd7\xa9\xd7\x81\xd6\xb8\xd7\x9c\xd7\x95\xd6\xb9\xd7\x9d def\nabc \xd9\x83\xd9\x8e\xd8\xaa\xd9\x8e\xd8\xa8\xd9\x8e def\n' >"$work/caret-unicode.txt"
+printf 'ae\xcc\x81o\xcc\x88x\nab\nXabc \xd7\xa9\xd7\x81\xd6\xb8\xd7\x9c\xd7\x95\xd6\xb9\xd7\x9d def\nabc \xd9\x83\xd9\x8e\xd8\xaa\xd9\x8e\xd8\xa8\xd9\x8e def\n' >"$work/caret-unicode-expected.txt"
+run_case caret-unicode "$work/caret-unicode.txt" "$work/caret-unicode-expected.txt" "$here/../tests/smoke/caret-unicode.script"
 
 # Copy, cut and paste inside pleat (checklist item 6). A Wayland client
 # takes the clipboard only with the serial of a real key or pointer press,
