@@ -55,6 +55,11 @@
 //! - `expect-windows <count>`: this many windows are open.
 //! - `wait-for-windows <count>`: waits until this many windows are open.
 //! - `expect-window <title>`: a window with this title is open.
+//! - `expect-other-start <text>`: the text of the one other window starts
+//!   with `text`, and a frame drew it.
+//! - `expect-other-status <text>`: the status line of the one other window
+//!   contains `text`.
+//! - `type-other <text>`: types `text` in the one other window, as `type`.
 //! - `save-as <path>`: saves to `path`, relative to the open file's folder,
 //!   as if the Save As dialog had picked it.
 //! - `signal <text>`: prints `smoke: <text>`, for the suite to go on, such
@@ -105,6 +110,9 @@ pub enum Step {
     ExpectWindows(u64),
     WaitForWindows(u64),
     ExpectWindow(String),
+    ExpectOtherStart(String),
+    ExpectOtherStatus(String),
+    TypeOther(String),
     SaveAs(String),
     Signal(String),
     Close,
@@ -152,6 +160,9 @@ impl fmt::Display for Step {
             Self::ExpectWindows(count) => write!(formatter, "expect-windows {count}"),
             Self::WaitForWindows(count) => write!(formatter, "wait-for-windows {count}"),
             Self::ExpectWindow(title) => write!(formatter, "expect-window {title}"),
+            Self::ExpectOtherStart(text) => write!(formatter, "expect-other-start {text}"),
+            Self::ExpectOtherStatus(text) => write!(formatter, "expect-other-status {text}"),
+            Self::TypeOther(text) => write!(formatter, "type-other {text}"),
             Self::SaveAs(path) => write!(formatter, "save-as {path}"),
             Self::Signal(text) => write!(formatter, "signal {text}"),
             Self::Close => write!(formatter, "close"),
@@ -294,6 +305,9 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "write-file" => Step::WriteFile,
         "wait-for-status" => Step::WaitForStatus,
         "expect-window" => Step::ExpectWindow,
+        "expect-other-start" => Step::ExpectOtherStart,
+        "expect-other-status" => Step::ExpectOtherStatus,
+        "type-other" => Step::TypeOther,
         "save-as" => Step::SaveAs,
         "signal" => Step::Signal,
         _ => return None,
@@ -355,7 +369,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-other-start on disk\nexpect-other-status Read-only\ntype-other X y\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -393,6 +407,9 @@ mod tests {
                 Step::ExpectWindows(2),
                 Step::WaitForWindows(3),
                 Step::ExpectWindow("a.txt - pleat".to_owned()),
+                Step::ExpectOtherStart("on disk".to_owned()),
+                Step::ExpectOtherStatus("Read-only".to_owned()),
+                Step::TypeOther("X y".to_owned()),
                 Step::SaveAs("b c.txt".to_owned()),
                 Step::Signal("ready now".to_owned()),
                 Step::Close,

@@ -13,6 +13,14 @@ expect-status Not saved
 key alt-c
 wait 1000
 expect-windows 2
+expect-window external-conflict.txt on disk - pleat
+expect-other-start theirs
+# The Compare window takes no edits, and this one keeps its own.
+type-other X
+wait 200
+expect-other-status Read-only: this window shows the file as it is on disk
+expect-other-start theirs
+expect-start mine base
 key alt-r
 expect-status Alt+R again discards the edits
 expect-start mine base

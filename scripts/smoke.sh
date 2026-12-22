@@ -339,6 +339,25 @@ printf 'off\n' >"$work/recovery-off.txt"
 printf 'Xoff\n' >"$work/recovery-off-expected.txt"
 store=$work/recovery-off.txt/recovery run_case recovery-off "$work/recovery-off.txt" "$work/recovery-off-expected.txt" "$here/../tests/smoke/recovery-off.script"
 
+# A full store: the crashed session's checkpoint grows to the whole cap. Its
+# text comes first in the file and its header last, so a hole in front of it
+# makes a long text, and takes no space on the disk.
+printf 'base\n' >"$work/storage-full-crashed.txt"
+crash_run storage-full-crash "$work/recovery-full" "$work/storage-full-crashed.txt" 'type lost \nwait-for-checkpoint\ncrash\n'
+checkpoints=("$work"/recovery-full/*/*.checkpoint)
+if [[ ${#checkpoints[@]} != 1 || ! -f ${checkpoints[0]} ]]; then
+  echo "smoke: FAIL (storage-full): not one checkpoint: ${checkpoints[*]}" >&2
+  exit 1
+fi
+size=$(wc -c <"${checkpoints[0]}")
+cp "${checkpoints[0]}" "$work/checkpoint"
+truncate -s 0 "${checkpoints[0]}"
+truncate -s $((256 * 1024 * 1024 - size)) "${checkpoints[0]}"
+cat "$work/checkpoint" >>"${checkpoints[0]}"
+printf 'base\n' >"$work/storage-full.txt"
+printf 'mine more base\n' >"$work/storage-full-expected.txt"
+store=$work/recovery-full run_case storage-full "$work/storage-full.txt" "$work/storage-full-expected.txt" "$here/../tests/smoke/storage-full.script"
+
 # External changes (plan increment 8e, R-011, AC-011): a clean document
 # reloads, or offers the reload; edits and a change conflict until the user
 # picks a choice; a deleted file is saved again.
