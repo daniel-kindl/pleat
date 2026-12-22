@@ -399,4 +399,46 @@ mod tests {
         assert_eq!(std::fs::read(&file)?, b"on disk\n");
         std::fs::remove_dir_all(folder)
     }
+
+    #[test]
+    fn an_autosave_writes_the_file_and_neither_makes_nor_answers_an_offer() -> io::Result<()> {
+        let folder = folder("autosave")?;
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"old\n")?;
+        let mut target = SaveTarget::new(Some(file.clone()), SHIFT_JIS, Known::at(&file)?);
+        assert!(matches!(target.autosave("one\n"), Some(Ok(()))));
+        assert_eq!(std::fs::read(&file)?, b"one\n");
+        // Its own stamp is known: the next one is no conflict.
+        assert!(matches!(target.autosave("two\n"), Some(Ok(()))));
+        let result = target.autosave("é\n");
+        assert!(matches!(result, Some(Err(SaveError::Unrepresentable(_)))));
+        assert_eq!(target.utf8_destination(), None);
+        // A Save As that was refused still offers its own destination.
+        let other = folder.join("b.txt");
+        target.refused(other.clone(), false);
+        assert!(matches!(target.autosave("three\n"), Some(Ok(()))));
+        assert_eq!(target.utf8_destination(), Some(other));
+        assert_eq!(std::fs::read(&file)?, b"three\n");
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn an_autosave_needs_the_file_as_it_was() -> io::Result<()> {
+        assert!(SaveTarget::default().autosave("untitled\n").is_none());
+        let folder = folder("autosave-conflict")?;
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"old\n")?;
+        let mut target =
+            SaveTarget::new(Some(file.clone()), FileFormat::default(), Known::at(&file)?);
+        std::fs::write(&file, b"theirs\n")?;
+        let result = target.autosave("mine\n");
+        assert!(matches!(result, Some(Err(SaveError::Conflict))));
+        assert_eq!(std::fs::read(&file)?, b"theirs\n");
+        // A deleted file is not written again, unlike by Ctrl+S.
+        std::fs::remove_file(&file)?;
+        let result = target.autosave("mine\n");
+        assert!(matches!(result, Some(Err(SaveError::Conflict))));
+        assert!(!file.exists());
+        std::fs::remove_dir_all(folder)
+    }
 }

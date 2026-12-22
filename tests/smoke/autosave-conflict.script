@@ -1,0 +1,12 @@
+# Autosave does not overwrite a file that changed on disk: the conflict
+# waits for the user's choice (plan increment 8e, R-009, R-011, AC-009).
+
+type mine 
+write-file theirs
+wait-for-status changed on disk: Alt+C compare
+wait 33000
+expect-modified
+expect-status changed on disk: Alt+C compare
+expect-status-not Autosaved
+expect-start mine base
+close
