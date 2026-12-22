@@ -1,0 +1,26 @@
+# A plugin that traps three times is disabled (plan increment 10c, R-022).
+# Typing goes on after each trap, and the edits stay. scripts/smoke.sh opens
+# `abc` with a sample plugin that always traps.
+
+type x
+key shift-end
+key f5
+expect-status The sample plugin failed: the plugin trapped
+expect-status-not It is now disabled
+expect-start xabc
+key left
+type y
+key shift-end
+key f5
+expect-status The sample plugin failed: the plugin trapped
+expect-status-not It is now disabled
+key left
+type z
+key shift-end
+key f5
+expect-status . It is now disabled
+expect-start xyzabc
+key f5
+expect-status The sample plugin failed: the plugin is disabled because it failed 3 times in 10 minutes
+key ctrl-s
+close

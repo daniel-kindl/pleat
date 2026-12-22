@@ -16,6 +16,8 @@ pub enum Unavailable {
     Disabled,
     /// Its file is not trusted (R-025).
     Untrusted,
+    /// It failed too often (R-022).
+    Quarantined,
     /// Its version is not one that the manifest asks for.
     Version {
         /// What the manifest asks for.
@@ -34,6 +36,7 @@ impl fmt::Display for Unavailable {
             Self::Duplicate => formatter.write_str("is installed more than once"),
             Self::Disabled => formatter.write_str("is disabled"),
             Self::Untrusted => formatter.write_str("is not trusted"),
+            Self::Quarantined => formatter.write_str("is disabled because it failed repeatedly"),
             Self::Version { needed, found } => {
                 write!(formatter, "has version {found}, but {needed} is needed")
             }

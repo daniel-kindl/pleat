@@ -5,7 +5,9 @@ use pleat_kernel::{Buffer, Selection};
 use pleat_plugin_api::write_batch;
 
 use super::{ACTIVATE, RUN, abc, failure, host, module, named, named_files, sample, trusted, wasm};
-use crate::{Limit, Limits, Mode, PluginError, PluginHost, Policy, Problem, Settings, Status};
+use crate::{
+    Limit, Limits, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, Settings, Status,
+};
 
 const FUEL: PluginError = PluginError::Limit(Limit::Fuel(10_000_000));
 const MEMORY: PluginError = PluginError::Limit(Limit::Memory(64_000_000));
@@ -18,7 +20,12 @@ fn limited(files: &[Vec<u8>], limits: Limits) -> PluginHost {
         limits,
         ..settings(id)
     };
-    PluginHost::new(named_files(files), &Policy::Digest, settings)
+    PluginHost::new(
+        named_files(files),
+        &Policy::Digest,
+        &Quarantine::default(),
+        settings,
+    )
 }
 
 /// The same with only the fuel of a call changed.
@@ -47,6 +54,7 @@ fn start(file: Vec<u8>) -> Option<PluginError> {
     let mut host = PluginHost::new(
         named_files(&files),
         &Policy::Digest,
+        &Quarantine::default(),
         trusted(&files, |_| Mode::Eager),
     );
     host.start();

@@ -106,14 +106,15 @@ plugin_digest() {
 
 # Runs one script on a file and checks the exit status, the driver's report,
 # the saved bytes and that the recovery session ended cleanly. Each case has
-# its own recovery store, unless store= names one. With click=yes, the
+# its own recovery store, unless store= names one, and its own quarantine
+# file, unless quarantine= names one. With click=yes, the
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
 # autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
 # plugin, by default the right one. plugin= names its file, by default the WASM
 # one, and trusted=on trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. launches= names a function that runs next to
-# it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>]
+# it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>]
 # [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on] [grants=<names>]
 # [logged=<line>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
@@ -139,6 +140,7 @@ run_case() {
     PLEAT_PLUGIN_FILE=${plugin:-uppercase.wasm} PLEAT_PLUGIN_NATIVE_TRUSTED=${trusted:-} \
     PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
     PLEAT_PLUGIN_GRANTS=${grants-document.read,document.edit,commands.register} \
+    PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
@@ -623,6 +625,31 @@ awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-l
   tail -n +2 "$work/plugin-limit.txt"
 } >"$work/plugin-limit-expected.txt"
 run_case plugin-limit "$work/plugin-limit.txt" "$work/plugin-limit-expected.txt" "$here/../tests/smoke/plugin-limit.script"
+
+# A plugin that traps three times is disabled, the edits before and after it
+# stay, and it is still disabled after a restart, until it is no longer in the
+# file (plan increment 10c, R-022). The first instruction of `pleat_invoke`
+# becomes `unreachable`.
+install_copy "$work/installed-trap"
+LC_ALL=C sed 's/\x20\x00\x41\x00\x41\xc0\x00\x41\xc0\x00/\x00\x01\x41\x00\x41\xc0\x00\x41\xc0\x00/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-trap/uppercase.wasm"
+if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-trap/uppercase.wasm"; then
+  echo "smoke: FAIL (plugin-quarantine): the sample plugin has no invoke to change" >&2
+  exit 1
+fi
+printf 'abc\n' >"$work/plugin-quarantine.txt"
+printf 'xyzabc\n' >"$work/plugin-quarantine-expected.txt"
+quarantine=$work/data-quarantine/quarantine.toml binary=$work/installed-trap/$program run_case plugin-quarantine "$work/plugin-quarantine.txt" "$work/plugin-quarantine-expected.txt" "$here/../tests/smoke/plugin-quarantine.script"
+if ! grep -q -x 'plugins = \["example.upper"\]' "$work/data-quarantine/quarantine.toml"; then
+  echo "smoke: FAIL (plugin-quarantine): the plugin is not in the file" >&2
+  exit 1
+fi
+printf 'abc\n' >"$work/plugin-quarantined.txt"
+printf 'xabc\n' >"$work/plugin-quarantined-expected.txt"
+quarantine=$work/data-quarantine/quarantine.toml run_case plugin-quarantined "$work/plugin-quarantined.txt" "$work/plugin-quarantined-expected.txt" "$here/../tests/smoke/plugin-quarantined.script"
+printf 'plugins = []\n' >"$work/data-quarantine/quarantine.toml"
+printf 'abc\n' >"$work/plugin-enabled.txt"
+printf 'ABC\n' >"$work/plugin-enabled-expected.txt"
+quarantine=$work/data-quarantine/quarantine.toml run_case plugin-enabled "$work/plugin-enabled.txt" "$work/plugin-enabled-expected.txt" "$here/../tests/smoke/plugin-enabled.script"
 
 # A closed window stops its plugins (plan increment 10a, R-015): this one
 # returns -1 from `deactivate` in place of 0, and Pleat says so.

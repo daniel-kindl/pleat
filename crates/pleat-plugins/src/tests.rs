@@ -5,7 +5,7 @@ use pleat_kernel::{Buffer, Selection};
 use crate::manifest_section::{blob, with_section};
 use crate::{
     Command, Digest, Grants, Limit, Limits, Mode, PluginError, PluginFile, PluginHost, Policy,
-    Problem, Settings, Status,
+    Problem, Quarantine, Settings, Status,
 };
 
 /// The golden manifest of the ABI document, which the sample carries.
@@ -110,7 +110,12 @@ fn host(files: &[Vec<u8>]) -> PluginHost {
 
 fn host_with(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> PluginHost {
     let settings = trusted(files, mode);
-    PluginHost::new(named_files(files), &Policy::Digest, settings)
+    PluginHost::new(
+        named_files(files),
+        &Policy::Digest,
+        &Quarantine::default(),
+        settings,
+    )
 }
 
 /// The files with the names `0.wasm`, `1.wasm` and so on.
@@ -590,3 +595,4 @@ fn an_unknown_command_is_rejected() {
 mod capabilities;
 pub mod lifecycle;
 mod limits;
+mod quarantine;
