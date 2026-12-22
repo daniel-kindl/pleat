@@ -126,10 +126,15 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
 /// file elsewhere.
 fn open_beside(run: &Run, path: &str, window: &mut Window, cx: &mut App) {
     run.editor.update(cx, |editor, cx| {
-        let folder = editor.path().and_then(Path::parent).map(Path::to_path_buf);
-        let path = folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path));
+        let path = beside(editor, path);
         editor.open_path(path, window, cx);
     });
+}
+
+/// `path` in the open file's folder.
+fn beside(editor: &Editor, path: &str) -> PathBuf {
+    let folder = editor.path().and_then(Path::parent);
+    folder.map_or_else(|| PathBuf::from(path), |folder| folder.join(path))
 }
 
 /// Checks the first line drawn at the top of the text.
@@ -259,6 +264,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::WriteFile(_) | Step::DeleteFile | Step::WaitForStatus(_) | Step::ExpectWindows(_) => {
             return perform_file_step(run, step, cx);
         }
+        Step::WaitForWindows(_) | Step::ExpectWindow(_) | Step::SaveAs(_) | Step::Signal(_) => {
+            return perform_window_step(run, step, window, cx);
+        }
         Step::Close => close_all(window, cx)?,
     }
     Ok(Flow::Next)
@@ -362,6 +370,40 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
             }
         }
         _ => unreachable!("not a file step: {step}"),
+    }
+    Ok(Flow::Next)
+}
+
+/// The steps of later launches and more windows (plan increment 8f).
+fn perform_window_step(
+    run: &Run,
+    step: &Step,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Flow, String> {
+    match step {
+        Step::WaitForWindows(expected) => {
+            if u64::try_from(cx.windows().len()).ok() != Some(*expected) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::ExpectWindow(expected) => {
+            let mut titles = vec![run.editor.read(cx).title()];
+            // This window is being updated, so it cannot be read here.
+            titles.extend(cx.windows().into_iter().filter_map(|handle| {
+                let editor = handle.downcast::<Editor>()?;
+                Some(editor.read(cx).ok()?.title())
+            }));
+            if !titles.contains(expected) {
+                return Err(format!("the windows are {titles:?}"));
+            }
+        }
+        Step::SaveAs(path) => run.editor.update(cx, |editor, cx| {
+            let path = beside(editor, path);
+            editor.save_as_path(path, window, cx);
+        }),
+        Step::Signal(text) => eprintln!("smoke: {text}"),
+        _ => unreachable!("not a window step: {step}"),
     }
     Ok(Flow::Next)
 }

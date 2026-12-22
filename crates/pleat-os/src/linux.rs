@@ -1,4 +1,5 @@
-//! Linux: `clock_gettime` and a uinput virtual keyboard.
+//! Linux: `clock_gettime`, a uinput virtual keyboard, a file's access list
+//! and the user of a socket's peer.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -211,6 +212,39 @@ fn remove_access_list(file: &File) -> std::io::Result<()> {
     }
 }
 
+pub fn is_own_user(stream: &std::os::unix::net::UnixStream) -> std::io::Result<bool> {
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: libc::uid_t::MAX,
+        gid: libc::gid_t::MAX,
+    };
+    let expected = size_of::<libc::ucred>();
+    let mut size = libc::socklen_t::try_from(expected).map_err(std::io::Error::other)?;
+    #[allow(unsafe_code)]
+    // SAFETY: the descriptor belongs to `stream`, which stays open for the
+    // call; `peer` is a writable `ucred` of `size` bytes, and `size` is
+    // writable; both live until the call returns.
+    let status = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut peer).cast(),
+            &raw mut size,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if usize::try_from(size) != Ok(expected) {
+        return Err(std::io::Error::other("the peer's credentials are cut off"));
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: geteuid takes no argument, has no precondition and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    Ok(peer.uid == own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EV_KEY, Injector, KEY_X, event};
@@ -225,6 +259,15 @@ mod tests {
             Ok(injector) => drop(injector),
             Err(error) => panic!("{error}"),
         }
+    }
+
+    #[test]
+    fn a_peer_of_this_process_is_the_own_user() -> std::io::Result<()> {
+        // Another user's peer: scripts/other-user-check.sh.
+        let (one, two) = std::os::unix::net::UnixStream::pair()?;
+        assert!(super::is_own_user(&one)?);
+        assert!(super::is_own_user(&two)?);
+        Ok(())
     }
 
     #[test]

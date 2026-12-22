@@ -191,7 +191,7 @@ Done when: 8a–8f are merged; AC-008 (its file parts; the Japanese IME stays wi
 
 The kernel stays headless and UTF-8. A new crate `pleat-files` holds the file layer: decoding and encoding, atomic save, recovery checkpoints and external-change checks, all without GPUI, so each behavior has headless tests first. The prototype shows outcomes in its status line and takes choices by key; the full banners and dialogs come with the shell (increment 12). "Configurable" values (recovery cap, undo budget, autosave, reload prompt) are parameters of the file layer with the spec's defaults; the settings UI that sets them comes with the shell. Six slices, each one pull request. 8c and 8f do not depend on the others and can run in parallel.
 
-Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and 8e (external changes #52, autosave in the second pull request). Open: 8f with AC-047's two-installation test.
+Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and 8e (external changes #52, autosave #54). 8f is in its pull request, with AC-047's two-installation test. Open after it: AC-009's storage-full warning and AC-011's Compare content are checked by unit tests only, not in the window; AC-047's other user on Windows is a release-gate check (increment 15).
 
 #### 8a. Encodings, BOM and line endings (R-008)
 Depends on: none in 8
@@ -270,7 +270,7 @@ Work: structured logs and rotation, crash reports, profiling command, UI string 
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
-Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix.
+Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix. Release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
 Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements, the Windows manual E2E and AC-001 portability run (dual boot), and the Windows 11 notebook smoke run; release itself is owner-only.
 
 ## AC map

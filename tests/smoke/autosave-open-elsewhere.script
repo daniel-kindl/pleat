@@ -1,0 +1,15 @@
+# Autosave does not write a file that another window has open, also when the
+# two paths came to name one file only after both were opened (plan
+# increment 8f, R-009, R-047). At the first signal, scripts/smoke.sh opens
+# the other path and then links its folder to this one's; at the second, it
+# checks that no file was written and writes one.
+
+type mine 
+signal ready
+wait-for-windows 2
+wait-for-status is open in another window
+expect-modified
+expect-start mine 
+signal refused
+wait-for-status changed on disk
+close

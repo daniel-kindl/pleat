@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, change};
+use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -382,4 +382,120 @@ fn a_fifo_in_place_of_the_file_is_not_read() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("a FIFO was read"))?;
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     fs::remove_dir_all(root)
+}
+
+#[test]
+fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
+    let root = folder("canonical")?;
+    fs::create_dir(root.join("sub"))?;
+    // Also while the file does not exist, as for a new document.
+    for name in ["there.txt", "missing.txt", "gone/deeper/a.txt"] {
+        let file = root.join(name);
+        if name == "there.txt" {
+            fs::write(&file, "text")?;
+        }
+        let path = canonical(&file);
+        assert!(path.is_absolute(), "{}", path.display());
+        assert_eq!(canonical(&root.join("sub").join("..").join(name)), path);
+        assert_ne!(canonical(&root.join("other.txt")), path);
+        #[cfg(windows)]
+        assert_eq!(canonical(&root.join(name.to_uppercase())), path);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&root, root.join("link"))?;
+        for name in ["there.txt", "missing.txt", "gone/deeper/a.txt"] {
+            assert_eq!(
+                canonical(&root.join("link").join(name)),
+                canonical(&root.join(name))
+            );
+        }
+        std::os::unix::fs::symlink(root.join("there.txt"), root.join("linked.txt"))?;
+        assert_eq!(
+            canonical(&root.join("linked.txt")),
+            canonical(&root.join("there.txt"))
+        );
+    }
+    fs::remove_dir_all(&root)
+}
+
+#[test]
+fn windows_names_compare_unit_by_unit_in_one_case() {
+    let folded = |name: &str| folded_units(name.encode_utf16());
+    // A text's lower case would make the last letter of the first another.
+    assert_eq!(folded("\u{391}\u{3a3}.txt"), folded("\u{3b1}\u{3c3}.TXT"));
+    assert_eq!(folded("\u{3a3}"), folded("\u{3c2}"));
+    assert_eq!(folded("\u{17d}"), folded("\u{17e}"));
+    // Letters whose upper case is two letters in a text.
+    assert_eq!(folded("\u{1f88}"), folded("\u{1f80}"));
+    assert_eq!(folded("\u{1fbc}"), folded("\u{1fb3}"));
+    // No longer results, and no change to what is not valid Unicode.
+    assert_ne!(folded("stra\u{df}e"), folded("STRASSE"));
+    assert_eq!(
+        folded("\u{1f40e}"),
+        "\u{1f40e}".encode_utf16().collect::<Vec<_>>()
+    );
+    assert_eq!(folded_units([0xd800, 0x41].into_iter()), [0xd800, 0x61]);
+}
+
+/// Names that the file system takes for one must also have one canonical
+/// path while no such file exists. The file system says which: it refuses
+/// to create the second.
+#[cfg(windows)]
+#[test]
+fn missing_names_that_windows_takes_for_one_have_one_path() -> io::Result<()> {
+    let (missing, root) = (folder("case-missing")?, folder("case")?);
+    let key = |name: &std::ffi::OsStr| canonical(&missing.join(name));
+    let mut same = 0;
+    let mut missed = Vec::new();
+    for unit in 0x20..=0xffff_u32 {
+        // Han, Hangul and private use: tens of thousands without case.
+        if matches!(unit, 0x3400..=0x9fff | 0xac00..=0xd7a3 | 0xe000..=0xf8ff) {
+            continue;
+        }
+        let Some(letter) = char::from_u32(unit) else {
+            continue;
+        };
+        if "\"*/:<>?\\|".contains(letter) {
+            continue;
+        }
+        let name = std::ffi::OsString::from(format!("x{letter}.txt"));
+        let file = root.join(&name);
+        match fs::File::create_new(&file) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                same += 1;
+                let first = fs::canonicalize(&file)?;
+                let first = first.file_name().unwrap_or_default();
+                if key(first) != key(&name) {
+                    missed.push((first.to_owned(), name));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    assert_eq!(missed, []);
+    assert!(same > 500, "{same}");
+    assert_eq!(key("Q.txt".as_ref()), key("q.txt".as_ref()));
+    fs::remove_dir(&missing)?;
+    fs::remove_dir_all(&root)
+}
+
+#[test]
+fn a_path_of_very_many_missing_folders_has_a_canonical_path() -> io::Result<()> {
+    // As long as a second launch may send. On a small stack, so that work
+    // that grows with the depth of the path cannot hide.
+    let deep = folder("deep")?;
+    let path = deep.join("a/".repeat(30_000)).join("b.txt");
+    let found = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || canonical(&path))?
+        .join()
+        .map_err(|_| io::Error::other("the thread panicked"))?;
+    assert!(found.starts_with(canonical(&deep)));
+    assert_eq!(
+        found.components().count(),
+        canonical(&deep).components().count() + 30_001
+    );
+    fs::remove_dir(&deep)
 }

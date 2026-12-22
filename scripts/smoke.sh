@@ -93,10 +93,11 @@ check_closed() {
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one. With click=yes, the
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
-# autosave= sets PLEAT_AUTOSAVE. Usage: [click=yes] [store=<folder>]
-# [reload=prompt] [autosave=on] run_case <name> <input> <expected> <script>
+# autosave= sets PLEAT_AUTOSAVE. launches= names a function that runs next to
+# it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>]
+# [reload=prompt] [autosave=on] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
-  local name=$1 input=$2 expected=$3 script=$4 status=0 clicker=
+  local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name}
   {
     printf 'compositor %s\n' "$compositor"
@@ -110,6 +111,10 @@ run_case() {
     click_when_waiting "$work/$name.log" &
     clicker=$!
   fi
+  if [[ -n ${launches:-} ]]; then
+    "$launches" "$work/$name.log" &
+    launcher=$!
+  fi
   PLEAT_RELOAD=${reload:-} PLEAT_AUTOSAVE=${autosave:-} \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
@@ -117,6 +122,10 @@ run_case() {
     wait "$clicker" || true
   fi
   cat "$work/$name.log"
+  if [[ -n $launcher ]] && ! wait "$launcher"; then
+    echo "smoke: FAIL ($name): see above" >&2
+    exit 1
+  fi
   if ((status != 0)); then
     echo "smoke: FAIL ($name): pleat exited with status $status" >&2
     exit 1
@@ -132,6 +141,38 @@ run_case() {
   fi
   check_closed "$recovery" "$name"
   echo "smoke: ok ($compositor, $name): saved bytes match"
+}
+
+# Waits until the driver prints a signal step's text. Usage:
+# wait_for_signal <log> <text>
+wait_for_signal() {
+  # Longer than an autosave takes.
+  local tries=600
+  while ((tries-- > 0)); do
+    if grep -q -x "smoke: $2" "$1" 2>/dev/null; then return; fi
+    sleep 0.1
+  done
+  echo "smoke: FAIL: no signal '$2'" >&2
+  exit 1
+}
+
+# A launch next to a running pleat of the same installation: it must end
+# with <status>, and write nothing of its own, such as a recovery session.
+# Usage: launch_again <status> [file]
+launch_again() {
+  local expected=$1 status=0
+  shift
+  PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-again") \
+    timeout 60 "$binary" "$@" >"$work/again.log" 2>&1 || status=$?
+  cat "$work/again.log"
+  if ((status != expected)); then
+    echo "smoke: FAIL: another launch with '$*' ended with status $status, not $expected" >&2
+    exit 1
+  fi
+  if [[ -e $work/recovery-again ]]; then
+    echo "smoke: FAIL: another launch with '$*' started a session of its own" >&2
+    exit 1
+  fi
 }
 
 # 200 lines, so the view can scroll 50 lines down.
@@ -360,6 +401,129 @@ printf 'mine base\n' >"$work/autosave-deleted-expected.txt"
 autosave=on run_case autosave-deleted "$work/autosave-deleted.txt" "$work/autosave-deleted-expected.txt" "$here/../tests/smoke/autosave-deleted.script"
 cp "$fixtures/shift_jis-lf.txt" "$work/autosave-unrepresentable.txt"
 autosave=on run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
+# One process per installation (plan increment 8f, R-047, AC-047): later
+# launches open their files in the running one and end. A file has one
+# window, whatever its spelling, and keeps its edits.
+printf 'base\n' >"$work/second-launch.txt"
+printf 'mine base\n' >"$work/second-launch-expected.txt"
+printf 'other\n' >"$work/second-launch-other.txt"
+second_launches() {
+  local spelling
+  case $compositor in
+    Windows)
+      spelling=$(cygpath -m "$work/second-launch.txt")
+      spelling=${spelling^^}
+      ;;
+    *)
+      ln -s "$work" "$work/link"
+      spelling=$work/link/second-launch.txt
+      ;;
+  esac
+  wait_for_signal "$1" ready
+  launch_again 0 "$spelling"
+  launch_again 1 "$work"
+  if ! grep -q 'cannot open' "$work/again.log"; then
+    echo "smoke: FAIL: a launch with a folder does not say why it failed" >&2
+    exit 1
+  fi
+  launch_again 0 "$work/second-launch-other.txt"
+  wait_for_signal "$1" opened
+  launch_again 0
+  launch_again 0 "$work/second-launch-other.txt"
+  launch_again 0 "$work/second-launch-new.txt"
+}
+launches=second_launches run_case second-launch "$work/second-launch.txt" "$work/second-launch-expected.txt" "$here/../tests/smoke/second-launch.script"
+if [[ $(cat "$work/second-launch-other.txt") != other || -e $work/second-launch-new.txt ]]; then
+  echo "smoke: FAIL (second-launch): a file changed that was not saved" >&2
+  exit 1
+fi
+
+# Edits of a crash are not recovered into a second buffer of a file that
+# another window has open.
+printf 'first\n' >"$work/recover-open.txt"
+cp "$work/recover-open.txt" "$work/recover-open-expected.txt"
+printf 'crashed\n' >"$work/recover-crashed.txt"
+crash_run recover-open-crash "$work/recovery-open" "$work/recover-crashed.txt" 'type edited \nwait-for-checkpoint\ncrash\n'
+open_crashed() {
+  wait_for_signal "$1" ready
+  launch_again 0 "$work/recover-crashed.txt"
+}
+launches=open_crashed store=$work/recovery-open run_case recover-open "$work/recover-open.txt" "$work/recover-open-expected.txt" "$here/../tests/smoke/recover-open.script"
+
+# Nor does autosave write a file that another window has open. Two new files
+# become one when a link replaces the empty folder of the second. Linux only:
+# a link needs a privilege on Windows, and the check is the same there.
+if [[ $compositor != Windows ]]; then
+  mkdir "$work/elsewhere-one" "$work/elsewhere-two"
+  printf 'theirs\n' >"$work/autosave-open-elsewhere-expected.txt"
+  link_folders() {
+    wait_for_signal "$1" ready
+    launch_again 0 "$work/elsewhere-two/new.txt"
+    rmdir "$work/elsewhere-two"
+    ln -s elsewhere-one "$work/elsewhere-two"
+    wait_for_signal "$1" refused
+    if [[ -e $work/elsewhere-one/new.txt ]]; then
+      echo "smoke: FAIL: autosave wrote a file that two windows have open" >&2
+      exit 1
+    fi
+    cp "$work/autosave-open-elsewhere-expected.txt" "$work/elsewhere-one/new.txt"
+  }
+  autosave=on launches=link_folders run_case autosave-open-elsewhere "$work/elsewhere-one/new.txt" "$work/autosave-open-elsewhere-expected.txt" "$here/../tests/smoke/autosave-open-elsewhere.script"
+fi
+
+# Copies the program to the new folder <folder>, as another installation.
+# Usage: install_copy <folder>
+install_copy() {
+  mkdir "$1"
+  cp "$binary" "$(dirname "$binary")/uppercase.wasm" "$1"
+}
+program=$(basename "$binary")
+
+# A read-only installation (R-001): a second launch works, and nothing is
+# written to the folder. Root ignores the mode, but not the comparison.
+install_copy "$work/installed-read-only"
+[[ $compositor == Windows ]] || chmod a-w "$work/installed-read-only"
+ls -lA "$work/installed-read-only" >"$work/installed-before"
+printf 'base\n' >"$work/read-only-installation.txt"
+cp "$work/read-only-installation.txt" "$work/read-only-installation-expected.txt"
+open_other() {
+  wait_for_signal "$1" ready
+  launch_again 0 "$work/second-launch-other.txt"
+}
+binary=$work/installed-read-only/$program launches=open_other run_case read-only-installation "$work/read-only-installation.txt" "$work/read-only-installation-expected.txt" "$here/../tests/smoke/read-only-installation.script"
+ls -lA "$work/installed-read-only" >"$work/installed-after"
+if ! diff "$work/installed-before" "$work/installed-after"; then
+  echo "smoke: FAIL (read-only-installation): the installation folder changed" >&2
+  exit 1
+fi
+[[ $compositor == Windows ]] || chmod u+w "$work/installed-read-only"
+
+# Two installations with one file: two processes, and each sees the other's
+# save as a change on disk (R-011).
+install_copy "$work/installed-one"
+install_copy "$work/installed-two"
+printf 'base\n' >"$work/two-installations.txt"
+printf 'two one base\n' >"$work/two-installations-expected.txt"
+# Types <text> in the file and saves it, in the second installation.
+save_in_two() {
+  local status=0
+  printf 'type %s\nkey ctrl-s\nexpect-status Saved\nexpect-windows 1\nclose\n' "$1" >"$work/two.script"
+  PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-two") PLEAT_SMOKE_SCRIPT=$work/two.script \
+    timeout 180 "$work/installed-two/$program" "$work/two-installations.txt" >"$work/two.log" 2>&1 || status=$?
+  cat "$work/two.log"
+  if ((status != 0)); then
+    echo "smoke: FAIL: the second installation ended with status $status" >&2
+    exit 1
+  fi
+}
+edit_in_two() {
+  wait_for_signal "$1" ready
+  save_in_two 'one '
+  wait_for_signal "$1" edited
+  save_in_two 'two '
+}
+binary=$work/installed-one/$program launches=edit_in_two run_case two-installations "$work/two-installations.txt" "$work/two-installations-expected.txt" "$here/../tests/smoke/two-installations.script"
+
 # Resize keeps the text, the caret and the selection (checklist item 7). The
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"

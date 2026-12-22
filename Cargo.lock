@@ -3836,6 +3836,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "pleat-files",
+ "pleat-instance",
  "pleat-instrument",
  "pleat-kernel",
  "pleat-plugins",
@@ -3869,6 +3870,14 @@ dependencies = [
 name = "pleat-fixtures"
 version = "0.0.0"
 dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "pleat-instance"
+version = "0.0.0"
+dependencies = [
+ "pleat-os",
  "sha2",
 ]
 

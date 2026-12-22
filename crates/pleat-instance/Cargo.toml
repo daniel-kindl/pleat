@@ -1,0 +1,20 @@
+[package]
+name = "pleat-instance"
+description = "One Pleat process per installation: the local endpoint that forwards a second launch, without a UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The endpoint's name is the SHA-256 of the installation path (R-047).
+sha2 = "0.11.3"
+
+# Who is at the other end: SO_PEERCRED on Linux, the pipe's owner on Windows.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+pleat-os = { path = "../pleat-os", version = "0.0.0" }
+
+[lints]
+workspace = true

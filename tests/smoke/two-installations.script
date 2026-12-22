@@ -1,0 +1,12 @@
+# Another installation saves the open file (plan increment 8f, R-011,
+# AC-047): a clean document reloads, one with edits conflicts.
+
+signal ready
+wait-for-status Reloaded
+expect-start one base
+expect-windows 1
+type mine 
+signal edited
+wait-for-status changed on disk: Alt+C compare
+expect-start mine one base
+close

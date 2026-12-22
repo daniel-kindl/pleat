@@ -1,0 +1,16 @@
+# The edits a crash left belong to a file that another window has open: F9
+# does not open it a second time, and the offer stays (plan increment 8f,
+# R-009, R-047).
+
+expect-status recover-crashed.txt from a crash: F9 recover, Shift+F9 discard
+signal ready
+wait-for-windows 2
+key f9
+expect-status Cannot recover
+expect-status recover-crashed.txt is open in another window
+expect-status from a crash: F9 recover, Shift+F9 discard
+expect-start first
+expect-unmodified
+key shift-f9
+wait-for-status Discarded the edits
+close

@@ -98,6 +98,76 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
     Ok((bytes, Known::Unknown))
 }
 
+/// The one path of the file at `path`, whatever its spelling and the links
+/// to it, to tell whether two paths name one file. What does not exist, the
+/// file or folders above it, keeps its name below the canonical path of the
+/// nearest folder that does.
+#[must_use]
+pub fn canonical(path: &Path) -> PathBuf {
+    if let Ok(path) = fs::canonicalize(path) {
+        return path;
+    }
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    // A loop, not a recursion: a path can have tens of thousands of missing
+    // folders.
+    let mut existing = path.as_path();
+    let mut missing = Vec::new();
+    while let (Some(folder), Some(name)) = (existing.parent(), existing.file_name()) {
+        missing.push(comparable_name(name));
+        existing = folder;
+        if let Ok(folder) = fs::canonicalize(existing) {
+            return joined(folder, missing);
+        }
+    }
+    joined(existing.to_path_buf(), missing)
+}
+
+/// `folder` with `names` below it, the innermost first.
+fn joined(mut folder: PathBuf, names: Vec<std::ffi::OsString>) -> PathBuf {
+    folder.extend(names.into_iter().rev());
+    folder
+}
+
+/// The name of a missing file in one spelling: Windows takes every case for
+/// one file, once it exists.
+fn comparable_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        std::ffi::OsString::from_wide(&folded_units(name.encode_wide()))
+    }
+    #[cfg(not(windows))]
+    name.to_owned()
+}
+
+/// A Windows file name in one case, one UTF-16 unit for each, as Windows
+/// compares names: without the context or the longer results of a text's
+/// case, and with what is not valid Unicode kept. Upper case, then lower
+/// case: letters such as U+1F80 have an upper case of one unit for Windows,
+/// but of two in std, and only their lower case meets.
+///
+/// Where two names that differ count as one here, a new file opens as the
+/// other one's window. The other way round would give a file two buffers;
+/// a test compares all letters with the file system.
+#[cfg(any(windows, test))]
+fn folded_units(name: impl Iterator<Item = u16>) -> Vec<u16> {
+    /// The result of a case mapping, if it is one unit.
+    fn one_unit(mut mapped: impl Iterator<Item = char>) -> Option<char> {
+        let first = mapped.next()?;
+        (mapped.next().is_none() && first.len_utf16() == 1).then_some(first)
+    }
+    name.map(|unit| {
+        let Some(letter) = char::from_u32(u32::from(unit)) else {
+            // Half of a pair: those have no case for Windows.
+            return unit;
+        };
+        let upper = one_unit(letter.to_uppercase()).unwrap_or(letter);
+        let lower = one_unit(upper.to_lowercase()).unwrap_or(upper);
+        u16::try_from(u32::from(lower)).unwrap_or(unit)
+    })
+    .collect()
+}
+
 /// Opens a regular file for reading. A FIFO or a device, such as one put
 /// where the file was, must neither block the open nor be read.
 fn open_regular(path: &Path) -> io::Result<File> {
