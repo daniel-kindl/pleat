@@ -46,6 +46,9 @@ and Windows:
 | Alt+C | Show the file as it is on disk, read-only, in another window |
 | Ctrl+W | Close the window |
 
+With `PLEAT_AUTOSAVE=on` in the environment, the text is also saved 30 s after
+the last edit. The checklist runs without it.
+
 Increment 7c added the word, line and page keys; the checklist items predate
 them and do not use them.
 

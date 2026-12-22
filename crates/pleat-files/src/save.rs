@@ -29,6 +29,28 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 /// a crash, is never the document: its name differs from the target's.
 pub(crate) const TEMPORARY_SUFFIX: &str = ".pleat-save";
 
+/// What a save requires of the file just before it replaces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Required {
+    /// Nothing: the caller chose to replace whatever is there.
+    Nothing,
+    /// As known, or gone: a deleted file is written again.
+    KnownOrGone(Known),
+    /// Exactly as known.
+    Known(Known),
+}
+
+impl Required {
+    /// Whether the file at `target` is as required.
+    fn is_met(self, target: &Path) -> io::Result<bool> {
+        Ok(match self {
+            Self::Nothing => true,
+            Self::KnownOrGone(known) => change(known, Stamp::at(target)?) != Change::Changed,
+            Self::Known(known) => change(known, Stamp::at(target)?) == Change::None,
+        })
+    }
+}
+
 /// Saves `bytes` to `path` atomically, keeping the file's permissions. A
 /// symbolic link stays a link: the file it points to is replaced.
 ///
@@ -57,14 +79,33 @@ pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
 ///
 /// As [`save`], and when the file changed on disk.
 pub fn save_checked(path: &Path, bytes: &[u8], expected: Known) -> io::Result<Stamp> {
-    save_steps(path, bytes, false, Some(expected), &mut |_| Ok(()))
+    save_steps(
+        path,
+        bytes,
+        false,
+        Required::KnownOrGone(expected),
+        &mut |_| Ok(()),
+    )
+}
+
+/// [`save_checked`] for a save that nobody asked for, an autosave: a file
+/// that was deleted since counts as changed too, and is not written again.
+/// Only an explicit save does that.
+///
+/// # Errors
+///
+/// As [`save_checked`], and when the file is gone.
+pub fn save_unattended(path: &Path, bytes: &[u8], expected: Known) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Required::Known(expected), &mut |_| {
+        Ok(())
+    })
 }
 
 /// [`save`] for a file only this user may read, even when it is new: a
 /// recovery checkpoint, which holds a document's text. Without `private`,
 /// a new file gets the folder's default permissions.
 pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    save_steps(path, bytes, true, None, &mut |_| Ok(())).map(|_| ())
+    save_steps(path, bytes, true, Required::Nothing, &mut |_| Ok(())).map(|_| ())
 }
 
 /// [`save`], calling `hook` after each step. An error from the hook stops
@@ -74,7 +115,7 @@ pub(crate) fn save_with(
     bytes: &[u8],
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<Stamp> {
-    save_steps(path, bytes, false, None, hook)
+    save_steps(path, bytes, false, Required::Nothing, hook)
 }
 
 /// [`save_checked`], calling `hook` after each step.
@@ -85,14 +126,25 @@ pub(crate) fn save_checked_with(
     expected: Known,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<Stamp> {
-    save_steps(path, bytes, false, Some(expected), hook)
+    save_steps(path, bytes, false, Required::KnownOrGone(expected), hook)
+}
+
+/// [`save_unattended`], calling `hook` after each step.
+#[cfg(test)]
+pub(crate) fn save_unattended_with(
+    path: &Path,
+    bytes: &[u8],
+    expected: Known,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Required::Known(expected), hook)
 }
 
 fn save_steps(
     path: &Path,
     bytes: &[u8],
     private: bool,
-    expected: Option<Known>,
+    required: Required,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<Stamp> {
     let target = resolve(path)?;
@@ -120,9 +172,7 @@ fn save_steps(
             // else that lands in between. Neither the rename nor
             // ReplaceFileW changes the time or the size.
             let stamp = Stamp::of_file(&file)?;
-            if let Some(expected) = expected
-                && change(expected, Stamp::at(&target)?) == Change::Changed
-            {
+            if !required.is_met(&target)? {
                 return Err(crate::external::changed_on_disk());
             }
             // A link pointed elsewhere meanwhile: the save would go to the
@@ -153,7 +203,11 @@ fn save_steps(
         })
         .and_then(|stamp| hook(Step::Renamed).map(|()| stamp));
     match result {
-        Err(error) if existed && !target.exists() => {
+        // Someone else deleting the file is no failed replace: an unattended
+        // save stopped before it.
+        Err(error)
+            if existed && !target.exists() && !crate::external::is_changed_on_disk(&error) =>
+        {
             // The OS removed the old file without putting the new one in its
             // place: the temporary file holds the only copy of the text.
             Err(io::Error::new(

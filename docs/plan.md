@@ -191,7 +191,7 @@ Done when: 8a–8f are merged; AC-008 (its file parts; the Japanese IME stays wi
 
 The kernel stays headless and UTF-8. A new crate `pleat-files` holds the file layer: decoding and encoding, atomic save, recovery checkpoints and external-change checks, all without GPUI, so each behavior has headless tests first. The prototype shows outcomes in its status line and takes choices by key; the full banners and dialogs come with the shell (increment 12). "Configurable" values (recovery cap, undo budget, autosave, reload prompt) are parameters of the file layer with the spec's defaults; the settings UI that sets them comes with the shell. Six slices, each one pull request. 8c and 8f do not depend on the others and can run in parallel.
 
-Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and the external-changes part of 8e (#52). Open: 8e autosave (second pull request), then 8f with AC-047's two-installation test.
+Progress (2026-12-22): merged 8a (8a1 #47, 8a2 #48), 8b (#49), 8c (#45), 8d (#50, with the lock fix #51) and 8e (external changes #52, autosave in the second pull request). Open: 8f with AC-047's two-installation test.
 
 #### 8a. Encodings, BOM and line endings (R-008)
 Depends on: none in 8
@@ -229,7 +229,7 @@ Tests first: before each save, the file's modification time and size are compare
 Work: notify 9.0.0 (CC0-1.0, released 2026-11-21; 9.0.1 is held back by the 14-day rule) watches the open file, and the check before each save covers what a watcher can miss; the prototype shows the conflict in the status line with the choices on keys. Compare opens the file's current text read-only in a second window.
 Verification: tests; smoke cases for a clean reload, a dirty conflict and a deleted file.
 Needs OK: none expected (new dependency notify, CC0-1.0, already allowed). Given: notify always pulls xxhash-rust (BSL-1.0); the owner allowed BSL-1.0 (2026-12-21).
-Delivery: two pull requests. External changes first; autosave second, on top of the save check.
+Delivery: two pull requests. External changes first; autosave second, on top of the save check. Autosave (`PLEAT_AUTOSAVE=on` until the settings exist) writes only while the file is as the document knows it: it leaves a conflict, a deleted file, a pending Save as UTF-8 offer, recovered edits and an untitled document to the user.
 
 #### 8f. Single instance (R-047)
 Depends on: none in 8

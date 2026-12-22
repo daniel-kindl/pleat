@@ -16,7 +16,7 @@ pub mod recovery;
 mod save;
 
 use save::save_private;
-pub use save::{save, save_checked};
+pub use save::{save, save_checked, save_unattended};
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{DecoderResult, EncoderResult, Encoding};

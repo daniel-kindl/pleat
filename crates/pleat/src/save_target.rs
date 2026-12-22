@@ -161,18 +161,39 @@ impl SaveTarget {
         } else {
             pleat_files::save(&path, &bytes)
         };
-        let stamp = saved.map_err(|error| {
-            if is_changed_on_disk(&error) {
-                SaveError::Conflict
-            } else {
-                SaveError::Write(error)
-            }
-        })?;
+        let stamp = saved.map_err(write_error)?;
         self.path = Some(path);
         self.format = format;
         self.known = Known::Present(stamp);
         self.utf8_offer = None;
         Ok(())
+    }
+
+    /// Saves `text` to the document's own file, without anyone asking for
+    /// it; None without a path, and for recovered edits, which the user
+    /// keeps by saving them. It writes only while the file is as the
+    /// document knows it: a file that changed or was deleted waits for the
+    /// user (R-011). A pending Save as UTF-8 offer stays as it is.
+    pub fn autosave(&mut self, text: &str) -> Option<Result<(), SaveError>> {
+        let path = self.path.as_deref()?;
+        if self.known == Known::Unknown {
+            return None;
+        }
+        let saved = pleat_files::encode(text, self.format)
+            .map_err(SaveError::Unrepresentable)
+            .and_then(|bytes| {
+                pleat_files::save_unattended(path, &bytes, self.known).map_err(write_error)
+            });
+        Some(saved.map(|stamp| self.known = Known::Present(stamp)))
+    }
+}
+
+/// Tells a save that found the file changed from one that failed.
+fn write_error(error: io::Error) -> SaveError {
+    if is_changed_on_disk(&error) {
+        SaveError::Conflict
+    } else {
+        SaveError::Write(error)
     }
 }
 
@@ -439,6 +460,22 @@ mod tests {
         let result = target.autosave("mine\n");
         assert!(matches!(result, Some(Err(SaveError::Conflict))));
         assert!(!file.exists());
+        std::fs::remove_dir_all(folder)
+    }
+
+    #[test]
+    fn recovered_edits_are_not_autosaved_until_the_user_saves_them() -> io::Result<()> {
+        let folder = folder("autosave-recovered")?;
+        let file = folder.join("a.txt");
+        let mut target = SaveTarget::default();
+        // Their file is gone: nothing conflicts, but nobody asked for it.
+        target.recovered(Some(file.clone()), FileFormat::default());
+        assert!(target.autosave("recovered\n").is_none());
+        assert!(!file.exists());
+        let saved = target.save(file.clone(), FileFormat::default(), "kept\n", false);
+        assert!(saved.is_ok());
+        assert!(matches!(target.autosave("edited\n"), Some(Ok(()))));
+        assert_eq!(std::fs::read(&file)?, b"edited\n");
         std::fs::remove_dir_all(folder)
     }
 }

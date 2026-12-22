@@ -2,6 +2,55 @@
 //! time after the last edit. Off by default. The save itself is
 //! [`crate::save_unattended`].
 
+use std::time::{Duration, Instant};
+
+/// How long after the last edit an autosave is due (spec R-009).
+pub const DEFAULT_DELAY: Duration = Duration::from_secs(30);
+
+/// When the next autosave of a document is due. It holds only instants
+/// given to it, so tests drive it with their own clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Autosave {
+    /// None: autosave is off.
+    delay: Option<Duration>,
+    /// The last edit since the last save.
+    last: Option<Instant>,
+}
+
+impl Autosave {
+    /// Autosave that is on: `delay` after the last edit.
+    #[must_use]
+    pub const fn after(delay: Duration) -> Self {
+        Self {
+            delay: Some(delay),
+            last: None,
+        }
+    }
+
+    /// The text changed at `now`.
+    pub const fn edited(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    /// When the next autosave is due. None when autosave is off or no edit
+    /// waits for one.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        Some(self.last? + self.delay?)
+    }
+
+    /// Whether an autosave is due at `now`.
+    #[must_use]
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.deadline().is_some_and(|deadline| now >= deadline)
+    }
+
+    /// No edit waits: the text was saved, or it is another document's.
+    pub const fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
