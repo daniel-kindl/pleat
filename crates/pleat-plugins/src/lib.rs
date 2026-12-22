@@ -1,65 +1,66 @@
 //! Plugin host of Pleat (plan increments 4c and 9; spec R-012, R-013, R-015,
-//! R-020, R-048).
-//!
-//! WASM plugins run in Wasmi behind the internal [`Runtime`] trait, so
-//! another runtime can replace it and no Wasmi type appears in this crate's
-//! public interface. The Wasmi engine is created only when the first plugin
-//! loads.
+//! R-020, R-021).
 //!
 //! Before any of a plugin's code loads, the host reads its [`Manifest`] from
 //! the file and refuses one that is malformed or made for another version.
+//! Then the plugin runs through the plugin ABI v1 (`docs/abi/v1.md`): it
+//! registers its commands when it is activated, and a command reads and edits
+//! the document through host requests. The edits of one call are staged, and
+//! the host makes them as one undo step after the call succeeded, or not at
+//! all.
 //!
-//! # Prototype interface (unstable)
+//! WASM plugins run in Wasmi behind an internal runtime trait, so another
+//! runtime can replace it and no Wasmi type appears in this crate's public
+//! interface. The Wasmi engine is created only when the first plugin loads.
 //!
-//! This interface is throwaway: the plugin ABI v1 (`docs/abi/v1.md`) replaces
-//! it in plan increment 9b. A plugin is one WASM core module that imports
-//! nothing and exports:
-//!
-//! - `memory`: its linear memory;
-//! - `alloc(len: i32) -> i32`: the offset where the host writes `len` bytes
-//!   of input;
-//! - `run(ptr: i32, len: i32) -> i64`: transforms the UTF-8 input at
-//!   `[ptr, ptr + len)` and returns `(out_ptr << 32) | out_len`, both
-//!   unsigned 32-bit, for the UTF-8 output.
-//!
-//! The host checks every offset and length against the memory and the output
-//! for UTF-8, and changes the buffer only after the plugin has returned.
-//! Plugins get no host functions and no WASI. The prototype sets no fuel,
-//! memory or message limits; the sandbox limits of R-014 come with plan
-//! increment 10.
+//! Not here yet: capability grants by configuration, the limits on fuel,
+//! memory and tables, cancellation, and every request but `text_read`,
+//! `edit` and `register` of a command (plan increments 10 and 11);
+//! `deactivate` (9e).
 
+mod call;
 mod json;
 mod manifest;
 mod section;
+mod wasm;
 
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pleat_kernel::Buffer;
-use wasmi::{Engine, Instance, Memory, Module, Store, TypedFunc};
+use pleat_plugin_api::{Command as CommandInput, invoke};
 
-pub use manifest::{Command, Dependency, Manifest, Refusal, Service, Status};
+use call::{Call, Document, Transaction};
+use wasm::WasmiRuntime;
+
+pub use manifest::{Command, Dependency, Manifest, Service};
+pub use pleat_plugin_api::{Refusal, Status};
 
 /// Why a plugin could not load or run. The buffer is unchanged after each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PluginError {
-    /// The host refused the plugin before it loaded any of its code.
+    /// The host refused the plugin before it ran any of its code.
     Refused(Refusal),
-    /// The module is not valid WASM, imports something or does not start.
+    /// The module is not valid WASM, or cannot start.
     Load(String),
-    /// The module does not export this item with the prototype's type.
+    /// The module does not export this item with the type the ABI names.
     MissingExport(&'static str),
     /// The plugin trapped.
     Trap(String),
-    /// An offset or length lies outside the plugin's memory, or the input is
-    /// longer than 32 bits can address.
-    OutOfBounds,
-    /// The output is not valid UTF-8.
-    InvalidUtf8,
-    /// The plugin is not loaded in this runtime.
+    /// The plugin returned an error.
+    Failed {
+        /// The status it returned.
+        status: i32,
+        /// The message it set; empty if it set none.
+        message: String,
+    },
+    /// The plugin is not loaded in this host.
     UnknownPlugin,
-    /// The buffer rejected the edit.
-    Edit(String),
+    /// The plugin has not registered this command.
+    UnknownCommand(String),
+    /// The plugin's edits could not be made.
+    Commit(Refusal),
 }
 
 impl fmt::Display for PluginError {
@@ -69,221 +70,251 @@ impl fmt::Display for PluginError {
             Self::Load(reason) => write!(formatter, "the plugin did not load: {reason}"),
             Self::MissingExport(name) => write!(
                 formatter,
-                "the plugin does not export `{name}` with the prototype's type"
+                "the plugin does not export `{name}` with the type of plugin ABI 1"
             ),
             Self::Trap(reason) => write!(formatter, "the plugin trapped: {reason}"),
-            Self::OutOfBounds => {
-                formatter.write_str("the plugin gave an offset outside its memory")
+            Self::Failed { status, message } if message.is_empty() => {
+                write!(formatter, "the plugin returned error {status}")
             }
-            Self::InvalidUtf8 => formatter.write_str("the plugin output is not valid UTF-8"),
-            Self::UnknownPlugin => formatter.write_str("the plugin is not loaded in this runtime"),
-            Self::Edit(reason) => write!(formatter, "the buffer rejected the edit: {reason}"),
+            Self::Failed { status, message } => {
+                write!(formatter, "the plugin returned error {status}: {message}")
+            }
+            Self::UnknownPlugin => formatter.write_str("the plugin is not loaded in this host"),
+            Self::UnknownCommand(id) => {
+                write!(
+                    formatter,
+                    "the plugin has not registered the command {id:?}"
+                )
+            }
+            Self::Commit(refusal) => {
+                write!(formatter, "the plugin's edits could not be made: {refusal}")
+            }
         }
     }
 }
 
 impl std::error::Error for PluginError {}
 
-/// A loaded plugin, valid only in the runtime that loaded it.
+/// Loads the code of plugins of one kind.
+trait Runtime {
+    /// Loads a plugin whose manifest was accepted. Runs none of its code.
+    fn load(&mut self, file: &[u8]) -> Result<Box<dyn Program>, PluginError>;
+
+    /// How many engines it has created.
+    fn engines_created(&self) -> usize;
+}
+
+/// The loaded code of one plugin.
+trait Program {
+    /// Calls a function of the plugin. Gives the call back, and the status
+    /// the function returned, or why it trapped.
+    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, String>);
+}
+
+/// The functions of a plugin that the host calls.
+#[derive(Clone, Copy, Debug)]
+enum Function {
+    /// `activate`.
+    Activate,
+    /// `invoke` with this kind.
+    Invoke(u32),
+}
+
+/// A loaded plugin, valid only in the host that loaded it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PluginId {
-    runtime: u64,
+    host: u64,
     index: usize,
 }
 
-/// A plugin runtime: loads plugins and runs their text command.
-pub trait Runtime {
-    /// Loads a plugin from its binary module.
-    ///
-    /// # Errors
-    ///
-    /// A [`PluginError`] if the manifest is refused, or if the module is
-    /// invalid, imports anything or lacks a prototype export.
-    fn load(&mut self, wasm: &[u8]) -> Result<PluginId, PluginError>;
-
-    /// Runs the plugin's text command on `input` and returns its output.
-    ///
-    /// # Errors
-    ///
-    /// A [`PluginError`] if the plugin is unknown, traps, gives an offset
-    /// outside its memory or output that is not UTF-8.
-    fn run_text(&mut self, plugin: PluginId, input: &str) -> Result<String, PluginError>;
+struct Plugin {
+    manifest: Arc<Manifest>,
+    program: Box<dyn Program>,
+    commands: Vec<Command>,
+    /// Its handle of the open document, once it received one.
+    document: Option<u64>,
 }
 
-/// Runs the plugin on the selected text and replaces the selection with its
-/// output, as one undoable edit. The caret goes to the end of the output.
-///
-/// # Errors
-///
-/// A [`PluginError`] from the runtime; the buffer is then unchanged.
-pub fn run_on_selection(
-    buffer: &mut Buffer,
-    runtime: &mut dyn Runtime,
-    plugin: PluginId,
-) -> Result<(), PluginError> {
-    let range = buffer.selection().range();
-    let input = buffer
-        .slice(range.clone())
-        .map_err(|error| PluginError::Edit(error.to_string()))?;
-    let output = runtime.run_text(plugin, &input)?;
-    buffer
-        .replace(range, &output)
-        .map_err(|error| PluginError::Edit(error.to_string()))
-}
-
-/// Gives each runtime its own id, so a [`PluginId`] from another runtime is
-/// rejected.
-static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(0);
-
-/// A loaded module with its own store.
-struct Loaded {
-    store: Store<()>,
-    memory: Memory,
-    alloc: TypedFunc<i32, i32>,
-    run: TypedFunc<(i32, i32), i64>,
-}
-
-/// The Wasmi runtime.
-pub struct WasmiRuntime {
+/// Loads plugins and runs their commands. It knows one open document, the
+/// one of the editor window.
+pub struct PluginHost {
     id: u64,
-    engine: Option<Engine>,
-    engines_created: usize,
-    plugins: Vec<Loaded>,
+    wasm: Box<dyn Runtime>,
+    plugins: Vec<Plugin>,
+    /// The next handle. Each is used once, so a stale one never comes back
+    /// and no plugin gets another one's.
+    next_handle: u64,
 }
 
-impl fmt::Debug for WasmiRuntime {
+impl fmt::Debug for PluginHost {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("WasmiRuntime")
+            .debug_struct("PluginHost")
             .field("id", &self.id)
-            .field("engines_created", &self.engines_created)
+            .field("engines_created", &self.engines_created())
             .field("plugins", &self.plugins.len())
             .finish_non_exhaustive()
     }
 }
 
-impl Default for WasmiRuntime {
+impl Default for PluginHost {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl WasmiRuntime {
-    /// A runtime without an engine; the first [`load`](Runtime::load)
-    /// creates it.
+/// Gives each host its own id, so a [`PluginId`] from another one is
+/// rejected.
+static NEXT_HOST: AtomicU64 = AtomicU64::new(0);
+
+impl PluginHost {
+    /// A host without a WASM engine; the first [`load`](Self::load) creates
+    /// it.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            id: NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed),
-            engine: None,
-            engines_created: 0,
+            id: NEXT_HOST.fetch_add(1, Ordering::Relaxed),
+            wasm: Box::new(WasmiRuntime::default()),
             plugins: Vec::new(),
+            next_handle: 1,
         }
     }
 
-    /// How many Wasmi engines this runtime has created: 0 before the first
+    /// How many WASM engines this host has created: 0 before the first
     /// plugin loads, then 1 (R-013).
     #[must_use]
-    pub const fn engines_created(&self) -> usize {
-        self.engines_created
+    pub fn engines_created(&self) -> usize {
+        self.wasm.engines_created()
     }
 
-    fn engine(&mut self) -> Engine {
-        if let Some(engine) = &self.engine {
-            return engine.clone();
-        }
-        let engine = Engine::default();
-        self.engines_created += 1;
-        self.engine = Some(engine.clone());
-        engine
-    }
-}
-
-impl Runtime for WasmiRuntime {
-    fn load(&mut self, wasm: &[u8]) -> Result<PluginId, PluginError> {
+    /// Loads the WASM plugin `file` and activates it, which registers its
+    /// commands.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`] if the manifest is refused, if the module is
+    /// invalid, imports or exports other things than the ABI names, or if
+    /// its activation fails. The plugin is then not loaded.
+    pub fn load(&mut self, file: &[u8]) -> Result<PluginId, PluginError> {
         // Before the engine and the module: a refused plugin loads nothing.
-        Manifest::from_wasm(wasm).map_err(PluginError::Refused)?;
-        let engine = self.engine();
-        let module =
-            Module::new(&engine, wasm).map_err(|error| PluginError::Load(error.to_string()))?;
-        if let Some(import) = module.imports().next() {
-            return Err(PluginError::Load(format!(
-                "imports `{}` `{}`, but plugins get no host functions",
-                import.module(),
-                import.name()
-            )));
-        }
-        let mut store = Store::new(&engine, ());
-        let instance = Instance::new(&mut store, &module, &[])
-            .map_err(|error| PluginError::Load(error.to_string()))?;
-        let memory = instance
-            .get_memory(&store, "memory")
-            .ok_or(PluginError::MissingExport("memory"))?;
-        let alloc = instance
-            .get_typed_func::<i32, i32>(&store, "alloc")
-            .map_err(|_| PluginError::MissingExport("alloc"))?;
-        let run = instance
-            .get_typed_func::<(i32, i32), i64>(&store, "run")
-            .map_err(|_| PluginError::MissingExport("run"))?;
-        self.plugins.push(Loaded {
-            store,
-            memory,
-            alloc,
-            run,
-        });
+        let manifest = Manifest::from_wasm(file).map_err(PluginError::Refused)?;
+        let mut plugin = Plugin {
+            manifest: Arc::new(manifest),
+            program: self.wasm.load(file)?,
+            commands: Vec::new(),
+            document: None,
+        };
+        let call = Call::new(
+            next(&mut self.next_handle),
+            Arc::clone(&plugin.manifest),
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+        plugin.commands = plugin.run(Function::Activate, call)?.commands;
+        self.plugins.push(plugin);
         Ok(PluginId {
-            runtime: self.id,
+            host: self.id,
             index: self.plugins.len() - 1,
         })
     }
 
-    fn run_text(&mut self, plugin: PluginId, input: &str) -> Result<String, PluginError> {
-        if plugin.runtime != self.id {
+    /// The commands that the plugin has registered.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::UnknownPlugin`] if this host did not load the plugin.
+    pub fn commands(&self, plugin: PluginId) -> Result<&[Command], PluginError> {
+        if plugin.host != self.id {
             return Err(PluginError::UnknownPlugin);
         }
-        let loaded = self
-            .plugins
-            .get_mut(plugin.index)
-            .ok_or(PluginError::UnknownPlugin)?;
-        let len = i32::try_from(input.len()).map_err(|_| PluginError::OutOfBounds)?;
-        let trap = |error: wasmi::Error| PluginError::Trap(error.to_string());
-        let ptr = loaded.alloc.call(&mut loaded.store, len).map_err(trap)?;
-        loaded
-            .memory
-            .write(&mut loaded.store, offset(ptr), input.as_bytes())
-            .map_err(|_| PluginError::OutOfBounds)?;
-        let packed = loaded
-            .run
-            .call(&mut loaded.store, (ptr, len))
-            .map_err(trap)?
-            .cast_unsigned();
-        let (out_ptr, out_len) = unpack(packed);
-        // Checked before the allocation, so a huge length allocates nothing.
-        let end = out_ptr
-            .checked_add(out_len)
-            .filter(|&end| end <= loaded.memory.data_size(&loaded.store))
-            .ok_or(PluginError::OutOfBounds)?;
-        let mut output = vec![0; end - out_ptr];
-        loaded
-            .memory
-            .read(&loaded.store, out_ptr, &mut output)
-            .map_err(|_| PluginError::OutOfBounds)?;
-        String::from_utf8(output).map_err(|_| PluginError::InvalidUtf8)
+        let plugin = self.plugins.get(plugin.index);
+        plugin
+            .map(|plugin| plugin.commands.as_slice())
+            .ok_or(PluginError::UnknownPlugin)
+    }
+
+    /// Runs a command of the plugin on the open document `buffer`. All its
+    /// edits together are one undo step, and the selection keeps its place
+    /// in the text.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`] if the plugin or the command is unknown, or if the
+    /// plugin traps, exhausts a limit or returns an error. The buffer is then
+    /// unchanged.
+    pub fn run_command(
+        &mut self,
+        plugin: PluginId,
+        command: &str,
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        if !self.commands(plugin)?.iter().any(|c| c.id == command) {
+            return Err(PluginError::UnknownCommand(command.to_owned()));
+        }
+        let plugin = &mut self.plugins[plugin.index];
+        let handle = *plugin
+            .document
+            .get_or_insert_with(|| next(&mut self.next_handle));
+        let document = Document::new(handle, buffer);
+        let selection = buffer.selection();
+        let input = CommandInput {
+            document: handle,
+            revision: document.revision(),
+            anchor: selection.anchor() as u64,
+            head: selection.head() as u64,
+            command,
+            arguments: "",
+        };
+        let call = Call::new(
+            next(&mut self.next_handle),
+            Arc::clone(&plugin.manifest),
+            plugin.commands.clone(),
+            input.write(),
+            Some(document),
+        );
+        let transaction = plugin.run(Function::Invoke(invoke::COMMAND), call)?;
+        if let Some(document) = transaction.document {
+            document.commit(buffer).map_err(PluginError::Commit)?;
+        }
+        plugin.commands.extend(transaction.commands);
+        Ok(())
+    }
+
+    /// Tells the host that the open document closed or that another one took
+    /// its place: the handles that plugins hold of it become stale.
+    pub fn close_document(&mut self) {
+        for plugin in &mut self.plugins {
+            plugin.document = None;
+        }
     }
 }
 
-/// A WASM `i32` offset as an unsigned memory offset.
-fn offset(value: i32) -> usize {
-    value.cast_unsigned() as usize
+impl Plugin {
+    /// Runs one call and returns its staged effects if it succeeded.
+    fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
+        let (call, result) = self.program.call(function, call);
+        let status = result.map_err(PluginError::Trap)?;
+        let Some(call) = call else {
+            return Err(PluginError::Trap("the call was lost".to_owned()));
+        };
+        let exhausted = call.exhausted();
+        let (transaction, message) = call.finish();
+        if status != 0 || exhausted {
+            return Err(PluginError::Failed {
+                status,
+                message: message.unwrap_or_default(),
+            });
+        }
+        Ok(transaction)
+    }
 }
 
-/// Splits `(ptr << 32) | len` into the offset and the length.
-fn unpack(packed: u64) -> (usize, usize) {
-    let [p0, p1, p2, p3, l0, l1, l2, l3] = packed.to_be_bytes();
-    (
-        u32::from_be_bytes([p0, p1, p2, p3]) as usize,
-        u32::from_be_bytes([l0, l1, l2, l3]) as usize,
-    )
+/// Takes the next handle.
+const fn next(handle: &mut u64) -> u64 {
+    let taken = *handle;
+    *handle += 1;
+    taken
 }
 
 #[cfg(test)]

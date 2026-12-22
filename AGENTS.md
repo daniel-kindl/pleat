@@ -33,6 +33,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   [base-dir]`. Benchmarks alone:
   `cargo bench -p pleat-kernel-bench --bench kernel`
 - Dependencies: `cargo deny --locked check`
+- Plugin API crate (AC-013: no dependencies, so no Wasmi):
+  `scripts/check-api-deps.sh`
 - Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
 - Plugin ABI (header as strict C11 for native and wasm32, golden payloads):
   `scripts/check-abi.sh`. Needs gcc or clang, and clang for wasm32. The ABI

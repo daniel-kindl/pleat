@@ -1,0 +1,476 @@
+use std::sync::Arc;
+
+use pleat_kernel::{Buffer, Selection};
+use pleat_plugin_api::{MESSAGE_LIMIT, Status, request, write_batch};
+
+use super::{Call, Document};
+use crate::manifest::{Command, Manifest};
+use crate::manifest_section::{blob, with_section};
+
+const MANIFEST: &str = include_str!("../../../../docs/abi/golden/manifest.json");
+const REGISTER: &str = include_str!("../../../../docs/abi/golden/register-command.json");
+
+/// The handle of the running call and that of its document.
+const CALL: u64 = 5;
+const DOCUMENT: u64 = 3;
+
+fn manifest(json: &str) -> Arc<Manifest> {
+    let file = with_section(b"\0asm\x01\0\0\0".to_vec(), &blob(json));
+    Arc::new(Manifest::from_wasm(&file).unwrap_or_else(|error| panic!("{error}")))
+}
+
+/// A call of the golden plugin on `text`, whose revision is 1.
+fn call(text: &str) -> Call {
+    call_with(MANIFEST, &Buffer::from_text(text))
+}
+
+fn call_with(json: &str, buffer: &Buffer) -> Call {
+    let document = Document::new(DOCUMENT, buffer);
+    Call::new(
+        CALL,
+        manifest(json),
+        Vec::new(),
+        b"input".to_vec(),
+        Some(document),
+    )
+}
+
+/// A record of `size` bytes with `longs` after its header.
+fn record(magic: [u8; 4], longs: &[u64], rest: &[u8]) -> Vec<u8> {
+    let mut bytes = [&magic[..], &[1, 0, 0, 0], &[0; 8]].concat();
+    for long in longs {
+        bytes.extend(long.to_le_bytes());
+    }
+    bytes.extend(rest);
+    let size = u32::try_from(bytes.len()).unwrap_or(0);
+    bytes[8..12].copy_from_slice(&size.to_le_bytes());
+    bytes
+}
+
+fn range(revision: u64, start: u64, end: u64) -> Vec<u8> {
+    record(*b"PRNG", &[DOCUMENT, revision, start, end], &[])
+}
+
+fn edit(revision: u64, entries: &[(u64, u64, &str)]) -> Vec<u8> {
+    edit_of(DOCUMENT, revision, entries)
+}
+
+fn edit_of(document: u64, revision: u64, entries: &[(u64, u64, &str)]) -> Vec<u8> {
+    let mut longs = vec![document, revision, entries.len() as u64];
+    let mut texts = Vec::new();
+    for (start, end, text) in entries {
+        let at = 40 + 24 * entries.len() + texts.len();
+        let at = if text.is_empty() { 0 } else { at as u64 };
+        longs.extend([*start, *end, at | (text.len() as u64) << 32]);
+        texts.extend(text.as_bytes());
+    }
+    record(*b"PEDT", &longs, &texts)
+}
+
+/// Runs a request and reads its whole result.
+fn ask(call: &mut Call, kind: u32, input: &[u8]) -> Result<Vec<u8>, Status> {
+    let length = call
+        .request(CALL, kind, input)
+        .map_err(|refusal| refusal.status())?;
+    let mut result = vec![0; length];
+    assert_eq!(call.result_read(CALL, 0, &mut result), Ok(length));
+    Ok(result)
+}
+
+/// The start, the document's length and the text of a chunk.
+fn chunk(bytes: &[u8]) -> (u64, u64, &str) {
+    let long = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
+    let text = std::str::from_utf8(&bytes[64..]).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(long(40), long(32) + text.len() as u64);
+    (long(32), long(48), text)
+}
+
+/// Reads `[start, end)` at the current revision.
+fn read(call: &mut Call, start: u64, end: u64) -> Result<String, Status> {
+    let bytes = ask(call, request::TEXT_READ, &range(0, start, end))?;
+    Ok(chunk(&bytes).2.to_owned())
+}
+
+/// Runs an edit and returns the revision in its result.
+fn revision_after(call: &mut Call, input: &[u8]) -> Result<u64, Status> {
+    let result = ask(call, request::EDIT, input)?;
+    assert_eq!(result.len(), 32);
+    Ok(u64::from_le_bytes(
+        result[24..].try_into().unwrap_or_default(),
+    ))
+}
+
+/// Commits the document of `call` to `buffer`.
+fn commit(call: Call, buffer: &mut Buffer) -> Result<(), Status> {
+    let document = call.finish().0.document;
+    let document = document.unwrap_or_else(|| panic!("no document"));
+    document.commit(buffer).map_err(|refusal| refusal.status())
+}
+
+#[test]
+fn a_read_is_clamped_to_the_text_and_to_characters() {
+    let mut call = call("say h\u{e9}llo");
+    assert_eq!(read(&mut call, 4, u64::MAX), Ok("h\u{e9}llo".to_owned()));
+    // The end is inside the two bytes of the e with an accent.
+    assert_eq!(read(&mut call, 4, 6), Ok("h".to_owned()));
+    assert_eq!(read(&mut call, 5, 6), Ok(String::new()));
+    assert_eq!(read(&mut call, 10, 10), Ok(String::new()));
+    let bytes = ask(&mut call, request::TEXT_READ, &range(1, 0, 3));
+    let bytes = bytes.unwrap_or_else(|status| panic!("{status:?}"));
+    assert_eq!(chunk(&bytes), (0, 10, "say"));
+    // The start must be a character boundary of the text.
+    for start in [6, 11, u64::MAX] {
+        assert_eq!(
+            read(&mut call, start, u64::MAX),
+            Err(Status::InvalidArgument)
+        );
+    }
+}
+
+#[test]
+fn a_long_text_is_read_in_messages() {
+    // 3 bytes a character, so a chunk of 999,936 bytes ends on a boundary
+    // and the next one starts one byte later.
+    let text = format!("x{}", "\u{65e5}".repeat(400_000));
+    let mut call = call(&text);
+    let mut seen = String::new();
+    while seen.len() < text.len() {
+        let input = range(0, seen.len() as u64, u64::MAX);
+        let bytes = ask(&mut call, request::TEXT_READ, &input);
+        let bytes = bytes.unwrap_or_else(|status| panic!("{status:?}"));
+        assert!(bytes.len() <= MESSAGE_LIMIT);
+        let (start, length, text) = chunk(&bytes);
+        assert_eq!((start, length), (seen.len() as u64, 1_200_001));
+        assert_ne!(text, "");
+        seen.push_str(text);
+    }
+    assert_eq!(seen, text);
+
+    // In a batch, the first items take the room and the last stay empty.
+    let whole = range(0, 0, u64::MAX);
+    let batch = write_batch(*b"PRNG", &[range(0, 0, 1), whole.clone(), whole]);
+    let bytes = ask(&mut call, request::TEXT_READ, &batch);
+    let bytes = bytes.unwrap_or_else(|status| panic!("{status:?}"));
+    assert!(bytes.len() <= MESSAGE_LIMIT && bytes.len() > MESSAGE_LIMIT - 16);
+    assert_eq!(chunk(&bytes[24..24 + 65]).2, "x");
+    let last = &bytes[bytes.len() - 64..];
+    assert_eq!(chunk(last), (0, 1_200_001, ""));
+}
+
+#[test]
+fn edits_are_staged_as_one_undo_step() {
+    let mut buffer = Buffer::from_text("one two");
+    buffer
+        .set_selection(Selection::new(4, 7))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let mut call = call_with(MANIFEST, &buffer);
+    let first = edit(1, &[(0, 3, "first"), (3, 3, "!"), (3, 3, "?"), (4, 7, "2")]);
+    assert_eq!(revision_after(&mut call, &first), Ok(2));
+    // Later requests see the staged text at the staged revision.
+    assert_eq!(read(&mut call, 0, u64::MAX), Ok("first!? 2".to_owned()));
+    assert_eq!(
+        ask(&mut call, request::TEXT_READ, &range(1, 0, 1)),
+        Err(Status::StaleRevision)
+    );
+    assert_eq!(
+        revision_after(&mut call, &edit(1, &[(0, 0, "x")])),
+        Err(Status::StaleRevision)
+    );
+    assert_eq!(revision_after(&mut call, &edit(2, &[(8, 9, "two")])), Ok(2));
+    assert_eq!(buffer.text(), "one two");
+    assert_eq!(commit(call, &mut buffer), Ok(()));
+    assert_eq!(buffer.text(), "first!? two");
+    // The buffer's revision is one lower than the ABI's.
+    assert_eq!(buffer.revision(), 1);
+    assert_eq!(buffer.selection(), Selection::new(8, 11));
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "one two");
+    assert!(!buffer.can_undo());
+}
+
+#[test]
+fn an_edit_that_keeps_the_text_keeps_the_revision() {
+    let mut buffer = Buffer::from_text("abc");
+    let mut call = call_with(MANIFEST, &buffer);
+    let same = edit(1, &[(0, 1, "a"), (2, 2, "")]);
+    assert_eq!(revision_after(&mut call, &same), Ok(1));
+    assert_eq!(revision_after(&mut call, &edit(1, &[(0, 1, "")])), Ok(2));
+    assert_eq!(commit(call, &mut buffer), Ok(()));
+    assert_eq!((buffer.text().as_str(), buffer.revision()), ("bc", 1));
+}
+
+#[test]
+fn a_refused_edit_stages_nothing() {
+    let mut buffer = Buffer::from_text("a\u{e9}b");
+    let mut call = call_with(MANIFEST, &buffer);
+    let one = edit(1, &[(0, 1, "x")]);
+    let batch = |items: &[Vec<u8>]| write_batch(*b"PEDT", items);
+    for (input, expected) in [
+        // The last entry is bad: past the end, inside a character.
+        (
+            edit(1, &[(0, 1, "x"), (4, 5, "y")]),
+            Status::InvalidArgument,
+        ),
+        (
+            edit(1, &[(0, 1, "x"), (2, 3, "y")]),
+            Status::InvalidArgument,
+        ),
+        (edit(1, &[(0, u64::MAX, "x")]), Status::InvalidArgument),
+        (edit_of(CALL, 1, &[(0, 1, "x")]), Status::StaleHandle),
+        (edit_of(0, 1, &[(0, 1, "x")]), Status::StaleHandle),
+        (edit(2, &[(0, 1, "x")]), Status::StaleRevision),
+        // The second item is bad, or edits the same document again.
+        (
+            batch(&[one.clone(), edit_of(9, 1, &[(0, 1, "x")])]),
+            Status::StaleHandle,
+        ),
+        (batch(&[one.clone(), one.clone()]), Status::InvalidArgument),
+        (range(1, 0, 1), Status::BadMagic),
+        (Vec::new(), Status::BadSize),
+    ] {
+        assert_eq!(ask(&mut call, request::EDIT, &input), Err(expected));
+        assert_eq!(read(&mut call, 0, 9), Ok("a\u{e9}b".to_owned()));
+    }
+    // A batch of one gets a batch back.
+    let result = ask(&mut call, request::EDIT, &batch(&[one]));
+    let result = result.unwrap_or_else(|status| panic!("{status:?}"));
+    assert_eq!((&result[..4], result.len()), (&b"PBAT"[..], 24 + 32));
+    assert_eq!(commit(call, &mut buffer), Ok(()));
+    assert_eq!(buffer.text(), "x\u{e9}b");
+}
+
+#[test]
+fn a_document_that_changed_keeps_the_newer_text() {
+    let mut buffer = Buffer::from_text("abc");
+    let mut call = call_with(MANIFEST, &buffer);
+    assert_eq!(revision_after(&mut call, &edit(1, &[(0, 1, "x")])), Ok(2));
+    buffer.insert("typed ");
+    assert_eq!(commit(call, &mut buffer), Err(Status::StaleRevision));
+    assert_eq!(buffer.text(), "typed abc");
+}
+
+#[test]
+fn a_request_needs_its_declared_capability() {
+    let without = |name: &str| MANIFEST.replace(&format!("\"{name}\""), "\"network.http\"");
+    let buffer = Buffer::from_text("abc");
+    for (capability, kind, input) in [
+        ("document.read", request::TEXT_READ, range(0, 0, 1)),
+        ("document.edit", request::EDIT, edit(1, &[(0, 1, "x")])),
+        (
+            "commands.register",
+            request::REGISTER,
+            REGISTER.as_bytes().to_vec(),
+        ),
+    ] {
+        let mut allowed = call_with(MANIFEST, &buffer);
+        assert!(ask(&mut allowed, kind, &input).is_ok(), "{capability}");
+        let json = without(capability);
+        assert_ne!(json, MANIFEST);
+        let mut denied = call_with(&json, &buffer);
+        assert_eq!(ask(&mut denied, kind, &input), Err(Status::Denied));
+        // The capability comes first, so a bad input gives no other status
+        // (`register` must read its input to know the capability).
+        if kind != request::REGISTER {
+            assert_eq!(ask(&mut denied, kind, b"bad"), Err(Status::Denied));
+        }
+        let transaction = denied.finish().0;
+        assert_eq!(transaction.commands.len(), 0);
+        assert!(transaction.document.is_some_and(|d| d.staged.is_empty()));
+    }
+}
+
+#[test]
+fn requests_that_come_later_are_unsupported() {
+    let mut call = call("abc");
+    for kind in [
+        request::SURFACE_UPDATE,
+        request::SERVICE_FIND,
+        request::SERVICE_CALL,
+        request::EVENT_SUBSCRIBE,
+        request::EVENT_PUBLISH,
+        request::JOB_SPAWN,
+        request::JOB_CANCEL,
+    ] {
+        assert_eq!(ask(&mut call, kind, b"{}"), Err(Status::Denied), "{kind}");
+    }
+    for kind in [request::SETTINGS_GET, 0, 0x0104, u32::MAX] {
+        assert_eq!(ask(&mut call, kind, b"{}"), Err(Status::Unsupported));
+    }
+}
+
+#[test]
+fn a_command_is_registered_once_and_under_the_plugins_name() {
+    let mut call = call("abc");
+    let result = ask(&mut call, request::REGISTER, REGISTER.as_bytes());
+    assert_eq!(result, Ok(b"{}".to_vec()));
+    let point = |point: &str| REGISTER.replace("\"command\"", &format!("{point:?}"));
+    for (input, expected) in [
+        (REGISTER.to_owned(), Status::InvalidArgument),
+        (
+            REGISTER.replace("example.upper.run", "example.lower.run"),
+            Status::BadJson,
+        ),
+        (REGISTER.replace("\"title\"", "\"titel\""), Status::BadJson),
+        (REGISTER.replace("\"ctrl+shift+u\"", "1"), Status::BadJson),
+        ("[]".to_owned(), Status::BadJson),
+        (point("panel"), Status::Denied),
+        (point("transform"), Status::Unsupported),
+        (point("theme"), Status::Unsupported),
+        (point("nothing"), Status::Unsupported),
+    ] {
+        assert_eq!(
+            ask(&mut call, request::REGISTER, input.as_bytes()),
+            Err(expected),
+            "{input}"
+        );
+    }
+    assert_eq!(
+        ask(&mut call, request::REGISTER, b"{\"point\":\"\xff\"}"),
+        Err(Status::InvalidUtf8)
+    );
+    let commands = call.finish().0.commands;
+    assert_eq!(
+        commands,
+        [Command {
+            id: "example.upper.run".to_owned(),
+            title: "Upper case selection".to_owned(),
+        }]
+    );
+    // A command of an earlier call counts too.
+    let mut later = Call::new(CALL, manifest(MANIFEST), commands, Vec::new(), None);
+    assert_eq!(
+        ask(&mut later, request::REGISTER, REGISTER.as_bytes()),
+        Err(Status::InvalidArgument)
+    );
+}
+
+#[test]
+fn a_call_without_a_document_has_no_live_handle() {
+    let mut call = Call::new(CALL, manifest(MANIFEST), Vec::new(), Vec::new(), None);
+    assert_eq!(read(&mut call, 0, 1), Err(Status::StaleHandle));
+    assert_eq!(
+        ask(&mut call, request::EDIT, &edit(1, &[(0, 0, "x")])),
+        Err(Status::StaleHandle)
+    );
+}
+
+#[test]
+fn every_host_function_refuses_another_call_handle() {
+    let mut call = call("abc");
+    for handle in [0, CALL - 1, CALL + 1, DOCUMENT] {
+        let mut buffer = [0; 8];
+        let statuses = [
+            call.input_read(handle, 0, &mut buffer).err(),
+            call.result_read(handle, 0, &mut buffer).err(),
+            call.output_write(handle).err(),
+            call.error_set(handle, b"x").err(),
+            call.error_get(handle, &mut buffer).err(),
+            call.is_cancelled(handle).err(),
+            call.log(handle, 1, b"x").err(),
+            call.request(handle, request::REGISTER, REGISTER.as_bytes())
+                .err(),
+        ];
+        for refusal in statuses {
+            let status = refusal.map(|refusal| refusal.status());
+            assert_eq!(status, Some(Status::StaleHandle));
+        }
+        assert_eq!(buffer, [0; 8]);
+    }
+    let (transaction, message) = call.finish();
+    assert_eq!((transaction.commands.len(), message), (0, None));
+}
+
+#[test]
+fn inputs_and_results_are_read_in_parts() {
+    let mut call = call("abc");
+    let mut buffer = [b'-'; 4];
+    assert_eq!(call.input_read(CALL, 0, &mut buffer), Ok(4));
+    assert_eq!(&buffer, b"inpu");
+    assert_eq!(call.input_read(CALL, 4, &mut buffer), Ok(1));
+    assert_eq!(&buffer, b"tnpu");
+    assert_eq!(call.input_read(CALL, 5, &mut buffer), Ok(0));
+    let status = |answer: super::Answer<usize>| answer.err().map(|refusal| refusal.status());
+    assert_eq!(
+        status(call.input_read(CALL, 6, &mut buffer)),
+        Some(Status::BadLength)
+    );
+    // No request yet, one that succeeded, and one that failed after it.
+    assert_eq!(
+        status(call.result_read(CALL, 0, &mut buffer)),
+        Some(Status::NotFound)
+    );
+    assert_eq!(read(&mut call, 0, 1), Ok("a".to_owned()));
+    assert_eq!(call.result_read(CALL, 64, &mut buffer), Ok(1));
+    assert_eq!(&buffer, b"anpu");
+    assert!(read(&mut call, 9, 9).is_err());
+    assert_eq!(
+        status(call.result_read(CALL, 0, &mut buffer)),
+        Some(Status::NotFound)
+    );
+}
+
+#[test]
+fn the_message_of_a_failed_request_lasts_until_the_next_one() {
+    let mut call = call("abc");
+    let mut buffer = [0; 100];
+    assert_eq!(call.error_get(CALL, &mut buffer), Ok(0));
+    assert!(read(&mut call, 9, 9).is_err());
+    let expected = "offset 9 is past the end of the text (3 bytes)";
+    // Too small: the length alone, and nothing copied.
+    assert_eq!(call.error_get(CALL, &mut buffer[..4]), Ok(expected.len()));
+    assert_eq!(buffer, [0; 100]);
+    assert_eq!(call.error_get(CALL, &mut buffer), Ok(expected.len()));
+    assert_eq!(&buffer[..expected.len()], expected.as_bytes());
+    assert!(read(&mut call, 0, 1).is_ok());
+    assert_eq!(call.error_get(CALL, &mut buffer), Ok(0));
+}
+
+#[test]
+fn texts_for_the_host_are_checked() {
+    let mut call = call("abc");
+    let status = |answer: super::Answer<()>| answer.err().map(|refusal| refusal.status());
+    for (text, expected) in [
+        (&b"\xff"[..], Status::InvalidUtf8),
+        (b"a\0", Status::InvalidArgument),
+        (b"\xef\xbb\xbfa", Status::InvalidArgument),
+    ] {
+        assert_eq!(status(call.error_set(CALL, text)), Some(expected));
+        assert_eq!(status(call.log(CALL, 1, text)), Some(expected));
+    }
+    let long = "x".repeat(4_097);
+    assert_eq!(status(call.log(CALL, 4, long.as_bytes())), None);
+    for level in [0, 5] {
+        assert_eq!(
+            status(call.log(CALL, level, b"x")),
+            Some(Status::InvalidArgument)
+        );
+    }
+    assert_eq!(
+        status(call.error_set(CALL, long.as_bytes())),
+        Some(Status::LimitExceeded)
+    );
+    assert_eq!(status(call.error_set(CALL, &long.as_bytes()[1..])), None);
+    assert_eq!(
+        status(call.output_write(CALL)),
+        Some(Status::InvalidArgument)
+    );
+    assert_eq!(call.is_cancelled(CALL), Ok(false));
+    assert!(!call.exhausted());
+    assert_eq!(call.finish().1, Some(long[1..].to_owned()));
+}
+
+#[test]
+fn an_input_over_the_message_limit_exhausts_the_call() {
+    let mut call = call("abc");
+    let long = vec![b' '; MESSAGE_LIMIT + 1];
+    assert_eq!(
+        ask(&mut call, request::REGISTER, &long[1..]),
+        Err(Status::BadJson)
+    );
+    assert!(!call.exhausted());
+    assert_eq!(
+        ask(&mut call, request::REGISTER, &long),
+        Err(Status::LimitExceeded)
+    );
+    assert!(call.exhausted());
+}

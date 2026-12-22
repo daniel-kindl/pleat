@@ -1,0 +1,64 @@
+//! The plugin ABI v1 as Rust types (`docs/abi/v1.md`, plan increment 9; spec
+//! R-013, R-021): status codes, limits, request and invocation kinds, and the
+//! binary records. The document is normative.
+//!
+//! The crate depends on no other, so neither the WASM runtime nor the editor
+//! comes with it. Every read is checked: a malformed record is refused with
+//! the status that the document names and is never read past its end.
+
+mod record;
+mod status;
+
+pub use record::{
+    Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, read_items,
+    write_batch,
+};
+pub use status::{Refusal, Status};
+
+/// The ABI version.
+pub const ABI_VERSION: u16 = 1;
+/// The plugin API version, major and minor.
+pub const API_VERSION: (u64, u64) = (0, 1);
+
+/// The default limit of a message, in bytes (section 6).
+pub const MESSAGE_LIMIT: usize = 1_000_000;
+/// The most bytes of an identifier.
+pub const MAX_ID_LENGTH: usize = 128;
+/// The most bytes of an error message.
+pub const MAX_ERROR_LENGTH: usize = 4_096;
+/// The most items in a batch.
+pub const MAX_BATCH_COUNT: usize = 4_096;
+/// The most replacements in one edit.
+pub const MAX_EDIT_ENTRIES: usize = 4_096;
+
+/// The kinds of host requests (section 8.5).
+pub mod request {
+    /// Reads text of a document.
+    pub const TEXT_READ: u32 = 0x0101;
+    /// Changes documents.
+    pub const EDIT: u32 = 0x0102;
+    /// Replaces the trees of surfaces.
+    pub const SURFACE_UPDATE: u32 = 0x0103;
+    /// Adds a contribution.
+    pub const REGISTER: u32 = 0x0201;
+    /// Reads the plugin's own settings.
+    pub const SETTINGS_GET: u32 = 0x0202;
+    /// Finds a service.
+    pub const SERVICE_FIND: u32 = 0x0203;
+    /// Calls a service.
+    pub const SERVICE_CALL: u32 = 0x0204;
+    /// Subscribes to an event.
+    pub const EVENT_SUBSCRIBE: u32 = 0x0205;
+    /// Publishes an event.
+    pub const EVENT_PUBLISH: u32 = 0x0206;
+    /// Queues a background job.
+    pub const JOB_SPAWN: u32 = 0x0207;
+    /// Cancels a queued job.
+    pub const JOB_CANCEL: u32 = 0x0208;
+}
+
+/// The kinds of invocations (section 8.6).
+pub mod invoke {
+    /// Runs a command.
+    pub const COMMAND: u32 = 1;
+}

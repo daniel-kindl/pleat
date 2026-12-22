@@ -1,10 +1,12 @@
 use pleat_kernel::{Buffer, Selection};
 
 use crate::manifest_section::{blob, with_section};
-use crate::{PluginError, Runtime, Status, WasmiRuntime, run_on_selection};
+use crate::{Command, PluginError, PluginHost, Status};
 
 /// The golden manifest of the ABI document, which the sample carries.
 const MANIFEST: &str = include_str!("../../../docs/abi/golden/manifest.json");
+/// The sample's command.
+const RUN: &str = "example.upper.run";
 
 /// The compiled module, with the sample's manifest.
 fn wasm(text: &str) -> Vec<u8> {
@@ -16,15 +18,56 @@ fn sample() -> Vec<u8> {
     wasm(include_str!("../samples/uppercase.wat"))
 }
 
-/// A module with the prototype exports whose `run` body is `body`; `alloc`
-/// returns 1024.
-fn module(body: &str) -> Vec<u8> {
+/// Registers the command `example.upper.run`.
+const ACTIVATE: &str = "(call $request (local.get $call) (i32.const 0x0201)
+    (i32.const 0) (i32.const 60) (i32.const 1000))";
+
+/// A module with every import and export of the ABI. The input of
+/// `register` is at 0, and an edit that puts `x` for the first byte of the
+/// document at 128, whose handle `invoke` fills in first.
+fn module(activate: &str, invoke: &str) -> Vec<u8> {
+    let register = format!(r#"{{"point":"command","id":"{RUN}","title":"Upper"}}"#);
+    assert_eq!(register.len(), 60);
+    let register = register.replace('"', "\\\"");
     wasm(&format!(
         r#"(module
-             (memory (export "memory") 1)
-             (func (export "alloc") (param i32) (result i32) i32.const 1024)
-             (func (export "run") (param $ptr i32) (param $len i32) (result i64)
-               {body}))"#
+             (import "pleat_v1" "input_read"
+               (func $input_read (param i64 i32 i32 i32 i32) (result i32)))
+             (import "pleat_v1" "output_write"
+               (func $output_write (param i64 i32 i32) (result i32)))
+             (import "pleat_v1" "error_set"
+               (func $error_set (param i64 i32 i32) (result i32)))
+             (import "pleat_v1" "error_get"
+               (func $error_get (param i64 i32 i32 i32) (result i32)))
+             (import "pleat_v1" "is_cancelled"
+               (func $is_cancelled (param i64) (result i32)))
+             (import "pleat_v1" "log"
+               (func $log (param i64 i32 i32 i32) (result i32)))
+             (import "pleat_v1" "request"
+               (func $request (param i64 i32 i32 i32 i32) (result i32)))
+             (import "pleat_v1" "result_read"
+               (func $result_read (param i64 i32 i32 i32 i32) (result i32)))
+             (memory (export "memory") 1 20)
+             (data (i32.const 0) "{register}")
+             (data (i32.const 128)
+               "PEDT\01\00\00\00\41\00\00\00\00\00\00\00"
+               "\00\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00"
+               "\01\00\00\00\00\00\00\00"
+               "\00\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00"
+               "\40\00\00\00\01\00\00\00x")
+             (global $kept (mut i64) (i64.const 0))
+             (func $edit (param $call i64) (result i32)
+               (drop (call $input_read (local.get $call) (i32.const 16)
+                 (i32.const 144) (i32.const 8) (i32.const 1000)))
+               (call $request (local.get $call) (i32.const 0x0102)
+                 (i32.const 128) (i32.const 65) (i32.const 1000)))
+             (func (export "pleat_activate") (param $call i64) (result i32)
+               {activate})
+             (func (export "pleat_deactivate") (param $call i64) (result i32)
+               i32.const 0)
+             (func (export "pleat_invoke")
+               (param $call i64) (param $kind i32) (param $length i32) (result i32)
+               {invoke}))"#
     ))
 }
 
@@ -37,13 +80,18 @@ fn abc() -> Buffer {
     buffer
 }
 
-/// Runs `wasm` on "abc" and returns the error; the buffer must not change.
-fn failure(wasm: &[u8]) -> PluginError {
-    let mut runtime = WasmiRuntime::new();
+fn load(host: &mut PluginHost, file: &[u8]) -> crate::PluginId {
+    host.load(file).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Loads `file`, runs its command on "abc" and returns the error; the buffer
+/// must not change.
+fn failure(file: &[u8]) -> PluginError {
+    let mut host = PluginHost::new();
     let mut buffer = abc();
-    let result = runtime
-        .load(wasm)
-        .and_then(|plugin| run_on_selection(&mut buffer, &mut runtime, plugin));
+    let result = host
+        .load(file)
+        .and_then(|plugin| host.run_command(plugin, RUN, &mut buffer));
     let Err(error) = result else {
         panic!("the plugin succeeded");
     };
@@ -54,65 +102,288 @@ fn failure(wasm: &[u8]) -> PluginError {
     error
 }
 
+/// The status that `invoke` returns.
+fn returned(invoke: &str) -> Option<i32> {
+    let mut host = PluginHost::new();
+    let plugin = load(&mut host, &module(ACTIVATE, invoke));
+    match host.run_command(plugin, RUN, &mut abc()) {
+        Ok(()) => Some(0),
+        Err(PluginError::Failed { status, .. }) => Some(status),
+        Err(_) => None,
+    }
+}
+
 #[test]
-fn sample_plugin_uppercases_the_selection_in_one_undo_step() {
-    let mut runtime = WasmiRuntime::new();
-    let plugin = runtime
-        .load(&sample())
+fn the_sample_uppercases_the_selection_in_one_undo_step() {
+    let mut host = PluginHost::new();
+    let plugin = load(&mut host, &sample());
+    let command = Command {
+        id: RUN.to_owned(),
+        title: "Upper case selection".to_owned(),
+    };
+    assert_eq!(host.commands(plugin), Ok(&[command][..]));
+    let mut buffer = Buffer::from_text("x abc \u{e9}\0 abc");
+    // Backward, so the anchor is the end.
+    let selection = Selection::new(9, 2);
+    buffer
+        .set_selection(selection)
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut buffer = abc();
-    run_on_selection(&mut buffer, &mut runtime, plugin).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(buffer.text(), "ABC");
+    for (text, revision) in [("x ABC \u{e9}\0 abc", 1), ("x ABC \u{e9}\0 abc", 1)] {
+        assert_eq!(host.run_command(plugin, RUN, &mut buffer), Ok(()));
+        assert_eq!(buffer.text(), text);
+        assert_eq!(buffer.selection(), selection);
+        // The second run finds nothing to change.
+        assert_eq!(buffer.revision(), revision);
+    }
     assert!(buffer.undo());
-    assert_eq!(buffer.text(), "abc");
+    assert_eq!(buffer.text(), "x abc \u{e9}\0 abc");
     assert!(!buffer.can_undo());
 }
 
 #[test]
-fn plugin_runs_only_on_the_selection_and_keeps_other_text() {
-    let mut runtime = WasmiRuntime::new();
-    let plugin = runtime
-        .load(&sample())
-        .unwrap_or_else(|error| panic!("{error}"));
-    let mut buffer = Buffer::from_text("x abc é");
+fn the_sample_uppercases_more_than_one_message_in_one_undo_step() {
+    let text = "ab\u{65e5}".repeat(500_000);
+    let mut buffer = Buffer::from_text(&text);
     buffer
-        .set_selection(Selection::new(5, 2))
+        .set_selection(Selection::new(0, text.len()))
         .unwrap_or_else(|error| panic!("{error}"));
-    run_on_selection(&mut buffer, &mut runtime, plugin).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(buffer.text(), "x ABC é");
+    let mut host = PluginHost::new();
+    let plugin = load(&mut host, &sample());
+    assert_eq!(host.run_command(plugin, RUN, &mut buffer), Ok(()));
+    assert_eq!(buffer.text(), "AB\u{65e5}".repeat(500_000));
+    assert_eq!(buffer.revision(), 1);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), text);
+    assert!(!buffer.can_undo());
 }
 
 #[test]
-fn trapping_plugin_leaves_the_buffer_unchanged() {
-    // The plugin writes its output first, then traps: nothing may reach the
-    // buffer.
-    let error = failure(&module(
-        "(i32.store8 (local.get $ptr) (i32.const 65)) unreachable",
+fn a_call_that_fails_after_an_edit_leaves_the_buffer_unchanged() {
+    // The same edit is made if the call succeeds.
+    assert_eq!(returned("(call $edit (local.get $call))"), Some(0));
+    let trap = failure(&module(
+        ACTIVATE,
+        "(drop (call $edit (local.get $call))) unreachable",
     ));
-    assert!(matches!(error, PluginError::Trap(_)), "{error}");
-}
-
-#[test]
-fn engine_is_created_only_when_the_first_plugin_loads() {
-    let mut runtime = WasmiRuntime::new();
-    assert_eq!(runtime.engines_created(), 0);
-    runtime
-        .load(&sample())
-        .unwrap_or_else(|error| panic!("{error}"));
-    runtime
-        .load(&sample())
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(runtime.engines_created(), 1);
-}
-
-#[test]
-fn invalid_module_is_rejected() {
-    // A good manifest, but a type section that is cut off inside.
-    let error = failure(&with_section(
-        b"\0asm\x01\0\0\0\x01\x01\x05".to_vec(),
-        &blob(MANIFEST),
+    assert!(matches!(trap, PluginError::Trap(_)), "{trap}");
+    for status in [-19, 1] {
+        let error = failure(&module(
+            ACTIVATE,
+            &format!(
+                "(drop (call $edit (local.get $call)))
+                 (drop (call $error_set (local.get $call) (i32.const 2) (i32.const 5)))
+                 (i32.const {status})"
+            ),
+        ));
+        let message = "point".to_owned();
+        assert_eq!(error, PluginError::Failed { status, message });
+    }
+    // An input over the message limit traps, whatever the plugin does next.
+    let limit = failure(&module(
+        ACTIVATE,
+        "(drop (call $edit (local.get $call)))
+         (drop (memory.grow (i32.const 16)))
+         (drop (call $request (local.get $call) (i32.const 0x0101) (i32.const 0)
+           (i32.const 1000001) (i32.const 1000)))
+         (i32.const 0)",
     ));
-    assert!(matches!(error, PluginError::Load(_)), "{error}");
+    assert!(
+        matches!(&limit, PluginError::Trap(reason) if reason.contains("1000000 bytes")),
+        "{limit}"
+    );
+}
+
+#[test]
+fn a_plugin_whose_activation_fails_is_not_loaded() {
+    for (activate, expected) in [
+        ("unreachable", None),
+        // It registers its command first.
+        ("(drop CALL) (i32.const -19)", Some(-19)),
+    ] {
+        let mut host = PluginHost::new();
+        let file = module(&activate.replace("CALL", ACTIVATE), "(i32.const 0)");
+        match (host.load(&file), expected) {
+            (Err(PluginError::Trap(_)), None) => {}
+            (Err(PluginError::Failed { status, .. }), Some(expected)) => {
+                assert_eq!(status, expected);
+            }
+            (other, _) => panic!("{other:?}"),
+        }
+        assert!(host.plugins.is_empty());
+    }
+}
+
+#[test]
+fn places_outside_the_memory_are_refused() {
+    let bad = Status::BadLength.code();
+    // The last byte of the memory is at 65,535.
+    for (call, expected) in [
+        (
+            "(call $input_read (local.get $call) (i32.const 0) (i32.const 65528) (i32.const 8) (i32.const 1000))",
+            0,
+        ),
+        (
+            "(call $input_read (local.get $call) (i32.const 0) (i32.const 65529) (i32.const 8) (i32.const 1000))",
+            bad,
+        ),
+        (
+            "(call $input_read (local.get $call) (i32.const 0) (i32.const 0) (i32.const -1) (i32.const 1000))",
+            bad,
+        ),
+        (
+            "(call $input_read (local.get $call) (i32.const 0) (i32.const 0) (i32.const 8) (i32.const 65532))",
+            0,
+        ),
+        (
+            "(call $input_read (local.get $call) (i32.const 0) (i32.const 0) (i32.const 8) (i32.const 65533))",
+            bad,
+        ),
+        (
+            "(call $input_read (local.get $call) (i32.const 0) (i32.const 0) (i32.const 8) (i32.const -1))",
+            bad,
+        ),
+        (
+            "(call $output_write (local.get $call) (i32.const -1) (i32.const 2))",
+            bad,
+        ),
+        (
+            "(call $error_set (local.get $call) (i32.const 65536) (i32.const 1))",
+            bad,
+        ),
+        (
+            "(call $error_set (local.get $call) (i32.const 65536) (i32.const 0))",
+            0,
+        ),
+        (
+            "(call $error_get (local.get $call) (i32.const 65530) (i32.const 7) (i32.const 1000))",
+            bad,
+        ),
+        (
+            "(call $log (local.get $call) (i32.const 1) (i32.const 65535) (i32.const 2))",
+            bad,
+        ),
+        (
+            "(call $request (local.get $call) (i32.const 0x0101) (i32.const 65535) (i32.const 2) (i32.const 1000))",
+            bad,
+        ),
+        (
+            "(call $result_read (local.get $call) (i32.const 0) (i32.const 65535) (i32.const 2) (i32.const 1000))",
+            bad,
+        ),
+    ] {
+        assert_eq!(returned(call), Some(expected), "{call}");
+    }
+    // A request whose length has no place is not made.
+    let mut host = PluginHost::new();
+    let edit = "(drop (call $input_read (local.get $call) (i32.const 16)
+           (i32.const 144) (i32.const 8) (i32.const 1000)))
+         (drop (call $request (local.get $call) (i32.const 0x0102)
+           (i32.const 128) (i32.const 65) (i32.const 65533)))
+         (i32.const 0)";
+    let plugin = load(&mut host, &module(ACTIVATE, edit));
+    let mut buffer = abc();
+    assert_eq!(host.run_command(plugin, RUN, &mut buffer), Ok(()));
+    assert_eq!(buffer.text(), "abc");
+}
+
+#[test]
+fn host_functions_report_lengths_and_statuses() {
+    // The command record is 81 bytes: 64 and the identifier.
+    let input = "(drop (call $input_read (local.get $call) (i32.const 0)
+           (i32.const 2000) (i32.const 200) (i32.const 1000)))
+         (i32.sub (local.get $length) (i32.load (i32.const 1000)))";
+    assert_eq!(returned(input), Some(0));
+    assert_eq!(returned("(local.get $length)"), Some(81));
+    assert_eq!(returned("(call $is_cancelled (local.get $call))"), Some(0));
+    // A message that does not fit gives its length: "the range has a bad
+    // size".
+    let fail = "(drop (call $request (local.get $call) (i32.const 0x0101)
+        (i32.const 0) (i32.const 0) (i32.const 1000)))";
+    let get = "(call $error_get (local.get $call) (i32.const 2000) (i32.const 3)
+        (i32.const 1000))";
+    assert_eq!(
+        returned(&format!("{fail} {get}")),
+        Some(Status::BufferTooSmall.code())
+    );
+    assert_eq!(
+        returned(&format!("{fail} (drop {get}) (i32.load (i32.const 1000))")),
+        Some(24)
+    );
+}
+
+#[test]
+fn a_kept_handle_is_stale_in_the_next_call() {
+    let stale = Status::StaleHandle.code();
+    let keep = format!("(global.set $kept (local.get $call)) {ACTIVATE}");
+    let mut host = PluginHost::new();
+    let plugin = load(
+        &mut host,
+        &module(&keep, "(call $is_cancelled (global.get $kept))"),
+    );
+    match host.run_command(plugin, RUN, &mut abc()) {
+        Err(PluginError::Failed { status, .. }) => assert_eq!(status, stale),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Edits the document of the first call: later calls keep its handle.
+const EDIT_FIRST_DOCUMENT: &str = "
+    (if (i64.eqz (global.get $kept))
+      (then
+        (drop (call $input_read (local.get $call) (i32.const 16)
+          (i32.const 144) (i32.const 8) (i32.const 1000)))
+        (global.set $kept (i64.load (i32.const 144)))))
+    (call $request (local.get $call) (i32.const 0x0102)
+      (i32.const 128) (i32.const 65) (i32.const 1000))";
+
+#[test]
+fn a_document_handle_lasts_until_the_document_closes() {
+    let mut host = PluginHost::new();
+    let plugin = load(&mut host, &module(ACTIVATE, EDIT_FIRST_DOCUMENT));
+    // Both buffers are at revision 0 when they are edited, so only the
+    // handle can tell the documents apart.
+    for _ in 0..2 {
+        let mut buffer = abc();
+        assert_eq!(host.run_command(plugin, RUN, &mut buffer), Ok(()));
+        assert_eq!(buffer.text(), "xbc");
+    }
+    host.close_document();
+    let mut buffer = abc();
+    match host.run_command(plugin, RUN, &mut buffer) {
+        Err(PluginError::Failed { status, .. }) => {
+            assert_eq!(status, Status::StaleHandle.code());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(buffer.text(), "abc");
+}
+
+#[test]
+fn a_handle_of_another_plugin_is_stale() {
+    let mut host = PluginHost::new();
+    let first = load(
+        &mut host,
+        &module(ACTIVATE, "(call $edit (local.get $call))"),
+    );
+    let second = load(
+        &mut host,
+        &module(ACTIVATE, "(call $edit (local.get $call))"),
+    );
+    for plugin in [first, second] {
+        assert_eq!(host.run_command(plugin, RUN, &mut abc()), Ok(()));
+    }
+    let handles: Vec<_> = host.plugins.iter().map(|plugin| plugin.document).collect();
+    assert!(handles[0].is_some() && handles[1].is_some());
+    assert_ne!(handles[0], handles[1]);
+}
+
+#[test]
+fn the_engine_is_created_only_when_the_first_plugin_loads() {
+    let mut host = PluginHost::new();
+    assert_eq!(host.engines_created(), 0);
+    load(&mut host, &sample());
+    load(&mut host, &sample());
+    assert_eq!(host.engines_created(), 1);
 }
 
 #[test]
@@ -121,7 +392,7 @@ fn a_refused_plugin_loads_nothing() {
     let sample = wat::parse_str(include_str!("../samples/uppercase.wat"))
         .unwrap_or_else(|error| panic!("{error}"));
     let other_api = MANIFEST.replace(r#""api": "0.1""#, r#""api": "0.9""#);
-    let mut runtime = WasmiRuntime::new();
+    let mut host = PluginHost::new();
     for (file, status) in [
         (sample.clone(), Status::InvalidArgument),
         (
@@ -129,92 +400,102 @@ fn a_refused_plugin_loads_nothing() {
             Status::Incompatible,
         ),
     ] {
-        match runtime.load(&file) {
+        match host.load(&file) {
             Err(PluginError::Refused(refusal)) => assert_eq!(refusal.status(), status),
             other => panic!("{other:?}"),
         }
     }
-    assert_eq!(runtime.engines_created(), 0);
+    assert_eq!(host.engines_created(), 0);
 }
 
 #[test]
-fn module_with_imports_is_rejected() {
-    // Plugins get no host functions and no WASI in the prototype.
-    let error = failure(&wasm(
-        r#"(module (import "wasi_snapshot_preview1" "fd_write"
-             (func (param i32 i32 i32 i32) (result i32))))"#,
-    ));
-    assert!(matches!(error, PluginError::Load(_)), "{error}");
+fn an_invalid_module_does_not_load() {
+    // A good manifest, but a type section that is cut off inside.
+    let cut = with_section(b"\0asm\x01\0\0\0\x01\x01\x05".to_vec(), &blob(MANIFEST));
+    let good = "(memory (export \"memory\") 1)";
+    for file in [
+        cut,
+        // Code that would run before `activate`, and a second memory.
+        wasm(&format!("(module {good} (func $start) (start $start))")),
+        wasm(&format!("(module {good} (memory 1))")),
+    ] {
+        let error = failure(&file);
+        assert!(matches!(error, PluginError::Load(_)), "{error}");
+    }
 }
 
 #[test]
-fn missing_exports_are_rejected() {
-    let no_memory = wasm(
-        r#"(module
-             (func (export "alloc") (param i32) (result i32) i32.const 0)
-             (func (export "run") (param i32 i32) (result i64) i64.const 0))"#,
-    );
-    assert_eq!(failure(&no_memory), PluginError::MissingExport("memory"));
-    let no_run = wasm(
-        r#"(module
-             (memory (export "memory") 1)
-             (func (export "alloc") (param i32) (result i32) i32.const 0))"#,
-    );
-    assert_eq!(failure(&no_run), PluginError::MissingExport("run"));
-    let wrong_type = wasm(
-        r#"(module
-             (memory (export "memory") 1)
-             (func (export "alloc") (param i32) (result i32) i32.const 0)
-             (func (export "run") (param i32 i32) (result i32) i32.const 0))"#,
-    );
-    assert_eq!(failure(&wrong_type), PluginError::MissingExport("run"));
+fn an_import_that_the_abi_does_not_name_is_refused() {
+    for import in [
+        r#""wasi_snapshot_preview1" "fd_write" (func (param i32 i32 i32 i32) (result i32))"#,
+        r#""pleat_v1" "document_read" (func (param i64) (result i32))"#,
+        r#""env" "is_cancelled" (func (param i64) (result i32))"#,
+        // The right name with another type.
+        r#""pleat_v1" "is_cancelled" (func (param i32) (result i32))"#,
+        r#""pleat_v1" "is_cancelled" (func (param i64) (result i64))"#,
+        r#""pleat_v1" "is_cancelled" (memory 1)"#,
+    ] {
+        let name = import.split('"').nth(3).unwrap_or_default();
+        match failure(&wasm(&format!("(module (import {import}))"))) {
+            PluginError::Refused(refusal) => {
+                assert_eq!(refusal.status(), Status::Incompatible);
+                assert!(refusal.to_string().contains(name), "{refusal}");
+            }
+            other => panic!("{other}"),
+        }
+    }
 }
 
 #[test]
-fn input_outside_memory_is_rejected() {
-    let error = failure(&wasm(
-        r#"(module
-             (memory (export "memory") 1)
-             (func (export "alloc") (param i32) (result i32) i32.const 65534)
-             (func (export "run") (param i32 i32) (result i64) i64.const 0))"#,
-    ));
-    assert_eq!(error, PluginError::OutOfBounds);
+fn every_export_of_the_abi_is_required() {
+    let exports = [
+        ("memory", r#"(memory (export "memory") 1)"#),
+        (
+            "pleat_activate",
+            r#"(func (export "pleat_activate") (param i64) (result i32) i32.const 0)"#,
+        ),
+        (
+            "pleat_deactivate",
+            r#"(func (export "pleat_deactivate") (param i64) (result i32) i32.const 0)"#,
+        ),
+        (
+            "pleat_invoke",
+            r#"(func (export "pleat_invoke") (param i64 i32 i32) (result i32) i32.const 0)"#,
+        ),
+    ];
+    for (missing, _) in exports {
+        let others = |replacement: &str| {
+            let kept = exports.iter().filter(|(name, _)| *name != missing);
+            let kept: String = kept.map(|(_, text)| *text).collect();
+            wasm(&format!("(module {kept} {replacement})"))
+        };
+        assert_eq!(failure(&others("")), PluginError::MissingExport(missing));
+        let wrong = format!(r#"(func (export "{missing}") (param i32) (result i32) i32.const 0)"#);
+        assert_eq!(
+            failure(&others(&wrong)),
+            PluginError::MissingExport(missing)
+        );
+    }
 }
 
 #[test]
-fn output_outside_memory_is_rejected() {
-    // Pointer 65,535 with length 2 ends one byte past the 64 KiB memory; a
-    // huge length must fail before the host allocates anything.
-    let past_end = failure(&module("i64.const 0x0000_FFFF_0000_0002"));
-    assert_eq!(past_end, PluginError::OutOfBounds);
-    let huge = failure(&module("i64.const 0x0000_0000_FFFF_FFFF"));
-    assert_eq!(huge, PluginError::OutOfBounds);
-}
-
-#[test]
-fn output_that_is_not_utf8_is_rejected() {
-    let error = failure(&module(
-        "(i32.store8 (local.get $ptr) (i32.const 0xFF))
-         (i64.or (i64.shl (i64.extend_i32_u (local.get $ptr)) (i64.const 32))
-                 (i64.const 1))",
-    ));
-    assert_eq!(error, PluginError::InvalidUtf8);
-}
-
-#[test]
-fn unknown_plugin_is_rejected() {
-    let mut first = WasmiRuntime::new();
-    let plugin = first
-        .load(&sample())
-        .unwrap_or_else(|error| panic!("{error}"));
-    // The second runtime has its own plugin at the same index, so only the
-    // runtime identity can reject the first runtime's id.
-    let mut second = WasmiRuntime::new();
-    second
-        .load(&sample())
-        .unwrap_or_else(|error| panic!("{error}"));
+fn an_unknown_plugin_or_command_is_rejected() {
+    let mut first = PluginHost::new();
+    let plugin = load(&mut first, &sample());
+    // The second host has its own plugin at the same index, so only the
+    // host's identity can reject the first one's id.
+    let mut second = PluginHost::new();
+    let own = load(&mut second, &sample());
     let mut buffer = abc();
-    let error = run_on_selection(&mut buffer, &mut second, plugin);
-    assert_eq!(error, Err(PluginError::UnknownPlugin));
+    assert_eq!(
+        second.run_command(plugin, RUN, &mut buffer),
+        Err(PluginError::UnknownPlugin)
+    );
+    assert_eq!(second.commands(plugin), Err(PluginError::UnknownPlugin));
+    let unknown = "example.upper.stop";
+    assert_eq!(
+        second.run_command(own, unknown, &mut buffer),
+        Err(PluginError::UnknownCommand(unknown.to_owned()))
+    );
     assert_eq!(buffer.text(), "abc");
 }

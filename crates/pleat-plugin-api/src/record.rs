@@ -1,0 +1,431 @@
+//! The binary records of section 7 that a command needs. A reader checks a
+//! record in the order of section 3.4 and stops at the first failure.
+
+use crate::{ABI_VERSION, MAX_BATCH_COUNT, MAX_EDIT_ENTRIES, Refusal, Status};
+
+const HEADER_SIZE: usize = 16;
+const BATCH: [u8; 4] = *b"PBAT";
+const BATCH_SIZE: usize = 24;
+const RANGE_SIZE: usize = 48;
+const TEXT_CHUNK_SIZE: usize = 64;
+const EDIT_SIZE: usize = 40;
+const EDIT_ENTRY_SIZE: usize = 24;
+const EDIT_RESULT_SIZE: usize = 32;
+const COMMAND_SIZE: usize = 64;
+
+/// A record that a plugin sends to the host.
+pub trait Record<'a>: Sized {
+    /// The magic number of its header.
+    const MAGIC: [u8; 4];
+
+    /// Reads a record that fills `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] with the status of the first check of section 3.4 that
+    /// fails.
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal>;
+}
+
+/// The input of a request: one record, or a batch of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Items<T> {
+    /// The records in their order; exactly one if `batch` is false.
+    pub items: Vec<T>,
+    /// Whether they came as a batch, so the result must be a batch too.
+    pub batch: bool,
+}
+
+/// A byte range of a document (section 7.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Range {
+    /// The document's handle.
+    pub document: u64,
+    /// The revision the offsets are for; 0 means the current one.
+    pub revision: u64,
+    /// The first byte.
+    pub start: u64,
+    /// The byte after the last one.
+    pub end: u64,
+}
+
+/// Text of a document (section 7.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextChunk<'a> {
+    /// The document's handle.
+    pub document: u64,
+    /// The revision the text is from.
+    pub revision: u64,
+    /// The offset of its first byte.
+    pub start: u64,
+    /// The document's length in bytes.
+    pub length: u64,
+    /// The text.
+    pub text: &'a str,
+}
+
+/// One replacement of an [`Edit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Replacement<'a> {
+    /// The first byte to replace.
+    pub start: u64,
+    /// The byte after the last one.
+    pub end: u64,
+    /// The new text.
+    pub text: &'a str,
+}
+
+/// Replacements in one document (section 7.6). They are sorted and do not
+/// overlap, and all offsets are in the text at `base_revision`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit<'a> {
+    /// The document's handle.
+    pub document: u64,
+    /// The revision the offsets are for.
+    pub base_revision: u64,
+    /// The replacements, at least one.
+    pub replacements: Vec<Replacement<'a>>,
+}
+
+/// The answer to an [`Edit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditResult {
+    /// The document's handle.
+    pub document: u64,
+    /// The new revision.
+    pub revision: u64,
+}
+
+/// The input of a command (section 7.9). Without a document, its handle, the
+/// revision and the selection are 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Command<'a> {
+    /// The active document's handle.
+    pub document: u64,
+    /// Its revision.
+    pub revision: u64,
+    /// The fixed end of the selection.
+    pub anchor: u64,
+    /// The moving end of the selection: the caret.
+    pub head: u64,
+    /// The command's identifier.
+    pub command: &'a str,
+    /// A JSON object, or empty.
+    pub arguments: &'a str,
+}
+
+/// Reads one record, or a batch of them (section 7.3).
+///
+/// # Errors
+///
+/// A [`Refusal`] with the status of the first check that fails. For an item
+/// of a batch, the reason names its index.
+pub fn read_items<'a, T: Record<'a>>(bytes: &'a [u8]) -> Result<Items<T>, Refusal> {
+    if !bytes.starts_with(&BATCH) {
+        return Ok(Items {
+            items: vec![T::read(bytes)?],
+            batch: false,
+        });
+    }
+    let batch = View::new(bytes, BATCH, BATCH_SIZE, "the batch")?;
+    let count = batch.count(20, MAX_BATCH_COUNT)?;
+    if count == 0 {
+        return Err(batch.invalid("has no items"));
+    }
+    if bytes[16..20] != T::MAGIC {
+        return Err(batch.invalid("holds another type of record than this request takes"));
+    }
+    let mut items = Vec::new();
+    let mut at = BATCH_SIZE;
+    for index in 0..count {
+        let outside = || batch.refuse(Status::BadLength, "ends inside an item");
+        let place = bytes.get(at..).ok_or_else(outside)?;
+        let size = word(place, 8).filter(|&size| size >= HEADER_SIZE);
+        let size = size.ok_or_else(outside)?;
+        let item = place.get(..size).ok_or_else(outside)?;
+        items.push(T::read(item).map_err(|refusal| refusal.in_item(index))?);
+        let end = at + size;
+        at = end.next_multiple_of(8);
+        let padding = bytes
+            .get(end..at)
+            .ok_or_else(|| batch.refuse(Status::BadSize, "has a bad size"))?;
+        if padding.iter().any(|&byte| byte != 0) {
+            return Err(batch.invalid("has padding that is not 0"));
+        }
+    }
+    if at != bytes.len() {
+        return Err(batch.refuse(Status::BadSize, "has a bad size"));
+    }
+    Ok(Items { items, batch: true })
+}
+
+/// Writes a batch of written records of the type `magic`.
+#[must_use]
+pub fn write_batch(magic: [u8; 4], items: &[Vec<u8>]) -> Vec<u8> {
+    let mut writer = Writer::new(BATCH);
+    writer.bytes.extend(magic);
+    writer.word(items.len());
+    for item in items {
+        writer.bytes.extend(item);
+        let end = writer.bytes.len().next_multiple_of(8);
+        writer.bytes.resize(end, 0);
+    }
+    writer.finish()
+}
+
+impl Record<'_> for Range {
+    const MAGIC: [u8; 4] = *b"PRNG";
+
+    fn read(bytes: &[u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, RANGE_SIZE, "the range")?;
+        if bytes.len() != RANGE_SIZE {
+            return Err(view.refuse(Status::BadSize, "has a bad size"));
+        }
+        let range = Self {
+            document: view.long(16),
+            revision: view.long(24),
+            start: view.long(32),
+            end: view.long(40),
+        };
+        if range.start > range.end {
+            return Err(view.invalid("starts after it ends"));
+        }
+        Ok(range)
+    }
+}
+
+impl<'a> Record<'a> for Edit<'a> {
+    const MAGIC: [u8; 4] = *b"PEDT";
+
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, EDIT_SIZE, "the edit")?;
+        let count = view.count(32, MAX_EDIT_ENTRIES)?;
+        let data = EDIT_SIZE + count * EDIT_ENTRY_SIZE;
+        if data > bytes.len() {
+            return Err(view.refuse(Status::BadLength, "ends inside its entries"));
+        }
+        let entries = (EDIT_SIZE..data).step_by(EDIT_ENTRY_SIZE);
+        // All spans are checked before the first text (section 3.4).
+        let texts: Vec<&[u8]> = entries
+            .clone()
+            .map(|entry| view.span(entry + 16, data))
+            .collect::<Result<_, _>>()?;
+        let texts: Vec<&str> = texts
+            .into_iter()
+            .map(|text| view.utf8(text))
+            .collect::<Result<_, _>>()?;
+        if word(bytes, 36) != Some(0) {
+            return Err(view.invalid("has a reserved field that is not 0"));
+        }
+        if count == 0 {
+            return Err(view.invalid("has no entries"));
+        }
+        let edit = Self {
+            document: view.long(16),
+            base_revision: view.long(24),
+            replacements: entries
+                .zip(texts)
+                .map(|(entry, text)| Replacement {
+                    start: view.long(entry),
+                    end: view.long(entry + 8),
+                    text,
+                })
+                .collect(),
+        };
+        if edit.base_revision == 0 {
+            return Err(view.invalid("has base revision 0"));
+        }
+        let mut before = 0;
+        for (index, entry) in edit.replacements.iter().enumerate() {
+            if entry.start > entry.end {
+                return Err(view.invalid(&format!("has entry {index} that starts after it ends")));
+            }
+            if entry.start < before {
+                return Err(view.invalid(&format!(
+                    "has entry {index} that starts before the previous one ends"
+                )));
+            }
+            before = entry.end;
+        }
+        Ok(edit)
+    }
+}
+
+impl TextChunk<'_> {
+    /// The magic number of its header.
+    pub const MAGIC: [u8; 4] = *b"PTXT";
+    /// The size of a chunk without text.
+    pub const EMPTY_SIZE: usize = TEXT_CHUNK_SIZE;
+
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(Self::MAGIC);
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.long(self.start);
+        writer.long(self.start + self.text.len() as u64);
+        writer.long(self.length);
+        writer.span(TEXT_CHUNK_SIZE, self.text);
+        writer.bytes.extend(self.text.as_bytes());
+        writer.finish()
+    }
+}
+
+impl EditResult {
+    /// The magic number of its header.
+    pub const MAGIC: [u8; 4] = *b"PEDR";
+
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(Self::MAGIC);
+        writer.long(self.document);
+        writer.long(self.revision);
+        debug_assert_eq!(writer.bytes.len(), EDIT_RESULT_SIZE);
+        writer.finish()
+    }
+}
+
+impl Command<'_> {
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(*b"PCMD");
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.long(self.anchor);
+        writer.long(self.head);
+        writer.span(COMMAND_SIZE, self.command);
+        writer.span(COMMAND_SIZE + self.command.len(), self.arguments);
+        writer.bytes.extend(self.command.as_bytes());
+        writer.bytes.extend(self.arguments.as_bytes());
+        writer.finish()
+    }
+}
+
+/// The little-endian `u32` at `at`.
+fn word(bytes: &[u8], at: usize) -> Option<usize> {
+    let bytes = bytes.get(at..at.checked_add(4)?)?;
+    usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()
+}
+
+/// A record whose header is checked: its bytes hold at least the fixed part.
+struct View<'a> {
+    bytes: &'a [u8],
+    /// What the record is, for the messages.
+    what: &'static str,
+}
+
+impl<'a> View<'a> {
+    /// Steps 1 to 5 of section 3.4.
+    fn new(
+        bytes: &'a [u8],
+        magic: [u8; 4],
+        fixed: usize,
+        what: &'static str,
+    ) -> Result<Self, Refusal> {
+        let view = Self { bytes, what };
+        let size_error = || view.refuse(Status::BadSize, "has a bad size");
+        let header = bytes.get(..HEADER_SIZE).ok_or_else(size_error)?;
+        if header[..4] != magic {
+            return Err(view.refuse(Status::BadMagic, "has a wrong magic number"));
+        }
+        if header[4..6] != ABI_VERSION.to_le_bytes() {
+            return Err(view.refuse(Status::BadVersion, "has another ABI version"));
+        }
+        if header[6..8] != [0; 2] || header[12..] != [0; 4] {
+            return Err(view.invalid("has a reserved field that is not 0"));
+        }
+        if bytes.len() < fixed || word(bytes, 8) != Some(bytes.len()) {
+            return Err(size_error());
+        }
+        Ok(view)
+    }
+
+    fn refuse(&self, status: Status, reason: &str) -> Refusal {
+        Refusal::new(status, format!("{} {reason}", self.what))
+    }
+
+    fn invalid(&self, reason: &str) -> Refusal {
+        self.refuse(Status::InvalidArgument, reason)
+    }
+
+    /// Step 6: the count at `at`, at most `limit`.
+    fn count(&self, at: usize, limit: usize) -> Result<usize, Refusal> {
+        word(self.bytes, at)
+            .filter(|&count| count <= limit)
+            .ok_or_else(|| {
+                self.refuse(
+                    Status::LimitExceeded,
+                    &format!("has more than {limit} entries"),
+                )
+            })
+    }
+
+    /// The little-endian `u64` at `at`, which lies inside the fixed part or
+    /// an array that fits.
+    fn long(&self, at: usize) -> u64 {
+        let mut long = [0; 8];
+        long.copy_from_slice(&self.bytes[at..at + 8]);
+        u64::from_le_bytes(long)
+    }
+
+    /// Step 7: the bytes that the span at `at` names, which start at `data`
+    /// or later.
+    fn span(&self, at: usize, data: usize) -> Result<&'a [u8], Refusal> {
+        let bytes = match (word(self.bytes, at), word(self.bytes, at + 4)) {
+            (Some(0), Some(0)) => Some(&[][..]),
+            (Some(start), Some(length)) if start >= data && length > 0 => start
+                .checked_add(length)
+                .and_then(|end| self.bytes.get(start..end)),
+            _ => None,
+        };
+        bytes.ok_or_else(|| self.refuse(Status::BadLength, "names text outside its data"))
+    }
+
+    /// Step 8.
+    fn utf8(&self, text: &'a [u8]) -> Result<&'a str, Refusal> {
+        std::str::from_utf8(text)
+            .map_err(|_| self.refuse(Status::InvalidUtf8, "holds text that is not UTF-8"))
+    }
+}
+
+/// A record in the making. The host bounds what it writes by the message
+/// limit, so every length fits 32 bits.
+struct Writer {
+    bytes: Vec<u8>,
+}
+
+impl Writer {
+    fn new(magic: [u8; 4]) -> Self {
+        let mut bytes = magic.to_vec();
+        bytes.extend(ABI_VERSION.to_le_bytes());
+        // Flags, the size that `finish` sets, and the reserved field.
+        bytes.resize(HEADER_SIZE, 0);
+        Self { bytes }
+    }
+
+    fn word(&mut self, value: usize) {
+        self.bytes
+            .extend(u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes());
+    }
+
+    fn long(&mut self, value: u64) {
+        self.bytes.extend(value.to_le_bytes());
+    }
+
+    fn span(&mut self, start: usize, text: &str) {
+        self.word(if text.is_empty() { 0 } else { start });
+        self.word(text.len());
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        let size = u32::try_from(self.bytes.len()).unwrap_or(u32::MAX);
+        self.bytes[8..12].copy_from_slice(&size.to_le_bytes());
+        self.bytes
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,5 @@
-# The sample plugin's command, F5 (plan increment 4c, checklist item 10).
+# The sample plugin's command, F5, through the plugin ABI (plan increments 4c
+# and 9b, checklist item 10).
 # scripts/smoke.sh opens `abc مرحبا def` and `xyz` and places the compiled
 # sample plugin next to the binary. The plugin uppercases ASCII letters and
 # keeps every other byte; it runs only on the selection.
@@ -6,8 +7,19 @@
 key shift-end
 expect-selection 0 18
 key f5
-expect-selection 18 18
+expect-start ABC
+# The selection stays on the text.
+expect-selection 0 18
+# One undo step.
+key ctrl-z
+expect-start abc
+expect-unmodified
+expect-selection 0 18
+key f5
+expect-start ABC
 # Without a selection the command changes nothing.
+key right
+expect-selection 18 18
 key f5
 expect-selection 18 18
 key ctrl-s

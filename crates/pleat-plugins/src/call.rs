@@ -1,0 +1,528 @@
+//! One call into a plugin and the host functions it may use
+//! (`docs/abi/v1.md`, section 8). It works on byte slices and knows no
+//! runtime, so each adapter (WASM, native) gives a plugin the same rules.
+//!
+//! The effects of a call are staged in its [`Transaction`]; the host commits
+//! them only after the call succeeded (section 8.8).
+
+use std::ops::Range as ByteRange;
+use std::sync::Arc;
+
+use pleat_kernel::{Buffer, EditError, RopeStorage, TextStorage};
+use pleat_plugin_api::{
+    Edit, EditResult, Items, MAX_ERROR_LENGTH, MESSAGE_LIMIT, Range, Refusal, Status, TextChunk,
+    read_items, request, write_batch,
+};
+
+use crate::json;
+use crate::manifest::{Command, Fields, Manifest, bad, own_identifier};
+
+/// The size of a batch without items.
+const BATCH_SIZE: usize = 24;
+
+/// What a call may change, and nothing else changed yet.
+#[derive(Debug)]
+pub struct Transaction {
+    /// The active document; none during `activate`.
+    pub document: Option<Document>,
+    /// The commands it registered.
+    pub commands: Vec<Command>,
+}
+
+/// The active document as one call sees it: a snapshot with the staged edits.
+#[derive(Debug)]
+pub struct Document {
+    handle: u64,
+    /// The buffer's revision when the call began.
+    base: u64,
+    text: RopeStorage,
+    /// The staged replacements, each in the text after the ones before it.
+    staged: Vec<(ByteRange<usize>, String)>,
+}
+
+impl Document {
+    pub fn new(handle: u64, buffer: &Buffer) -> Self {
+        Self {
+            handle,
+            base: buffer.revision(),
+            text: buffer.storage().clone(),
+            staged: Vec::new(),
+        }
+    }
+
+    /// The revision the call sees. The ABI's revisions are never 0 and the
+    /// buffer's start there, so they are one higher. All staged edits
+    /// together become one new revision.
+    pub fn revision(&self) -> u64 {
+        self.base + 1 + u64::from(!self.staged.is_empty())
+    }
+
+    /// Applies the staged edits to the buffer as one undo step, unless the
+    /// buffer changed since the call began.
+    pub fn commit(self, buffer: &mut Buffer) -> Result<(), Refusal> {
+        if buffer.revision() != self.base {
+            return Err(Refusal::new(
+                Status::StaleRevision,
+                "the document changed while the plugin ran".to_owned(),
+            ));
+        }
+        buffer
+            .replace_all(self.staged)
+            .map_err(|error| Refusal::new(Status::Internal, error.to_string()))
+    }
+
+    /// Checks the handle and the revision of a request.
+    fn check(&self, handle: u64, revision: u64) -> Result<(), Refusal> {
+        if handle != self.handle {
+            return Err(stale_document());
+        }
+        if revision != self.revision() {
+            return Err(Refusal::new(
+                Status::StaleRevision,
+                format!(
+                    "revision {revision} is not the current one, {}",
+                    self.revision()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `offset` if it is a character boundary of the text.
+    fn boundary(&self, offset: u64) -> Result<usize, Refusal> {
+        let invalid = |error: &EditError| Refusal::new(Status::InvalidArgument, error.to_string());
+        let len = self.text.len();
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        if offset > len {
+            return Err(invalid(&EditError::OutOfBounds { offset, len }));
+        }
+        if !self.text.is_char_boundary(offset) {
+            return Err(invalid(&EditError::NotCharBoundary { offset }));
+        }
+        Ok(offset)
+    }
+
+    /// The chunk that answers `range` with at most `room` bytes of text.
+    fn read(&self, range: &Range, room: usize) -> Result<Vec<u8>, Refusal> {
+        let start = self.boundary(range.start)?;
+        let end = usize::try_from(range.end).unwrap_or(usize::MAX);
+        let mut end = end.min(self.text.len()).min(start.saturating_add(room));
+        while !self.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let chunk = TextChunk {
+            document: self.handle,
+            revision: self.revision(),
+            start: range.start,
+            length: self.text.len() as u64,
+            text: &self.text.slice(start..end),
+        };
+        Ok(chunk.write())
+    }
+
+    /// The replacements of `edit`, from the last to the first, so each is
+    /// right in the text after the ones before it.
+    fn replacements(&self, edit: &Edit) -> Result<Vec<(ByteRange<usize>, String)>, Refusal> {
+        self.check(edit.document, edit.base_revision)?;
+        let entries = edit.replacements.iter().rev();
+        entries
+            .map(|entry| {
+                let range = self.boundary(entry.start)?..self.boundary(entry.end)?;
+                Ok((range, entry.text.to_owned()))
+            })
+            .collect()
+    }
+
+    /// Stages checked replacements. One that keeps the text as it was stages
+    /// nothing, as in the buffer, so the revision is the one after a commit.
+    fn stage(&mut self, replacements: Vec<(ByteRange<usize>, String)>) -> EditResult {
+        for (range, text) in replacements {
+            if self.text.slice(range.clone()) != text {
+                self.text.splice(range.clone(), &text);
+                self.staged.push((range, text));
+            }
+        }
+        EditResult {
+            document: self.handle,
+            revision: self.revision(),
+        }
+    }
+}
+
+fn stale_document() -> Refusal {
+    Refusal::new(
+        Status::StaleHandle,
+        "the document handle is not valid".to_owned(),
+    )
+}
+
+/// One call into a plugin. Each host function checks the call handle, so a
+/// handle that the plugin kept from an earlier call is refused.
+#[derive(Debug)]
+pub struct Call {
+    handle: u64,
+    manifest: Arc<Manifest>,
+    /// The commands registered before this call.
+    registered: Vec<Command>,
+    input: Vec<u8>,
+    transaction: Transaction,
+    /// The result of the last request, if it succeeded.
+    result: Option<Vec<u8>>,
+    /// Why the last request failed.
+    failure: Option<Refusal>,
+    /// The message that the plugin set.
+    message: Option<String>,
+    exhausted: bool,
+}
+
+/// How a host function ends: a number for the plugin, or a refusal.
+pub type Answer<T> = Result<T, Refusal>;
+
+impl Call {
+    pub const fn new(
+        handle: u64,
+        manifest: Arc<Manifest>,
+        registered: Vec<Command>,
+        input: Vec<u8>,
+        document: Option<Document>,
+    ) -> Self {
+        Self {
+            handle,
+            manifest,
+            registered,
+            input,
+            transaction: Transaction {
+                document,
+                commands: Vec::new(),
+            },
+            result: None,
+            failure: None,
+            message: None,
+            exhausted: false,
+        }
+    }
+
+    pub const fn handle(&self) -> u64 {
+        self.handle
+    }
+
+    pub const fn input_length(&self) -> usize {
+        self.input.len()
+    }
+
+    /// Whether the plugin exhausted a limit, which fails the call whatever
+    /// it returns.
+    pub const fn exhausted(&self) -> bool {
+        self.exhausted
+    }
+
+    /// Ends the call: its staged effects and the message the plugin set.
+    pub fn finish(self) -> (Transaction, Option<String>) {
+        (self.transaction, self.message)
+    }
+
+    fn check(&self, call: u64) -> Answer<()> {
+        if call == self.handle {
+            Ok(())
+        } else {
+            Err(stale_call())
+        }
+    }
+
+    /// `input_read`: how many bytes it copied.
+    pub fn input_read(&self, call: u64, offset: usize, buffer: &mut [u8]) -> Answer<usize> {
+        self.check(call)?;
+        copy_from(&self.input, offset, buffer)
+    }
+
+    /// `result_read`: how many bytes it copied.
+    pub fn result_read(&self, call: u64, offset: usize, buffer: &mut [u8]) -> Answer<usize> {
+        self.check(call)?;
+        let result = self.result.as_ref().ok_or_else(|| {
+            Refusal::new(
+                Status::NotFound,
+                "no request succeeded in this call".to_owned(),
+            )
+        })?;
+        copy_from(result, offset, buffer)
+    }
+
+    /// `output_write`. The host makes no invocation with an output yet
+    /// (section 8.6), so it is always refused.
+    pub fn output_write(&self, call: u64) -> Answer<()> {
+        self.check(call)?;
+        Err(Refusal::new(
+            Status::InvalidArgument,
+            "this call has no output".to_owned(),
+        ))
+    }
+
+    /// `error_set`.
+    pub fn error_set(&mut self, call: u64, message: &[u8]) -> Answer<()> {
+        self.check(call)?;
+        if message.len() > MAX_ERROR_LENGTH {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("the message is longer than {MAX_ERROR_LENGTH} bytes"),
+            ));
+        }
+        self.message = Some(protocol_text(message)?.to_owned());
+        Ok(())
+    }
+
+    /// `error_get`: the whole length of the message, which is copied only if
+    /// it fits `buffer`.
+    pub fn error_get(&self, call: u64, buffer: &mut [u8]) -> Answer<usize> {
+        self.check(call)?;
+        let message = self.failure.as_ref().map(Refusal::to_string);
+        let message = message.unwrap_or_default();
+        if let Some(place) = buffer.get_mut(..message.len()) {
+            place.copy_from_slice(message.as_bytes());
+        }
+        Ok(message.len())
+    }
+
+    /// `is_cancelled`. Nothing cancels a command while it runs: the host
+    /// waits for it.
+    pub fn is_cancelled(&self, call: u64) -> Answer<bool> {
+        self.check(call).map(|()| false)
+    }
+
+    /// `log`. The message is checked and dropped: Pleat has no local log
+    /// before plan increment 14 (R-040).
+    pub fn log(&self, call: u64, level: u32, message: &[u8]) -> Answer<()> {
+        self.check(call)?;
+        if !(1..=4).contains(&level) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                format!("there is no log level {level}"),
+            ));
+        }
+        protocol_text(message).map(drop)
+    }
+
+    /// `request`: the length of the result.
+    pub fn request(&mut self, call: u64, kind: u32, input: &[u8]) -> Answer<usize> {
+        self.check(call)?;
+        self.result = None;
+        self.failure = None;
+        match self.answer(kind, input) {
+            Ok(result) => Ok(self.result.insert(result).len()),
+            Err(refusal) => Err(self.failure.insert(refusal).clone()),
+        }
+    }
+
+    fn answer(&mut self, kind: u32, input: &[u8]) -> Answer<Vec<u8>> {
+        if input.len() > MESSAGE_LIMIT {
+            self.exhausted = true;
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("the input of a request is longer than {MESSAGE_LIMIT} bytes"),
+            ));
+        }
+        match kind {
+            request::TEXT_READ => {
+                self.grant("document.read")?;
+                self.text_read(input)
+            }
+            request::EDIT => {
+                self.grant("document.edit")?;
+                self.edit(input)
+            }
+            request::REGISTER => self.register(input),
+            // The other kinds of API 0.1 come with plan increments 10 and 11.
+            _ => {
+                if let Some(capability) = capability(kind) {
+                    self.grant(capability)?;
+                }
+                Err(Refusal::new(
+                    Status::Unsupported,
+                    format!("this Pleat has no request {kind:#06x}"),
+                ))
+            }
+        }
+    }
+
+    /// Checks that the manifest declares `capability`. What it declares is
+    /// granted until configuration does that (plan increment 10, R-014).
+    fn grant(&self, capability: &str) -> Answer<()> {
+        let declared = &self.manifest.capabilities;
+        if declared.iter().any(|declared| declared == capability) {
+            Ok(())
+        } else {
+            Err(Refusal::new(
+                Status::Denied,
+                format!("the manifest does not declare `{capability}`"),
+            ))
+        }
+    }
+
+    fn text_read(&self, input: &[u8]) -> Answer<Vec<u8>> {
+        let Items { items, batch } = read_items::<Range>(input)?;
+        let in_batch = |index| move |refusal: Refusal| item(batch, index, refusal);
+        let document = self.transaction.document.as_ref();
+        for (index, range) in items.iter().enumerate() {
+            let document = document.ok_or_else(stale_document);
+            document
+                .and_then(|document| {
+                    // Revision 0 asks for the one the call sees.
+                    let revision = match range.revision {
+                        0 => document.revision(),
+                        revision => revision,
+                    };
+                    document.check(range.document, revision)
+                })
+                .map_err(in_batch(index))?;
+        }
+        let document = document.ok_or_else(stale_document)?;
+        // Every item gets its fixed part; the text shares the rest in order.
+        // The fixed parts always fit: a batch has at most 4,096 items.
+        let fixed = if batch { BATCH_SIZE } else { 0 } + items.len() * TextChunk::EMPTY_SIZE;
+        let mut room = MESSAGE_LIMIT.saturating_sub(fixed);
+        let mut chunks = Vec::new();
+        for (index, range) in items.iter().enumerate() {
+            let chunk = document.read(range, room).map_err(in_batch(index))?;
+            // The padding of an item counts too. In a batch, the room is a
+            // multiple of 8 before each item, so it always fits.
+            let text = chunk.len() - TextChunk::EMPTY_SIZE;
+            room = room.saturating_sub(text.next_multiple_of(8));
+            chunks.push(chunk);
+        }
+        Ok(answer_items(batch, TextChunk::MAGIC, chunks))
+    }
+
+    fn edit(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let Items { items, batch } = read_items::<Edit>(input)?;
+        for (index, edit) in items.iter().enumerate() {
+            let before = &items[..index];
+            if before.iter().any(|other| other.document == edit.document) {
+                let twice = "an earlier item edits the same document".to_owned();
+                return Err(Refusal::new(Status::InvalidArgument, twice).in_item(index));
+            }
+        }
+        // All items are checked before the first one is staged.
+        let document = self.transaction.document.as_mut();
+        let document = document.ok_or_else(|| item(batch, 0, stale_document()))?;
+        let mut checked = Vec::new();
+        for (index, edit) in items.iter().enumerate() {
+            let replacements = document.replacements(edit);
+            checked.push(replacements.map_err(|refusal| item(batch, index, refusal))?);
+        }
+        let results = checked
+            .into_iter()
+            .map(|replacements| document.stage(replacements).write());
+        Ok(answer_items(batch, EditResult::MAGIC, results.collect()))
+    }
+
+    fn register(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let mut fields = Fields::new("the input of `register`", json::parse(utf8(input)?)?);
+        let point = fields.string("point")?;
+        let capabilities: &[&str] = match point.as_str() {
+            "command" => &["commands.register"],
+            "highlighter" => &["document.read"],
+            "transform" => &["document.read", "document.edit"],
+            "panel" | "surface" => &["ui.render"],
+            "service" => &["services.provide"],
+            _ => &[],
+        };
+        for capability in capabilities {
+            self.grant(capability)?;
+        }
+        // The other extension points come with plan increments 10 and 11.
+        if point != "command" {
+            return Err(Refusal::new(
+                Status::Unsupported,
+                format!("this Pleat has no extension point {point:?}"),
+            ));
+        }
+        let id = own_identifier(&self.manifest.id, fields.string("id")?)?;
+        let title = fields.string("title")?;
+        // Checked only: shortcuts come with the shell (plan increment 12).
+        match fields.optional("shortcut") {
+            None | Some(json::Value::String(_)) => {}
+            Some(_) => return Err(bad("`shortcut` is not a string".to_owned())),
+        }
+        fields.end()?;
+        let staged = &mut self.transaction.commands;
+        if self.registered.iter().chain(&*staged).any(|c| c.id == id) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                format!("the command {id:?} is registered already"),
+            ));
+        }
+        staged.push(Command { id, title });
+        Ok(b"{}".to_vec())
+    }
+}
+
+/// The refusal of a call handle that is not the running call's.
+pub fn stale_call() -> Refusal {
+    Refusal::new(
+        Status::StaleHandle,
+        "the call handle is not valid".to_owned(),
+    )
+}
+
+/// The capability of a request kind that the host does not answer yet.
+const fn capability(kind: u32) -> Option<&'static str> {
+    match kind {
+        request::SURFACE_UPDATE => Some("ui.render"),
+        request::SERVICE_FIND | request::SERVICE_CALL => Some("services.call"),
+        request::EVENT_SUBSCRIBE => Some("events.subscribe"),
+        request::EVENT_PUBLISH => Some("events.publish"),
+        request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
+        _ => None,
+    }
+}
+
+/// `refusal`, with the index of its item if the input is a batch.
+fn item(batch: bool, index: usize, refusal: Refusal) -> Refusal {
+    if batch {
+        refusal.in_item(index)
+    } else {
+        refusal
+    }
+}
+
+/// The result of a request that takes one record or a batch.
+fn answer_items(batch: bool, magic: [u8; 4], items: Vec<Vec<u8>>) -> Vec<u8> {
+    if batch {
+        write_batch(magic, &items)
+    } else {
+        items.into_iter().next().unwrap_or_default()
+    }
+}
+
+/// Copies what `buffer` holds of `source` from `offset` on.
+fn copy_from(source: &[u8], offset: usize, buffer: &mut [u8]) -> Answer<usize> {
+    let rest = source.get(offset..).ok_or_else(|| {
+        Refusal::new(
+            Status::BadLength,
+            format!("offset {offset} is past the end ({} bytes)", source.len()),
+        )
+    })?;
+    let length = rest.len().min(buffer.len());
+    buffer[..length].copy_from_slice(&rest[..length]);
+    Ok(length)
+}
+
+fn utf8(bytes: &[u8]) -> Answer<&str> {
+    std::str::from_utf8(bytes)
+        .map_err(|_| Refusal::new(Status::InvalidUtf8, "the text is not UTF-8".to_owned()))
+}
+
+/// Text that is not a document's: no byte order mark and no U+0000 (section
+/// 3.3).
+fn protocol_text(bytes: &[u8]) -> Answer<&str> {
+    let text = utf8(bytes)?;
+    if text.starts_with('\u{feff}') || text.contains('\0') {
+        return Err(Refusal::new(
+            Status::InvalidArgument,
+            "the text has a byte order mark or a U+0000".to_owned(),
+        ));
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests;

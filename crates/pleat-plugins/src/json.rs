@@ -9,7 +9,7 @@ use std::fmt;
 
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 
-use crate::{Refusal, Status};
+use pleat_plugin_api::{Refusal, Status};
 
 /// The most levels a message may nest, the top object included.
 const MAX_DEPTH: usize = 64;
@@ -198,7 +198,7 @@ fn without_nul<E: Error>(text: String) -> Result<String, E> {
 #[cfg(test)]
 mod tests {
     use super::{Value, parse};
-    use crate::Status;
+    use pleat_plugin_api::Status;
 
     fn status(json: &str) -> Option<Status> {
         parse(json).err().map(|refusal| refusal.status())

@@ -2,21 +2,14 @@
 //! without running it (`docs/abi/v1.md`, sections 2, 6, 11.2 and 13; R-015,
 //! R-020).
 
-use std::fmt;
-
+use pleat_plugin_api::{ABI_VERSION, API_VERSION as API, MAX_ID_LENGTH, Refusal, Status};
 use semver::{Version, VersionReq};
 
 use crate::json::{self, Object, Value};
 use crate::section;
 
-/// The ABI version the host supports.
-const ABI: i64 = 1;
-/// The plugin API version of the host, major and minor.
-const API: (u64, u64) = (0, 1);
 /// The most bytes of an identifier or a plugin's name.
-const MAX_NAME: usize = 128;
-/// The most bytes of an error message (section 6).
-const MAX_MESSAGE: usize = 4_096;
+const MAX_NAME: usize = MAX_ID_LENGTH;
 /// The capability names (section 13).
 const CAPABILITIES: [&str; 17] = [
     "document.read",
@@ -37,59 +30,6 @@ const CAPABILITIES: [&str; 17] = [
     "storage.private",
     "network.http",
 ];
-
-/// The status that the ABI gives to a reason for a refusal (section 4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    /// A value breaks a rule of the ABI.
-    InvalidArgument,
-    /// A wrong magic number.
-    BadMagic,
-    /// Another ABI version in a record's header.
-    BadVersion,
-    /// A record's size is too small or larger than the bytes present.
-    BadSize,
-    /// An offset or length points outside its record or file.
-    BadLength,
-    /// Text that is not UTF-8.
-    InvalidUtf8,
-    /// Another ABI or API version, or another kind of file.
-    Incompatible,
-    /// A length or depth is over its limit.
-    LimitExceeded,
-    /// The JSON breaks the rules of the ABI or the manifest.
-    BadJson,
-}
-
-/// Why the host refuses a plugin before any of its code loads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
-    status: Status,
-    reason: String,
-}
-
-impl Refusal {
-    /// The reason can quote the plugin's file, so it is cut to the limit of
-    /// a message.
-    pub(crate) fn new(status: Status, mut reason: String) -> Self {
-        reason.truncate(reason.floor_char_boundary(MAX_MESSAGE));
-        Self { status, reason }
-    }
-
-    /// The ABI's status for it.
-    #[must_use]
-    pub const fn status(&self) -> Status {
-        self.status
-    }
-}
-
-impl fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.reason)
-    }
-}
-
-impl std::error::Error for Refusal {}
 
 /// A dependency on another plugin (R-019).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,7 +153,7 @@ impl Manifest {
     }
 }
 
-fn bad(reason: String) -> Refusal {
+pub fn bad(reason: String) -> Refusal {
     Refusal::new(Status::BadJson, reason)
 }
 
@@ -225,18 +165,18 @@ fn too_long(what: &str) -> Refusal {
 }
 
 /// The keys of an object that were not read yet.
-struct Fields {
+pub struct Fields {
     /// What the object is, for the messages.
     of: &'static str,
     left: Object,
 }
 
 impl Fields {
-    const fn new(of: &'static str, left: Object) -> Self {
+    pub const fn new(of: &'static str, left: Object) -> Self {
         Self { of, left }
     }
 
-    fn optional(&mut self, key: &str) -> Option<Value> {
+    pub fn optional(&mut self, key: &str) -> Option<Value> {
         let index = self.left.iter().position(|(name, _)| name == key)?;
         Some(self.left.swap_remove(index).1)
     }
@@ -246,7 +186,7 @@ impl Fields {
             .ok_or_else(|| bad(format!("{} has no `{key}`", self.of)))
     }
 
-    fn string(&mut self, key: &str) -> Result<String, Refusal> {
+    pub fn string(&mut self, key: &str) -> Result<String, Refusal> {
         match self.required(key)? {
             Value::String(text) => Ok(text),
             _ => Err(bad(format!("`{key}` of {} is not a string", self.of))),
@@ -254,7 +194,7 @@ impl Fields {
     }
 
     /// Refuses the keys that nobody read: a typo fails loudly.
-    fn end(self) -> Result<(), Refusal> {
+    pub fn end(self) -> Result<(), Refusal> {
         match self.left.first() {
             None => Ok(()),
             Some((key, _)) => Err(bad(format!("{} has an unknown key {key:?}", self.of))),
@@ -274,10 +214,10 @@ fn check_versions(manifest: &Object) -> Result<(), Refusal> {
     let Value::Integer(abi) = get("abi")? else {
         return Err(bad("`abi` of the manifest is not an integer".to_owned()));
     };
-    if *abi != ABI {
+    if *abi != i64::from(ABI_VERSION) {
         return Err(Refusal::new(
             Status::Incompatible,
-            format!("it needs plugin ABI {abi}, but this Pleat has {ABI}"),
+            format!("it needs plugin ABI {abi}, but this Pleat has {ABI_VERSION}"),
         ));
     }
     let api = match get("api")? {
@@ -329,6 +269,19 @@ fn identifier(text: String) -> Result<String, Refusal> {
     }
 }
 
+/// An identifier of the plugin's own: it starts with the plugin's and a dot.
+pub fn own_identifier(plugin: &str, id: String) -> Result<String, Refusal> {
+    let id = identifier(id)?;
+    if id
+        .strip_prefix(plugin)
+        .is_some_and(|rest| rest.starts_with('.'))
+    {
+        Ok(id)
+    } else {
+        Err(bad(format!("{id:?} does not start with \"{plugin}.\"")))
+    }
+}
+
 fn version(text: &str) -> Result<Version, Refusal> {
     Version::parse(text).map_err(|error| bad(format!("{text:?} is not a version: {error}")))
 }
@@ -362,24 +315,12 @@ fn dependency(object: Object) -> Result<Dependency, Refusal> {
 }
 
 fn contributions(plugin: &str, object: Object) -> Result<(Vec<Command>, Vec<Service>), Refusal> {
-    // A plugin's own identifiers start with its identifier and a dot.
-    let own = |id: String| {
-        let id = identifier(id)?;
-        if id
-            .strip_prefix(plugin)
-            .is_some_and(|rest| rest.starts_with('.'))
-        {
-            Ok(id)
-        } else {
-            Err(bad(format!("{id:?} does not start with \"{plugin}.\"")))
-        }
-    };
     let mut fields = Fields::new("`contributes`", object);
     let commands = objects("commands", fields.optional("commands"))?
         .into_iter()
         .map(|object| {
             let mut fields = Fields::new("a command", object);
-            let id = own(fields.string("id")?)?;
+            let id = own_identifier(plugin, fields.string("id")?)?;
             let title = fields.string("title")?;
             fields.end()?;
             Ok(Command { id, title })
@@ -389,7 +330,7 @@ fn contributions(plugin: &str, object: Object) -> Result<(Vec<Command>, Vec<Serv
         .into_iter()
         .map(|object| {
             let mut fields = Fields::new("a service", object);
-            let id = own(fields.string("id")?)?;
+            let id = own_identifier(plugin, fields.string("id")?)?;
             let version = version(&fields.string("version")?)?;
             fields.end()?;
             Ok(Service { id, version })

@@ -255,7 +255,11 @@ Needs OK: none expected. serde and serde_json become dependencies of a shipped c
 
 #### 9b. A WASM plugin runs its command through ABI v1 (R-012, R-013, R-021)
 Depends on: 9a
-The host functions, `activate`, `register` of a command, `text_read` and `edit` with staged, all-or-nothing effects replace the prototype interface; the sample plugin is ported. Each record reader comes with its malformed payloads (the `bad-*` goldens) and the same damage test as 9a.
+Tests first: the records that the host writes (command, text chunk, edit result, batch) equal the golden payloads byte for byte; the ones it reads (range, edit, and batches of them) read back, and each malformed golden of these types, each broken rule, every length and every byte value is refused without a panic; staged edits are one undo step at the revision that `edit` returned, and a trap, an error status or an exhausted message limit after an edit leaves the buffer as it was; the first revision is not 0; stale call and document handles, another plugin's handle, an undeclared capability and a request that comes later are refused; every place outside the plugin's memory gives `PLEAT_ERR_BAD_LENGTH`; another import, a wrong type, a missing export, a start function and a second memory are refused.
+Work: `pleat-plugin-api`, a crate without dependencies, holds the statuses, limits and records; `pleat-plugins` answers the host functions on byte slices, so 9d's native adapter shares the rules, with Wasmi behind the internal runtime trait; `pleat-kernel` gets `replace_all`, several replacements as one undo step and one revision; the sample plugin is ported. The selection keeps its place through a plugin's edit (`docs/abi/v1.md` 7.6), so it now stays on the uppercased text.
+Not in 9b: a declared capability counts as granted, and fuel, memory and table limits, cancellation, settings, services, events and jobs come with increment 10; surfaces and the other extension points with 11; the local log with 14, so `log` checks its message and drops it; `deactivate` is a required export that 9e calls first. The goldens `bad-span`, `bad-utf8` and `bad-empty-span` are records that only plugins read, so their reader comes with the SDK (11); the same faults in an edit are tested here.
+Verification: `cargo test -p pleat-kernel -p pleat-plugin-api -p pleat-plugins`; `scripts/check-api-deps.sh` (AC-013); the smoke cases `plugin` and `plugin-refused`; the size and instruction gates; the Windows gate on the notebook.
+Needs OK: none.
 
 #### 9c. Only a trusted plugin loads (R-025)
 Depends on: 9a
