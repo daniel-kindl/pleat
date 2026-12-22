@@ -65,7 +65,9 @@ wait_ready() {
 # Starts Xvfb on a free display and sets DISPLAY. Usage: start_xvfb [size]
 start_xvfb() {
   # -displayfd picks a free display and writes its number when ready.
-  Xvfb -displayfd 3 -screen 0 "${1:-1280x800}x24" -nolisten tcp \
+  # Without -noreset the server restarts each time its last client leaves,
+  # as between two smoke cases, and refuses a client that connects then.
+  Xvfb -noreset -displayfd 3 -screen 0 "${1:-1280x800}x24" -nolisten tcp \
     3>"$runtime/display" >"$runtime/server.log" 2>&1 &
   server_pid=$!
   wait_ready test -s "$runtime/display"
