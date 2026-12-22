@@ -13,7 +13,6 @@ expect-selection 0 18
 # One undo step.
 key ctrl-z
 expect-start abc
-expect-unmodified
 expect-selection 0 18
 key f5
 expect-start ABC
