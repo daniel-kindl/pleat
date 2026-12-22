@@ -35,7 +35,7 @@ whole criterion is checked.
 | AC-022 | Initial | fault injection | NOT RUN | | |
 | AC-023 | Initial | clean-environment SDK E2E | NOT RUN | | |
 | AC-024a | Initial | offline E2E | NOT RUN | | |
-| AC-025 | Initial | security fixtures | NOT RUN | | |
+| AC-025 | Initial | security fixtures | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 9c), with a WASM plugin: a modified file does not load, and the window says why; under `signed`, a file without a signature, by an unknown publisher or with a signature of another file does not load. Native trust comes with 9d and the wording for digest-only trust with increment 12 | plan increment 9c | `cargo test -p pleat-plugins`; smoke case plugin-modified |
 | AC-026 | Initial | configuration tests | NOT RUN | | |
 | AC-027 | Initial | reload E2E | NOT RUN | | |
 | AC-028 | Initial | workspace E2E | NOT RUN | | |

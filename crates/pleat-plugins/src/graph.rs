@@ -14,6 +14,8 @@ pub enum Unavailable {
     Duplicate,
     /// Configuration disables it.
     Disabled,
+    /// Its file is not trusted (R-025).
+    Untrusted,
     /// Its version is not one that the manifest asks for.
     Version {
         /// What the manifest asks for.
@@ -31,6 +33,7 @@ impl fmt::Display for Unavailable {
             Self::Missing => formatter.write_str("is not installed"),
             Self::Duplicate => formatter.write_str("is installed more than once"),
             Self::Disabled => formatter.write_str("is disabled"),
+            Self::Untrusted => formatter.write_str("is not trusted"),
             Self::Version { needed, found } => {
                 write!(formatter, "has version {found}, but {needed} is needed")
             }
@@ -104,16 +107,20 @@ pub struct Graph {
     pub problems: Vec<(usize, DependencyProblem)>,
 }
 
+/// A plugin and why it may not start, apart from its dependencies.
+pub type Node<'a> = (&'a Manifest, Option<Unavailable>);
+
 /// An edge to a plugin that is there and has a version that will do.
 struct Edge {
     to: usize,
     optional: bool,
 }
 
-/// Resolves the dependencies of `plugins`, each with whether it is enabled.
-pub fn resolve(plugins: &[(&Manifest, bool)]) -> Graph {
+/// Resolves the dependencies of `plugins`, each with why it may not start
+/// whatever its dependencies are, if there is a reason.
+pub fn resolve(plugins: &[Node<'_>]) -> Graph {
     let mut problems = Vec::new();
-    let mut may_start: Vec<bool> = plugins.iter().map(|(_, enabled)| *enabled).collect();
+    let mut may_start: Vec<bool> = plugins.iter().map(|(_, out)| out.is_none()).collect();
     for (index, (manifest, _)) in plugins.iter().enumerate() {
         if named(plugins, &manifest.id).len() > 1 {
             may_start[index] = false;
@@ -201,7 +208,7 @@ pub fn resolve(plugins: &[(&Manifest, bool)]) -> Graph {
 }
 
 /// The plugins with the identifier `id`.
-fn named(plugins: &[(&Manifest, bool)], id: &str) -> Vec<usize> {
+fn named(plugins: &[Node<'_>], id: &str) -> Vec<usize> {
     let all = plugins.iter().enumerate();
     all.filter(|(_, (manifest, _))| manifest.id == id)
         .map(|(index, _)| index)
@@ -211,7 +218,7 @@ fn named(plugins: &[(&Manifest, bool)], id: &str) -> Vec<usize> {
 /// The edges that could be used, of the plugins that may start. A plugin
 /// with another required dependency may not start.
 fn connect(
-    plugins: &[(&Manifest, bool)],
+    plugins: &[Node<'_>],
     may_start: &mut [bool],
     problems: &mut Vec<(usize, DependencyProblem)>,
 ) -> Vec<Vec<Edge>> {
@@ -227,7 +234,7 @@ fn connect(
             let optional = dependency.optional;
             let reason = match named(plugins, &dependency.id)[..] {
                 [] => Unavailable::Missing,
-                [to] if !plugins[to].1 => Unavailable::Disabled,
+                [to] if let Some(reason) = &plugins[to].1 => reason.clone(),
                 [to] if dependency.version.matches(&plugins[to].0.version) => {
                     usable.push(Edge { to, optional });
                     continue;
