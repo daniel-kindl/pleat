@@ -205,14 +205,14 @@ EXPORT pleat_status pleat_plugin_v1_entry(const pleat_host_v1 *host_table,
   static struct {
     pleat_plugin_v1 table;
     void *later;
-  } plugin = {{{PLEAT_MAGIC_PLUGIN_TABLE, PLEAT_ABI_VERSION, 0,
-                sizeof(pleat_plugin_v1), 0},
-               fixture_activate,
-               fixture_deactivate,
-               fixture_invoke},
-              NULL};
+  } entry = {{{PLEAT_MAGIC_PLUGIN_TABLE, PLEAT_ABI_VERSION, 0,
+               sizeof(pleat_plugin_v1), 0},
+              fixture_activate,
+              fixture_deactivate,
+              fixture_invoke},
+             NULL};
   host = host_table;
-  *out_plugin = &plugin.table;
+  *out_plugin = &entry.table;
   switch (mode()) {
   case 1:
     return PLEAT_ERR_INTERNAL;
@@ -220,24 +220,24 @@ EXPORT pleat_status pleat_plugin_v1_entry(const pleat_host_v1 *host_table,
     *out_plugin = NULL;
     break;
   case 3:
-    plugin.table.header.magic = PLEAT_MAGIC_HOST_TABLE;
+    entry.table.header.magic = PLEAT_MAGIC_HOST_TABLE;
     break;
   case 4:
-    plugin.table.header.version = 2;
+    entry.table.header.version = 2;
     break;
   case 5:
-    plugin.table.header.size -= 1;
+    entry.table.header.size -= 1;
     break;
   case 6:
-    plugin.table.invoke = NULL;
+    entry.table.invoke = NULL;
     break;
   case 7: /* No call runs, so no handle is valid. */
     return host->is_cancelled(1);
   case 8:
-    plugin.table.header.size = sizeof(plugin);
+    entry.table.header.size = sizeof(entry);
     break;
   case 9:
-    plugin.table.header.flags = 1;
+    entry.table.header.flags = 1;
     break;
   default:
     break;

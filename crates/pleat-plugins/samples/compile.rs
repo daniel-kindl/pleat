@@ -49,7 +49,8 @@ pub fn c_library(source: &Path, out: &Path) -> Result<(), String> {
             .arg(format!("/Fe{}", out.display()));
     } else {
         command
-            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+            .args(["-std=c11", "-Wall", "-Wextra", "-Wshadow"])
+            .args(["-Werror", "-pedantic"])
             .args(["-shared", "-fPIC", "-fvisibility=hidden", "-pthread", "-I"])
             .arg(include)
             .arg(source)
