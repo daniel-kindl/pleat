@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, change};
+use super::{Change, FileWatch, Known, Stamp, canonical, change};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -382,4 +382,42 @@ fn a_fifo_in_place_of_the_file_is_not_read() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("a FIFO was read"))?;
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     fs::remove_dir_all(root)
+}
+
+#[test]
+fn every_spelling_of_a_file_has_one_canonical_path() -> io::Result<()> {
+    let root = folder("canonical")?;
+    fs::create_dir(root.join("sub"))?;
+    // Also while the file does not exist, as for a new document.
+    for name in ["there.txt", "missing.txt"] {
+        let file = root.join(name);
+        if name == "there.txt" {
+            fs::write(&file, "text")?;
+        }
+        let path = canonical(&file);
+        assert!(path.is_absolute(), "{}", path.display());
+        assert_eq!(canonical(&root.join("sub").join("..").join(name)), path);
+        assert_ne!(canonical(&root.join("other.txt")), path);
+        #[cfg(windows)]
+        assert_eq!(canonical(&root.join(name.to_uppercase())), path);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&root, root.join("link"))?;
+        for name in ["there.txt", "missing.txt"] {
+            assert_eq!(
+                canonical(&root.join("link").join(name)),
+                canonical(&root.join(name))
+            );
+        }
+        std::os::unix::fs::symlink(root.join("there.txt"), root.join("linked.txt"))?;
+        assert_eq!(
+            canonical(&root.join("linked.txt")),
+            canonical(&root.join("there.txt"))
+        );
+    }
+    // Without its folder there is nothing to resolve.
+    let lost = root.join("gone").join("a.txt");
+    assert_eq!(canonical(&lost), lost);
+    fs::remove_dir_all(&root)
 }

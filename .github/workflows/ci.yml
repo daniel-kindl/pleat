@@ -116,6 +116,15 @@ jobs:
       - name: Compile the sample plugin
         run: cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
 
+      # AC-047: another user gets nothing through the single-instance
+      # endpoint. The runner is thrown away, and its second user with it.
+      - name: Check the endpoint against another user
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          cargo build --release --locked -p pleat-instance --example hold
+          sudo useradd --no-create-home pleat-other
+          scripts/other-user-check.sh target/release/pleat target/release/examples/hold pleat-other
+
       - name: Check the dynamic dependencies
         run: scripts/check-linkage.sh "target/release/pleat${{ runner.os == 'Windows' && '.exe' || '' }}"
 

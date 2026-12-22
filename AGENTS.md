@@ -74,6 +74,15 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   Before a pull request leaves draft, run the suite locally on both Xvfb
   and Weston: X11 and Wayland differ in focus and window activation, and a
   case can pass on one and fail on the other.
+- One process per installation (R-047): a second launch of the same binary
+  hands its file to the running one. A launch with `PLEAT_SMOKE_SCRIPT` or
+  `PLEAT_BENCH_EVENTS` never does: it fails while another pleat of the same
+  folder runs, so give each parallel run its own copy of the binary.
+  `scripts/other-user-check.sh <pleat binary> <hold example> <other user>`
+  checks on Linux that another user gets nothing through the endpoint. It
+  needs a second local user and root or passwordless sudo; CI creates the
+  user. Build the example with `cargo build --release --locked -p
+  pleat-instance --example hold`.
 - Benchmark fixtures: `cargo run --release --locked -p pleat-fixtures`, from
   the repository root. Writes the `fixtures-v1` files and their SHA-256
   manifest `fixtures-v1.sha256` to `target/fixtures/`; check them with
@@ -129,10 +138,12 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   (`ReplaceFileW`, `MoveFileExW`, a private `CreateFileW` and the file id
   through `GetFileInformationByHandle` on Windows, the POSIX access list
   through `fgetxattr`, `fsetxattr` and `fremovexattr` on Linux; extended by
-  the owner 2026-12-21, plan increment 8b; IPC for 8f comes under the same
-  OK). Each unsafe block does
+  the owner 2026-12-21, plan increment 8b), and, under the same OK, the
+  peer of a local connection (plan increment 8f: `SO_PEERCRED` on Linux; on
+  Windows named pipes with a security descriptor for the current user, and
+  the comparison of the pipe's owner with that user). Each unsafe block does
   one call and has a `SAFETY` comment (Clippy `undocumented_unsafe_blocks`).
-  Reason: OS-level key injection, a clock both processes read and a file
-  replacement that keeps the file's attributes and access list have no safe
-  API in std.
+  Reason: OS-level key injection, a clock both processes read, a file
+  replacement that keeps the file's attributes and access list, and the user
+  at the other end of a connection have no safe API in std.
   Keep its lint list in step with `[workspace.lints]`.

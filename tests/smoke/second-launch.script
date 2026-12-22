@@ -1,0 +1,28 @@
+# Later launches of the same installation (plan increment 8f, R-047,
+# AC-047). At each signal, scripts/smoke.sh launches pleat again: first with
+# this file by another spelling, with a folder, which cannot be opened, and
+# with another file; then without a file, with the other file again and with
+# one that does not exist.
+
+type mine 
+signal ready
+wait-for-windows 2
+expect-window second-launch.txt - pleat
+expect-window second-launch-other.txt - pleat
+expect-modified
+expect-start mine base
+signal opened
+wait-for-windows 3
+expect-window second-launch-new.txt - pleat
+# A file has one window, also from the Open and Save As dialogs.
+open second-launch-other.txt
+expect-status second-launch-other.txt is open in another window
+expect-start mine base
+save-as second-launch-other.txt
+expect-status Not saved
+expect-status second-launch-other.txt is open in another window
+expect-windows 3
+expect-modified
+key ctrl-s
+expect-status Saved
+close

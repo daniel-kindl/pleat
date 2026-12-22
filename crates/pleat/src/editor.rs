@@ -9,6 +9,7 @@
 mod autosave;
 mod external;
 mod recovery;
+mod windows;
 
 use std::io;
 use std::ops::Range;
@@ -32,6 +33,7 @@ use crate::save_target::{SaveError, SaveTarget};
 use autosave::AutosaveState;
 use external::External;
 pub use recovery::Recovery;
+pub use windows::window_showing;
 
 actions!(
     editor,
@@ -394,7 +396,7 @@ impl Editor {
         let focus_lost = cx.on_focus_lost(window, |editor, _, cx| {
             editor.checkpoint_on_focus_loss(cx);
         });
-        self.close_recovery_on_quit(cx);
+        self.close_recovery_at_the_end(cx);
         self.watch_file(window, cx);
         self.subscriptions = vec![blur, activation, focus_lost];
     }
@@ -729,7 +731,16 @@ impl Editor {
         self.target.path()
     }
 
+    /// Opens the file at `path` in place of the current one, or shows the
+    /// other window that has it open.
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(other) = Self::other_window_showing(&path, window, cx) {
+            other
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            self.report(format!("{} is open in another window", path.display()), cx);
+            return;
+        }
         match read_file(&path) {
             Ok(document) => self.show_document(document, path, window, cx),
             Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
@@ -904,7 +915,8 @@ impl Editor {
     /// document's path and format. When the format cannot represent the
     /// text, nothing is written and the status line offers Save as UTF-8.
     /// Over the document's file that changed on disk it writes only when
-    /// `overwrite`, an explicit choice (R-011).
+    /// `overwrite`, an explicit choice (R-011), and never over a file that
+    /// another window has open (R-047).
     fn write_to(
         &mut self,
         path: PathBuf,
@@ -914,6 +926,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.refuse_read_only(cx) {
+            return;
+        }
+        if self.refuse_open_elsewhere(&path, window, cx) {
             return;
         }
         let shown = path.display().to_string();

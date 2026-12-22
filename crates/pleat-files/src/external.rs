@@ -98,6 +98,24 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
     Ok((bytes, Known::Unknown))
 }
 
+/// The one path of the file at `path`, whatever its spelling and the links
+/// to it, to tell whether two paths name one file. A file that does not
+/// exist gets its folder's canonical path and its own name.
+#[must_use]
+pub fn canonical(path: &Path) -> PathBuf {
+    if let Ok(path) = fs::canonicalize(path) {
+        return path;
+    }
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return path;
+    };
+    // Windows takes both spellings for one file, once it exists.
+    #[cfg(windows)]
+    let name = name.to_string_lossy().to_lowercase();
+    fs::canonicalize(folder).map_or_else(|_| path.clone(), |folder| folder.join(name))
+}
+
 /// Opens a regular file for reading. A FIFO or a device, such as one put
 /// where the file was, must neither block the open nor be read.
 fn open_regular(path: &Path) -> io::Result<File> {

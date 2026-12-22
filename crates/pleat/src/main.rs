@@ -2,11 +2,14 @@
 //!
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
 //! text view over the kernel. Usage: `pleat [FILE]`. Under the benchmark
-//! harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks of [`bench`] run.
+//! harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks of [`bench`] run. One
+//! process runs per installation: a later launch hands its file to it
+//! ([`launch`]).
 
 mod bench;
 mod caret;
 mod editor;
+mod launch;
 mod save_target;
 mod smoke;
 
@@ -16,9 +19,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{App, Bounds, Focusable, QuitMode, WindowBounds, WindowOptions, prelude::*, px, size};
-
-use crate::editor::Editor;
+use gpui::{App, QuitMode};
 
 fn main() -> ExitCode {
     let process_start = Instant::now();
@@ -33,6 +34,19 @@ fn main() -> ExitCode {
         eprintln!("usage: pleat [FILE]");
         return ExitCode::from(2);
     }
+    // Before anything that reads the document or writes, such as the recovery
+    // store: a launch that hands its file over leaves no trace.
+    let driven = ["PLEAT_SMOKE_SCRIPT", "PLEAT_BENCH_EVENTS"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some());
+    let requests = match launch::claim(path.as_deref(), driven) {
+        Ok(Some(requests)) => requests,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("pleat: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let bench = match bench::Bench::from_env(process_start) {
         Ok(bench) => bench,
         Err(error) => {
@@ -67,12 +81,17 @@ fn main() -> ExitCode {
     }
 
     let outcome: smoke::Outcome = Rc::new(RefCell::new(None));
-    let app_outcome = Rc::clone(&outcome);
+    let start = launch::Start {
+        steps,
+        bench,
+        outcome: Rc::clone(&outcome),
+        requests,
+    };
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
-            open_window(document, path, steps, bench, app_outcome, cx);
+            launch::open_first_window(document, path, start, cx);
         });
 
     match outcome_report(smoke_run, outcome.borrow_mut().take()) {
@@ -102,51 +121,6 @@ fn outcome_report(
         (false, Some(Err(message))) => Err(format!("pleat: {message}")),
         (false, _) => Ok(None),
     }
-}
-
-fn open_window(
-    document: editor::Document,
-    path: Option<PathBuf>,
-    steps: Option<Vec<smoke::Step>>,
-    bench: Option<bench::Bench>,
-    outcome: smoke::Outcome,
-    cx: &mut App,
-) {
-    let bounds = Bounds::centered(None, size(px(900.), px(650.)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        ..WindowOptions::default()
-    };
-    let opening = cx.open_window(options, |window, cx| {
-        let editor = cx.new(|cx| {
-            let mut editor = Editor::new(document, path, editor::Recovery::start(), cx);
-            editor.watch(window, cx);
-            editor
-        });
-        window.set_window_title(&editor.read(cx).title());
-        // Focus before the first frame, so that frame accepts input.
-        window.focus(&editor.focus_handle(cx), cx);
-        if let Some(bench) = bench {
-            bench.start(editor.clone(), window, cx);
-        }
-        editor
-    });
-    cx.spawn(async move |cx| {
-        let result = match opening.await {
-            Ok(handle) => handle.update(cx, |_, window, cx| {
-                if let Some(steps) = steps {
-                    smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
-                }
-            }),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = result {
-            *outcome.borrow_mut() = Some(Err(format!("cannot open the window: {error:#}")));
-            cx.update(|cx| cx.quit());
-        }
-    })
-    .detach();
-    cx.activate(true);
 }
 
 #[cfg(test)]

@@ -1,0 +1,7 @@
+# A second launch of an installation whose folder is read-only (plan
+# increment 8f, R-001, R-047, AC-047).
+
+signal ready
+wait-for-windows 2
+expect-window second-launch-other.txt - pleat
+close

@@ -91,7 +91,7 @@ if grep -q 'squatter got [1-9]' "$work/squatter.log"; then
   fail "the other user received application data"
 fi
 [[ $(ls "$installation") == pleat ]] || fail "the launch wrote to the installation"
-as_other pkill -f "$name" || true
+as_other pkill -u "$other" -f "$name" || true
 wait "$squatter" 2>/dev/null || true
 
 # 2. This user holds it; the other user sends a complete, valid request.

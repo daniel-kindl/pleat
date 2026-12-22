@@ -54,18 +54,31 @@ impl Recovery {
     /// Without a store, editing works and a warning says that recovery is
     /// off (spec R-001: a read-only installation).
     pub fn start() -> Self {
+        Self::open(true)
+    }
+
+    /// As [`Self::start`] for a further window of this process: the first
+    /// one offers what crashed sessions left.
+    pub fn start_without_offers() -> Self {
+        Self::open(false)
+    }
+
+    fn open(with_offers: bool) -> Self {
         let root = match store_root() {
             Ok(root) => root,
             Err(error) => return Self::off(format!("Recovery is off: {error}")),
         };
         match Store::open(&root, DEFAULT_CAP) {
             Ok(store) => {
-                let offers = store
-                    .orphans()
-                    .unwrap_or_else(|error| {
+                let orphans = if with_offers {
+                    store.orphans().unwrap_or_else(|error| {
                         eprintln!("pleat: cannot read the recovery checkpoints: {error}");
                         Vec::new()
                     })
+                } else {
+                    Vec::new()
+                };
+                let offers = orphans
                     .into_iter()
                     .map(|orphan| {
                         let name = match orphan.path() {
@@ -193,6 +206,17 @@ fn discard_status(result: &io::Result<()>) -> String {
     match result {
         Ok(()) => "Discarded the edits".to_owned(),
         Err(error) => format!("Cannot discard the edits: {error}; they are still offered"),
+    }
+}
+
+/// Closes the session, once. It holds the store until it is closed, so a
+/// second call returns only then.
+fn close(store: &Shared) {
+    let mut store = lock(store);
+    if let Some(store) = store.take()
+        && let Err(error) = store.close()
+    {
+        eprintln!("pleat: cannot close the recovery session: {error}");
     }
 }
 
@@ -364,24 +388,29 @@ impl Editor {
             .detach();
     }
 
-    /// Ends the session cleanly when the app quits: its checkpoints are not
-    /// offered at the next launch. The hook is the app's, not the editor's,
-    /// so it runs even after the window and the editor are gone. The close
-    /// runs on the background executor, after a checkpoint being written;
-    /// GPUI waits for it up to its shutdown timeout. A close cut short leaves
-    /// the session looking crashed: its edits are offered, not lost.
-    pub(super) fn close_recovery_on_quit(&self, cx: &App) {
-        let store = self.recovery.store.clone();
-        cx.on_app_quit(move |cx| {
-            let store = store.clone();
-            cx.background_executor().spawn(async move {
-                let Some(store) = store.and_then(|store| lock(&store).take()) else {
-                    return;
-                };
-                if let Err(error) = store.close() {
-                    eprintln!("pleat: cannot close the recovery session: {error}");
-                }
-            })
+    /// Ends the session cleanly when its window closes or the app quits: its
+    /// checkpoints are not offered at the next launch. The quit hook is the
+    /// app's, not the editor's, so it runs even after the window and the
+    /// editor are gone, and waits for a close that the window started. The
+    /// close runs on the background executor, after a checkpoint being
+    /// written; GPUI waits for it up to its shutdown timeout. A close cut
+    /// short leaves the session looking crashed: its edits are offered, not
+    /// lost.
+    pub(super) fn close_recovery_at_the_end(&self, cx: &Context<Self>) {
+        let Some(store) = self.recovery.store.clone() else {
+            return;
+        };
+        let released = Arc::clone(&store);
+        cx.on_release(move |_, cx| {
+            cx.background_executor()
+                .spawn(async move { close(&released) })
+                .detach();
+        })
+        .detach();
+        // The app's hook: `cx.on_app_quit` would end with the editor.
+        App::on_app_quit(cx, move |cx| {
+            let store = Arc::clone(&store);
+            cx.background_executor().spawn(async move { close(&store) })
         })
         .detach();
     }
@@ -399,6 +428,19 @@ impl Editor {
         }
         if self.has_edits_to_lose() {
             self.report("Save or undo the edits before recovering".to_owned(), cx);
+            return;
+        }
+        if let Ok(Some(path)) = self.recovery.offers[0].0.path()
+            && Self::other_window_showing(&path, window, cx).is_some()
+        {
+            // A second buffer of the file could overwrite the first.
+            self.report(
+                format!(
+                    "Cannot recover: {} is open in another window. Close it first",
+                    path.display()
+                ),
+                cx,
+            );
             return;
         }
         let (orphan, checkpoint) = match take_offer(&mut self.recovery.offers) {
