@@ -21,6 +21,6 @@ key f5
 expect-status . It is now disabled
 expect-start xyzabc
 key f5
-expect-status The sample plugin failed: the plugin is disabled because it failed 3 times in 10 minutes
+expect-status it failed 3 times in 10 minutes. To enable it, close Pleat and remove it from data/quarantine.toml
 key ctrl-s
 close

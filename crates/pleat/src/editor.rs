@@ -28,7 +28,8 @@ use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{
-    Grants, Limits, Mode, PluginFile, PluginHost, Policy, Problem, Quarantine, Settings,
+    Grants, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine,
+    Settings,
 };
 
 use crate::caret::{LineGeometry, shaping_text};
@@ -1095,7 +1096,9 @@ impl Editor {
         let known = host.diagnostics().len();
         let result = host.run_command(SAMPLE_COMMAND, &mut self.buffer);
         let mut new = host.diagnostics()[known..].iter();
-        let disabled = new.any(|diagnostic| diagnostic.problem == Problem::Quarantined);
+        // An error that says so itself needs no more words.
+        let disabled = result != Err(PluginError::Quarantined)
+            && new.any(|diagnostic| diagnostic.problem == Problem::Quarantined);
         self.plugins = Some(host);
         let saved = quarantine::save(cx);
         match result {

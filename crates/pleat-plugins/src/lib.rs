@@ -143,7 +143,7 @@ impl std::error::Error for PluginError {}
 
 /// What the user reads about a plugin in quarantine.
 const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
-     To enable it, close Pleat and remove it from quarantine.toml";
+     To enable it, close Pleat and remove it from data/quarantine.toml";
 
 /// Loads the code of plugins of one kind.
 trait Runtime {
