@@ -5,6 +5,7 @@
 //! The effects of a call are staged in its [`Transaction`]; the host commits
 //! them only after the call succeeded (section 8.8).
 
+use std::collections::HashSet;
 use std::ops::Range as ByteRange;
 use std::sync::Arc;
 
@@ -115,22 +116,27 @@ impl Document {
         Ok(offset)
     }
 
-    /// The chunk that answers `range` with at most `room` bytes of text.
-    fn read(&self, range: &Range, room: usize) -> Result<Vec<u8>, Refusal> {
+    /// What `range` holds of the text, at most `room` bytes.
+    fn clamp(&self, range: &Range, room: usize) -> Result<ByteRange<usize>, Refusal> {
         let start = self.boundary(range.start)?;
         let end = usize::try_from(range.end).unwrap_or(usize::MAX);
         let mut end = end.min(self.text.len()).min(start.saturating_add(room));
         while !self.text.is_char_boundary(end) {
             end -= 1;
         }
+        Ok(start..end)
+    }
+
+    /// The chunk with the text at `place`.
+    fn read(&self, place: ByteRange<usize>) -> Vec<u8> {
         let chunk = TextChunk {
             document: self.handle,
             revision: self.revision(),
-            start: range.start,
+            start: place.start as u64,
             length: self.text.len() as u64,
-            text: &self.text.slice(start..end),
+            text: &self.text.slice(place),
         };
-        Ok(chunk.write())
+        chunk.write()
     }
 
     /// The replacements of `edit`, from the last to the first, so each is
@@ -186,6 +192,9 @@ pub struct Call {
     failure: Option<Refusal>,
     /// The message that the plugin set.
     message: Option<String>,
+    /// The bytes of the commands that the plugin has registered, in this call
+    /// too.
+    own_size: usize,
     /// The most bytes of one message (R-014).
     message_limit: usize,
     /// The limit that the plugin exhausted.
@@ -225,6 +234,7 @@ impl Call {
             result: None,
             failure: None,
             message: None,
+            own_size: 0,
             message_limit: MESSAGE_LIMIT,
             exhausted: None,
             fuel: None,
@@ -238,6 +248,13 @@ impl Call {
     /// The same call on a host with `api`.
     pub const fn with_api(mut self, api: &'static Api) -> Self {
         self.api = api;
+        self
+    }
+
+    /// The same call of a plugin that has registered these commands. All its
+    /// commands together take no more room than one message.
+    pub fn with_own_commands(mut self, commands: &[Command]) -> Self {
+        self.own_size = commands.iter().map(Command::size).sum();
         self
     }
 
@@ -505,15 +522,20 @@ impl Call {
                 ),
             )
         })?;
-        let mut chunks = Vec::new();
+        let mut places = Vec::new();
         for (index, range) in items.iter().enumerate() {
-            let chunk = document.read(range, room).map_err(in_batch(index))?;
+            let place = document.clamp(range, room).map_err(in_batch(index))?;
             // The padding of an item counts too.
-            let text = chunk.len() - TextChunk::EMPTY_SIZE;
-            room = room.saturating_sub(text.next_multiple_of(8));
-            chunks.push(chunk);
+            room = room.saturating_sub(place.len().next_multiple_of(8));
+            places.push(place);
         }
-        Ok(answer_items(batch, TextChunk::MAGIC, chunks))
+        // Nothing is read before all ranges are right and the result is paid
+        // for.
+        self.charge(fuel_for((limit - room) as u64))?;
+        let document = self.transaction.document.as_ref();
+        let document = document.ok_or_else(stale_document)?;
+        let chunks = places.into_iter().map(|place| document.read(place));
+        Ok(answer_items(batch, TextChunk::MAGIC, chunks.collect()))
     }
 
     fn edit(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -524,9 +546,9 @@ impl Call {
         let Items { items, batch } = read_items::<Edit>(input)?;
         let replacements = items.iter().map(|edit| edit.replacements.len() as u64);
         self.charge(replacements.sum::<u64>() * FUEL_PER_ITEM)?;
+        let mut documents = HashSet::new();
         for (index, edit) in items.iter().enumerate() {
-            let before = &items[..index];
-            if before.iter().any(|other| other.document == edit.document) {
+            if !documents.insert(edit.document) {
                 let twice = "an earlier item edits the same document".to_owned();
                 return Err(Refusal::new(Status::InvalidArgument, twice).in_item(index));
             }
@@ -582,7 +604,19 @@ impl Call {
                 format!("the command {id:?} is registered already"),
             ));
         }
-        staged.push(Command { id, title });
+        let command = Command { id, title };
+        let kept = self.own_size + command.size();
+        if kept > self.message_limit {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!(
+                    "the plugin's commands need more than {} bytes",
+                    self.message_limit
+                ),
+            ));
+        }
+        self.own_size = kept;
+        staged.push(command);
         Ok(b"{}".to_vec())
     }
 }

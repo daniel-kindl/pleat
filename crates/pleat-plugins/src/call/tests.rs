@@ -493,3 +493,34 @@ fn a_registration_costs_fuel_for_each_command_there_is() {
     let second = ask(&mut call, request::REGISTER, second.as_bytes());
     assert_eq!((second, call.fuel()), (Err(Status::LimitExceeded), None));
 }
+
+/// A batch that fails at its last item reads nothing for the ones before it,
+/// and a result is paid for before it is made.
+#[test]
+fn a_read_is_paid_for_first() {
+    let mut call = call(&"x".repeat(1_000));
+    call.set_fuel(1_000);
+    // 40 units for the two ranges.
+    let bad = write_batch(*b"PRNG", &[range(0, 0, 1_000), range(0, 2_000, 2_000)]);
+    let refused = ask(&mut call, request::TEXT_READ, &bad);
+    assert_eq!(refused, Err(Status::InvalidArgument));
+    assert_eq!(call.fuel(), Some(960));
+    // 20 units and 1,064 bytes.
+    assert!(ask(&mut call, request::TEXT_READ, &range(0, 0, 1_000)).is_ok());
+    assert_eq!(call.fuel(), Some(960 - 20 - 133));
+    call.set_fuel(100);
+    let poor = ask(&mut call, request::TEXT_READ, &range(0, 0, 1_000));
+    assert_eq!((poor, call.fuel()), (Err(Status::LimitExceeded), None));
+}
+
+/// The host quotes what the plugin sent, but no more than an error message
+/// holds.
+#[test]
+fn a_message_of_the_host_is_short() {
+    let mut call = call("abc");
+    let input = format!("{{\"point\":\"{}\"}}", "a".repeat(100_000));
+    let refused = ask(&mut call, request::REGISTER, input.as_bytes());
+    assert_eq!(refused, Err(Status::Unsupported));
+    let length = call.error_get(CALL).map(|message| message.len());
+    assert_eq!(length, Ok(4_096));
+}

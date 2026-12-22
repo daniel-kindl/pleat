@@ -5,7 +5,7 @@ use pleat_kernel::{Buffer, Selection};
 use pleat_plugin_api::write_batch;
 
 use super::{ACTIVATE, RUN, abc, failure, host, module, named, named_files, sample, trusted, wasm};
-use crate::{Limit, Limits, Mode, PluginError, PluginHost, Policy, Problem, Settings};
+use crate::{Limit, Limits, Mode, PluginError, PluginHost, Policy, Problem, Settings, Status};
 
 const FUEL: PluginError = PluginError::Limit(Limit::Fuel(10_000_000));
 const MEMORY: PluginError = PluginError::Limit(Limit::Memory(64_000_000));
@@ -299,6 +299,57 @@ fn a_failed_growth_does_not_use_up_the_limit() {
             assert!(result == Ok(()) || result == expected, "{fuel}: {result:?}");
         }
     }
+}
+
+/// The message is refused unread, so the fuel that is left does not matter.
+#[test]
+fn too_long_a_message_is_that_limit_with_little_fuel_too() {
+    let send = "(drop (memory.grow (i32.const 19)))
+        (drop (call $request (local.get $call) (i32.const 0x0101) (i32.const 0)
+          (i32.const 1000001) (i32.const 1000)))
+        (i32.const 0)";
+    let mut host = with_fuel(&[module(ACTIVATE, send)], 50_000);
+    let limit = PluginError::Limit(Limit::Message(1_000_000));
+    assert_eq!(host.run_command(RUN, &mut abc()), Err(limit));
+}
+
+/// What a plugin registers stays after the call, so it has a limit over all
+/// calls.
+#[test]
+fn the_commands_of_a_plugin_together_have_a_limit() {
+    // Its title has 400,000 letters, and each call changes the last letter
+    // of the identifier.
+    let start = r#"{"point":"command","id":"example.upper.a","title":""#;
+    let input = format!("{start}{}\"}}", "x".repeat(400_000));
+    let register = format!(
+        "(i32.store8 (i32.const {}) (i32.add (i32.const 97) (global.get $calls)))
+         (global.set $calls (i32.add (global.get $calls) (i32.const 1)))
+         (call $request (local.get $call) (i32.const 0x0201) (i32.const 65536)
+           (i32.const {}) (i32.const 1000))",
+        65_536 + start.find(".a\"").unwrap_or_default() + 1,
+        input.len()
+    );
+    let text = super::module_text(ACTIVATE, "(i32.const 0)", &register);
+    let data = format!(
+        "(data (i32.const 65536) \"{}\") (global $calls (mut i32) (i32.const 0)) (global $kept",
+        quoted(input.as_bytes())
+    );
+    let text = text.replace("(global $kept", &data).replace(
+        "(memory (export \"memory\") 1 20)",
+        "(memory (export \"memory\") 20)",
+    );
+    let mut host = host(&[wasm(&text)]);
+    for commands in [2, 3] {
+        assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+        assert_eq!(host.commands().len(), commands);
+    }
+    match host.run_command(RUN, &mut abc()) {
+        Err(PluginError::Failed { status, .. }) => {
+            assert_eq!(status, Status::LimitExceeded.code());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(host.commands().len(), 3);
 }
 
 #[test]

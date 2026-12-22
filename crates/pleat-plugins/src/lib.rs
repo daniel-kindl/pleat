@@ -784,7 +784,9 @@ impl PluginHost {
 impl Active {
     /// Runs one call and returns its staged effects if it succeeded.
     fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
-        let call = call.with_message_limit(self.limits.message);
+        let call = call
+            .with_message_limit(self.limits.message)
+            .with_own_commands(&self.commands);
         let (call, result) = self.program.call(function, call);
         for &deprecation in call.iter().flat_map(Call::deprecated) {
             if !self

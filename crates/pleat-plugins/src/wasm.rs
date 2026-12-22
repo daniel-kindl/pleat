@@ -370,9 +370,13 @@ fn request(
     length: u32,
     out: u32,
 ) -> Result<i32, Error> {
-    // One that is longer than a message may be is refused unread.
-    let read = caller.data().usage.limits.message.min(length as usize);
-    charge(&mut caller, FUEL_PER_CALL + fuel_for(read as u64))?;
+    // A longer one than a message may be is refused unread, for that reason.
+    let limit = caller.data().usage.limits.message;
+    let read = Some(length as usize).filter(|&length| length <= limit);
+    charge(
+        &mut caller,
+        FUEL_PER_CALL + fuel_for(read.unwrap_or(0) as u64),
+    )?;
     let fuel = caller.get_fuel()?;
     let (memory, state) = split(&mut caller);
     let answer = running(&mut state.call).and_then(|running| {
@@ -398,9 +402,6 @@ fn request(
         None => fuel,
     };
     caller.set_fuel(left)?;
-    // The host made the result, whether the plugin reads it or not.
-    let made = answer.as_ref().map_or(0, |&length| fuel_for(length as u64));
-    charge(&mut caller, made)?;
     Ok(code(answer.map(drop)))
 }
 
