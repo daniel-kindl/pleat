@@ -108,16 +108,36 @@ pub fn canonical(path: &Path) -> PathBuf {
         return path;
     }
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-        return path;
-    };
-    // Windows takes both spellings for one file, once it exists.
+    // A loop, not a recursion: a path can have tens of thousands of missing
+    // folders.
+    let mut existing = path.as_path();
+    let mut missing = Vec::new();
+    while let (Some(folder), Some(name)) = (existing.parent(), existing.file_name()) {
+        missing.push(comparable_name(name));
+        existing = folder;
+        if let Ok(folder) = fs::canonicalize(existing) {
+            return joined(folder, missing);
+        }
+    }
+    joined(existing.to_path_buf(), missing)
+}
+
+/// `folder` with `names` below it, the innermost first.
+fn joined(mut folder: PathBuf, names: Vec<std::ffi::OsString>) -> PathBuf {
+    folder.extend(names.into_iter().rev());
+    folder
+}
+
+/// The name of a missing file in one spelling: Windows takes every case for
+/// one file, once it exists.
+fn comparable_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     #[cfg(windows)]
-    let name = {
+    {
         use std::os::windows::ffi::{OsStrExt, OsStringExt};
         std::ffi::OsString::from_wide(&uppercase_units(name.encode_wide()))
-    };
-    canonical(folder).join(name)
+    }
+    #[cfg(not(windows))]
+    name.to_owned()
 }
 
 /// A Windows file name in upper case, one UTF-16 unit for each, as Windows

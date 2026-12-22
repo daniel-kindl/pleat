@@ -466,3 +466,22 @@ fn missing_names_that_windows_takes_for_one_have_one_path() -> io::Result<()> {
     assert!(same > 500, "{same}");
     fs::remove_dir_all(&root)
 }
+
+#[test]
+fn a_path_of_very_many_missing_folders_has_a_canonical_path() -> io::Result<()> {
+    // As long as a second launch may send. On a small stack, so that work
+    // that grows with the depth of the path cannot hide.
+    let deep = folder("deep")?;
+    let path = deep.join("a/".repeat(30_000)).join("b.txt");
+    let found = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || canonical(&path))?
+        .join()
+        .map_err(|_| io::Error::other("the thread panicked"))?;
+    assert!(found.starts_with(canonical(&deep)));
+    assert_eq!(
+        found.components().count(),
+        canonical(&deep).components().count() + 30_001
+    );
+    fs::remove_dir(&deep)
+}
