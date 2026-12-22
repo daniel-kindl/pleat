@@ -143,27 +143,60 @@ impl std::error::Error for EditError {}
 /// The default undo budget of a buffer: 64 MB (spec R-010a).
 pub const DEFAULT_UNDO_BUDGET: usize = 64_000_000;
 
-/// The bytes each undo transaction counts against the budget on top of its
-/// removed and inserted text: an estimate of its bookkeeping, fixed so the
-/// count is the same on every platform.
+/// The bytes each replacement of an undo transaction counts against the
+/// budget on top of its removed and inserted text: an estimate of its
+/// bookkeeping, fixed so the count is the same on every platform. Only
+/// [`TextBuffer::replace_all`] records more than one replacement.
 pub const UNDO_TRANSACTION_OVERHEAD: usize = 64;
 
-/// One recorded change, a whole undo transaction: the text at `start` that
-/// was `removed` became `inserted`, and the selection went from `before` to
-/// `after`.
+/// One replacement: the text at `start` that was `removed` became
+/// `inserted`.
 #[derive(Clone, Debug)]
-struct Change {
+struct Splice {
     start: usize,
     removed: String,
     inserted: String,
+}
+
+impl Splice {
+    /// Where `offset` is after the replacement. Text before it stays, text
+    /// after it moves, and an offset inside the removed text goes to the end
+    /// of the inserted text.
+    const fn map(&self, offset: usize) -> usize {
+        let end = self.start + self.removed.len();
+        if offset >= end {
+            offset - self.removed.len() + self.inserted.len()
+        } else if offset > self.start {
+            self.start + self.inserted.len()
+        } else {
+            offset
+        }
+    }
+}
+
+/// One recorded change, a whole undo transaction: its replacements in the
+/// order they were made, each in the text after the ones before it, and the
+/// selection that went from `before` to `after`.
+#[derive(Clone, Debug)]
+struct Change {
+    first: Splice,
+    /// Empty for every change but [`TextBuffer::replace_all`], so typing
+    /// allocates nothing for it.
+    rest: Vec<Splice>,
     before: Selection,
     after: Selection,
 }
 
 impl Change {
     /// What the transaction counts against the undo budget.
-    const fn cost(&self) -> usize {
-        UNDO_TRANSACTION_OVERHEAD + self.removed.len() + self.inserted.len()
+    fn cost(&self) -> usize {
+        self.splices()
+            .map(|splice| UNDO_TRANSACTION_OVERHEAD + splice.removed.len() + splice.inserted.len())
+            .sum()
+    }
+
+    fn splices(&self) -> impl DoubleEndedIterator<Item = &Splice> {
+        std::iter::once(&self.first).chain(&self.rest)
     }
 }
 
@@ -230,6 +263,13 @@ impl<S: TextStorage> TextBuffer<S> {
             storage: S::from_text(text),
             ..Self::default()
         }
+    }
+
+    /// The storage that holds the text. A copy of it is a snapshot that
+    /// later edits do not change.
+    #[must_use]
+    pub const fn storage(&self) -> &S {
+        &self.storage
     }
 
     /// The whole text.
@@ -419,6 +459,57 @@ impl<S: TextStorage> TextBuffer<S> {
         Ok(())
     }
 
+    /// Makes several replacements as one change: one undo step and one new
+    /// revision. Each range is in the text after the replacements before it,
+    /// so ranges of the original text go from the last to the first. The
+    /// selection keeps its place in the text; an end inside replaced text
+    /// goes to the end of the new text. A replacement that leaves the text
+    /// as it was is skipped; if all are, nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`EditError`] of the first range that is inverted, past
+    /// the end, or does not start and end on character boundaries. The buffer
+    /// then stays unchanged.
+    pub fn replace_all(
+        &mut self,
+        replacements: impl IntoIterator<Item = (Range<usize>, String)>,
+    ) -> Result<(), EditError> {
+        // A copy, so a bad range leaves the text as it was. The rope shares
+        // its text with the copy.
+        let mut storage = self.storage.clone();
+        let mut after = self.selection;
+        let mut splices = Vec::new();
+        for (range, inserted) in replacements {
+            check_range(&storage, &range)?;
+            let removed = storage.slice(range.clone());
+            if removed == inserted {
+                continue;
+            }
+            storage.splice(range.clone(), &inserted);
+            let splice = Splice {
+                start: range.start,
+                removed,
+                inserted,
+            };
+            after = Selection::new(splice.map(after.anchor), splice.map(after.head));
+            splices.push(splice);
+        }
+        let mut splices = splices.into_iter();
+        let Some(first) = splices.next() else {
+            return Ok(());
+        };
+        self.storage = storage;
+        self.revision += 1;
+        self.record(Change {
+            first,
+            rest: splices.collect(),
+            before: self.selection,
+            after,
+        });
+        Ok(())
+    }
+
     /// Backspace: deletes the selection, or the grapheme cluster before the
     /// caret if the selection is empty. A caret inside a cluster deletes that
     /// whole cluster, so no part of a cluster is left behind.
@@ -500,8 +591,11 @@ impl<S: TextStorage> TextBuffer<S> {
         let Some(change) = self.undo.pop_back() else {
             return false;
         };
-        let start = change.start;
-        self.splice(start..start + change.inserted.len(), &change.removed);
+        for splice in change.splices().rev() {
+            let end = splice.start + splice.inserted.len();
+            self.storage.splice(splice.start..end, &splice.removed);
+        }
+        self.revision += 1;
         self.goal = None;
         self.selection = change.before;
         self.redo.push(change);
@@ -515,8 +609,11 @@ impl<S: TextStorage> TextBuffer<S> {
         let Some(change) = self.redo.pop() else {
             return false;
         };
-        let start = change.start;
-        self.splice(start..start + change.removed.len(), &change.inserted);
+        for splice in change.splices() {
+            let end = splice.start + splice.removed.len();
+            self.storage.splice(splice.start..end, &splice.inserted);
+        }
+        self.revision += 1;
         self.goal = None;
         self.selection = change.after;
         self.undo.push_back(change);
@@ -534,17 +631,25 @@ impl<S: TextStorage> TextBuffer<S> {
             self.selection = after;
             return;
         }
-        let before = self.selection;
-        self.splice(range.clone(), text);
-        self.goal = None;
-        self.selection = after;
-        let change = Change {
-            start: range.start,
-            removed,
-            inserted: text.to_owned(),
-            before,
+        self.storage.splice(range.clone(), text);
+        self.revision += 1;
+        self.record(Change {
+            first: Splice {
+                start: range.start,
+                removed,
+                inserted: text.to_owned(),
+            },
+            rest: Vec::new(),
+            before: self.selection,
             after,
-        };
+        });
+    }
+
+    /// Records a change that the text already has, moves the selection to
+    /// its place after it and clears the redo history.
+    fn record(&mut self, change: Change) {
+        self.goal = None;
+        self.selection = change.after;
         let freed: usize = self.redo.drain(..).map(|change| change.cost()).sum();
         self.history_bytes = self.history_bytes - freed + change.cost();
         self.undo.push_back(change);
@@ -577,33 +682,35 @@ impl<S: TextStorage> TextBuffer<S> {
         self.history_bytes -= freed;
     }
 
-    /// Replaces a checked byte range in the storage and raises the revision.
-    fn splice(&mut self, range: Range<usize>, text: &str) {
-        self.storage.splice(range, text);
-        self.revision += 1;
-    }
-
     fn check_offset(&self, offset: usize) -> Result<(), EditError> {
-        let len = self.len();
-        if offset > len {
-            return Err(EditError::OutOfBounds { offset, len });
-        }
-        if !self.storage.is_char_boundary(offset) {
-            return Err(EditError::NotCharBoundary { offset });
-        }
-        Ok(())
+        check_offset(&self.storage, offset)
     }
 
     fn check_range(&self, range: &Range<usize>) -> Result<(), EditError> {
-        if range.start > range.end {
-            return Err(EditError::InvertedRange {
-                start: range.start,
-                end: range.end,
-            });
-        }
-        self.check_offset(range.start)?;
-        self.check_offset(range.end)
+        check_range(&self.storage, range)
     }
+}
+
+fn check_offset(storage: &impl TextStorage, offset: usize) -> Result<(), EditError> {
+    let len = storage.len();
+    if offset > len {
+        return Err(EditError::OutOfBounds { offset, len });
+    }
+    if !storage.is_char_boundary(offset) {
+        return Err(EditError::NotCharBoundary { offset });
+    }
+    Ok(())
+}
+
+fn check_range(storage: &impl TextStorage, range: &Range<usize>) -> Result<(), EditError> {
+    if range.start > range.end {
+        return Err(EditError::InvertedRange {
+            start: range.start,
+            end: range.end,
+        });
+    }
+    check_offset(storage, range.start)?;
+    check_offset(storage, range.end)
 }
 
 #[cfg(test)]

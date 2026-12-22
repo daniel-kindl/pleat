@@ -3916,10 +3916,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-plugin-api"
+version = "0.0.0"
+
+[[package]]
 name = "pleat-plugins"
 version = "0.0.0"
 dependencies = [
  "pleat-kernel",
+ "pleat-plugin-api",
  "semver",
  "serde",
  "serde_json",

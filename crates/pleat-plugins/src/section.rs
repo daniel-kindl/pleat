@@ -3,7 +3,7 @@
 //! read is checked, so a malformed file is refused and never read past its
 //! end.
 
-use crate::{Refusal, Status};
+use pleat_plugin_api::{Refusal, Status};
 
 /// The custom section that holds the manifest blob.
 const SECTION: &[u8] = b"pleat.manifest.v1";

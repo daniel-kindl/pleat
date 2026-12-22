@@ -432,3 +432,71 @@ fn utf16_to_offset_clamps_and_rounds_down_inside_a_pair() {
     assert_eq!(buffer.utf16_to_offset(99), buffer.len());
     assert_eq!(buffer.len_utf16(), 3);
 }
+
+#[test]
+fn several_replacements_are_one_change() {
+    let mut buffer = Buffer::from_text("one two three");
+    ok(buffer.set_selection(Selection::new(4, 7)));
+    ok(buffer.replace_all([
+        (8..13, "3".to_owned()),
+        (4..7, "2".to_owned()),
+        (0..3, "first".to_owned()),
+        // In the text after the ones above.
+        (5..6, "-".to_owned()),
+    ]));
+    assert_eq!(buffer.text(), "first-2 3");
+    assert_eq!(buffer.revision(), 1);
+    assert_eq!(buffer.selection(), Selection::new(6, 7));
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "one two three");
+    assert_eq!(buffer.selection(), Selection::new(4, 7));
+    assert_eq!(buffer.revision(), 2);
+    assert!(!buffer.can_undo());
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "first-2 3");
+    assert_eq!(buffer.selection(), Selection::new(6, 7));
+}
+
+#[test]
+fn one_bad_range_changes_nothing() {
+    let mut buffer = Buffer::from_text("a\u{e9}b");
+    ok(buffer.set_selection(Selection::new(1, 3)));
+    for (range, error) in [
+        (5..5, EditError::OutOfBounds { offset: 5, len: 4 }),
+        (2..3, EditError::NotCharBoundary { offset: 2 }),
+    ] {
+        let result = buffer.replace_all([(3..4, "x".to_owned()), (range, String::new())]);
+        assert_eq!(result, Err(error));
+        assert_eq!(buffer.text(), "a\u{e9}b");
+        assert_eq!(buffer.selection(), Selection::new(1, 3));
+        assert_eq!(buffer.revision(), 0);
+        assert!(!buffer.can_undo());
+    }
+}
+
+#[test]
+fn replacements_that_keep_the_text_record_nothing() {
+    let mut buffer = Buffer::from_text("abc");
+    buffer.insert("x");
+    assert!(buffer.undo());
+    let revision = buffer.revision();
+    ok(buffer.set_selection(Selection::new(1, 2)));
+    ok(buffer.replace_all([(0..3, "abc".to_owned()), (1..1, String::new())]));
+    ok(buffer.replace_all([]));
+    assert_eq!(buffer.revision(), revision);
+    assert_eq!(buffer.selection(), Selection::new(1, 2));
+    assert!(buffer.can_redo());
+}
+
+#[test]
+fn each_replacement_counts_against_the_undo_budget() {
+    let mut buffer = Buffer::from_text("abcd");
+    ok(buffer.replace_all([(3..4, "xy".to_owned()), (0..1, String::new())]));
+    assert_eq!(
+        buffer.history_bytes(),
+        2 * crate::UNDO_TRANSACTION_OVERHEAD + 3 + 1
+    );
+    buffer.set_undo_budget(buffer.history_bytes() - 1);
+    assert!(!buffer.can_undo());
+    assert_eq!(buffer.text(), "bcxy");
+}

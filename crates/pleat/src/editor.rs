@@ -26,7 +26,7 @@ use gpui::{
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::{PluginId, Runtime, WasmiRuntime, run_on_selection};
+use pleat_plugins::{PluginHost, PluginId};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
@@ -264,9 +264,9 @@ pub struct Editor {
     /// driver.
     mouse_downs: u64,
     mouse_ups: u64,
-    /// The sample plugin, loaded by its first run, with the runtime that
+    /// The sample plugin, loaded by its first run, with the host that
     /// holds it: the Wasmi engine is created only then (R-013).
-    plugin: Option<(WasmiRuntime, PluginId)>,
+    plugin: Option<(PluginHost, PluginId)>,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
@@ -325,6 +325,8 @@ fn read_only_warning(reason: ReadOnlyReason, format: FileFormat) -> String {
 /// The file name of the compiled sample plugin, which the prototype loads
 /// from the folder of its own binary (plan increment 4c).
 const SAMPLE_PLUGIN: &str = "uppercase.wasm";
+/// The command that the sample plugin registers.
+const SAMPLE_COMMAND: &str = "example.upper.run";
 
 impl Editor {
     /// A view over `document`, saved to `path`.
@@ -881,6 +883,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.buffer = buffer;
+        // The new buffer starts at revision 0 again, so a plugin must not take
+        // it for the old one.
+        if let Some((host, _)) = &mut self.plugin {
+            host.close_document();
+        }
         self.read_only = read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
@@ -1030,7 +1037,7 @@ impl Editor {
             self.report("Select text to run the plugin".to_owned(), cx);
             return;
         }
-        let (mut runtime, plugin) = match self.plugin.take() {
+        let (mut host, plugin) = match self.plugin.take() {
             Some(loaded) => loaded,
             None => match load_sample_plugin() {
                 Ok(loaded) => loaded,
@@ -1040,8 +1047,8 @@ impl Editor {
                 }
             },
         };
-        let result = run_on_selection(&mut self.buffer, &mut runtime, plugin);
-        self.plugin = Some((runtime, plugin));
+        let result = host.run_command(plugin, SAMPLE_COMMAND, &mut self.buffer);
+        self.plugin = Some((host, plugin));
         match result {
             Ok(()) => {
                 self.text_changed(window, cx);
@@ -1832,17 +1839,17 @@ fn line_to_f32(line: usize) -> f32 {
 }
 
 /// Loads the sample plugin from the folder of the running binary.
-fn load_sample_plugin() -> Result<(WasmiRuntime, PluginId), String> {
+fn load_sample_plugin() -> Result<(PluginHost, PluginId), String> {
     let path = std::env::current_exe()
         .map_err(|error| format!("Cannot find the sample plugin: {error}"))?
         .with_file_name(SAMPLE_PLUGIN);
     let wasm = std::fs::read(&path)
         .map_err(|error| format!("Cannot read the sample plugin {}: {error}", path.display()))?;
-    let mut runtime = WasmiRuntime::new();
-    let plugin = runtime
+    let mut host = PluginHost::new();
+    let plugin = host
         .load(&wasm)
         .map_err(|error| format!("Cannot load the sample plugin {}: {error}", path.display()))?;
-    Ok((runtime, plugin))
+    Ok((host, plugin))
 }
 
 #[cfg(test)]
