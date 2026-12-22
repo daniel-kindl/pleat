@@ -11,14 +11,13 @@ expect-start mine base
 key ctrl-s
 expect-status Not saved
 key alt-c
-wait 1000
-expect-windows 2
+wait-for-windows 2
+wait-for-other-frame
 expect-window external-conflict.txt on disk - pleat
 expect-other-start theirs
 # The Compare window takes no edits, and this one keeps its own.
 type-other X
-wait 200
-expect-other-status Read-only: this window shows the file as it is on disk
+wait-for-other-status Read-only: this window shows the file as it is on disk
 expect-other-start theirs
 expect-start mine base
 key alt-r

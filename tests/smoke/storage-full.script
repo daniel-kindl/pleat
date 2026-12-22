@@ -18,9 +18,8 @@ expect-checkpoints 0
 expect-start mine more base
 key shift-f9
 wait-for-status Discarded the edits
-wait 3000
+wait-for-status-not not protected
 expect-checkpoints 1
-expect-status-not not protected
 expect-modified
 key ctrl-s
 expect-status Saved
