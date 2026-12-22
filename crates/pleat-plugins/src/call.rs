@@ -256,14 +256,14 @@ impl Call {
         }
     }
 
-    /// `input_read`: how many bytes it copied.
-    pub fn input_read(&self, call: u64, offset: usize, buffer: &mut [u8]) -> Answer<usize> {
+    /// `input_read`: what there is to copy.
+    pub fn input_read(&self, call: u64, offset: usize) -> Answer<&[u8]> {
         self.check(call)?;
-        copy_from(&self.input, offset, buffer)
+        rest(&self.input, offset)
     }
 
-    /// `result_read`: how many bytes it copied.
-    pub fn result_read(&self, call: u64, offset: usize, buffer: &mut [u8]) -> Answer<usize> {
+    /// `result_read`: what there is to copy.
+    pub fn result_read(&self, call: u64, offset: usize) -> Answer<&[u8]> {
         self.check(call)?;
         let result = self.result.as_ref().ok_or_else(|| {
             Refusal::new(
@@ -271,7 +271,7 @@ impl Call {
                 "no request succeeded in this call".to_owned(),
             )
         })?;
-        copy_from(result, offset, buffer)
+        rest(result, offset)
     }
 
     /// `output_write`. The host makes no invocation with an output yet
@@ -297,16 +297,12 @@ impl Call {
         Ok(())
     }
 
-    /// `error_get`: the whole length of the message, which is copied only if
-    /// it fits `buffer`.
-    pub fn error_get(&self, call: u64, buffer: &mut [u8]) -> Answer<usize> {
+    /// `error_get`: the whole message, which the plugin gets only if it fits
+    /// its buffer.
+    pub fn error_get(&self, call: u64) -> Answer<String> {
         self.check(call)?;
         let message = self.failure.as_ref().map(Refusal::to_string);
-        let message = message.unwrap_or_default();
-        if let Some(place) = buffer.get_mut(..message.len()) {
-            place.copy_from_slice(message.as_bytes());
-        }
-        Ok(message.len())
+        Ok(message.unwrap_or_default())
     }
 
     /// `is_cancelled`. Nothing cancels a command while it runs: the host
@@ -543,17 +539,14 @@ fn answer_items(batch: bool, magic: [u8; 4], items: Vec<Vec<u8>>) -> Vec<u8> {
     }
 }
 
-/// Copies what `buffer` holds of `source` from `offset` on.
-fn copy_from(source: &[u8], offset: usize, buffer: &mut [u8]) -> Answer<usize> {
-    let rest = source.get(offset..).ok_or_else(|| {
+/// What `source` holds from `offset` on.
+fn rest(source: &[u8], offset: usize) -> Answer<&[u8]> {
+    source.get(offset..).ok_or_else(|| {
         Refusal::new(
             Status::BadLength,
             format!("offset {offset} is past the end ({} bytes)", source.len()),
         )
-    })?;
-    let length = rest.len().min(buffer.len());
-    buffer[..length].copy_from_slice(&rest[..length]);
-    Ok(length)
+    })
 }
 
 fn utf8(bytes: &[u8]) -> Answer<&str> {

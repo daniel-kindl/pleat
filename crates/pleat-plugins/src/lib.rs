@@ -1,5 +1,5 @@
 //! Plugin host of Pleat (plan increments 4c and 9; spec R-012, R-013, R-015,
-//! R-019, R-020, R-021).
+//! R-019, R-020, R-021, R-025).
 //!
 //! Before any plugin code loads, the host reads every [`Manifest`] from its
 //! file, refuses one that is malformed or made for another version, checks
@@ -13,7 +13,9 @@
 //!
 //! WASM plugins run in Wasmi behind an internal runtime trait, so another
 //! runtime can replace it and no Wasmi type appears in this crate's public
-//! interface. The Wasmi engine is created only when the first plugin starts.
+//! interface. The Wasmi engine is created only when the first WASM plugin
+//! starts. Native plugins are libraries that run as part of Pleat, so they
+//! need the user's explicit trust; `pleat-native` holds the unsafe code.
 //!
 //! Not here yet: capability grants by configuration, the limits on fuel,
 //! memory and tables, cancellation, and every request but `text_read`,
@@ -23,12 +25,14 @@ mod call;
 mod graph;
 mod json;
 mod manifest;
+mod native;
 mod section;
 mod trust;
 mod versions;
 mod wasm;
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use pleat_kernel::Buffer;
@@ -36,11 +40,12 @@ use pleat_plugin_api::{Command as CommandInput, invoke};
 
 use call::{Call, Document, Transaction};
 use graph::Graph;
+use section::Target;
 use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
 pub use graph::{DependencyProblem, Unavailable};
-pub use manifest::{Command, Dependency, Manifest, Service};
+pub use manifest::{Command, Dependency, Kind, Manifest, Service};
 pub use pleat_plugin_api::{Refusal, Status};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 
@@ -49,9 +54,9 @@ pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 pub enum PluginError {
     /// The host refused the plugin before it ran any of its code.
     Refused(Refusal),
-    /// The module is not valid WASM, or cannot start.
+    /// The module is not valid WASM, or the module or library cannot load.
     Load(String),
-    /// The module does not export this item with the type the ABI names.
+    /// The module or library does not export this item with the type the ABI names.
     MissingExport(&'static str),
     /// The plugin trapped.
     Trap(String),
@@ -155,6 +160,9 @@ pub struct Settings {
     pub mode: Mode,
     /// The SHA-256 of its file, recorded when the user installed it.
     pub digest: Option<Digest>,
+    /// Whether the user trusts it, with that SHA-256, to run as native code
+    /// outside the sandbox. It means nothing for a WASM plugin.
+    pub native_trusted: bool,
 }
 
 /// Something that starts the lazy plugins whose manifest names it (R-015).
@@ -191,6 +199,8 @@ impl fmt::Display for Trigger<'_> {
 pub struct PluginFile {
     /// The file's name, for the diagnostic if its manifest is refused.
     pub name: String,
+    /// Where the file is.
+    pub path: PathBuf,
     /// What the file holds.
     pub bytes: Vec<u8>,
     /// What the `.minisig` next to it holds, if there is one.
@@ -264,6 +274,7 @@ impl fmt::Display for Problem {
 /// A plugin whose manifest was accepted.
 struct Plugin {
     manifest: Arc<Manifest>,
+    path: PathBuf,
     mode: Mode,
     state: State,
 }
@@ -273,6 +284,9 @@ enum State {
     Off,
     /// It may start: its file.
     Ready(Vec<u8>),
+    /// A native plugin that did not start, and why. Its library stays loaded
+    /// until Pleat ends (R-027), so it gets no second try.
+    Failed(PluginError),
     /// It has started.
     Active(Active),
 }
@@ -292,19 +306,20 @@ impl Plugin {
     const fn active(&self) -> Option<&Active> {
         match &self.state {
             State::Active(active) => Some(active),
-            State::Off | State::Ready(_) => None,
+            State::Off | State::Ready(_) | State::Failed(_) => None,
         }
     }
 
     const fn active_mut(&mut self) -> Option<&mut Active> {
         match &mut self.state {
             State::Active(active) => Some(active),
-            State::Off | State::Ready(_) => None,
+            State::Off | State::Ready(_) | State::Failed(_) => None,
         }
     }
 
-    const fn is_ready(&self) -> bool {
-        matches!(self.state, State::Ready(_))
+    /// Whether a trigger starts it, or says again why it cannot.
+    const fn is_waiting(&self) -> bool {
+        matches!(self.state, State::Ready(_) | State::Failed(_))
     }
 
     /// Whether `trigger` is one that its manifest names.
@@ -343,10 +358,10 @@ impl fmt::Debug for PluginHost {
 }
 
 impl PluginHost {
-    /// Reads the manifests of the installed WASM plugins, checks the files
+    /// Reads the manifests of the installed plugins, checks the files
     /// under `policy` and resolves the dependencies. `settings` gives what
     /// configuration says about the plugin with an identifier.
-    /// Runs no plugin code and creates no WASM engine; what is wrong with a
+    /// Runs no plugin code, loads no library and creates no WASM engine; what is wrong with a
     /// plugin is in [`diagnostics`](Self::diagnostics).
     pub fn new(
         files: Vec<PluginFile>,
@@ -368,7 +383,7 @@ impl PluginHost {
         // For each plugin, why it may not start.
         let mut out = Vec::new();
         for file in files {
-            let manifest = match Manifest::for_api(&file.bytes, api) {
+            let manifest = match Manifest::for_host(&file.bytes, api, &Target::HOST) {
                 Ok(manifest) => manifest,
                 Err(refusal) => {
                     diagnostics.push(Diagnostic {
@@ -378,11 +393,21 @@ impl PluginHost {
                     continue;
                 }
             };
-            let Settings { mode, digest } = settings(&manifest.id);
+            let Settings {
+                mode,
+                digest,
+                native_trusted,
+            } = settings(&manifest.id);
+            let trusted = || {
+                policy.check(&file.bytes, digest, file.signature.as_deref())?;
+                match manifest.kind {
+                    Kind::Wasm => Ok(()),
+                    Kind::Native => trust::check_native(&file.bytes, native_trusted, digest),
+                }
+            };
             out.push(if mode == Mode::Disabled {
                 Some(Unavailable::Disabled)
-            } else if let Err(reason) = policy.check(&file.bytes, digest, file.signature.as_deref())
-            {
+            } else if let Err(reason) = trusted() {
                 diagnostics.push(Diagnostic {
                     plugin: manifest.id.clone(),
                     problem: Problem::Untrusted(reason),
@@ -394,6 +419,7 @@ impl PluginHost {
             plugins.push(Plugin {
                 mode,
                 manifest: Arc::new(manifest),
+                path: file.path,
                 state: State::Ready(file.bytes),
             });
         }
@@ -465,7 +491,7 @@ impl PluginHost {
         // requires.
         for &index in self.order.iter().rev() {
             let plugin = &self.plugins[index];
-            if plugin.is_ready() && (starting[index] || chosen(plugin)) {
+            if plugin.is_waiting() && (starting[index] || chosen(plugin)) {
                 starting[index] = true;
                 for &required in &self.requires[index] {
                     starting[required] = true;
@@ -493,16 +519,34 @@ impl PluginHost {
         failed
     }
 
-    /// Loads and activates a plugin, unless it has started. If that fails,
-    /// it stays ready, and a new instance gets the next try.
+    /// Starts a plugin, unless it has started. If that fails, a WASM plugin
+    /// stays ready, and a new instance gets the next try.
     fn start_one(&mut self, index: usize) -> Result<(), PluginError> {
-        let State::Ready(file) = &self.plugins[index].state else {
-            return Ok(());
+        let result = self.activate(index);
+        let plugin = &mut self.plugins[index];
+        if let Err(error) = &result
+            && plugin.manifest.kind == Kind::Native
+        {
+            plugin.state = State::Failed(error.clone());
+        }
+        result
+    }
+
+    /// Loads and activates a plugin that has not started.
+    fn activate(&mut self, index: usize) -> Result<(), PluginError> {
+        let plugin = &self.plugins[index];
+        let file = match &plugin.state {
+            State::Off | State::Active(_) => return Ok(()),
+            State::Failed(error) => return Err(error.clone()),
+            State::Ready(file) => file,
         };
-        let manifest = Arc::clone(&self.plugins[index].manifest);
+        let manifest = Arc::clone(&plugin.manifest);
         let mut active = Active {
             manifest: Arc::clone(&manifest),
-            program: self.wasm.load(file)?,
+            program: match manifest.kind {
+                Kind::Wasm => self.wasm.load(file)?,
+                Kind::Native => native::load(&plugin.path, file)?,
+            },
             commands: Vec::new(),
             document: None,
             deprecated: Vec::new(),
@@ -557,7 +601,7 @@ impl PluginHost {
         for plugin in &self.plugins {
             match &plugin.state {
                 State::Off => {}
-                State::Ready(_) => {
+                State::Ready(_) | State::Failed(_) => {
                     let listed = plugin.manifest.commands.iter();
                     commands.extend(listed.filter(|c| plugin.answers(Trigger::Command(&c.id))));
                 }

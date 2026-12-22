@@ -1,0 +1,11 @@
+# F5 with the native sample plugin, whose SHA-256 is right but which is not
+# trusted as native code (plan increment 9d, R-025): it does not load, and the
+# window says why.
+
+key shift-end
+key f5
+expect-status the plugin does not load: it is native code, which can do all that Pleat can, and it is not trusted for that
+expect-start abc
+expect-unmodified
+expect-selection 0 3
+close

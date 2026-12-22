@@ -3914,6 +3914,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-native"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "libloading",
+ "pleat-plugin-api",
+]
+
+[[package]]
 name = "pleat-os"
 version = "0.0.0"
 dependencies = [
@@ -3929,8 +3938,11 @@ version = "0.0.0"
 name = "pleat-plugins"
 version = "0.0.0"
 dependencies = [
+ "cc",
  "minisign-verify",
+ "object",
  "pleat-kernel",
+ "pleat-native",
  "pleat-plugin-api",
  "semver",
  "serde",

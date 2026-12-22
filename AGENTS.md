@@ -24,7 +24,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Lint the Windows-only code from Linux (needs
   `rustup target add x86_64-pc-windows-msvc`): the same command with
   `--target x86_64-pc-windows-msvc`
-- Test: `cargo test --workspace --locked`
+- Test: `cargo test --workspace --locked`. The tests of `pleat-plugins`
+  compile native plugins, so they need a C compiler (gcc, clang or MSVC) and
+  `rustc`.
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
@@ -56,10 +58,13 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   scripts/smoke.sh target/release/pleat`. It drives the scripts in
   `tests/smoke/` through the binary's in-process driver
   (`PLEAT_SMOKE_SCRIPT`, steps in `crates/pleat/src/smoke/script.rs`) and
-  checks the saved bytes. It needs the compiled sample plugin next to the
+  checks the saved bytes. It needs the compiled sample plugins next to the
   binary: `cargo run --locked -p pleat-plugins --example sample-wasm --
-  target/release/uppercase.wasm`. The suite gives the binary the plugin's
-  SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST` to it. The
+  target/release/uppercase.wasm`, and the same with `--example sample-native`
+  for `uppercase.so` (`uppercase.dll` on Windows). The suite gives the binary
+  the plugin's SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST`
+  to it, and for the native one also `PLEAT_PLUGIN_FILE` to its file name and
+  `PLEAT_PLUGIN_NATIVE_TRUSTED` to `on`. The
   suite replaces the system clipboard; on a desktop
   session, do not use the keyboard or mouse while it runs. The clipboard
   cases need real input on Wayland: on headless Weston, `xdotool` clicks
@@ -151,3 +156,12 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   replacement that keeps the file's attributes and access list, and the user
   at the other end of a connection have no safe API in std.
   Keep its lint list in step with `[workspace.lints]`.
+- `unsafe` code in `crates/pleat-native` (owner, 2026-12-22, plan increment
+  9d), with the same lints as `pleat-os`: it loads the libraries of native
+  plugins, calls the functions of their table, and reads and writes the
+  pointers that they pass to the host functions. Reason: a C ABI between two
+  binaries has no safe form. Everything else of the native adapter is in
+  `pleat-plugins`, without `unsafe`. The native samples and the test fixture
+  (`crates/pleat-plugins/samples/uppercase.c` and `.rs`,
+  `src/native/fixture.c`) are plugins and not part of the workspace: the
+  tests and the `sample-native` example compile them.

@@ -101,6 +101,8 @@ pub enum Distrust {
     UnknownPublisher,
     /// The signature is not one of this file by that publisher.
     WrongSignature,
+    /// It is a native plugin, and the user did not trust it as one.
+    Native,
 }
 
 impl fmt::Display for Distrust {
@@ -112,6 +114,9 @@ impl fmt::Display for Distrust {
             Self::MalformedSignature => "its signature is not a pre-hashed Ed25519 one of minisign",
             Self::UnknownPublisher => "its signature is from an unknown publisher",
             Self::WrongSignature => "its signature does not match the file",
+            Self::Native => {
+                "it is native code, which can do all that Pleat can, and it is not trusted for that"
+            }
         })
     }
 }
@@ -137,6 +142,15 @@ impl Policy {
             }
         }
     }
+}
+
+/// The additional check of a native plugin, under either policy: the user
+/// trusted this plugin, with this SHA-256, to run outside the sandbox.
+pub fn check_native(file: &[u8], trusted: bool, recorded: Option<Digest>) -> Result<(), Distrust> {
+    if !trusted {
+        return Err(Distrust::Native);
+    }
+    Policy::Digest.check(file, recorded, None)
 }
 
 fn check_signature(

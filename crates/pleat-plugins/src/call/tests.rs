@@ -16,7 +16,7 @@ const DOCUMENT: u64 = 3;
 
 fn manifest(json: &str) -> Arc<Manifest> {
     let file = with_section(b"\0asm\x01\0\0\0".to_vec(), &blob(json));
-    Arc::new(Manifest::from_wasm(&file).unwrap_or_else(|error| panic!("{error}")))
+    Arc::new(Manifest::from_file(&file).unwrap_or_else(|error| panic!("{error}")))
 }
 
 /// A call of the golden plugin on `text`, whose revision is 1.
@@ -72,8 +72,9 @@ fn ask(call: &mut Call, kind: u32, input: &[u8]) -> Result<Vec<u8>, Status> {
     let length = call
         .request(CALL, kind, Ok(input))
         .map_err(|refusal| refusal.status())?;
-    let mut result = vec![0; length];
-    assert_eq!(call.result_read(CALL, 0, &mut result), Ok(length));
+    let result = call.result_read(CALL, 0).map(<[u8]>::to_vec);
+    let result = result.map_err(|refusal| refusal.status())?;
+    assert_eq!(result.len(), length);
     Ok(result)
 }
 
@@ -358,13 +359,12 @@ fn a_call_without_a_document_has_no_live_handle() {
 fn every_host_function_refuses_another_call_handle() {
     let mut call = call("abc");
     for handle in [0, CALL - 1, CALL + 1, DOCUMENT] {
-        let mut buffer = [0; 8];
         let statuses = [
-            call.input_read(handle, 0, &mut buffer).err(),
-            call.result_read(handle, 0, &mut buffer).err(),
+            call.input_read(handle, 0).err(),
+            call.result_read(handle, 0).err(),
             call.output_write(handle).err(),
             call.error_set(handle, b"x").err(),
-            call.error_get(handle, &mut buffer).err(),
+            call.error_get(handle).err(),
             call.is_cancelled(handle).err(),
             call.log(handle, 1, b"x").err(),
             call.request(handle, request::REGISTER, Ok(REGISTER.as_bytes()))
@@ -374,7 +374,6 @@ fn every_host_function_refuses_another_call_handle() {
             let status = refusal.map(|refusal| refusal.status());
             assert_eq!(status, Some(Status::StaleHandle));
         }
-        assert_eq!(buffer, [0; 8]);
     }
     let (transaction, message) = call.finish();
     assert_eq!((transaction.commands.len(), message), (0, None));
@@ -383,46 +382,29 @@ fn every_host_function_refuses_another_call_handle() {
 #[test]
 fn inputs_and_results_are_read_in_parts() {
     let mut call = call("abc");
-    let mut buffer = [b'-'; 4];
-    assert_eq!(call.input_read(CALL, 0, &mut buffer), Ok(4));
-    assert_eq!(&buffer, b"inpu");
-    assert_eq!(call.input_read(CALL, 4, &mut buffer), Ok(1));
-    assert_eq!(&buffer, b"tnpu");
-    assert_eq!(call.input_read(CALL, 5, &mut buffer), Ok(0));
-    let status = |answer: super::Answer<usize>| answer.err().map(|refusal| refusal.status());
-    assert_eq!(
-        status(call.input_read(CALL, 6, &mut buffer)),
-        Some(Status::BadLength)
-    );
+    assert_eq!(call.input_read(CALL, 0), Ok(b"input".as_slice()));
+    assert_eq!(call.input_read(CALL, 4), Ok(b"t".as_slice()));
+    assert_eq!(call.input_read(CALL, 5), Ok(b"".as_slice()));
+    let status = |answer: super::Answer<&[u8]>| answer.err().map(|refusal| refusal.status());
+    assert_eq!(status(call.input_read(CALL, 6)), Some(Status::BadLength));
     // No request yet, one that succeeded, and one that failed after it.
-    assert_eq!(
-        status(call.result_read(CALL, 0, &mut buffer)),
-        Some(Status::NotFound)
-    );
+    assert_eq!(status(call.result_read(CALL, 0)), Some(Status::NotFound));
     assert_eq!(read(&mut call, 0, 1), Ok("a".to_owned()));
-    assert_eq!(call.result_read(CALL, 64, &mut buffer), Ok(1));
-    assert_eq!(&buffer, b"anpu");
+    assert_eq!(call.result_read(CALL, 64), Ok(b"a".as_slice()));
     assert!(read(&mut call, 9, 9).is_err());
-    assert_eq!(
-        status(call.result_read(CALL, 0, &mut buffer)),
-        Some(Status::NotFound)
-    );
+    assert_eq!(status(call.result_read(CALL, 0)), Some(Status::NotFound));
 }
 
 #[test]
 fn the_message_of_a_failed_request_lasts_until_the_next_one() {
     let mut call = call("abc");
-    let mut buffer = [0; 100];
-    assert_eq!(call.error_get(CALL, &mut buffer), Ok(0));
+    assert_eq!(call.error_get(CALL), Ok(String::new()));
     assert!(read(&mut call, 9, 9).is_err());
     let expected = "offset 9 is past the end of the text (3 bytes)";
-    // Too small: the length alone, and nothing copied.
-    assert_eq!(call.error_get(CALL, &mut buffer[..4]), Ok(expected.len()));
-    assert_eq!(buffer, [0; 100]);
-    assert_eq!(call.error_get(CALL, &mut buffer), Ok(expected.len()));
-    assert_eq!(&buffer[..expected.len()], expected.as_bytes());
+    assert_eq!(call.error_get(CALL), Ok(expected.to_owned()));
+    assert_eq!(call.error_get(CALL), Ok(expected.to_owned()));
     assert!(read(&mut call, 0, 1).is_ok());
-    assert_eq!(call.error_get(CALL, &mut buffer), Ok(0));
+    assert_eq!(call.error_get(CALL), Ok(String::new()));
 }
 
 #[test]

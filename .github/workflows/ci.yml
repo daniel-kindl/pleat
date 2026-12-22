@@ -117,9 +117,12 @@ jobs:
 
       # Plan increment 4c: the prototype loads the compiled sample plugin
       # from its own folder. The example compiles the WAT with the `wat` dev
-      # dependency, so the release binary has no WAT parser.
-      - name: Compile the sample plugin
-        run: cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
+      # dependency, so the release binary has no WAT parser. The native sample
+      # is C11 (9d).
+      - name: Compile the sample plugins
+        run: |
+          cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
+          cargo run --locked -p pleat-plugins --example sample-native -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
 
       # AC-047: another user gets nothing through the single-instance
       # endpoint. The runner is thrown away, and its second user with it.
@@ -151,6 +154,7 @@ jobs:
           path: |
             target/release/pleat
             target/release/uppercase.wasm
+            target/release/uppercase.so
             target/release/pleat-bench
             target/release/pleat-fixtures
           if-no-files-found: error

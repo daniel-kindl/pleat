@@ -6,7 +6,7 @@ use pleat_plugin_api::{ABI_VERSION, MAX_ID_LENGTH, Refusal, Status};
 use semver::{Version, VersionReq};
 
 use crate::json::{self, Object, Value};
-use crate::section;
+use crate::section::{self, Target};
 use crate::versions::{API, Api, ApiVersion};
 
 /// The most bytes of an identifier or a plugin's name.
@@ -61,6 +61,15 @@ pub struct Service {
     pub version: Version,
 }
 
+/// The two kinds of plugins (R-012).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A WASM core module, which runs in a sandbox.
+    Wasm,
+    /// A dynamic library, which runs as part of Pleat.
+    Native,
+}
+
 /// What a plugin says about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -70,6 +79,8 @@ pub struct Manifest {
     pub name: String,
     /// The plugin's version.
     pub version: Version,
+    /// What its file is.
+    pub kind: Kind,
     /// Every capability the plugin may use.
     pub capabilities: Vec<String>,
     /// The triggers that can start it when it is lazy, such as
@@ -84,27 +95,28 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Reads the manifest of the WASM plugin `file` and checks that this
-    /// host can run it. Runs none of its code.
+    /// Reads the manifest of the plugin `file` and checks that this host can
+    /// run it. Runs none of its code.
     ///
     /// # Errors
     ///
-    /// A [`Refusal`] if the file is no WASM core module, if its manifest is
-    /// missing, duplicated or malformed, or if it is for another ABI
-    /// version, API version or kind of plugin.
-    pub fn from_wasm(file: &[u8]) -> Result<Self, Refusal> {
-        Self::for_api(file, &API)
+    /// A [`Refusal`] if the file is no WASM core module and no library for
+    /// this system, if its manifest is missing, duplicated or malformed, or
+    /// if it is for another ABI version, API version or kind of plugin.
+    pub fn from_file(file: &[u8]) -> Result<Self, Refusal> {
+        Self::for_host(file, &API, &Target::HOST)
     }
 
-    /// [`from_wasm`](Self::from_wasm) for a host with `api`.
-    pub(crate) fn for_api(file: &[u8], api: &Api) -> Result<Self, Refusal> {
-        let manifest = json::parse(section::manifest_json(file)?)?;
+    /// [`from_file`](Self::from_file) for a host with `api` on `target`.
+    pub(crate) fn for_host(file: &[u8], api: &Api, target: &Target) -> Result<Self, Refusal> {
+        let (kind, json) = section::manifest_json(file, target)?;
+        let manifest = json::parse(json)?;
         // First: a manifest for another version may have other keys.
         check_versions(&manifest, api)?;
-        Self::from_object(manifest)
+        Self::from_object(manifest, kind)
     }
 
-    fn from_object(manifest: Object) -> Result<Self, Refusal> {
+    fn from_object(manifest: Object, file: Kind) -> Result<Self, Refusal> {
         let mut fields = Fields::new("the manifest", manifest);
         // Read above; taken here so that they are not unknown keys.
         fields.required("api")?;
@@ -115,15 +127,17 @@ impl Manifest {
             return Err(too_long("name"));
         }
         let version = version(&fields.string("version")?)?;
-        match fields.string("kind")?.as_str() {
-            "wasm" => {}
-            "native" => {
-                return Err(Refusal::new(
-                    Status::Incompatible,
-                    "the manifest is for a native plugin, but the file is WASM".to_owned(),
-                ));
-            }
+        let kind = match fields.string("kind")?.as_str() {
+            "wasm" => Kind::Wasm,
+            "native" => Kind::Native,
             kind => return Err(bad(format!("unknown kind {kind:?}"))),
+        };
+        if kind != file {
+            let reason = match file {
+                Kind::Wasm => "the manifest is for a native plugin, but the file is WASM",
+                Kind::Native => "the manifest is for a WASM plugin, but the file is a library",
+            };
+            return Err(Refusal::new(Status::Incompatible, reason.to_owned()));
         }
         let capabilities = strings("capabilities", fields.required("capabilities")?)?;
         for (index, capability) in capabilities.iter().enumerate() {
@@ -150,6 +164,7 @@ impl Manifest {
             id,
             name,
             version,
+            kind,
             capabilities,
             activation,
             dependencies,

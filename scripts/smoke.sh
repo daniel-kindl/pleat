@@ -7,6 +7,8 @@
 # Usage: scripts/smoke.sh <pleat binary>
 # The compiled sample plugin uppercase.wasm must be next to the binary:
 # cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
+# and so must the native one, uppercase.so or uppercase.dll:
+# cargo run -p pleat-plugins --example sample-native -- target/release/uppercase.so
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
 # target/release/pleat. The driver checks that GPUI uses the expected backend:
@@ -17,6 +19,14 @@ binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ ! -f $(dirname "$binary")/uppercase.wasm ]]; then
   echo "smoke: FAIL: no uppercase.wasm next to $binary (see the usage above)" >&2
+  exit 1
+fi
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) native=uppercase.dll ;;
+  *) native=uppercase.so ;;
+esac
+if [[ ! -f $(dirname "$binary")/$native ]]; then
+  echo "smoke: FAIL: no $native next to $binary (see the usage above)" >&2
   exit 1
 fi
 work=$(mktemp -d)
@@ -89,9 +99,9 @@ check_closed() {
   done
 }
 
-# The SHA-256 of the sample plugin in a folder.
+# The SHA-256 of a sample plugin in a folder, by default the WASM one.
 plugin_digest() {
-  sha256sum <"$1/uppercase.wasm" | cut -d ' ' -f 1
+  sha256sum <"$1/${2:-uppercase.wasm}" | cut -d ' ' -f 1
 }
 
 # Runs one script on a file and checks the exit status, the driver's report,
@@ -99,9 +109,11 @@ plugin_digest() {
 # its own recovery store, unless store= names one. With click=yes, the
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
 # autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
-# plugin, by default the right one. launches= names a function that runs next to
+# plugin, by default the right one. plugin= names its file, by default the WASM
+# one, and trusted=on trusts it as native code. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>]
-# [reload=prompt] [autosave=on] [digest=<sha256>] [launches=<function>] run_case <name> <input> <expected> <script>
+# [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on]
+# [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name}
@@ -122,7 +134,8 @@ run_case() {
     launcher=$!
   fi
   PLEAT_RELOAD=${reload:-} PLEAT_AUTOSAVE=${autosave:-} \
-    PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")")} \
+    PLEAT_PLUGIN_FILE=${plugin:-uppercase.wasm} PLEAT_PLUGIN_NATIVE_TRUSTED=${trusted:-} \
+    PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
@@ -274,6 +287,14 @@ fi
 printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin.txt"
 printf 'ABC \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 DEF\nxyz\n' >"$work/plugin-expected.txt"
 run_case plugin "$work/plugin.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
+
+# The same plugin as a native library does the same (plan increment 9d,
+# R-012), and does not load when it is not trusted as native code (R-025).
+printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin-native.txt"
+plugin=$native trusted=on run_case plugin-native "$work/plugin-native.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
+printf 'abc\n' >"$work/plugin-native-untrusted.txt"
+cp "$work/plugin-native-untrusted.txt" "$work/plugin-native-untrusted-expected.txt"
+plugin=$native run_case plugin-native-untrusted "$work/plugin-native-untrusted.txt" "$work/plugin-native-untrusted-expected.txt" "$here/../tests/smoke/plugin-native-untrusted.script"
 
 # Word, line and page movement (plan increment 7c).
 printf 'one two\nab\nthree four\n' >"$work/navigation.txt"

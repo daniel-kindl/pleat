@@ -144,7 +144,7 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
                  room: u32,
                  out: u32| {
                     copy_out(&mut caller, at, room, out, |running, buffer| {
-                        running.input_read(call, offset as usize, buffer)
+                        Ok(copy(running.input_read(call, offset as usize)?, buffer))
                     })
                 },
             ),
@@ -178,7 +178,11 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
                 |mut caller: Caller<'_, State>, call: u64, at: u32, room: u32, out: u32| {
                     let mut length = 0;
                     let code = copy_out(&mut caller, at, room, out, |running, buffer| {
-                        length = running.error_get(call, buffer)?;
+                        let message = running.error_get(call)?;
+                        length = message.len();
+                        if length <= buffer.len() {
+                            copy(message.as_bytes(), buffer);
+                        }
                         Ok(length)
                     });
                     if length > room as usize {
@@ -220,7 +224,7 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
                  room: u32,
                  out: u32| {
                     copy_out(&mut caller, at, room, out, |running, buffer| {
-                        running.result_read(call, offset as usize, buffer)
+                        Ok(copy(running.result_read(call, offset as usize)?, buffer))
                     })
                 },
             ),
@@ -272,6 +276,13 @@ fn copy_out(
         write_length(memory, out, length);
         Ok(())
     }))
+}
+
+/// Copies what `buffer` holds of `bytes` and returns how much that is.
+fn copy(bytes: &[u8], buffer: &mut [u8]) -> usize {
+    let length = bytes.len().min(buffer.len());
+    buffer[..length].copy_from_slice(&bytes[..length]);
+    length
 }
 
 /// Runs `take` on bytes of the plugin's memory.

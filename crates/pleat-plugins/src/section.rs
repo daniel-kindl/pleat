@@ -1,9 +1,14 @@
-//! Reads the manifest's JSON from a WASM file without running or validating
-//! the module (`docs/abi/v1.md`, sections 3.4, 7.12 and 12; R-015). Every
-//! read is checked, so a malformed file is refused and never read past its
-//! end.
+//! Reads the manifest's JSON from a plugin's file without running,
+//! validating or loading it (`docs/abi/v1.md`, sections 3.4, 7.12 and 12;
+//! R-015). Every read is checked, so a malformed file is refused and never
+//! read past its end.
+
+mod library;
 
 use pleat_plugin_api::{Refusal, Status};
+
+use crate::manifest::Kind;
+pub use library::Target;
 
 /// The custom section that holds the manifest blob.
 const SECTION: &[u8] = b"pleat.manifest.v1";
@@ -16,14 +21,31 @@ const BLOB_SIZE: usize = 24;
 /// The most bytes a manifest blob may take.
 const MAX_BLOB_SIZE: usize = 65_536;
 
-/// The manifest's JSON in the WASM module `file`.
-pub fn manifest_json(file: &[u8]) -> Result<&str, Refusal> {
-    let Some(mut rest) = file.strip_prefix(CORE_MODULE) else {
-        return Err(Refusal::new(
-            Status::Incompatible,
-            "the file is not a WASM core module".to_owned(),
-        ));
-    };
+/// The start of every WASM file.
+const WASM: &[u8] = b"\0asm";
+
+/// What kind of plugin `file` is, and its manifest's JSON. A native plugin
+/// must be a library for `target`.
+pub fn manifest_json<'a>(file: &'a [u8], target: &Target) -> Result<(Kind, &'a str), Refusal> {
+    if let Some(section) = library::section(file, target) {
+        return Ok((Kind::Native, blob_json(section?)?));
+    }
+    if let Some(module) = file.strip_prefix(CORE_MODULE) {
+        return Ok((Kind::Wasm, blob_json(custom_section(module)?)?));
+    }
+    Err(incompatible(if file.starts_with(WASM) {
+        "the file is not a WASM core module"
+    } else {
+        "the file is neither a WASM core module nor a native library"
+    }))
+}
+
+fn incompatible(reason: &str) -> Refusal {
+    Refusal::new(Status::Incompatible, reason.to_owned())
+}
+
+/// The content of the manifest section in the sections of a WASM module.
+fn custom_section(mut rest: &[u8]) -> Result<&[u8], Refusal> {
     let mut found = None;
     while let Some((&id, after)) = rest.split_first() {
         rest = after;
@@ -37,9 +59,7 @@ pub fn manifest_json(file: &[u8]) -> Result<&str, Refusal> {
             found = Some(content);
         }
     }
-    let section =
-        found.ok_or_else(|| invalid("the file has no manifest section `pleat.manifest.v1`"))?;
-    blob_json(section)
+    found.ok_or_else(|| invalid("the file has no manifest section `pleat.manifest.v1`"))
 }
 
 fn invalid(reason: &str) -> Refusal {

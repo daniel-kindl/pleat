@@ -18,6 +18,7 @@ fn plugin(id: &str, dependencies: &[&str]) -> Manifest {
         id: id.to_owned(),
         name: id.to_owned(),
         version: Version::new(1, 0, 0),
+        kind: crate::Kind::Wasm,
         capabilities: Vec::new(),
         activation: Vec::new(),
         dependencies: dependencies.iter().map(dependency).collect(),

@@ -14,13 +14,13 @@ fn section_status(content: &[u8]) -> Option<Status> {
 }
 
 fn file_status(file: &[u8]) -> Option<Status> {
-    Manifest::from_wasm(file)
+    Manifest::from_file(file)
         .err()
         .map(|refusal| refusal.status())
 }
 
 fn read(json: &str) -> Result<Manifest, super::Refusal> {
-    Manifest::from_wasm(&with_section(MODULE.to_vec(), &blob(json)))
+    Manifest::from_file(&with_section(MODULE.to_vec(), &blob(json)))
 }
 
 /// The golden manifest with one text replaced.
@@ -46,13 +46,14 @@ fn the_golden_blob_reads_back_with_every_field() {
         .map(|byte| u8::from_str_radix(byte, 16).unwrap_or_else(|error| panic!("{error}")))
         .collect();
     assert_eq!(golden, blob(GOLDEN));
-    let manifest = Manifest::from_wasm(&with_section(MODULE.to_vec(), &golden));
+    let manifest = Manifest::from_file(&with_section(MODULE.to_vec(), &golden));
     assert_eq!(
         manifest,
         Ok(Manifest {
             id: "example.upper".to_owned(),
             name: "Upper case".to_owned(),
             version: Version::new(0, 1, 0),
+            kind: crate::Kind::Wasm,
             capabilities: ["document.read", "document.edit", "commands.register"]
                 .map(str::to_owned)
                 .to_vec(),
@@ -320,14 +321,14 @@ fn a_refusal_that_quotes_the_file_stays_short() {
 fn damaged_files_do_not_panic() {
     let file = with_section(MODULE.to_vec(), &blob(GOLDEN));
     for length in 0..file.len() {
-        assert!(Manifest::from_wasm(&file[..length]).is_err(), "{length}");
+        assert!(Manifest::from_file(&file[..length]).is_err(), "{length}");
     }
     for at in 0..file.len() {
         for value in 0..=u8::MAX {
             let mut damaged = file.clone();
             damaged[at] = value;
             // Its result does not matter here, only that there is one.
-            drop(Manifest::from_wasm(&damaged));
+            drop(Manifest::from_file(&damaged));
         }
     }
 }
