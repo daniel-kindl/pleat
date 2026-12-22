@@ -1,0 +1,11 @@
+# A plugin gets only the capabilities that configuration grants it (plan
+# increment 10b, R-014). scripts/smoke.sh leaves out `document.edit`, which
+# the sample plugin declares: its command fails and the text stays.
+
+key shift-end
+key f5
+expect-status The sample plugin failed: the plugin returned error -8: configuration does not grant `document.edit`
+expect-start abc
+expect-unmodified
+expect-selection 0 3
+close

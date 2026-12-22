@@ -4,8 +4,8 @@ use pleat_kernel::{Buffer, Selection};
 
 use crate::manifest_section::{blob, with_section};
 use crate::{
-    Command, Digest, Limit, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem,
-    Settings, Status,
+    Command, Digest, Grants, Limit, Limits, Mode, PluginError, PluginFile, PluginHost, Policy,
+    Problem, Settings, Status,
 };
 
 /// The golden manifest of the ABI document, which the sample carries.
@@ -124,6 +124,12 @@ pub fn named_files(files: &[Vec<u8>]) -> Vec<PluginFile> {
     files.collect()
 }
 
+/// What the sample needs.
+pub fn sample_grants() -> Grants {
+    let names = ["document.read", "document.edit", "commands.register"];
+    Grants::new(names).unwrap_or_else(|error| panic!("{error}"))
+}
+
 /// Settings with the right digest for each file.
 pub fn trusted(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> impl Fn(&str) -> Settings {
     move |id| {
@@ -138,6 +144,7 @@ pub fn trusted(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> impl Fn(&str) 
             digest: files.iter().find(has_id).map(|file| Digest::of(file)),
             native_trusted: false,
             limits: Limits::default(),
+            grants: sample_grants(),
         }
     }
 }
@@ -580,5 +587,6 @@ fn an_unknown_command_is_rejected() {
     assert_eq!(buffer.text(), "abc");
 }
 
+mod capabilities;
 pub mod lifecycle;
 mod limits;

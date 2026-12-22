@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use pleat_kernel::{Buffer, Selection};
 
-use crate::tests::{MANIFEST, RUN, abc, named, sample};
+use crate::tests::{MANIFEST, RUN, abc, named, sample, sample_grants};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
     Policy, Problem, Settings, Status,
@@ -118,6 +118,7 @@ fn host(file: PluginFile) -> PluginHost {
             fuel: 1_000_000_000,
             ..Limits::default()
         },
+        grants: sample_grants(),
     })
 }
 
@@ -136,6 +137,7 @@ fn a_smaller_message_limit_holds_for_native_code() {
                 message,
                 ..Limits::default()
             },
+            grants: sample_grants(),
         });
         let mut buffer = abc();
         (host.run_command(RUN, &mut buffer), buffer.text())
@@ -397,6 +399,7 @@ fn two_native_plugins_run_next_to_each_other() {
         digest: Some(digests[usize::from(id == "example.lower")]),
         native_trusted: true,
         limits: Limits::default(),
+        grants: sample_grants(),
     });
     let mut buffer = abc();
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
@@ -438,6 +441,7 @@ fn a_library_loads_only_when_it_is_trusted_as_native_code() {
             digest,
             native_trusted,
             limits: Limits::default(),
+            grants: sample_grants(),
         });
         host.start();
         let unknown = PluginError::UnknownCommand(RUN.to_owned());

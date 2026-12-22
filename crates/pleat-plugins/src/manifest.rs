@@ -12,7 +12,7 @@ use crate::versions::{API, Api, ApiVersion};
 /// The most bytes of an identifier or a plugin's name.
 const MAX_NAME: usize = MAX_ID_LENGTH;
 /// The capability names (section 13).
-const CAPABILITIES: [&str; 17] = [
+pub const CAPABILITIES: [&str; 17] = [
     "document.read",
     "document.edit",
     "workspace.read",

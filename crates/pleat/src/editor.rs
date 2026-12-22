@@ -26,7 +26,7 @@ use gpui::{
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::{Limits, Mode, PluginFile, PluginHost, Policy, Settings};
+use pleat_plugins::{Grants, Limits, Mode, PluginFile, PluginHost, Policy, Settings};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
@@ -335,6 +335,10 @@ const PLUGIN_NATIVE_ENV: &str = "PLEAT_PLUGIN_NATIVE_TRUSTED";
 /// digests of the installed plugins (plan increment 12). Without it, the
 /// plugin is not trusted (R-025).
 const PLUGIN_DIGEST_ENV: &str = "PLEAT_PLUGIN_DIGEST";
+/// Names the capabilities that the sample plugin gets, with commas between
+/// them, until `pleat.toml` grants them (plan increment 12). Without it, the
+/// plugin gets none (R-014).
+const PLUGIN_GRANTS_ENV: &str = "PLEAT_PLUGIN_GRANTS";
 /// The command that the sample plugin registers.
 const SAMPLE_COMMAND: &str = "example.upper.run";
 
@@ -1893,6 +1897,12 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
         ),
         Err(_) => None,
     };
+    let grants = match std::env::var(PLUGIN_GRANTS_ENV) {
+        Err(std::env::VarError::NotPresent) => String::new(),
+        grants => grants.map_err(|error| format!("{PLUGIN_GRANTS_ENV}: {error}"))?,
+    };
+    let names = grants.split(',').filter(|name| !name.is_empty());
+    let grants = Grants::new(names).map_err(|error| format!("{PLUGIN_GRANTS_ENV}: {error}"))?;
     let file = PluginFile {
         name,
         path: path.clone(),
@@ -1904,6 +1914,7 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
         digest,
         native_trusted,
         limits: Limits::default(),
+        grants: grants.clone(),
     });
     match host.diagnostics().first() {
         None => Ok(host),

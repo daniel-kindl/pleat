@@ -15,6 +15,7 @@ use pleat_plugin_api::{
     Status, TextChunk, edit_text_size, read_items, request, write_batch,
 };
 
+use crate::grants::Grants;
 use crate::json;
 use crate::limits::Limit;
 use crate::manifest::{Command, Fields, Manifest, bad, own_identifier};
@@ -182,6 +183,9 @@ fn stale_document() -> Refusal {
 pub struct Call {
     handle: u64,
     manifest: Arc<Manifest>,
+    /// What configuration grants the plugin; nothing until
+    /// [`with_grants`](Self::with_grants).
+    grants: Option<Arc<Grants>>,
     /// The commands that all plugins registered before this call.
     registered: Vec<Command>,
     input: Vec<u8>,
@@ -225,6 +229,7 @@ impl Call {
         Self {
             handle,
             manifest,
+            grants: None,
             registered,
             input,
             transaction: Transaction {
@@ -255,6 +260,12 @@ impl Call {
     /// commands together take no more room than one message.
     pub fn with_own_commands(mut self, commands: &[Command]) -> Self {
         self.own_size = commands.iter().map(Command::size).sum();
+        self
+    }
+
+    /// The same call with what configuration grants the plugin.
+    pub fn with_grants(mut self, grants: Arc<Grants>) -> Self {
+        self.grants = Some(grants);
         self
     }
 
@@ -471,18 +482,19 @@ impl Call {
         }
     }
 
-    /// Checks that the manifest declares `capability`. What it declares is
-    /// granted until configuration does that (plan increment 10, R-014).
+    /// Checks that the manifest declares `capability` and configuration
+    /// grants it (R-014).
     fn grant(&self, capability: &str) -> Answer<()> {
+        let denied = |reason| Err(Refusal::new(Status::Denied, reason));
         let declared = &self.manifest.capabilities;
-        if declared.iter().any(|declared| declared == capability) {
-            Ok(())
-        } else {
-            Err(Refusal::new(
-                Status::Denied,
-                format!("the manifest does not declare `{capability}`"),
-            ))
+        if !declared.iter().any(|declared| declared == capability) {
+            return denied(format!("the manifest does not declare `{capability}`"));
         }
+        let grants = self.grants.as_ref();
+        if !grants.is_some_and(|grants| grants.contains(capability)) {
+            return denied(format!("configuration does not grant `{capability}`"));
+        }
+        Ok(())
     }
 
     fn text_read(&mut self, input: &[u8]) -> Answer<Vec<u8>> {

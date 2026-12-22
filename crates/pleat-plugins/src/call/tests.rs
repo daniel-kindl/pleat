@@ -5,7 +5,8 @@ use pleat_kernel::{Buffer, Selection};
 use pleat_plugin_api::{MESSAGE_LIMIT, Status, request, write_batch};
 
 use super::{Call, Document};
-use crate::manifest::{Command, Manifest};
+use crate::grants::Grants;
+use crate::manifest::{CAPABILITIES, Command, Manifest};
 use crate::manifest_section::{blob, with_section};
 
 const MANIFEST: &str = include_str!("../../../../docs/abi/golden/manifest.json");
@@ -34,6 +35,12 @@ fn call_with(json: &str, buffer: &Buffer) -> Call {
         b"input".to_vec(),
         Some(document),
     )
+    .with_grants(granted())
+}
+
+/// Everything is granted here, so only the manifest decides.
+fn granted() -> Arc<Grants> {
+    Arc::new(Grants::new(CAPABILITIES).unwrap_or_else(|error| panic!("{error}")))
 }
 
 /// A record of `size` bytes with `longs` after its header.
@@ -339,7 +346,8 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         }]
     );
     // A command of an earlier call counts too.
-    let mut later = Call::new(CALL, manifest(MANIFEST), commands, Vec::new(), None);
+    let mut later =
+        Call::new(CALL, manifest(MANIFEST), commands, Vec::new(), None).with_grants(granted());
     assert_eq!(
         ask(&mut later, request::REGISTER, REGISTER.as_bytes()),
         Err(Status::InvalidArgument)
@@ -348,7 +356,8 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
 
 #[test]
 fn a_call_without_a_document_has_no_live_handle() {
-    let mut call = Call::new(CALL, manifest(MANIFEST), Vec::new(), Vec::new(), None);
+    let mut call =
+        Call::new(CALL, manifest(MANIFEST), Vec::new(), Vec::new(), None).with_grants(granted());
     assert_eq!(read(&mut call, 0, 1), Err(Status::StaleHandle));
     assert_eq!(
         ask(&mut call, request::EDIT, &edit(1, &[(0, 0, "x")])),
@@ -485,7 +494,8 @@ fn a_registration_costs_fuel_for_each_command_there_is() {
         };
         (0..count).map(command).collect::<Vec<_>>()
     };
-    let mut call = Call::new(CALL, manifest(MANIFEST), commands(500), Vec::new(), None);
+    let mut call =
+        Call::new(CALL, manifest(MANIFEST), commands(500), Vec::new(), None).with_grants(granted());
     call.set_fuel(700);
     assert!(ask(&mut call, request::REGISTER, REGISTER.as_bytes()).is_ok());
     assert_eq!(call.fuel(), Some(200));

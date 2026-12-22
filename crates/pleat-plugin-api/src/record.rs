@@ -159,11 +159,12 @@ pub fn read_items<'a, T: Record<'a>>(bytes: &'a [u8]) -> Result<Items<T>, Refusa
     Ok(Items { items, batch: true })
 }
 
-/// The bytes of all the replacement texts that [`read_items`] would read from
-/// the input of an `edit` request. Texts may overlap (section 3.4), so this
-/// can be far more than the input holds, and the host asks before it reads
-/// them. An edit that is refused before its first text counts 0, and so does
-/// what follows it.
+/// The most bytes of replacement texts that [`read_items`] can read from the
+/// input of an `edit` request. It reads fewer when it refuses a text or a
+/// field after a text. Texts may overlap (section 3.4), so this can be far
+/// more than the input holds, and the host asks before it reads them. An edit
+/// that is refused before its first text counts 0, and so does what follows
+/// it.
 #[must_use]
 pub fn edit_text_size(bytes: &[u8]) -> u64 {
     if !bytes.starts_with(&BATCH) {

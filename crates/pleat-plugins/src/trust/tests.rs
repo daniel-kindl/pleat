@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::{Digest, Distrust, Policy, Publisher};
 use crate::tests::lifecycle::dependent;
-use crate::tests::{abc, named, sample};
+use crate::tests::{abc, named, sample, sample_grants};
 use crate::{
     DependencyProblem, Diagnostic, Limits, Mode, PluginError, PluginFile, PluginHost, Problem,
     Settings, Trigger, Unavailable,
@@ -177,6 +177,7 @@ fn eager(files: Vec<PluginFile>, policy: &Policy, digest: Option<Digest>) -> Plu
         digest,
         native_trusted: false,
         limits: Limits::default(),
+        grants: sample_grants(),
     });
     host.start();
     host
@@ -247,6 +248,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
         digest: (id != untrusted).then_some(digest),
         native_trusted: false,
         limits: Limits::default(),
+        grants: sample_grants(),
     });
     assert_eq!(host.commands().len(), 0);
     let problems: Vec<_> = host.diagnostics().iter().map(|d| &d.problem).collect();
@@ -270,6 +272,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
         digest: None,
         native_trusted: false,
         limits: Limits::default(),
+        grants: sample_grants(),
     };
     let host = PluginHost::new(files(), &Policy::Digest, disabled);
     assert_eq!(host.diagnostics(), []);

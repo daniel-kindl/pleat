@@ -63,7 +63,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   target/release/uppercase.wasm`, and the same with `--example sample-native`
   for `uppercase.so` (`uppercase.dll` on Windows). The suite gives the binary
   the plugin's SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST`
-  to it, and for the native one also `PLEAT_PLUGIN_FILE` to its file name and
+  to it and `PLEAT_PLUGIN_GRANTS` to
+  `document.read,document.edit,commands.register`, and for the native one also `PLEAT_PLUGIN_FILE` to its file name and
   `PLEAT_PLUGIN_NATIVE_TRUSTED` to `on`. The
   suite replaces the system clipboard; on a desktop
   session, do not use the keyboard or mouse while it runs. The clipboard

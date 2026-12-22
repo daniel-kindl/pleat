@@ -325,7 +325,8 @@ F5 runs it on the selection. The prototype loads it from `uppercase.wasm` in
 the folder of its own binary, on the first F5. Compile it there with
 `cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm`.
 Pleat runs it only when `PLEAT_PLUGIN_DIGEST` holds the file's SHA-256 in
-hexadecimal, which `sha256sum` prints. The smoke suite covers the same sample
+hexadecimal, which `sha256sum` prints, and the plugin works only with
+`PLEAT_PLUGIN_GRANTS=document.read,document.edit,commands.register`. The smoke suite covers the same sample
 as a native library (plan increment 9d).
 Run on Bazzite in 4c, and everywhere in increment 5.
 

@@ -110,10 +110,11 @@ plugin_digest() {
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
 # autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
 # plugin, by default the right one. plugin= names its file, by default the WASM
-# one, and trusted=on trusts it as native code. logged= is a line that the
+# one, and trusted=on trusts it as native code. grants= names the capabilities
+# it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>]
-# [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on]
+# [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on] [grants=<names>]
 # [logged=<line>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
@@ -137,6 +138,7 @@ run_case() {
   PLEAT_RELOAD=${reload:-} PLEAT_AUTOSAVE=${autosave:-} \
     PLEAT_PLUGIN_FILE=${plugin:-uppercase.wasm} PLEAT_PLUGIN_NATIVE_TRUSTED=${trusted:-} \
     PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
+    PLEAT_PLUGIN_GRANTS=${grants-document.read,document.edit,commands.register} \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
@@ -606,6 +608,12 @@ fi
 printf 'abc\n' >"$work/plugin-modified.txt"
 cp "$work/plugin-modified.txt" "$work/plugin-modified-expected.txt"
 digest=$(plugin_digest "$(dirname "$binary")") binary=$work/installed-modified/$program run_case plugin-modified "$work/plugin-modified.txt" "$work/plugin-modified-expected.txt" "$here/../tests/smoke/plugin-modified.script"
+
+# A plugin without a grant cannot use what it declares (plan increment 10b,
+# R-014).
+printf 'abc\n' >"$work/plugin-ungranted.txt"
+cp "$work/plugin-ungranted.txt" "$work/plugin-ungranted-expected.txt"
+grants=document.read,commands.register run_case plugin-ungranted "$work/plugin-ungranted.txt" "$work/plugin-ungranted-expected.txt" "$here/../tests/smoke/plugin-ungranted.script"
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).
