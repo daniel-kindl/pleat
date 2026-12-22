@@ -312,6 +312,33 @@ fn host_functions_report_lengths_and_statuses() {
 }
 
 #[test]
+fn a_request_outside_the_memory_is_a_failed_request() {
+    // It forgets the result of the request before it and has a message.
+    let good = "(drop (call $edit (local.get $call)))";
+    let result = "(call $result_read (local.get $call) (i32.const 0)
+        (i32.const 2000) (i32.const 32) (i32.const 1000))";
+    assert_eq!(returned(&format!("{good} {result}")), Some(0));
+    for (at, out, length) in [
+        // "2 bytes at 65535 are outside the memory"
+        (65_535, 1_000, 39),
+        // "4 bytes at 65533 are outside the memory"
+        (0, 65_533, 39),
+    ] {
+        let bad = format!(
+            "{good} (drop (call $request (local.get $call) (i32.const 0x0101)
+               (i32.const {at}) (i32.const 2) (i32.const {out})))"
+        );
+        assert_eq!(
+            returned(&format!("{bad} {result}")),
+            Some(Status::NotFound.code())
+        );
+        let message = "(drop (call $error_get (local.get $call) (i32.const 2000)
+            (i32.const 100) (i32.const 1000))) (i32.load (i32.const 1000))";
+        assert_eq!(returned(&format!("{bad} {message}")), Some(length));
+    }
+}
+
+#[test]
 fn a_kept_handle_is_stale_in_the_next_call() {
     let stale = Status::StaleHandle.code();
     let keep = format!("(global.set $kept (local.get $call)) {ACTIVATE}");

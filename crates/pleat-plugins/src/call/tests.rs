@@ -70,7 +70,7 @@ fn edit_of(document: u64, revision: u64, entries: &[(u64, u64, &str)]) -> Vec<u8
 /// Runs a request and reads its whole result.
 fn ask(call: &mut Call, kind: u32, input: &[u8]) -> Result<Vec<u8>, Status> {
     let length = call
-        .request(CALL, kind, input)
+        .request(CALL, kind, Ok(input))
         .map_err(|refusal| refusal.status())?;
     let mut result = vec![0; length];
     assert_eq!(call.result_read(CALL, 0, &mut result), Ok(length));
@@ -367,7 +367,7 @@ fn every_host_function_refuses_another_call_handle() {
             call.error_get(handle, &mut buffer).err(),
             call.is_cancelled(handle).err(),
             call.log(handle, 1, b"x").err(),
-            call.request(handle, request::REGISTER, REGISTER.as_bytes())
+            call.request(handle, request::REGISTER, Ok(REGISTER.as_bytes()))
                 .err(),
         ];
         for refusal in statuses {

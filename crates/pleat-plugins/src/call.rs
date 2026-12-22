@@ -301,12 +301,14 @@ impl Call {
         protocol_text(message).map(drop)
     }
 
-    /// `request`: the length of the result.
-    pub fn request(&mut self, call: u64, kind: u32, input: &[u8]) -> Answer<usize> {
+    /// `request`: the length of the result. `input` is the refusal if the
+    /// adapter found an argument outside the plugin's memory: that is a
+    /// failed request too, with a message and no result.
+    pub fn request(&mut self, call: u64, kind: u32, input: Answer<&[u8]>) -> Answer<usize> {
         self.check(call)?;
         self.result = None;
         self.failure = None;
-        match self.answer(kind, input) {
+        match input.and_then(|input| self.answer(kind, input)) {
             Ok(result) => Ok(self.result.insert(result).len()),
             Err(refusal) => Err(self.failure.insert(refusal).clone()),
         }

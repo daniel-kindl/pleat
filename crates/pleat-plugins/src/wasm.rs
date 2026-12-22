@@ -231,9 +231,13 @@ fn request(
     let (memory, state) = split(&mut caller);
     let answer = running(&mut state.call).and_then(|running| {
         // Before the request, so a bad place for its length has no effect.
-        let out = region(memory, out, 4)?;
-        let result = running.request(call, kind, &memory[region(memory, at, length)?])?;
-        write_length(memory, out, result);
+        let out = region(memory, out, 4);
+        let input = match &out {
+            Ok(_) => region(memory, at, length).map(|input| &memory[input]),
+            Err(refusal) => Err(refusal.clone()),
+        };
+        let result = running.request(call, kind, input)?;
+        write_length(memory, out?, result);
         Ok(())
     });
     match (&answer, &state.call) {
