@@ -16,11 +16,13 @@ use crate::{Function, PluginError, Program, Runtime};
 /// The only module a plugin may import from.
 const HOST_MODULE: &str = "pleat_v1";
 
-/// The Wasmi runtime. The first plugin it loads creates the engine (R-013).
+/// The Wasmi runtime. The first plugin that starts creates the engine
+/// (R-013).
 #[derive(Default)]
 pub struct WasmiRuntime {
     engine: Option<Engine>,
     engines_created: usize,
+    stores_created: usize,
 }
 
 impl WasmiRuntime {
@@ -39,6 +41,7 @@ impl Runtime for WasmiRuntime {
     fn load(&mut self, wasm: &[u8]) -> Result<Box<dyn Program>, PluginError> {
         let load_error = |error: Error| PluginError::Load(error.to_string());
         let module = Module::new(self.engine(), wasm).map_err(load_error)?;
+        self.stores_created += 1;
         let mut store = Store::new(self.engine(), State::default());
         let functions = host_functions(&mut store);
         let mut imports = Vec::new();
@@ -73,20 +76,24 @@ impl Runtime for WasmiRuntime {
                 .map_err(|_| PluginError::MissingExport(name))
         };
         let activate = entry("pleat_activate")?;
-        // Called when a plugin is unloaded, with plan increment 9e.
-        entry("pleat_deactivate")?;
+        let deactivate = entry("pleat_deactivate")?;
         let invoke = instance
             .get_typed_func::<(u64, u32, u32), i32>(&store, "pleat_invoke")
             .map_err(|_| PluginError::MissingExport("pleat_invoke"))?;
         Ok(Box::new(Loaded {
             store,
             activate,
+            deactivate,
             invoke,
         }))
     }
 
     fn engines_created(&self) -> usize {
         self.engines_created
+    }
+
+    fn stores_created(&self) -> usize {
+        self.stores_created
     }
 }
 
@@ -103,6 +110,7 @@ struct State {
 struct Loaded {
     store: Store<State>,
     activate: TypedFunc<u64, i32>,
+    deactivate: TypedFunc<u64, i32>,
     invoke: TypedFunc<(u64, u32, u32), i32>,
 }
 
@@ -114,6 +122,7 @@ impl Program for Loaded {
         self.store.data_mut().call = Some(call);
         let result = match function {
             Function::Activate => self.activate.call(&mut self.store, handle),
+            Function::Deactivate => self.deactivate.call(&mut self.store, handle),
             Function::Invoke(kind) => self.invoke.call(&mut self.store, (handle, kind, length)),
         };
         let call = self.store.data_mut().call.take();

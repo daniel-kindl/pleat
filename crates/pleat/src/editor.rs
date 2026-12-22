@@ -26,7 +26,7 @@ use gpui::{
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::{PluginHost, PluginId};
+use pleat_plugins::{Mode, PluginFile, PluginHost};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
@@ -264,9 +264,9 @@ pub struct Editor {
     /// driver.
     mouse_downs: u64,
     mouse_ups: u64,
-    /// The sample plugin, loaded by its first run, with the host that
-    /// holds it: the Wasmi engine is created only then (R-013).
-    plugin: Option<(PluginHost, PluginId)>,
+    /// The host with the sample plugin, read by the first run of its command,
+    /// which also starts it: the Wasmi engine is created only then (R-013).
+    plugins: Option<PluginHost>,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
@@ -356,7 +356,7 @@ impl Editor {
             painted_viewport: Size::default(),
             mouse_downs: 0,
             mouse_ups: 0,
-            plugin: None,
+            plugins: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
@@ -885,7 +885,7 @@ impl Editor {
         self.buffer = buffer;
         // The new buffer starts at revision 0 again, so a plugin must not take
         // it for the old one.
-        if let Some((host, _)) = &mut self.plugin {
+        if let Some(host) = &mut self.plugins {
             host.close_document();
         }
         self.read_only = read_only;
@@ -1037,18 +1037,18 @@ impl Editor {
             self.report("Select text to run the plugin".to_owned(), cx);
             return;
         }
-        let (mut host, plugin) = match self.plugin.take() {
-            Some(loaded) => loaded,
-            None => match load_sample_plugin() {
-                Ok(loaded) => loaded,
+        let mut host = match self.plugins.take() {
+            Some(host) => host,
+            None => match read_sample_plugin() {
+                Ok(host) => host,
                 Err(message) => {
                     self.report(message, cx);
                     return;
                 }
             },
         };
-        let result = host.run_command(plugin, SAMPLE_COMMAND, &mut self.buffer);
-        self.plugin = Some((host, plugin));
+        let result = host.run_command(SAMPLE_COMMAND, &mut self.buffer);
+        self.plugins = Some(host);
         match result {
             Ok(()) => {
                 self.text_changed(window, cx);
@@ -1838,18 +1838,24 @@ fn line_to_f32(line: usize) -> f32 {
     line
 }
 
-/// Loads the sample plugin from the folder of the running binary.
-fn load_sample_plugin() -> Result<(PluginHost, PluginId), String> {
+/// A host with the sample plugin from the folder of the running binary. The
+/// plugin is lazy: its command starts it.
+fn read_sample_plugin() -> Result<PluginHost, String> {
     let path = std::env::current_exe()
         .map_err(|error| format!("Cannot find the sample plugin: {error}"))?
         .with_file_name(SAMPLE_PLUGIN);
-    let wasm = std::fs::read(&path)
+    let bytes = std::fs::read(&path)
         .map_err(|error| format!("Cannot read the sample plugin {}: {error}", path.display()))?;
-    let mut host = PluginHost::new();
-    let plugin = host
-        .load(&wasm)
-        .map_err(|error| format!("Cannot load the sample plugin {}: {error}", path.display()))?;
-    Ok((host, plugin))
+    let name = SAMPLE_PLUGIN.to_owned();
+    let host = PluginHost::new(vec![PluginFile { name, bytes }], |_| Mode::Lazy);
+    match host.diagnostics().first() {
+        None => Ok(host),
+        Some(diagnostic) => Err(format!(
+            "Cannot load the sample plugin {}: {}",
+            path.display(),
+            diagnostic.problem
+        )),
+    }
 }
 
 #[cfg(test)]

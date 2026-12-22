@@ -23,7 +23,7 @@ const BATCH_SIZE: usize = 24;
 /// What a call may change, and nothing else changed yet.
 #[derive(Debug)]
 pub struct Transaction {
-    /// The active document; none during `activate`.
+    /// The active document; none during `activate` and `deactivate`.
     pub document: Option<Document>,
     /// The commands it registered.
     pub commands: Vec<Command>,
@@ -162,7 +162,7 @@ fn stale_document() -> Refusal {
 pub struct Call {
     handle: u64,
     manifest: Arc<Manifest>,
-    /// The commands registered before this call.
+    /// The commands that all plugins registered before this call.
     registered: Vec<Command>,
     input: Vec<u8>,
     transaction: Transaction,
@@ -173,6 +173,8 @@ pub struct Call {
     /// The message that the plugin set.
     message: Option<String>,
     exhausted: bool,
+    /// Whether this is the plugin's last call.
+    deactivating: bool,
 }
 
 /// How a host function ends: a number for the plugin, or a refusal.
@@ -199,7 +201,15 @@ impl Call {
             failure: None,
             message: None,
             exhausted: false,
+            deactivating: false,
         }
+    }
+
+    /// The same call for `deactivate`, which may create nothing (section
+    /// 8.8).
+    pub const fn deactivating(mut self) -> Self {
+        self.deactivating = true;
+        self
     }
 
     pub const fn handle(&self) -> u64 {
@@ -320,6 +330,17 @@ impl Call {
             return Err(Refusal::new(
                 Status::LimitExceeded,
                 format!("the input of a request is longer than {MESSAGE_LIMIT} bytes"),
+            ));
+        }
+        let creates = [
+            request::REGISTER,
+            request::EVENT_SUBSCRIBE,
+            request::JOB_SPAWN,
+        ];
+        if self.deactivating && creates.contains(&kind) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                "a plugin that stops can create nothing".to_owned(),
             ));
         }
         match kind {

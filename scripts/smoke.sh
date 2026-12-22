@@ -545,6 +545,23 @@ printf 'abc\n' >"$work/plugin-refused.txt"
 cp "$work/plugin-refused.txt" "$work/plugin-refused-expected.txt"
 binary=$work/installed-other-api/$program run_case plugin-refused "$work/plugin-refused.txt" "$work/plugin-refused-expected.txt" "$here/../tests/smoke/plugin-refused.script"
 
+# A sample plugin that requires one that is not installed does not load, and
+# the window names it (plan increment 9e, R-019). The dependency takes the
+# place of the contributions in the manifest, padded to the same length.
+install_copy "$work/installed-dependency"
+old='"contributes": {\n    "commands": \[{ "id": "example\.upper\.run", "title": "Upper case selection" }\]\n  }'
+plain=${old//\\n/$'\n'}
+plain=${plain//\\/}
+printf -v new '%-*s' "${#plain}" '"dependencies": [{"id": "example.words", "version": "^1.2", "optional": false}]'
+LC_ALL=C sed -z "s/$old/$new/" "$(dirname "$binary")/uppercase.wasm" >"$work/installed-dependency/uppercase.wasm"
+if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-dependency/uppercase.wasm"; then
+  echo "smoke: FAIL (plugin-dependency): the sample plugin has no contributions to replace" >&2
+  exit 1
+fi
+printf 'abc\n' >"$work/plugin-dependency.txt"
+cp "$work/plugin-dependency.txt" "$work/plugin-dependency-expected.txt"
+binary=$work/installed-dependency/$program run_case plugin-dependency "$work/plugin-dependency.txt" "$work/plugin-dependency-expected.txt" "$here/../tests/smoke/plugin-dependency.script"
+
 # Two installations with one file: two processes, and each sees the other's
 # save as a change on disk (R-011).
 install_copy "$work/installed-one"
