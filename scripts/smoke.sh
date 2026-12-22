@@ -146,6 +146,7 @@ run_case() {
 # Waits until the driver prints a signal step's text. Usage:
 # wait_for_signal <log> <text>
 wait_for_signal() {
+  # Longer than an autosave takes.
   local tries=600
   while ((tries-- > 0)); do
     if grep -q -x "smoke: $2" "$1" 2>/dev/null; then return; fi
@@ -448,6 +449,27 @@ open_crashed() {
   launch_again 0 "$work/recover-crashed.txt"
 }
 launches=open_crashed store=$work/recovery-open run_case recover-open "$work/recover-open.txt" "$work/recover-open-expected.txt" "$here/../tests/smoke/recover-open.script"
+
+# Nor does autosave write a file that another window has open. Two new files
+# become one when a link replaces the empty folder of the second. Linux only:
+# a link needs a privilege on Windows, and the check is the same there.
+if [[ $compositor != Windows ]]; then
+  mkdir "$work/elsewhere-one" "$work/elsewhere-two"
+  printf 'theirs\n' >"$work/autosave-open-elsewhere-expected.txt"
+  link_folders() {
+    wait_for_signal "$1" ready
+    launch_again 0 "$work/elsewhere-two/new.txt"
+    rmdir "$work/elsewhere-two"
+    ln -s elsewhere-one "$work/elsewhere-two"
+    wait_for_signal "$1" refused
+    if [[ -e $work/elsewhere-one/new.txt ]]; then
+      echo "smoke: FAIL: autosave wrote a file that two windows have open" >&2
+      exit 1
+    fi
+    cp "$work/autosave-open-elsewhere-expected.txt" "$work/elsewhere-one/new.txt"
+  }
+  autosave=on launches=link_folders run_case autosave-open-elsewhere "$work/elsewhere-one/new.txt" "$work/autosave-open-elsewhere-expected.txt" "$here/../tests/smoke/autosave-open-elsewhere.script"
+fi
 
 # Copies the program to the new folder <folder>, as another installation.
 # Usage: install_copy <folder>

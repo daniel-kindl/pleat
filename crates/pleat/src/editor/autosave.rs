@@ -3,10 +3,11 @@
 //!
 //! An autosave is never the user's choice: it writes only the document's
 //! own file, and only while that file is as the document knows it. A
-//! conflict, a deleted file, recovered edits and an untitled document wait
-//! for the user.
+//! conflict, a deleted file, a file that another window has open, recovered
+//! edits and an untitled document wait for the user.
 
 use std::fmt::Display;
+use std::path::Path;
 use std::time::Instant;
 
 use gpui::{Context, Window};
@@ -106,6 +107,10 @@ impl Editor {
     fn autosave_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let offer_pending = self.target.utf8_destination().is_some();
         if self.read_only.is_some() || !self.is_in_step() || offer_pending {
+            return;
+        }
+        let path = self.path().map(Path::to_path_buf);
+        if path.is_some_and(|path| self.refuse_open_elsewhere(&path, window, cx)) {
             return;
         }
         let Some(result) = self.target.autosave(&self.buffer.text()) else {
