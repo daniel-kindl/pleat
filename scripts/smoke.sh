@@ -339,6 +339,25 @@ printf 'off\n' >"$work/recovery-off.txt"
 printf 'Xoff\n' >"$work/recovery-off-expected.txt"
 store=$work/recovery-off.txt/recovery run_case recovery-off "$work/recovery-off.txt" "$work/recovery-off-expected.txt" "$here/../tests/smoke/recovery-off.script"
 
+# A full store: the crashed session's checkpoint grows to the whole cap. Its
+# text comes first in the file and its header last, so a hole in front of it
+# makes a long text. On Linux the hole takes no space on the disk.
+printf 'base\n' >"$work/storage-full-crashed.txt"
+crash_run storage-full-crash "$work/recovery-full" "$work/storage-full-crashed.txt" 'type lost \nwait-for-checkpoint\ncrash\n'
+checkpoints=("$work"/recovery-full/*/*.checkpoint)
+if [[ ${#checkpoints[@]} != 1 || ! -f ${checkpoints[0]} ]]; then
+  echo "smoke: FAIL (storage-full): not one checkpoint: ${checkpoints[*]}" >&2
+  exit 1
+fi
+size=$(wc -c <"${checkpoints[0]}")
+cp "${checkpoints[0]}" "$work/checkpoint"
+truncate -s 0 "${checkpoints[0]}"
+truncate -s $((256 * 1024 * 1024 - size)) "${checkpoints[0]}"
+cat "$work/checkpoint" >>"${checkpoints[0]}"
+printf 'base\n' >"$work/storage-full.txt"
+printf 'mine more base\n' >"$work/storage-full-expected.txt"
+store=$work/recovery-full run_case storage-full "$work/storage-full.txt" "$work/storage-full-expected.txt" "$here/../tests/smoke/storage-full.script"
+
 # External changes (plan increment 8e, R-011, AC-011): a clean document
 # reloads, or offers the reload; edits and a change conflict until the user
 # picks a choice; a deleted file is saved again.
@@ -361,6 +380,16 @@ run_case external-reload-invalid "$work/external-reload-invalid.txt" "$work/exte
 printf 'base\n' >"$work/external-conflict-reload.txt"
 printf 'theirs\n' >"$work/external-conflict-reload-expected.txt"
 run_case external-conflict-reload "$work/external-conflict-reload.txt" "$work/external-conflict-reload-expected.txt" "$here/../tests/smoke/external-conflict-reload.script"
+# Save As in a conflict: the edits go to the other file, and the changed
+# file keeps what the other program wrote.
+printf 'base\n' >"$work/external-conflict-save-as.txt"
+printf 'theirs\n' >"$work/external-conflict-save-as-expected.txt"
+printf 'mine more base\n' >"$work/external-conflict-copy-expected.txt"
+check_copy() {
+  wait_for_signal "$1" saved
+  cmp "$work/external-conflict-copy-expected.txt" "$work/external-conflict-copy.txt"
+}
+launches=check_copy run_case external-conflict-save-as "$work/external-conflict-save-as.txt" "$work/external-conflict-save-as-expected.txt" "$here/../tests/smoke/external-conflict-save-as.script"
 printf 'kept\n' >"$work/external-deleted.txt"
 cp "$work/external-deleted.txt" "$work/external-deleted-expected.txt"
 run_case external-deleted "$work/external-deleted.txt" "$work/external-deleted-expected.txt" "$here/../tests/smoke/external-deleted.script"

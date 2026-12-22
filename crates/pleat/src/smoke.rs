@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, Window,
-    point, px, size,
+    WindowHandle, point, px, size,
 };
 
 use crate::editor::Editor;
@@ -96,6 +96,10 @@ enum Flow {
 
 fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     window.on_next_frame(move |window, cx| {
+        // A failure in another window ended the run.
+        if run.outcome.borrow().is_some() {
+            return;
+        }
         let Some(step) = run.steps.get(index) else {
             return;
         };
@@ -113,13 +117,19 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
                 window.refresh();
                 schedule(Rc::clone(&run), index, window);
             }
-            Err(message) => {
-                *run.outcome.borrow_mut() =
-                    Some(Err(format!("step {} ({step}): {message}", index + 1)));
-                cx.quit();
-            }
+            Err(message) => fail(
+                &run.outcome,
+                format!("step {} ({step}): {message}", index + 1),
+                cx,
+            ),
         }
     });
+}
+
+/// Ends the run with `message`.
+fn fail(outcome: &Outcome, message: String, cx: &App) {
+    *outcome.borrow_mut() = Some(Err(message));
+    cx.quit();
 }
 
 /// Opens `path` inside the open file's folder, so the step never touches a
@@ -185,19 +195,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
             *run.compositor.borrow_mut() = Some(actual.to_owned());
         }
-        Step::Type(text) => {
-            for character in text.chars() {
-                let typed = character.to_string();
-                let keystroke = Keystroke {
-                    modifiers: Modifiers::default(),
-                    key: typed.clone(),
-                    key_char: Some(typed),
-                };
-                if !window.dispatch_keystroke(keystroke, cx) {
-                    return Err(format!("{character:?} reached no input handler"));
-                }
-            }
-        }
+        Step::Type(text) => type_text(text, window, cx)?,
         Step::Key(source) => {
             let keystroke = Keystroke::parse_with_os(source, cx.platform_info().os)
                 .map_err(|error| format!("bad keystroke: {error}"))?;
@@ -261,10 +259,21 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectCheckpoints(_)
         | Step::Blur
         | Step::Crash => return perform_recovery_step(run, step, window, cx),
-        Step::WriteFile(_) | Step::DeleteFile | Step::WaitForStatus(_) | Step::ExpectWindows(_) => {
+        Step::WriteFile(_)
+        | Step::DeleteFile
+        | Step::WaitForStatus(_)
+        | Step::WaitForStatusNot(_)
+        | Step::ExpectWindows(_) => {
             return perform_file_step(run, step, cx);
         }
-        Step::WaitForWindows(_) | Step::ExpectWindow(_) | Step::SaveAs(_) | Step::Signal(_) => {
+        Step::WaitForWindows(_)
+        | Step::ExpectWindow(_)
+        | Step::WaitForOtherFrame
+        | Step::ExpectOtherStart(_)
+        | Step::WaitForOtherStatus(_)
+        | Step::TypeOther(_)
+        | Step::SaveAs(_)
+        | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
         }
         Step::Close => close_all(window, cx)?,
@@ -294,6 +303,43 @@ fn perform_recovery_step(
         _ => return Ok(wait(run, step, cx)),
     }
     Ok(Flow::Next)
+}
+
+/// Presses a key for each character of `text`.
+fn type_text(text: &str, window: &mut Window, cx: &mut App) -> Result<(), String> {
+    for character in text.chars() {
+        let typed = character.to_string();
+        let keystroke = Keystroke {
+            modifiers: Modifiers::default(),
+            key: typed.clone(),
+            key_char: Some(typed),
+        };
+        if !window.dispatch_keystroke(keystroke, cx) {
+            return Err(format!("{character:?} reached no input handler"));
+        }
+    }
+    Ok(())
+}
+
+/// The one window besides `window`, such as the Compare window.
+fn other_window(window: &Window, cx: &App) -> Result<WindowHandle<Editor>, String> {
+    let others: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter(|&handle| handle != window.window_handle())
+        .filter_map(|handle| handle.downcast::<Editor>())
+        .collect();
+    match others.as_slice() {
+        [other] => Ok(*other),
+        _ => Err(format!("{} other windows are open", others.len())),
+    }
+}
+
+/// The editor of the one window besides `window`.
+fn other_editor<'a>(window: &Window, cx: &'a App) -> Result<&'a Editor, String> {
+    other_window(window, cx)?
+        .read(cx)
+        .map_err(|error| format!("cannot read the other window: {error:#}"))
 }
 
 /// Waits for one real click on the text: a press and its release.
@@ -363,6 +409,11 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
                 return Ok(Flow::Again);
             }
         }
+        Step::WaitForStatusNot(text) => {
+            if run.editor.read(cx).status().contains(text.as_str()) {
+                return Ok(Flow::Again);
+            }
+        }
         Step::ExpectWindows(expected) => {
             let open = cx.windows().len();
             if u64::try_from(open).ok() != Some(*expected) {
@@ -398,6 +449,33 @@ fn perform_window_step(
                 return Err(format!("the windows are {titles:?}"));
             }
         }
+        Step::WaitForOtherFrame => {
+            if other_editor(window, cx)?.painted_top_line() != Some(0) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::ExpectOtherStart(text) => {
+            if !other_editor(window, cx)?.text_starts_with(text) {
+                return Err("the other window's text starts otherwise".to_owned());
+            }
+        }
+        Step::WaitForOtherStatus(text) => {
+            if !other_editor(window, cx)?.status().contains(text.as_str()) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::TypeOther(text) => other_window(window, cx)?
+            .update(cx, |_, window, cx| {
+                // The window draws the editor, so it cannot be held here.
+                let text = text.clone();
+                let outcome = Rc::clone(&run.outcome);
+                window.defer(cx, move |window, cx| {
+                    if let Err(error) = type_text(&text, window, cx) {
+                        fail(&outcome, format!("step type-other {text}: {error}"), cx);
+                    }
+                });
+            })
+            .map_err(|error| format!("cannot type in the other window: {error:#}"))?,
         Step::SaveAs(path) => run.editor.update(cx, |editor, cx| {
             let path = beside(editor, path);
             editor.save_as_path(path, window, cx);
