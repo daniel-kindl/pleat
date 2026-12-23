@@ -587,6 +587,12 @@ fn an_answer_for_something_else_shows_nothing() {
             aim(TREE, VIEW_HANDLE) + &write(TREE, length),
             Status::InvalidArgument,
         ),
+        // The other surface, with the right document.
+        (
+            VIEW,
+            answer_view(length, 1).replace(&aim(TREE, VIEW_HANDLE), &aim(TREE, PANEL_HANDLE)),
+            Status::InvalidArgument,
+        ),
         (VIEW, answer_view(length, 7), Status::StaleRevision),
         // It edits the text and answers for the one before.
         (
@@ -715,6 +721,36 @@ fn the_trees_of_a_plugin_take_limited_memory() {
     assert_eq!(plugin.run_command(RUN, &mut abc()), full);
     // The panel still has its tree from the first call.
     assert_eq!(plugin.run_command(RUN, &mut abc()), full);
+}
+
+/// The same for a provider that is called twice in one action: the tree from
+/// the action before is replaced, so it does not count any more.
+#[test]
+fn a_tree_that_a_provider_replaced_does_not_count() {
+    let bytes = overlapping(20, 3_100);
+    let limits = |_: &str| Limits {
+        message: 10_000,
+        ..Limits::default()
+    };
+    for (calls, expected) in [(2, Ok(())), (3, Err(failed(Status::PluginFailed)))] {
+        let mut provider = Code::default();
+        let panel = input("panel", "example.aaaaa.panel", "");
+        provider.activate =
+            provider.provide(SERVICE, "1.0.0") + &provider.surface(PANEL_HANDLE, &panel);
+        provider.bytes(30_000, &bytes);
+        let show = aim(30_000, PANEL_HANDLE) + &update(30_000, bytes.len());
+        provider.command.clone_from(&show);
+        provider.service = show + OK;
+        let mut code = Code::default();
+        for _ in 0..calls {
+            code.command = std::mem::take(&mut code.command) + &code.use_service(SERVICE);
+        }
+        let files = [code.build(UPPER), provider.build(A)];
+        let mut host = host_with(&files, &Quarantine::default(), limits);
+        host.start(&mut Buffer::default());
+        assert_eq!(host.run_command("example.aaaaa.run", &mut abc()), Ok(()));
+        assert_eq!(host.run_command(RUN, &mut abc()), expected);
+    }
 }
 
 #[test]

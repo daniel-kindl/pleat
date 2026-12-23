@@ -2,7 +2,7 @@
 //! draws (R-016, R-017; `docs/abi/v1.md`, sections 7.8 and 11.8).
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::{NodeKind, RenderTree, invoke};
+use pleat_plugin_api::{NodeKind, invoke};
 
 use crate::call::{Document, Transaction};
 use crate::{Plugin, PluginError, PluginHost, next};
@@ -82,9 +82,10 @@ pub struct StagedTree {
     pub tree: Tree,
 }
 
-/// The bytes that `tree`, whose texts have `text` bytes, takes in memory.
-pub const fn tree_size(tree: &RenderTree<'_>, text: usize) -> usize {
-    size_of::<Tree>() + tree.nodes.len() * size_of::<Node>() + text
+/// The bytes that a tree of `nodes` nodes, whose texts have `text` bytes,
+/// takes in memory.
+pub const fn tree_size(nodes: usize, text: usize) -> usize {
+    size_of::<Tree>() + nodes * size_of::<Node>() + text
 }
 
 /// What a call knows of a surface of its plugin.
@@ -101,7 +102,7 @@ impl From<&Surface> for OwnSurface {
     fn from(surface: &Surface) -> Self {
         let size = |tree: &Tree| {
             let texts = tree.nodes.iter().map(|node| node.text.len());
-            size_of::<Tree>() + tree.nodes.len() * size_of::<Node>() + texts.sum::<usize>()
+            tree_size(tree.nodes.len(), texts.sum())
         };
         Self {
             handle: surface.handle,

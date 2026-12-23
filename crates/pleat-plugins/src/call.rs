@@ -696,7 +696,7 @@ impl Call {
             let place = self.check_tree(tree);
             let place = place.map_err(|refusal| item(batch, index, refusal))?;
             let text = tree.nodes.iter().map(|node| node.text.len()).sum();
-            let size = tree_size(tree, text);
+            let size = tree_size(tree.nodes.len(), text);
             kept = kept - self.surfaces[place].shown + size;
             if kept > limit {
                 let much = format!("the trees of the plugin need more than {limit} bytes");
