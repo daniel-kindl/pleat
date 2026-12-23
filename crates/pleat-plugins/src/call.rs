@@ -690,20 +690,25 @@ impl Call {
         let look = trees.len() as u64 * self.surfaces.len() as u64;
         self.charge(nodes.sum::<u64>() * FUEL_PER_ITEM + look)?;
         let limit = self.message_limit.saturating_mul(TREE_ROOM);
-        let mut kept = self.trees_size;
+        let mut replaced = 0;
+        let mut added = 0_usize;
         let mut places = Vec::new();
         for (index, tree) in trees.iter().enumerate() {
             let place = self.check_tree(tree);
             let place = place.map_err(|refusal| item(batch, index, refusal))?;
             let text = tree.nodes.iter().map(|node| node.text.len()).sum();
             let size = tree_size(tree.nodes.len(), text);
-            kept = kept - self.surfaces[place].shown + size;
-            if kept > limit {
-                let much = format!("the trees of the plugin need more than {limit} bytes");
-                let refusal = Refusal::new(Status::LimitExceeded, much);
-                return Err(item(batch, index, refusal));
-            }
+            replaced += self.surfaces[place].shown;
+            added = added.saturating_add(size);
             places.push((place, size));
+        }
+        // A batch counts as a whole, whatever the order of its trees.
+        let kept = (self.trees_size - replaced).saturating_add(added);
+        if kept > limit {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("the trees of the plugin need more than {limit} bytes"),
+            ));
         }
         self.trees_size = kept;
         for (tree, (place, size)) in trees.iter().zip(places) {

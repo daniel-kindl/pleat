@@ -278,21 +278,24 @@ fn a_plugin_shows_a_tree_as_it_starts() {
     assert_eq!(host.surfaces().len(), 0);
 }
 
-/// Two trees in one batch, each of 74 bytes and so with 6 of padding.
-fn batch() -> Vec<u8> {
-    let mut batch = b"PBAT\x01\0\0\0".to_vec();
-    batch.extend(184_u64.to_le_bytes());
-    batch.extend(b"PRND\x02\0\0\0");
-    for text in ["ab", "cd"] {
-        batch.extend(word(text));
-        batch.extend([0; 6]);
+/// These trees in one batch.
+fn batch(trees: &[Vec<u8>]) -> Vec<u8> {
+    let mut batch = b"PBAT\x01\0\0\0\0\0\0\0\0\0\0\0PRND".to_vec();
+    let int = |value: usize| u32::try_from(value).unwrap_or(0).to_le_bytes();
+    batch.extend(int(trees.len()));
+    for tree in trees {
+        batch.extend(tree);
+        batch.resize(batch.len().next_multiple_of(8), 0);
     }
+    let size = int(batch.len());
+    batch[8..12].copy_from_slice(&size);
     batch
 }
 
 #[test]
 fn a_batch_shows_a_tree_on_each_surface_or_on_none() {
-    assert_eq!(batch().len(), 184);
+    let batch = batch(&[word("ab"), word("cd")]);
+    assert_eq!(batch.len(), 184);
     let (first, second) = (TREE + 24, TREE + 104);
     let both = aim(first, PANEL_HANDLE) + &aim(second, VIEW_HANDLE);
     let twice = aim(first, PANEL_HANDLE) + &aim(second, PANEL_HANDLE);
@@ -305,7 +308,7 @@ fn a_batch_shows_a_tree_on_each_surface_or_on_none() {
         (both + &store(second + 16, 99), Some(Status::StaleHandle)),
     ] {
         let mut code = plugin();
-        code.bytes(TREE, &batch());
+        code.bytes(TREE, &batch);
         // It names the item in the message, and the result is empty.
         let says = "(then (drop (call $error_get (local.get $call) (i32.const 8000)
               (i32.const 4000) (i32.const 1000)))
@@ -487,17 +490,19 @@ fn a_provider_that_fails_leaves_the_tree_before_it() {
 }
 
 #[test]
-fn a_call_that_fails_shows_nothing() {
+fn a_call_that_fails_leaves_the_tree_before_it() {
     for (end, traps) in [("(return (i32.const -19))", false), ("unreachable", true)] {
         let mut code = plugin();
+        code.bytes(OTHER, &word("old"));
         code.bytes(TREE, &word("new"));
+        code.activate += &(aim(OTHER, PANEL_HANDLE) + &update(OTHER, word("old").len()));
         code.command = aim(TREE, PANEL_HANDLE) + &update(TREE, word("new").len()) + end;
         code.render = aim(TREE, PANEL_HANDLE) + &write(TREE, word("new").len()) + end;
         let mut host = started(&[code.build(UPPER)]);
         let mut buffer = abc();
         assert!(host.run_command(RUN, &mut buffer).is_err());
         assert!(open(&mut host, PANEL, &mut buffer).is_err());
-        assert_eq!(tree(&host, PANEL), None);
+        assert_eq!(tree(&host, PANEL), Some(&shown(None, "old")));
         // Traps of a render count too.
         assert!(open(&mut host, PANEL, &mut buffer).is_err());
         assert_eq!(host.surfaces().is_empty(), traps);
@@ -541,6 +546,10 @@ fn a_render_receives_its_place_and_answers_with_a_tree() {
     let end = r#","reason":"open","width":320,"height":200,"document":"00000000000000"#;
     assert!(text[29..].starts_with(end), "{text}");
     assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2}"#);
+
+    // The plugin has a handle of the document now, but the panel has not.
+    let text = says(PANEL, RenderReason::Open, (320, 200));
+    assert_eq!(text[29..], panel("open", 320, 200));
 
     // The panel answers without a document, the view with it.
     let length = word("hello").len();
@@ -592,6 +601,20 @@ fn an_answer_for_something_else_shows_nothing() {
             VIEW,
             answer_view(length, 1).replace(&aim(TREE, VIEW_HANDLE), &aim(TREE, PANEL_HANDLE)),
             Status::InvalidArgument,
+        ),
+        // A style that is not there, and another document.
+        (
+            PANEL,
+            format!("(i32.store (i32.const {}) (i32.const 2))", TREE + 56) + &panel,
+            Status::InvalidArgument,
+        ),
+        (
+            VIEW,
+            answer_view(length, 1).replace(
+                &aim(TREE, VIEW_HANDLE),
+                &(aim(TREE, VIEW_HANDLE) + &store(TREE + 24, 99)),
+            ),
+            Status::StaleHandle,
         ),
         (VIEW, answer_view(length, 7), Status::StaleRevision),
         // It edits the text and answers for the one before.
@@ -693,6 +716,7 @@ fn the_trees_of_a_plugin_take_limited_memory() {
         let third = code.surface(7_416, &third);
         code.activate += &third;
         code.bytes(30_000, &bytes);
+        code.render = aim(30_000, 7_416) + &write(30_000, bytes.len());
         for (index, command) in commands.iter().enumerate() {
             let _ = write!(
                 code.command,
@@ -714,6 +738,12 @@ fn the_trees_of_a_plugin_take_limited_memory() {
         assert_eq!(plugin.run_command(RUN, &mut abc()), Ok(()));
     }
     assert_eq!(plugin.run_command(RUN, &mut abc()), full);
+    // Neither as the answer of a render.
+    let result = open(&mut plugin, "example.upper.three", &mut abc());
+    assert!(
+        matches!(&result, Err(PluginError::Output(r)) if r.status() == Status::LimitExceeded),
+        "{result:?}"
+    );
     assert_eq!(tree(&plugin, "example.upper.three"), None);
     // In one call: what a later tree replaces is there until it ends.
     let mut plugin = host(&[one.clone() + &one, one.clone() + &two + &one, two + &three]);
@@ -721,6 +751,65 @@ fn the_trees_of_a_plugin_take_limited_memory() {
     assert_eq!(plugin.run_command(RUN, &mut abc()), full);
     // The panel still has its tree from the first call.
     assert_eq!(plugin.run_command(RUN, &mut abc()), full);
+}
+
+/// A batch counts as a whole, so the order of its trees does not matter: one
+/// surface has a tree of 12 times the limit of a message, and the batch makes
+/// that a small one and gives the other surface one of 6 times.
+#[test]
+fn a_batch_counts_as_a_whole() {
+    let limits = |_: &str| Limits {
+        message: 10_000,
+        ..Limits::default()
+    };
+    let large = overlapping(40, 3_000);
+    let half = overlapping(20, 3_100);
+    let second = 24 + half.len().next_multiple_of(8);
+    for (trees, handles, change, expected) in [
+        (
+            [half.clone(), word("a")],
+            [(24, VIEW_HANDLE), (second, PANEL_HANDLE)],
+            String::new(),
+            Ok(()),
+        ),
+        (
+            [word("a"), half.clone()],
+            [(24, PANEL_HANDLE), (104, VIEW_HANDLE)],
+            String::new(),
+            Ok(()),
+        ),
+        // Too much; and a bad handle comes before that.
+        (
+            [half.clone(), half.clone()],
+            [(24, VIEW_HANDLE), (second, 7_416)],
+            String::new(),
+            Err(failed(Status::LimitExceeded)),
+        ),
+        (
+            [half.clone(), half],
+            [(24, VIEW_HANDLE), (second, 7_416)],
+            store(40_000 + second + 16, 99),
+            Err(failed(Status::StaleHandle)),
+        ),
+    ] {
+        let batch = batch(&trees);
+        let mut code = plugin();
+        let third = input("panel", "example.upper.three", "");
+        let third = code.surface(7_416, &third);
+        code.activate += &third;
+        code.bytes(30_000, &large);
+        code.bytes(40_000, &batch);
+        code.activate += &(aim(30_000, PANEL_HANDLE) + &update(30_000, large.len()));
+        for (at, handle) in handles {
+            code.command += &aim(40_000 + at, handle);
+        }
+        code.command += &(change + &update(40_000, batch.len()));
+        let mut host = host_with(&[code.build(UPPER)], &Quarantine::default(), limits);
+        host.start(&mut Buffer::default());
+        assert_eq!(host.diagnostics(), []);
+        assert_eq!(host.run_command(RUN, &mut abc()), expected);
+        assert_eq!(tree(&host, VIEW).is_some(), expected.is_ok());
+    }
 }
 
 /// The same for a provider that is called more than once in one action. The
@@ -817,6 +906,22 @@ fn a_registration_of_a_surface_is_checked() {
         let count = 2 + usize::from(expected.is_ok());
         assert_eq!(host.run_command(RUN, &mut abc()), expected, "{input}");
         assert_eq!(host.surfaces().len(), count);
+    }
+    // The name of anything else that it registered.
+    for other in [
+        r#""point":"transform","title":"T""#,
+        r#""point":"highlighter","languages":[],"styles":[]"#,
+        r#""point":"service","version":"1.0.0""#,
+    ] {
+        let mut code = plugin();
+        let other = format!(r#"{{"id":"example.upper.new",{other}}}"#);
+        let other = code.request(REGISTER, &other);
+        code.activate += &other;
+        code.command = code.request(REGISTER, &new);
+        let mut host = started(&[code.build(UPPER)]);
+        let taken = Err(failed(Status::InvalidArgument));
+        assert_eq!(host.run_command(RUN, &mut abc()), taken);
+        assert_eq!(host.surfaces().len(), 2);
     }
     // Twice in one call; and nothing else can take its name.
     let command = format!(r#"{{"point":"command","id":"{PANEL}","title":"T"}}"#);
