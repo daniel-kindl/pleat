@@ -376,3 +376,9 @@ feasibility gate ([feasibility-report.md](feasibility-report.md)). The fork's
 - **GPUI frame requests.** A frame request that cannot run (another window is
   drawing, or the app is busy) keeps its demand and asks the platform again.
   Tests in `gpui/src/window.rs`. Pleat PRs #30 and #31.
+- **SVG without the images inside it (increment 11c3).** `resvg` comes without
+  its feature `raster-images`, so the binary has no decoder for JPEG, WebP and
+  GIF, which Pleat never uses. An SVG shows no image inside it, and no
+  character that its font has only as a bitmap. Without the patch, `pleat.exe`
+  was 6.3 % larger than before the panel images, over the 5 % limit. It can go
+  when upstream has a feature that turns `raster-images` off. Pleat PR #85.

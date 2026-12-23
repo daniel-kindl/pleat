@@ -3,8 +3,9 @@
 Portable Lightweight Extensible Advanced Text editor. A fast, portable desktop
 text editor in Rust with GPUI and a WASM/native plugin system.
 
-Status: specification approved, no features yet. See
-[docs/spec.md](docs/spec.md).
+Status: in development, no release yet. It edits one file in each window, saves
+it safely and runs a sample plugin. What is done and what is next is in
+[docs/plan.md](docs/plan.md), the specification in [docs/spec.md](docs/spec.md).
 
 ## Build
 
