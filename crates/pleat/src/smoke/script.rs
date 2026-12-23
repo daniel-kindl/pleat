@@ -116,6 +116,8 @@ pub enum Step {
     ExpectWindows(u64),
     WaitForWindows(u64),
     ExpectWindow(String),
+    ExpectPanel(String),
+    ExpectNoPanel,
     WaitForOtherFrame,
     ExpectOtherStart(String),
     WaitForOtherStatus(String),
@@ -169,6 +171,8 @@ impl fmt::Display for Step {
             Self::ExpectWindows(count) => write!(formatter, "expect-windows {count}"),
             Self::WaitForWindows(count) => write!(formatter, "wait-for-windows {count}"),
             Self::ExpectWindow(title) => write!(formatter, "expect-window {title}"),
+            Self::ExpectPanel(text) => write!(formatter, "expect-panel {text}"),
+            Self::ExpectNoPanel => write!(formatter, "expect-no-panel"),
             Self::WaitForOtherFrame => write!(formatter, "wait-for-other-frame"),
             Self::ExpectOtherStart(text) => write!(formatter, "expect-other-start {text}"),
             Self::WaitForOtherStatus(text) => write!(formatter, "wait-for-other-status {text}"),
@@ -316,6 +320,7 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "wait-for-status" => Step::WaitForStatus,
         "wait-for-status-not" => Step::WaitForStatusNot,
         "expect-window" => Step::ExpectWindow,
+        "expect-panel" => Step::ExpectPanel,
         "expect-other-start" => Step::ExpectOtherStart,
         "wait-for-other-status" => Step::WaitForOtherStatus,
         "type-other" => Step::TypeOther,
@@ -353,6 +358,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "expect-unmodified" => Step::ExpectUnmodified,
         "expect-modified" => Step::ExpectModified,
         "wait-for-checkpoint" => Step::WaitForCheckpoint,
+        "expect-no-panel" => Step::ExpectNoPanel,
         "wait-for-other-frame" => Step::WaitForOtherFrame,
         "blur" => Step::Blur,
         "delete-file" => Step::DeleteFile,
@@ -382,7 +388,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -422,6 +428,8 @@ mod tests {
                 Step::ExpectWindows(2),
                 Step::WaitForWindows(3),
                 Step::ExpectWindow("a.txt - pleat".to_owned()),
+                Step::ExpectPanel("Line breaks".to_owned()),
+                Step::ExpectNoPanel,
                 Step::WaitForOtherFrame,
                 Step::ExpectOtherStart("on disk".to_owned()),
                 Step::WaitForOtherStatus("Read-only".to_owned()),

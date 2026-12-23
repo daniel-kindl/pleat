@@ -15,8 +15,13 @@ pub const RUN: &str = "example.upper.run";
 
 /// The compiled module, with the sample's manifest.
 fn wasm(text: &str) -> Vec<u8> {
+    wasm_with(text, MANIFEST)
+}
+
+/// The compiled module, with `manifest`.
+fn wasm_with(text: &str, manifest: &str) -> Vec<u8> {
     let wasm = wat::parse_str(text).unwrap_or_else(|error| panic!("{error}"));
-    with_section(wasm, &blob(MANIFEST))
+    with_section(wasm, &blob(manifest))
 }
 
 pub fn sample() -> Vec<u8> {
@@ -597,6 +602,7 @@ pub mod events;
 mod highlighters;
 pub mod lifecycle;
 mod limits;
+mod lines;
 mod quarantine;
 pub mod services;
 mod surfaces;

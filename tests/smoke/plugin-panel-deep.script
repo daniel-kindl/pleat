@@ -1,0 +1,16 @@
+# Pleat draws a tree of 64 levels, and says so when it is deeper (plan
+# increment 11c2): a table's column, 62 borders and the text make 64.
+
+key f4
+expect-panel 62
+expect-panel inside
+key enter
+key f4
+key f4
+expect-panel This panel is too large to show
+key f4
+expect-no-panel
+key ctrl-z
+key ctrl-s
+expect-status Saved
+close

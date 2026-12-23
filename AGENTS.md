@@ -60,7 +60,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   (`PLEAT_SMOKE_SCRIPT`, steps in `crates/pleat/src/smoke/script.rs`) and
   checks the saved bytes. It needs the compiled sample plugins next to the
   binary: `cargo run --locked -p pleat-plugins --example sample-wasm --
-  target/release/uppercase.wasm`, and the same with `--example sample-native`
+  target/release/uppercase.wasm`, the same for `lines.wasm`, whose panel F4
+  opens, and the same with `--example sample-native`
   for `uppercase.so` (`uppercase.dll` on Windows). The suite gives the binary
   the plugin's SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST`
   to it and `PLEAT_PLUGIN_GRANTS` to

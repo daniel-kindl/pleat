@@ -1,0 +1,7 @@
+# A plugin without ui.render shows nothing (plan increment 11c2, R-014).
+
+key f4
+expect-status The panel did not open
+expect-status ui.render
+expect-no-panel
+close

@@ -1,0 +1,374 @@
+//! The panel of a plugin beside the text (plan increment 11c2, spec R-017).
+//! The plugin describes it as a tree, and the window draws the tree.
+//!
+//! The panel is a view of its own that GPUI caches, so typing does not draw
+//! it again. It never calls the plugin: the editor does, from its actions.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, Bounds, Context, Div, Entity, Pixels, SharedString, StyleRefinement, Window,
+    canvas, div, prelude::*, px, relative, rgb,
+};
+use pleat_plugins::{
+    Node, NodeKind, PluginError, Problem, RenderReason, Surface, SurfaceKind, Tree, Trigger,
+};
+
+use super::{Editor, ShowPanel};
+
+/// The command that starts the sample plugin with a panel, until the
+/// configuration says which panels are open (plan increment 12).
+const SAMPLE_COMMAND: &str = "example.lines.open";
+
+/// The panel's width in logical pixels.
+const WIDTH: u16 = 280;
+
+/// What the window draws of a tree. A plugin may send much more, but GPUI
+/// lays out a tree with one call inside another, and every node of it: a deep
+/// one would overflow the stack, and a large one would stop the window.
+const MOST_LEVELS: usize = 64;
+const MOST_NODES: usize = 4096;
+const MOST_TEXT: usize = 64 * 1024;
+
+/// What the panel shows in place of a tree that is over a limit.
+const TOO_LARGE: &str = "This panel is too large to show";
+
+/// What it shows without a tree, as after another document opened.
+const EMPTY: &str = "Nothing to show";
+
+/// The texts that the last frame with the panel painted, and where.
+type Painted = Rc<RefCell<Vec<(SharedString, Bounds<Pixels>)>>>;
+
+/// The view of one panel.
+pub struct Panel {
+    id: String,
+    title: SharedString,
+    tree: Option<Tree>,
+    /// Whether the text has changed since the tree was built (R-036).
+    outdated: bool,
+    painted: Painted,
+}
+
+impl Panel {
+    fn of(surface: &Surface) -> Self {
+        Self {
+            id: surface.id.clone(),
+            title: surface.title.clone().into(),
+            tree: surface.tree.clone(),
+            outdated: false,
+            painted: Painted::default(),
+        }
+    }
+
+    /// A text that notes where a frame painted it.
+    fn text(&self, text: SharedString) -> Div {
+        let painted = Rc::clone(&self.painted);
+        let note = text.clone();
+        div().relative().child(text).child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let shown = bounds.intersect(&window.content_mask().bounds);
+                    if shown.size.width > px(0.) && shown.size.height > px(0.) {
+                        painted.borrow_mut().push((note, bounds));
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
+
+    /// The element of a tree within the limits.
+    fn draw(&self, nodes: &[Node]) -> AnyElement {
+        // A node comes after its parent, so from the last to the first, each
+        // one has all its children, the last child first.
+        let mut children: Vec<Vec<AnyElement>> = Vec::new();
+        children.resize_with(nodes.len(), Vec::new);
+        for (index, node) in nodes.iter().enumerate().rev() {
+            let mut inside = std::mem::take(&mut children[index]);
+            inside.reverse();
+            let element = self.node(nodes, node, inside);
+            match node.parent {
+                Some(parent) => children[parent].push(element),
+                None => return element,
+            }
+        }
+        // The host has checked that there is a root.
+        div().into_any_element()
+    }
+
+    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>) -> AnyElement {
+        let column = || div().flex().flex_col().min_w_0();
+        let element = match node.kind {
+            NodeKind::Column | NodeKind::Table(_) => column(),
+            NodeKind::Row => div().flex().flex_row().min_w_0().gap(px(8.)),
+            NodeKind::TableRow => div().flex().flex_row().min_w_0(),
+            NodeKind::Text => self.text(node.text.clone().into()).min_w_0(),
+            NodeKind::Border(width) => {
+                // At most 16, as the host has checked.
+                let width = f32::from(u8::try_from(width).unwrap_or(u8::MAX));
+                let mut border = column().border_color(rgb(0x00b0_b0b0));
+                let widths = &mut border.style().border_widths;
+                widths.top = Some(px(width).into());
+                widths.right = Some(px(width).into());
+                widths.bottom = Some(px(width).into());
+                widths.left = Some(px(width).into());
+                border
+            }
+            NodeKind::TableCell => column().flex_none().w(relative(cell_width(nodes, node))),
+            // Images come with plan increment 11c3.
+            NodeKind::Image(_) => div(),
+        };
+        element.children(inside).into_any_element()
+    }
+}
+
+/// The part of its table's width that a cell takes: the columns are equal.
+fn cell_width(nodes: &[Node], cell: &Node) -> f32 {
+    let parent = |node: &Node| node.parent.and_then(|parent| nodes.get(parent));
+    let table = parent(cell).and_then(parent);
+    let Some(NodeKind::Table(columns)) = table.map(|table| table.kind) else {
+        return 1.;
+    };
+    // At most 64, as the host has checked.
+    1. / f32::from(u8::try_from(columns).unwrap_or(u8::MAX)).max(1.)
+}
+
+/// Whether the window can draw these nodes.
+fn is_drawable(nodes: &[Node]) -> bool {
+    if nodes.len() > MOST_NODES {
+        return false;
+    }
+    let mut levels: Vec<usize> = Vec::with_capacity(nodes.len());
+    let mut text = 0;
+    for node in nodes {
+        let level = node.parent.map_or(1, |parent| levels[parent] + 1);
+        levels.push(level);
+        text += node.text.len();
+        if level > MOST_LEVELS || text > MOST_TEXT {
+            return false;
+        }
+    }
+    true
+}
+
+impl Render for Panel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.painted.borrow_mut().clear();
+        let title = if self.outdated {
+            format!("{} (out of date)", self.title).into()
+        } else {
+            self.title.clone()
+        };
+        let content = match &self.tree {
+            Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes),
+            Some(_) => self.text(TOO_LARGE.into()).into_any_element(),
+            None => self.text(EMPTY.into()).into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(rgb(0x00d0_d0d0))
+            .bg(rgb(0x00f7_f7f7))
+            .text_size(px(13.))
+            .child(self.text(title).flex_none().px(px(8.)).bg(rgb(0x00ee_eeee)))
+            .child(
+                div()
+                    .id("panel")
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(8.))
+                    .overflow_y_scroll()
+                    .child(content),
+            )
+    }
+}
+
+impl Editor {
+    /// F4: opens the panel of the sample plugin, or closes it. When there is
+    /// none to show, the status line says why.
+    pub(super) fn show_panel(
+        &mut self,
+        _: &ShowPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel.take().is_some() {
+            cx.notify();
+            return;
+        }
+        // An event of the call may edit the text.
+        if self.refuse_read_only(cx) {
+            return;
+        }
+        let Some(mut host) = self.plugin_host("The panel did not open", cx) else {
+            return;
+        };
+        let known = host.diagnostics().len();
+        let revision = self.buffer.revision();
+        host.trigger(Trigger::Command(SAMPLE_COMMAND), &mut self.buffer);
+        let surfaces = host.surfaces();
+        let mut panels = surfaces.iter();
+        let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
+        let mut said = false;
+        let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
+            let size = (u32::from(WIDTH), whole(window.viewport_size().height));
+            let result = host.render_surface(&id, RenderReason::Open, size, &mut self.buffer);
+            said = result == Err(PluginError::Quarantined);
+            result.map(|()| id).map_err(|error| error.to_string())
+        } else if let Some(diagnostic) = host.diagnostics()[known..].first() {
+            said = diagnostic.problem == Problem::Quarantined;
+            Err(diagnostic.problem.to_string())
+        } else {
+            Err("the plugin has none".to_owned())
+        };
+        self.plugins = Some(host);
+        let failure = self.after_plugins(known, revision, said, window, cx);
+        match result {
+            Ok(id) => self.open_panel(&id, cx),
+            Err(error) => self.report(format!("The panel did not open: {error}{failure}"), cx),
+        }
+    }
+
+    fn open_panel(&mut self, id: &str, cx: &mut Context<Self>) {
+        let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
+        let mut surfaces = surfaces.into_iter().flatten();
+        // An event after the call may have stopped the plugin.
+        if let Some(surface) = surfaces.find(|surface| surface.id == id) {
+            let panel = Panel::of(surface);
+            self.panel = Some(cx.new(|_| panel));
+            self.mark_panel(cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows what the plugins say now: call it after each call of the host. A
+    /// panel whose plugin stopped goes.
+    pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
+        let mut surfaces = surfaces.into_iter().flatten();
+        let id = &panel.read(cx).id;
+        if let Some(surface) = surfaces.find(|surface| surface.id == *id) {
+            if panel.read(cx).tree != surface.tree {
+                let tree = surface.tree.clone();
+                panel.update(cx, |panel, cx| {
+                    panel.tree = tree;
+                    cx.notify();
+                });
+            }
+            self.mark_panel(cx);
+        } else {
+            self.panel = None;
+            cx.notify();
+        }
+    }
+
+    /// Says on the panel whether its tree is of an older text.
+    pub(super) fn mark_panel(&self, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let revision = panel.read(cx).tree.as_ref().and_then(|tree| tree.revision);
+        let outdated = revision.is_some_and(|revision| revision != self.buffer.revision());
+        if panel.read(cx).outdated != outdated {
+            panel.update(cx, |panel, cx| {
+                panel.outdated = outdated;
+                cx.notify();
+            });
+        }
+    }
+
+    /// The panel beside the text, if one is open.
+    pub(super) fn panel_element(&self) -> Option<AnyElement> {
+        let panel: Entity<Panel> = self.panel.clone()?;
+        let style = StyleRefinement::default()
+            .w(px(f32::from(WIDTH)))
+            .h_full()
+            .flex_none();
+        Some(panel.cached(style).into_any_element())
+    }
+
+    /// The texts of the panel that the last frame painted, for the smoke
+    /// driver; none without a panel.
+    pub fn painted_panel(&self, cx: &gpui::App) -> Option<Vec<(SharedString, Bounds<Pixels>)>> {
+        let panel = self.panel.as_ref()?;
+        Some(panel.read(cx).painted.borrow().clone())
+    }
+}
+
+/// A length in whole logical pixels.
+fn whole(length: Pixels) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a window's height is positive and far below 2^32"
+    )]
+    let whole = f32::from(length).max(0.) as u32;
+    whole
+}
+
+#[cfg(test)]
+mod tests {
+    use pleat_plugins::{Node, NodeKind};
+
+    use super::{MOST_LEVELS, MOST_NODES, MOST_TEXT, cell_width, is_drawable};
+
+    fn node(kind: NodeKind, parent: Option<usize>, text: &str) -> Node {
+        Node {
+            kind,
+            parent,
+            style: 0,
+            text: text.to_owned(),
+        }
+    }
+
+    /// Columns, each inside the one before it.
+    fn nested(levels: usize) -> Vec<Node> {
+        (0..levels)
+            .map(|index| node(NodeKind::Column, index.checked_sub(1), ""))
+            .collect()
+    }
+
+    #[test]
+    fn a_tree_is_drawn_up_to_64_levels() {
+        assert!(is_drawable(&nested(MOST_LEVELS)));
+        assert!(!is_drawable(&nested(MOST_LEVELS + 1)));
+        // The most that a plugin can send.
+        assert!(!is_drawable(&nested(65_536)));
+    }
+
+    #[test]
+    fn a_tree_is_drawn_up_to_4096_nodes_and_64_kib_of_text() {
+        let flat = |count: usize, text: &str| {
+            let mut nodes = nested(1);
+            nodes.resize(count, node(NodeKind::Text, Some(0), text));
+            nodes
+        };
+        assert!(is_drawable(&flat(MOST_NODES, "a")));
+        assert!(!is_drawable(&flat(MOST_NODES + 1, "a")));
+        let half = "a".repeat(MOST_TEXT / 2);
+        assert!(is_drawable(&flat(3, &half)));
+        let more = "a".repeat(MOST_TEXT / 2 + 1);
+        assert!(!is_drawable(&flat(3, &more)));
+    }
+
+    #[test]
+    fn the_cells_of_a_table_have_equal_widths() {
+        let nodes = [
+            node(NodeKind::Table(4), None, ""),
+            node(NodeKind::TableRow, Some(0), ""),
+            node(NodeKind::TableCell, Some(1), ""),
+        ];
+        let width = cell_width(&nodes, &nodes[2]);
+        assert!((width - 0.25).abs() < f32::EPSILON, "{width}");
+    }
+}
