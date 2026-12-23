@@ -411,7 +411,16 @@ Needs OK: none.
 PNG and SVG files from the folder of the plugin or of the document. Its own slice because it reads files that a plugin names: no path or link out of the folder, no file that an SVG refers to, and a limit on the decoded size.
 
 #### 11d. A plugin written in Rust uses an SDK (R-023, R-045)
-The SDK crate for WASM and native plugins, with the readers that 9b left to it (`bad-span`, `bad-utf8`, `bad-empty-span`), and an example outside the workspace. Needs OK: a third exception for `unsafe`, for the imports, the exports and the entry table; the Rust target `wasm32-unknown-unknown` on the build machines.
+Depends on: 11c2
+Tests first: the example `examples/rust-plugin`, a crate outside the workspace that forbids `unsafe`, builds as a WASM module and as a native library, and both do exactly what the samples in WAT and C do (AC-012). A test plugin keeps its state, reports its own errors and those of the host, and panics: nothing of that call happens, Pleat goes on, and later calls fail with the reason. The golden records read back, and `bad-span`, `bad-utf8` and `bad-empty-span` are refused, which 9b left to the SDK.
+Work: the crate `pleat-plugin-sdk` with the trait `Plugin`, the macro `plugin!`, and `Host` with `register_command`, `read_text` and `edit`; in `pleat-plugin-api` the readers of a plugin (command, text chunk, edit result) and its writers (range, edit). It replaces the hand-written `samples/uppercase.rs`. `scripts/check-api-deps.sh` checks that the SDK depends on `pleat-plugin-api` alone, `scripts/check-sdk.sh` lints the plugin crates outside the workspace.
+Limits: a plugin that panics, traps or uses up a limit in the middle of a call stays unusable until Pleat starts again, because its memory may be half changed. A host that starts such a plugin anew is a change of its own.
+Not in 11d: the other extension points (11d2); templates and the build guide (11e), so AC-023 and AC-045 stay open.
+Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; the two scripts; every smoke case; the Windows gate on the notebook.
+Needs OK: a third exception for `unsafe`, for the imports, the exports and the entry table; the Rust target `wasm32-unknown-unknown` on the build machines (both given by the owner 2026-12-23).
+
+#### 11d2. The SDK covers every extension point of API 0.1 (R-016, R-023)
+Highlighters, transforms, panels and surfaces, services, events, jobs, settings, `log` and `is_cancelled`, each with a conformance fixture (AC-016).
 
 #### 11e. A plugin written in C11, and templates (R-023)
 C11 samples for native and wasm32, templates and the build guide, followed in a clean container. Needs `wasm-ld`.

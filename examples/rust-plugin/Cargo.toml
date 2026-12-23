@@ -1,0 +1,28 @@
+[package]
+name = "uppercase"
+description = "Example of a Pleat plugin in Rust"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Not a member of Pleat's workspace: a plugin needs only the SDK.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pleat-plugin-sdk = { path = "../../crates/pleat-plugin-sdk" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

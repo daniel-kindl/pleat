@@ -1,4 +1,4 @@
-//! The binary records of section 7 that a command needs. A reader checks a
+//! The binary records of section 7. A reader checks a
 //! record in the order of section 3.4 and stops at the first failure.
 
 use crate::{ABI_VERSION, MAX_BATCH_COUNT, MAX_EDIT_ENTRIES, MAX_RENDER_NODES, Refusal, Status};
@@ -19,7 +19,7 @@ const HIGHLIGHT_SIZE: usize = 40;
 const HIGHLIGHT_SPAN_SIZE: usize = 24;
 const HIGHLIGHT_REQUEST_SIZE: usize = 64;
 
-/// A record that a plugin sends to the host.
+/// A record that one side reads after the other wrote it.
 pub trait Record<'a>: Sized {
     /// The magic number of its header.
     const MAGIC: [u8; 4];
@@ -378,6 +378,42 @@ impl Record<'_> for Range {
     }
 }
 
+impl Range {
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(Self::MAGIC);
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.long(self.start);
+        writer.long(self.end);
+        writer.finish()
+    }
+}
+
+impl Edit<'_> {
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(Self::MAGIC);
+        writer.long(self.document);
+        writer.long(self.base_revision);
+        writer.word(self.replacements.len());
+        writer.word(0);
+        let mut data = EDIT_SIZE + self.replacements.len() * EDIT_ENTRY_SIZE;
+        for replacement in &self.replacements {
+            writer.long(replacement.start);
+            writer.long(replacement.end);
+            writer.span(data, replacement.text);
+            data += replacement.text.len();
+        }
+        for replacement in &self.replacements {
+            writer.bytes.extend(replacement.text.as_bytes());
+        }
+        writer.finish()
+    }
+}
+
 impl<'a> Record<'a> for Edit<'a> {
     const MAGIC: [u8; 4] = *b"PEDT";
 
@@ -639,9 +675,33 @@ fn is_image_path(path: &str) -> bool {
     relative && inside && image
 }
 
+impl<'a> Record<'a> for TextChunk<'a> {
+    const MAGIC: [u8; 4] = *b"PTXT";
+
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, TEXT_CHUNK_SIZE, "the text chunk")?;
+        let chunk = Self {
+            document: view.long(16),
+            revision: view.long(24),
+            start: view.long(32),
+            length: view.long(48),
+            text: view.utf8(view.span(56, TEXT_CHUNK_SIZE)?)?,
+        };
+        if chunk.revision == 0 {
+            return Err(view.invalid("has revision 0"));
+        }
+        let end = chunk.start.checked_add(chunk.text.len() as u64);
+        if end != Some(view.long(40)) {
+            return Err(view.invalid("does not end where its text does"));
+        }
+        if end > Some(chunk.length) {
+            return Err(view.invalid("ends after its document"));
+        }
+        Ok(chunk)
+    }
+}
+
 impl TextChunk<'_> {
-    /// The magic number of its header.
-    pub const MAGIC: [u8; 4] = *b"PTXT";
     /// The size of a chunk without text.
     pub const EMPTY_SIZE: usize = TEXT_CHUNK_SIZE;
 
@@ -660,10 +720,26 @@ impl TextChunk<'_> {
     }
 }
 
-impl EditResult {
-    /// The magic number of its header.
-    pub const MAGIC: [u8; 4] = *b"PEDR";
+impl Record<'_> for EditResult {
+    const MAGIC: [u8; 4] = *b"PEDR";
 
+    fn read(bytes: &[u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, EDIT_RESULT_SIZE, "the edit result")?;
+        if bytes.len() != EDIT_RESULT_SIZE {
+            return Err(view.refuse(Status::BadSize, "has a bad size"));
+        }
+        let result = Self {
+            document: view.long(16),
+            revision: view.long(24),
+        };
+        if result.revision == 0 {
+            return Err(view.invalid("has revision 0"));
+        }
+        Ok(result)
+    }
+}
+
+impl EditResult {
     /// The record's bytes.
     #[must_use]
     pub fn write(&self) -> Vec<u8> {
@@ -675,11 +751,40 @@ impl EditResult {
     }
 }
 
+impl<'a> Record<'a> for Command<'a> {
+    const MAGIC: [u8; 4] = *b"PCMD";
+
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, COMMAND_SIZE, "the command")?;
+        // Both spans are checked before the first text (section 3.4).
+        let command = view.span(48, COMMAND_SIZE)?;
+        let arguments = view.span(56, COMMAND_SIZE)?;
+        let command = Self {
+            document: view.long(16),
+            revision: view.long(24),
+            anchor: view.long(32),
+            head: view.long(40),
+            command: view.utf8(command)?,
+            arguments: view.utf8(arguments)?,
+        };
+        if command.command.is_empty() {
+            return Err(view.invalid("has no identifier"));
+        }
+        if (command.document == 0) != (command.revision == 0) {
+            return Err(view.invalid("names a document or a revision without the other"));
+        }
+        if command.document == 0 && (command.anchor, command.head) != (0, 0) {
+            return Err(view.invalid("has a selection without a document"));
+        }
+        Ok(command)
+    }
+}
+
 impl Command<'_> {
     /// The record's bytes.
     #[must_use]
     pub fn write(&self) -> Vec<u8> {
-        let mut writer = Writer::new(*b"PCMD");
+        let mut writer = Writer::new(Self::MAGIC);
         writer.long(self.document);
         writer.long(self.revision);
         writer.long(self.anchor);
@@ -824,8 +929,8 @@ impl<'a> View<'a> {
     }
 }
 
-/// A record in the making. The host bounds what it writes by the message
-/// limit, so every length fits 32 bits.
+/// A record in the making. A message is far smaller than 4 GiB, so every
+/// length fits 32 bits; a larger record gets a size that no reader takes.
 struct Writer {
     bytes: Vec<u8>,
 }

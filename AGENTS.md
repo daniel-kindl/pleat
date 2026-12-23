@@ -25,8 +25,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `rustup target add x86_64-pc-windows-msvc`): the same command with
   `--target x86_64-pc-windows-msvc`
 - Test: `cargo test --workspace --locked`. The tests of `pleat-plugins`
-  compile native plugins, so they need a C compiler (gcc, clang or MSVC) and
-  `rustc`.
+  compile plugins, so they need a C compiler (gcc, clang or MSVC) and the Rust
+  target `wasm32-unknown-unknown`, which `rust-toolchain.toml` names.
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
@@ -35,8 +35,11 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   [base-dir]`. Benchmarks alone:
   `cargo bench -p pleat-kernel-bench --bench kernel`
 - Dependencies: `cargo deny --locked check`
-- Plugin API crate (AC-013: no dependencies, so no Wasmi):
-  `scripts/check-api-deps.sh`
+- Plugin API and SDK crates (AC-013, AC-017: no other dependencies, so no
+  Wasmi and no GPUI): `scripts/check-api-deps.sh`
+- Plugin crates outside the workspace (`examples/rust-plugin` and the test
+  plugin of the SDK): `scripts/check-sdk.sh` checks their format and lints,
+  which the workspace commands leave out.
 - Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
 - Plugin ABI (header as strict C11 for native and wasm32, golden payloads):
   `scripts/check-abi.sh`. Needs gcc or clang, and clang for wasm32. The ABI
@@ -165,7 +168,13 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   plugins, calls the functions of their table, and reads and writes the
   pointers that they pass to the host functions. Reason: a C ABI between two
   binaries has no safe form. Everything else of the native adapter is in
-  `pleat-plugins`, without `unsafe`. The native samples and the test fixture
-  (`crates/pleat-plugins/samples/uppercase.c` and `.rs`,
-  `src/native/fixture.c`) are plugins and not part of the workspace: the
-  tests and the `sample-native` example compile them.
+  `pleat-plugins`, without `unsafe`. The native sample and the test fixture
+  (`crates/pleat-plugins/samples/uppercase.c`, `src/native/fixture.c`) are
+  plugins in C: the tests and the `sample-native` example compile them.
+- `unsafe` code in `crates/pleat-plugin-sdk` (owner, 2026-12-23, plan
+  increment 11d), with the same lints as `pleat-os`: the imports of a WASM
+  plugin, the host functions behind the function table of a native one, the
+  entry function that takes that table, and, in the macro `plugin!`, the
+  exports and the manifest section. Reason: a C ABI between two binaries has
+  no safe form. A plugin that uses the SDK can forbid `unsafe` itself, and the
+  example does.

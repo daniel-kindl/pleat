@@ -69,10 +69,15 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # AC-013: the WASM runtime must not come with the public API crate.
-      - name: Check the dependencies of the plugin API crate
+      # AC-013, AC-017: neither the WASM runtime nor GPUI may come with the
+      # public API crate or the SDK.
+      - name: Check the dependencies of the plugin API and SDK crates
         if: runner.os == 'Linux'
         run: scripts/check-api-deps.sh
+
+      # The SDK for WASM and the plugin crates outside the workspace (11d).
+      - name: Check the SDK and the example plugin
+        run: scripts/check-sdk.sh
 
       # A 1 MiB file system for the full-disk save test (plan increment 8b,
       # R-011); the test runs only where PLEAT_FULL_DISK_DIR is set.
