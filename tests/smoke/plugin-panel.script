@@ -6,7 +6,7 @@ key f4
 expect-panel Lines | Line breaks | 2 | inside
 # The tree of the older text stays, and says so (R-036).
 key enter
-expect-panel Lines (out of date)
+expect-panel Lines | (out of date)
 expect-panel 2
 key f4
 expect-no-panel

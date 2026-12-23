@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Entity, Pixels, SharedString, StyleRefinement, Window,
+    AnyElement, Bounds, Context, Div, Entity, Pixels, SharedString, Size, StyleRefinement, Window,
     canvas, div, prelude::*, px, relative, rgb,
 };
 use pleat_plugins::{
@@ -40,6 +40,12 @@ const TOO_LARGE: &str = "This panel is too large to show";
 /// The most characters of a panel's title that the window draws: the text
 /// comes from the plugin and may be as long as a message.
 const MOST_TITLE: usize = 80;
+
+/// What it shows beside the title of a tree that is older than the text.
+const OUTDATED: &str = "(out of date)";
+
+/// The start of the message that F4 opened nothing.
+const NOT_OPENED: &str = "The panel did not open";
 
 /// What it shows without a tree, as after another document opened.
 const EMPTY: &str = "Nothing to show";
@@ -134,9 +140,11 @@ impl Panel {
     }
 }
 
-/// The beginning of a title, on one line.
+/// The beginning of a title, on one line. Characters that set the direction of
+/// the text go, so it cannot turn around what is beside it.
 fn one_line(title: &str) -> String {
-    let mut rest = title.chars();
+    let turns = |c: &char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let mut rest = title.chars().filter(|c| !turns(c));
     let shown = rest.by_ref().take(MOST_TITLE);
     let mut line: String = shown
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -179,11 +187,18 @@ fn is_drawable(nodes: &[Node]) -> bool {
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.painted.borrow_mut().clear();
-        let title = if self.outdated {
-            format!("{} (out of date)", self.title).into()
-        } else {
-            self.title.clone()
-        };
+        let title = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .gap(px(4.))
+            .px(px(8.))
+            .bg(rgb(0x00ee_eeee))
+            .child(self.text(self.title.clone()).min_w_0().truncate())
+            .children(
+                self.outdated
+                    .then(|| self.text(OUTDATED.into()).flex_none().whitespace_nowrap()),
+            );
         let content = match &self.tree {
             Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes),
             Some(_) => self.text(TOO_LARGE.into()).into_any_element(),
@@ -197,7 +212,7 @@ impl Render for Panel {
             .border_color(rgb(0x00d0_d0d0))
             .bg(rgb(0x00f7_f7f7))
             .text_size(px(13.))
-            .child(self.text(title).flex_none().px(px(8.)).bg(rgb(0x00ee_eeee)))
+            .child(title)
             .child(
                 div()
                     .id("panel")
@@ -227,7 +242,7 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        let Some(mut host) = self.plugin_host("The panel did not open", cx) else {
+        let Some(mut host) = self.plugin_host(NOT_OPENED, cx) else {
             return;
         };
         let known = host.diagnostics().len();
@@ -238,12 +253,8 @@ impl Editor {
         let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
         let mut said = false;
         let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
-            let viewport = window.viewport_size();
-            // The panel is as high as the text beside it.
-            let text = self.layout.as_ref();
-            let height = text.map_or(viewport.height, |text| text.bounds.size.height);
-            let width = px(f32::from(WIDTH)).min(viewport.width * MOST_OF_WINDOW);
-            let size = (whole(width), whole(height));
+            let text = self.layout.as_ref().map(|text| text.bounds.size.height);
+            let size = panel_size(window.viewport_size(), text);
             let result = host.render_surface(&id, RenderReason::Open, size, &mut self.buffer);
             said = result == Err(PluginError::Quarantined);
             result.map(|()| id).map_err(|error| error.to_string())
@@ -260,25 +271,36 @@ impl Editor {
         self.plugins = Some(host);
         let failure = self.after_plugins(known, revision, said, window, cx);
         match result {
-            Ok(id) => self.open_panel(&id, cx),
-            Err(error) => self.report(format!("The panel did not open: {error}{failure}"), cx),
+            Ok(id) if self.open_panel(&id, cx) => {
+                // An event after the call may have failed.
+                if !failure.is_empty() {
+                    self.report(format!("A plugin failed{failure}"), cx);
+                }
+            }
+            Ok(_) => self.report(format!("{NOT_OPENED}: the plugin stopped{failure}"), cx),
+            Err(error) => self.report(format!("{NOT_OPENED}: {error}{failure}"), cx),
         }
     }
 
-    fn open_panel(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Opens the panel `id`, unless an event after its render has stopped the
+    /// plugin. Returns whether it did.
+    fn open_panel(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
         let mut surfaces = surfaces.into_iter().flatten();
-        // An event after the call may have stopped the plugin.
-        if let Some(surface) = surfaces.find(|surface| surface.id == id) {
-            let panel = Panel::of(surface);
-            self.panel = Some(cx.new(|_| panel));
-            // An earlier message may say that it did not open.
+        let Some(surface) = surfaces.find(|surface| surface.id == id) else {
+            return false;
+        };
+        let panel = Panel::of(surface);
+        self.panel = Some(cx.new(|_| panel));
+        // Only its own message: F8 answers one that has to stay.
+        if self.status.starts_with(NOT_OPENED) {
             self.status = SharedString::default();
-            // The text has less room now: the caret stays in it.
-            self.follow_caret_x = true;
-            self.mark_panel(cx);
         }
+        // The text has less room now: the caret stays in it.
+        self.follow_caret_x = true;
+        self.mark_panel(cx);
         cx.notify();
+        true
     }
 
     /// Shows what the plugins say now: call it after each call of the host. A
@@ -339,6 +361,15 @@ impl Editor {
     }
 }
 
+/// The size of the panel for the plugin, in whole logical pixels: as wide as
+/// it is drawn, and as high as the text beside it, or as the window before
+/// the text is laid out.
+fn panel_size(viewport: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
+    let width = px(f32::from(WIDTH)).min(viewport.width * MOST_OF_WINDOW);
+    let height = text_height.unwrap_or(viewport.height);
+    (whole(width), whole(height))
+}
+
 /// A length in whole logical pixels.
 fn whole(length: Pixels) -> u32 {
     #[expect(
@@ -352,10 +383,12 @@ fn whole(length: Pixels) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{px, size};
     use pleat_plugins::{Node, NodeKind};
 
     use super::{
         MOST_LEVELS, MOST_NODES, MOST_TEXT, MOST_TITLE, cell_width, is_drawable, one_line,
+        panel_size,
     };
 
     fn node(kind: NodeKind, parent: Option<usize>, text: &str) -> Node {
@@ -398,11 +431,20 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_gets_the_size_that_the_window_draws() {
+        let wide = size(px(1000.), px(700.));
+        assert_eq!(panel_size(wide, Some(px(650.5))), (280, 650));
+        assert_eq!(panel_size(wide, None), (280, 700));
+        assert_eq!(panel_size(size(px(400.), px(300.)), None), (200, 300));
+    }
+
+    #[test]
     fn a_title_is_one_short_line() {
         let longest = "\u{e9}".repeat(MOST_TITLE);
         assert_eq!(one_line(&longest), longest);
         assert_eq!(one_line(&(longest.clone() + "a")), longest + "\u{2026}");
         assert_eq!(one_line("a\nb\tc"), "a b c");
+        assert_eq!(one_line("\u{202e}a\u{2067}\u{200f}b\u{5d0}"), "ab\u{5d0}");
         assert_eq!(one_line(&"\n".repeat(1_000_000)).chars().count(), 81);
     }
 

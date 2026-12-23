@@ -1,0 +1,10 @@
+# In a narrow window, the panel takes at most half of it, and the caret at the
+# end of a long line stays in the rest (plan increment 11c2).
+
+resize 400 300
+key end
+expect-caret-visible
+key f4
+expect-panel Lines | Line breaks | 1
+expect-caret-visible
+close

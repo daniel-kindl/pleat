@@ -1,0 +1,11 @@
+# The message that no panel opened goes when one opens (plan increment 11c2).
+# scripts/smoke.sh made two starts fail, so plugins are off at first.
+
+key f4
+expect-status The panel did not open: plugins are off
+key shift-f7
+expect-status The panel did not open
+key f4
+expect-panel Lines
+expect-status-not The panel did not open
+close
