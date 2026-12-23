@@ -54,6 +54,8 @@ impl Sessions {
     /// them, with their last checkpoint, so the next launch offers it.
     /// Returns whether all have ended.
     fn end(self, mut kept: Vec<Kept>, limit: Duration) -> bool {
+        // Starting the threads takes part of the limit too.
+        let begun = Instant::now();
         let (ending, ended) = mpsc::channel::<()>();
         let mut started_all = true;
         for store in self.0 {
@@ -80,7 +82,8 @@ impl Sessions {
         }
         drop(ending);
         // Nothing is sent: the channel ends with the last thread.
-        let ended = ended.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected);
+        let ended = ended.recv_timeout(limit.saturating_sub(begun.elapsed()))
+            == Err(RecvTimeoutError::Disconnected);
         started_all && ended
     }
 }
