@@ -214,11 +214,12 @@ fn a_highlight_that_breaks_a_rule_is_refused() {
         (size(&highlight[..39]), Status::BadSize),
         (with(&highlight, 8, &[87]), Status::BadSize),
         // The spans do not fill the record: too many, too few, a part of
-        // one, and a count whose size overflows.
+        // one, more bytes, and a count whose size overflows.
         (with(&highlight, 32, &[3]), Status::BadLength),
         (with(&highlight, 32, &[1]), Status::BadLength),
         (with(&highlight, 32, &[0]), Status::BadLength),
         (size(&highlight[..87]), Status::BadLength),
+        (size(&[&highlight[..], &[0; 8]].concat()), Status::BadLength),
         (with(&highlight, 32, &[255; 4]), Status::BadLength),
         (with(&highlight, 36, &[1]), Status::InvalidArgument),
         (with(&highlight, 60, &[1]), Status::InvalidArgument),

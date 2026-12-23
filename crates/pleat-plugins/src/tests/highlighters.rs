@@ -193,7 +193,13 @@ fn a_highlighter_receives_the_place_and_reads_the_text() {
 
 #[test]
 fn a_range_outside_the_text_is_empty() {
-    let mut host = started(&[highlights(&answer(&[])).build(UPPER)]);
+    // It fails unless the range that it receives is empty.
+    let code = "(drop (call $input_read (local.get $call) (i32.const 32)
+          (i32.const 15000) (i32.const 16) (i32.const 1000)))
+        (if (i64.ne (i64.load (i32.const 15000)) (i64.load (i32.const 15008)))
+          (then (return (i32.const 1))))"
+        .to_owned();
+    let mut host = started(&[highlights(&(code + &answer(&[]))).build(UPPER)]);
     let mut buffer = abc();
     #[expect(clippy::reversed_empty_ranges, reason = "a caller may be wrong")]
     for range in [99..100, 2..1] {
