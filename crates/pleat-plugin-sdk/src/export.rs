@@ -120,10 +120,15 @@ impl<P: Plugin> Slot<P> {
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
-            Err(failed(&format!(
+            let error = failed(&format!(
                 "the plugin panicked: {}",
                 message.unwrap_or("no message")
-            )))
+            ));
+            // Dropping it runs code of the plugin too, which may panic again.
+            if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(panic))) {
+                std::mem::forget(again);
+            }
+            Err(error)
         });
         match result {
             Ok(()) => 0,
@@ -185,4 +190,37 @@ pub const fn blob<const N: usize>(json: &str) -> [u8; N] {
         at += 1;
     }
     blob
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Panics with itself when it is dropped.
+    struct Bomb;
+
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            std::panic::panic_any(Bomb);
+        }
+    }
+
+    impl Plugin for Bomb {
+        fn activate(_: &Host) -> Result<Self, Error> {
+            std::panic::panic_any(Bomb)
+        }
+
+        fn command(&mut self, _: &Host, _: &Command) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// Past `run` is the C boundary, where a panic would end Pleat.
+    #[test]
+    fn a_panic_whose_value_panics_when_dropped_stays_inside() {
+        let slot = Slot::<Bomb>::new();
+        for _ in 0..2 {
+            assert_eq!(slot.activate(0), Status::PluginFailed.code());
+        }
+    }
 }

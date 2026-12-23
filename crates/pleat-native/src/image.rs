@@ -4,7 +4,8 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::io;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -23,10 +24,13 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// beside the file, where the libraries that it needs are too. Nothing
 /// unloads a library, so a copy stays until a later process removes it.
 ///
+/// The open file of a new copy comes with it. On Windows nobody can change or
+/// remove the copy before the caller, who opens it too, drops that.
+///
 /// # Errors
 ///
 /// The copy cannot be written, for example in a read-only folder.
-pub fn own_file(file: &Path, checked: &[u8]) -> io::Result<PathBuf> {
+pub fn own_file(file: &Path, checked: &[u8]) -> io::Result<(PathBuf, Option<File>)> {
     let first = USED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -34,15 +38,39 @@ pub fn own_file(file: &Path, checked: &[u8]) -> io::Result<PathBuf> {
         .insert(file.to_owned());
     if first {
         remove_old_copies(file);
-        return Ok(file.to_owned());
+        return Ok((file.to_owned(), None));
     }
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let mut name = prefix(file);
-    name.push(format!("{}-{number}.{COPY}", std::process::id()));
-    let copy = file.with_file_name(name);
-    // An earlier process with the same number may have left one.
-    std::fs::write(&copy, checked)?;
-    Ok(copy)
+    loop {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut name = prefix(file);
+        name.push(format!("{}-{number}.{COPY}", std::process::id()));
+        let copy = file.with_file_name(name);
+        let mut new = match create(&copy) {
+            // What is there, perhaps a link, is not this one's to write to.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            new => new?,
+        };
+        if let Err(error) = new.write_all(checked) {
+            drop(new);
+            let _ = std::fs::remove_file(copy);
+            return Err(error);
+        }
+        return Ok((copy, Some(new)));
+    }
+}
+
+/// Creates `copy`, which must not exist yet.
+fn create(copy: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// `FILE_SHARE_READ`: no other writer, and no new name or removal.
+        const SHARE_READ: u32 = 1;
+        options.share_mode(SHARE_READ);
+    }
+    options.open(copy)
 }
 
 /// `<library>.`, which the names of its copies start with.
@@ -97,7 +125,8 @@ mod tests {
     }
 
     fn own(file: &Path) -> PathBuf {
-        own_file(file, b"checked").unwrap_or_else(|error| panic!("{error}"))
+        let (file, _) = own_file(file, b"checked").unwrap_or_else(|error| panic!("{error}"));
+        file
     }
 
     #[test]
@@ -148,6 +177,51 @@ mod tests {
         for name in &kept {
             assert!(folder.join(name).exists(), "{name}");
         }
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_copy_never_replaces_what_is_there() {
+        let folder = folder("taken");
+        let file = folder.join("a.dll");
+        own(&file);
+        // Other tests may take some of these numbers.
+        let next = NEXT.load(Ordering::Relaxed);
+        let taken: Vec<_> = (next..next + 50)
+            .map(|number| {
+                let name = format!("a.dll.{}-{number}.pleat-copy", std::process::id());
+                folder.join(name)
+            })
+            .collect();
+        for path in &taken {
+            write(path, b"other");
+        }
+        let copy = own(&file);
+        assert!(!taken.contains(&copy));
+        assert_eq!(fs::read(copy).ok().as_deref(), Some(&b"checked"[..]));
+        for path in &taken {
+            assert_eq!(fs::read(path).ok().as_deref(), Some(&b"other"[..]));
+        }
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    /// As another process would, whose first load comes at the same time.
+    #[cfg(windows)]
+    #[test]
+    fn nobody_removes_or_changes_a_copy_before_it_loads() {
+        let folder = folder("held");
+        let file = folder.join("a.dll");
+        own(&file);
+        let (copy, new) = own_file(&file, b"checked").unwrap_or_else(|error| panic!("{error}"));
+        assert!(new.is_some());
+        assert!(fs::remove_file(&copy).is_err());
+        assert!(fs::write(&copy, b"other").is_err());
+        let held = crate::library::hold(&copy, new).unwrap_or_else(|error| panic!("{error}"));
+        assert!(fs::remove_file(&copy).is_err());
+        assert!(OpenOptions::new().write(true).open(&copy).is_err());
+        assert_eq!(fs::read(&copy).ok().as_deref(), Some(&b"checked"[..]));
+        drop(held);
+        assert!(fs::remove_file(&copy).is_ok());
         let _ = fs::remove_dir_all(folder);
     }
 

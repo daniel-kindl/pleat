@@ -767,6 +767,12 @@ impl<'a> Record<'a> for Command<'a> {
             command: view.utf8(command)?,
             arguments: view.utf8(arguments)?,
         };
+        for text in [command.command, command.arguments] {
+            // Protocol strings (section 3.3).
+            if text.starts_with('\u{feff}') || text.contains('\0') {
+                return Err(view.invalid("holds text with a byte order mark or a U+0000"));
+            }
+        }
         if command.command.is_empty() {
             return Err(view.invalid("has no identifier"));
         }

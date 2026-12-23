@@ -131,7 +131,8 @@ pub unsafe fn enter(
             result_read: host.result_read?,
         })
     };
-    let Some(functions) = functions() else {
+    let unused = [host.output_write, host.is_cancelled, host.log];
+    let Some(functions) = functions().filter(|_| !unused.iter().any(|f| f.is_null())) else {
         return Status::InvalidArgument.code();
     };
     let _ = HOST.set(functions);
@@ -251,11 +252,11 @@ mod tests {
                 reserved: 0,
             },
             input_read: Some(read),
-            output_write: std::ptr::null(),
+            output_write: read as *const c_void,
             error_set: Some(set),
             error_get: Some(get),
-            is_cancelled: std::ptr::null(),
-            log: std::ptr::null(),
+            is_cancelled: read as *const c_void,
+            log: read as *const c_void,
             request: Some(ask),
             result_read: Some(read),
         }
@@ -274,7 +275,7 @@ mod tests {
     #[test]
     fn the_entry_function_refuses_what_is_no_table_of_a_host() {
         type Change = fn(&mut HostTable);
-        let cases: [(&str, Change, Status); 11] = [
+        let cases: [(&str, Change, Status); 14] = [
             ("magic", |t| t.header.magic = *b"PPLG", Status::BadMagic),
             ("version", |t| t.header.version += 1, Status::BadVersion),
             ("flags", |t| t.header.flags = 1, Status::InvalidArgument),
@@ -297,6 +298,17 @@ mod tests {
                 |t| t.result_read = None,
                 Status::InvalidArgument,
             ),
+            (
+                "output_write",
+                |t| t.output_write = std::ptr::null(),
+                Status::InvalidArgument,
+            ),
+            (
+                "is_cancelled",
+                |t| t.is_cancelled = std::ptr::null(),
+                Status::InvalidArgument,
+            ),
+            ("log", |t| t.log = std::ptr::null(), Status::InvalidArgument),
             // The first rule that a table breaks counts.
             (
                 "order",
