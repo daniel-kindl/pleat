@@ -4,9 +4,11 @@
 use pleat_plugin_sdk::{Command, Edit, Error, Host, Plugin, Range, Replacement, Status, plugin};
 
 #[cfg(target_family = "wasm")]
-plugin!(Fixture, include_str!("../wasm.json"));
+const MANIFEST: &str = include_str!("../wasm.json");
 #[cfg(not(target_family = "wasm"))]
-plugin!(Fixture, include_str!("../native.json"));
+const MANIFEST: &str = include_str!("../native.json");
+
+plugin!(Fixture, MANIFEST);
 
 struct Fixture {
     runs: u32,

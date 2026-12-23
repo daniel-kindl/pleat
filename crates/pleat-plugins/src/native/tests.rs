@@ -295,6 +295,10 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
     for (index, (name, text, _, deny)) in cases.into_iter().enumerate() {
         let wasm = &seen[0][index];
         assert_eq!(wasm[0].1.is_err(), deny, "{name}");
+        if deny {
+            let error = format!("{:?}", wasm[0].1);
+            assert!(error.contains("document.edit"), "{error}");
+        }
         assert_eq!(
             wasm[0].2 != text,
             matches!(name, "long" | "backwards"),

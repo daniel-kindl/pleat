@@ -91,9 +91,9 @@ fn memory_file() -> std::io::Result<std::fs::File> {
     Err(std::io::Error::last_os_error())
 }
 
-/// Loads `file` while an open handle keeps everybody from writing, renaming
-/// or deleting it, after another look at its content. A second load of the
-/// same path gives the library that is there already.
+/// Loads `file`, or a copy if this process loaded it before, so each load
+/// has its own state. An open handle keeps everybody from writing, renaming
+/// or deleting the loaded file, after another look at its content.
 #[cfg(windows)]
 pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     use std::io::Read;
@@ -110,6 +110,8 @@ pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     let read_failed = |error: std::io::Error| failed("cannot read the library", &error);
     // Without links, so none can lead elsewhere later.
     let file = file.canonicalize().map_err(read_failed)?;
+    let file = crate::image::own_file(&file, checked)
+        .map_err(|error| failed("cannot copy the library for another window", &error))?;
     let mut held = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(SHARE_READ)
