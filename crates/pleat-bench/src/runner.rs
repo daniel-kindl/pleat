@@ -4,21 +4,26 @@
 //! times out, misses events or exits early is a failed run; one failed run
 //! fails its metric, which then has no value.
 
+mod launch;
+mod session;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::environment::{self, SessionReading, SessionState, SessionWatch};
-use crate::events::{
-    self, COUNT_ENV, DURATION_ENV, EVENTS_ENV, Event, FIXTURE_ENV, MODE_ENV, Mode,
-};
+use crate::environment;
+use crate::events::{COUNT_ENV, DURATION_ENV, EVENTS_ENV, Event, FIXTURE_ENV, MODE_ENV, Mode};
 use crate::report::{Metric, Protocol, REPORT_FORMAT, Report, Status, UNAVAILABLE};
 use crate::sampler;
 use crate::stats;
+use launch::Launch;
 use pleat_instrument::{INPUT_ENV, Input};
+use session::{finish_session_watch, start_session_watch};
+
+pub use session::SessionCheck;
 
 /// Fixture for keystrokes (10,000 lines).
 pub const KEYSTROKE_FIXTURE: &str = "fixtures-v1-10k-lines.txt";
@@ -174,86 +179,6 @@ pub struct Options {
     pub input: Input,
 }
 
-/// How the launcher checks the session state from before the first run until
-/// after the last.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionCheck {
-    /// Watch it with [`environment::watch_session`].
-    Detect,
-    /// Do not check. The report is not gate evidence.
-    Skip,
-    /// Use these states instead of detecting them (tests use it). The
-    /// report is not gate evidence.
-    Given {
-        /// State before the runs.
-        before: SessionState,
-        /// State over the runs.
-        after: SessionState,
-    },
-}
-
-/// An error unless `state` is active. `during` is false before the runs.
-fn require_active(reading: &SessionReading, during: bool) -> Result<(), String> {
-    if reading.state == SessionState::Active {
-        return Ok(());
-    }
-    Err(format!(
-        "session {} {} the runs: measurements need an unlocked session with the display on; open the lid, unlock and keep the display on, then run again, or give --no-session-check (not gate evidence){}{}",
-        reading.state.describe(),
-        if during { "during" } else { "before" },
-        if during {
-            " (the measurements of this run are discarded)"
-        } else {
-            ""
-        },
-        if reading.counts.is_empty() {
-            String::new()
-        } else {
-            format!("; watcher counts: {}", reading.counts)
-        }
-    ))
-}
-
-/// Checks the session before the runs and, when detected, keeps watching it.
-fn start_session_watch(check: &SessionCheck) -> Result<Option<SessionWatch>, String> {
-    match check {
-        SessionCheck::Skip => Ok(None),
-        SessionCheck::Given { before, .. } => {
-            require_active(&SessionReading::without_counts(before.clone()), false).map(|()| None)
-        }
-        SessionCheck::Detect => match environment::watch_session() {
-            // Dropping the watch on the error stops the watcher.
-            Some((watch, reading)) => require_active(&reading, false).map(|()| Some(watch)),
-            None => Ok(None),
-        },
-    }
-}
-
-/// Checks the session over the runs and returns the manifest's
-/// `session_state`, adding a reason when the report is not gate evidence.
-fn finish_session_watch(
-    check: &SessionCheck,
-    watch: Option<SessionWatch>,
-    reasons: &mut Vec<String>,
-) -> Result<String, String> {
-    Ok(match (check, watch) {
-        (SessionCheck::Skip, _) => {
-            reasons.push("the session state was not checked".to_owned());
-            "not checked".to_owned()
-        }
-        (SessionCheck::Given { after, .. }, _) => {
-            require_active(&SessionReading::without_counts(after.clone()), true)?;
-            reasons.push("the session state was given, not detected".to_owned());
-            "given".to_owned()
-        }
-        (SessionCheck::Detect, Some(watch)) => {
-            require_active(&watch.finish(), true)?;
-            "active from before the first run until after the last".to_owned()
-        }
-        (SessionCheck::Detect, None) => "not applicable".to_owned(),
-    })
-}
-
 /// Runs the requested metric groups and returns the report.
 ///
 /// # Errors
@@ -331,90 +256,6 @@ pub fn run(options: &Options) -> Result<Report, String> {
         not_gate_evidence_reasons: reasons,
         metrics,
     })
-}
-
-/// A running program. Killed and reaped on drop.
-struct Launch {
-    child: Child,
-    events: PathBuf,
-    /// The launch's own recovery store, which it created: it goes with the
-    /// launch, so no later run finds it in the way.
-    recovery: PathBuf,
-    start_wall_ns: u64,
-    start: Instant,
-}
-
-impl Drop for Launch {
-    fn drop(&mut self) {
-        // The whole tree, also when the program itself has exited early.
-        // Children must be younger than the launch; 2 s allows for clock granularity.
-        let launched_ms = (self.start_wall_ns / 1_000_000).saturating_sub(2_000);
-        sampler::kill_tree(self.child.id(), launched_ms);
-        // The program may have exited already; then both calls are harmless.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_file(&self.events);
-        let _ = fs::remove_dir_all(&self.recovery);
-    }
-}
-
-impl Launch {
-    fn read_events(&self) -> Result<Vec<Event>, String> {
-        match fs::read_to_string(&self.events) {
-            Ok(text) => events::parse(&text).map_err(|error| error.to_string()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(format!("{}: {error}", self.events.display())),
-        }
-    }
-
-    /// Waits until `done` holds for the events, the program exits, or the deadline passes.
-    fn wait_until(
-        &mut self,
-        what: &str,
-        timeout: Duration,
-        done: impl Fn(&[Event]) -> bool,
-    ) -> Result<Vec<Event>, String> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            // A program that exited or missed the deadline fails the run,
-            // even if its events are complete: it must run until killed.
-            let exited = self.child.try_wait().map_err(|error| error.to_string())?;
-            if let Some(status) = exited {
-                return Err(format!("the program exited ({status}) before {what}"));
-            }
-            let events = self.read_events()?;
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "timeout after {} ms waiting for {what}",
-                    timeout.as_millis()
-                ));
-            }
-            if done(&events) {
-                return Ok(events);
-            }
-            thread::sleep(POLL);
-        }
-    }
-
-    fn wait_ready(&mut self, timeout: Duration) -> Result<Event, String> {
-        let events = self.wait_until("ready", timeout, |events| {
-            events.iter().any(|event| event.kind == "ready")
-        })?;
-        events
-            .into_iter()
-            .find(|event| event.kind == "ready")
-            .ok_or_else(|| "no ready event".to_owned())
-    }
-
-    fn alive(&mut self) -> Result<(), String> {
-        match self.child.try_wait() {
-            Ok(None) => Ok(()),
-            Ok(Some(status)) => Err(format!(
-                "the program exited ({status}) during the measurement"
-            )),
-            Err(error) => Err(error.to_string()),
-        }
-    }
 }
 
 fn wall_ns() -> u64 {
