@@ -196,12 +196,12 @@ pub const fn blob<const N: usize>(json: &str) -> [u8; N] {
 mod tests {
     use super::*;
 
-    /// Panics with itself when it is dropped.
+    /// Panics when it is dropped.
     struct Bomb;
 
     impl Drop for Bomb {
         fn drop(&mut self) {
-            std::panic::panic_any(Bomb);
+            panic!("dropped");
         }
     }
 
