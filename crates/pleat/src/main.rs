@@ -52,8 +52,6 @@ fn main() -> ExitCode {
     };
     let startup = Startup::begin();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
-    // Kept until the app ends: dropped before the window was there, it takes
-    // this start back.
     let startup = Rc::new(RefCell::new(Some(startup)));
     let bench = match bench::Bench::from_env(process_start) {
         Ok(bench) => bench,
@@ -106,6 +104,10 @@ fn main() -> ExitCode {
             cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });
+
+    // The app ended before the window was there: this is no failed start. A
+    // task of the app may still hold the cell.
+    drop(startup.take());
 
     match outcome_report(smoke_run, outcome.borrow_mut().take()) {
         Ok(Some(message)) => {

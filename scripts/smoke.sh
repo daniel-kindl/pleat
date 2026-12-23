@@ -698,6 +698,20 @@ crash_start "$work/startup-once"
 printf 'abc\n' >"$work/safe-mode-not-offered.txt"
 printf 'ABC\n' >"$work/safe-mode-not-offered-expected.txt"
 startup=$work/startup-once run_case safe-mode-not-offered "$work/safe-mode-not-offered.txt" "$work/safe-mode-not-offered-expected.txt" "$here/../tests/smoke/safe-mode-not-offered.script"
+# A window that is closed before it has drawn a frame is no failed start: the
+# file stays as it was. A display that draws first makes it a good start.
+printf '..' >"$work/startup-early"
+printf 'close\n' >"$work/early.script"
+if ! PLEAT_STARTUP_FILE=$(native_path "$work/startup-early") PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-early") \
+  PLEAT_SMOKE_SCRIPT=$work/early.script timeout 60 "$binary" >"$work/early.log" 2>&1; then
+  cat "$work/early.log"
+  echo "smoke: FAIL (early-close): pleat did not end well" >&2
+  exit 1
+fi
+if [[ -e $work/startup-early && $(<"$work/startup-early") != .. ]]; then
+  echo "smoke: FAIL (early-close): a closed window counts as a failed start" >&2
+  exit 1
+fi
 # `--safe-mode` starts without plugins.
 printf 'abc\n' >"$work/safe-mode.txt"
 printf 'xabc\n' >"$work/safe-mode-expected.txt"
