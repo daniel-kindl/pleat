@@ -765,6 +765,7 @@ fn a_batch_counts_as_a_whole() {
     let large = overlapping(40, 3_000);
     let half = overlapping(20, 3_100);
     let second = 24 + half.len().next_multiple_of(8);
+    let after_large = 24 + large.len().next_multiple_of(8);
     for (trees, handles, change, expected) in [
         (
             [half.clone(), word("a")],
@@ -778,25 +779,22 @@ fn a_batch_counts_as_a_whole() {
             String::new(),
             Ok(()),
         ),
-        // Too much; and a bad handle comes before that.
+        // Each fits alone, but not both; and a bad handle comes before that.
         (
-            [half.clone(), half.clone()],
-            [(24, VIEW_HANDLE), (second, 7_416)],
+            [large.clone(), half.clone()],
+            [(24, PANEL_HANDLE), (after_large, VIEW_HANDLE)],
             String::new(),
             Err(failed(Status::LimitExceeded)),
         ),
         (
-            [half.clone(), half],
-            [(24, VIEW_HANDLE), (second, 7_416)],
-            store(40_000 + second + 16, 99),
+            [large.clone(), half],
+            [(24, PANEL_HANDLE), (after_large, VIEW_HANDLE)],
+            store(40_000 + after_large + 16, 99),
             Err(failed(Status::StaleHandle)),
         ),
     ] {
         let batch = batch(&trees);
         let mut code = plugin();
-        let third = input("panel", "example.upper.three", "");
-        let third = code.surface(7_416, &third);
-        code.activate += &third;
         code.bytes(30_000, &large);
         code.bytes(40_000, &batch);
         code.activate += &(aim(30_000, PANEL_HANDLE) + &update(30_000, large.len()));
