@@ -171,12 +171,17 @@ fn a_transform_that_fails_changes_nothing() {
 /// but the edit is not.
 #[test]
 fn the_edit_of_a_transform_costs_fuel() {
-    let build = |count: u32| {
+    // `idle` rounds of a loop use fuel first.
+    let build = |count: u32, idle: u32| {
         let size = 40 + count * 24 + 30_000;
         format!(
             "{AIM}
              (i32.store (i32.const 136) (i32.const {size}))
              (i32.store (i32.const 160) (i32.const {count}))
+             (global.set $status (i32.const 0))
+             (loop $idle
+               (global.set $status (i32.add (global.get $status) (i32.const 1)))
+               (br_if $idle (i32.lt_u (global.get $status) (i32.const {idle}))))
              (global.set $status (i32.const 0))
              (loop $next
                (i64.store (i32.add (i32.const 168) (i32.mul (global.get $status) (i32.const 24)))
@@ -199,15 +204,21 @@ fn the_edit_of_a_transform_costs_fuel() {
         fuel: 200_000,
         ..Limits::default()
     };
-    for (count, enough) in [(10, true), (100, false)] {
-        let files = [marks(&build(count)).build(UPPER)];
+    // The edit gets only the fuel that the plugin left.
+    for (count, idle, enough) in [
+        (10, 1, true),
+        (100, 1, false),
+        (1, 19_000, true),
+        (10, 19_000, false),
+    ] {
+        let files = [marks(&build(count, idle)).build(UPPER)];
         let mut host = host_with(&files, &Quarantine::default(), limits);
         host.start(&mut Buffer::default());
         let mut buffer = Buffer::default();
         let result = host.run_transform(MARK, &mut buffer);
         if enough {
             assert_eq!(result, Ok(()));
-            assert_eq!(buffer.len(), 300_000);
+            assert_eq!(buffer.len(), count as usize * 30_000);
         } else {
             assert_eq!(result, Err(PluginError::Limit(Limit::Fuel(200_000))));
             assert_eq!(buffer.len(), 0);
@@ -294,6 +305,13 @@ fn a_transform_is_registered_once_and_goes_with_its_plugin() {
         assert_eq!(host.run_command(RUN, &mut abc()), Err(taken), "{id}");
         assert_eq!(host.transforms().len(), 1);
     }
+    // Twice in one call: neither stays.
+    let mut code = marks("");
+    let new = register(&mut code, "example.upper.new");
+    code.command = format!("{new} {new}");
+    let mut host = started(&[code.build(UPPER)]);
+    assert!(host.run_command(RUN, &mut abc()).is_err());
+    assert_eq!(host.transforms().len(), 1);
     // A command cannot take the name of a transform either.
     let mut code = marks("");
     let command = format!(r#"{{"point":"command","id":"{MARK}","title":"Mark"}}"#);
