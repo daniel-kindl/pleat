@@ -429,7 +429,11 @@ Verification: `cargo test -p pleat-plugins`; the smoke case `plugin-restart` wit
 Needs OK: the change itself, and a clarification of `docs/abi/v1.md` (8.4, 10) on instances that were stopped; both given by the owner 2026-12-23.
 
 #### 11d2. The SDK covers every extension point of API 0.1 (R-016, R-023)
-Highlighters, transforms, panels and surfaces, services, events, jobs, settings, `log` and `is_cancelled`, each with a conformance fixture (AC-016).
+Depends on: 11d1
+Tests first: `crates/pleat-plugin-sdk/tests/points`, a plugin that forbids `unsafe` and registers one contribution at each extension point that the host has: a command, one with a shortcut, a highlighter, a transform, a panel, a surface, a service and an event. As a WASM module and as a native library, what it registers, receives and answers is what the host has, and its peers for services and events are plugins in WAT that share no code with it. An error that it returns arrives with its status and message, a transform without changes changes nothing, and a batch of requests to highlight gets a batch of answers.
+Work: a method of the trait `Plugin` for each invocation, which fails as unsupported unless the plugin has it; `Host` with a method for each request, `log` and `is_cancelled`; `Node`, which builds a render tree; the JSON of the requests and their answers, written and read without a dependency. In `pleat-plugin-api`, the readers of a transform and of a request to highlight, and the writers of a highlight and of a render tree.
+Not in 11d2: the effect of a shortcut, which the host only checks until the keymap (12); jobs and settings, which the host does not have yet (12); the extension points of plugin API 0.2 (11f). So AC-016 stays open.
+Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-sdk.sh`; `scripts/check-api-deps.sh`.
 
 #### 11e. A plugin written in C11, and templates (R-023)
 C11 samples for native and wasm32, templates and the build guide, followed in a clean container. Needs `wasm-ld`.

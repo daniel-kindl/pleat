@@ -1,0 +1,37 @@
+{
+  "id": "example.points",
+  "name": "Every extension point",
+  "version": "0.1.0",
+  "api": "0.1",
+  "abi": 1,
+  "kind": "native",
+  "capabilities": [
+    "document.read",
+    "document.edit",
+    "commands.register",
+    "ui.render",
+    "services.provide",
+    "services.call",
+    "events.subscribe",
+    "events.publish"
+  ],
+  "activation": [
+    "on_command:example.points.run",
+    "on_language:rust",
+    "on_service:example.points.echo"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "example.points.run",
+        "title": "Run"
+      }
+    ],
+    "services": [
+      {
+        "id": "example.points.echo",
+        "version": "1.2.0"
+      }
+    ]
+  }
+}

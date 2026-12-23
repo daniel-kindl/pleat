@@ -49,6 +49,18 @@
 //!
 //! The complete example is in `examples/rust-plugin`.
 //!
+//! # Extension points
+//!
+//! Plugin API 0.1 has commands with an optional shortcut, highlighters, text
+//! transforms, panels, surfaces, services and events. Each has a method of
+//! [`Host`], and what the plugin has to answer is a method of [`Plugin`].
+//!
+//! Not available yet: jobs, settings, themes, source, preview and split
+//! renderers, file types and workspace providers. Not planned for the first
+//! release: rendered editing inside the text.
+//!
+//! # Panics
+//!
 //! A panic ends the call in which it happens, and none of its effects happen.
 //! It can leave the plugin half changed. Pleat starts a WASM plugin anew then,
 //! also after it used up a limit: `activate` runs again, in a new instance

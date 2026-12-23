@@ -1,0 +1,258 @@
+//! AC-016: a plugin of the SDK registers a contribution at each extension
+//! point of plugin API 0.1, and what the host sends and receives there is
+//! what the plugin and the host meant. Its peers are plugins in WAT.
+
+use pleat_kernel::{Buffer, Selection};
+
+use super::{WASM_TARGET, cargo_plugin, library_path, written};
+use crate::tests::events::{self, Code, grants, problems};
+use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
+use crate::tests::{RUN, abc, named_files, trusted};
+use crate::{
+    Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile, PluginHost, Policy, Problem,
+    Quarantine, RenderReason, Settings, Status, SurfaceKind, Transform, Trigger,
+};
+
+const A: &str = "example.aaaaa";
+const POINTS: &str = "example.points";
+const COMMAND: &str = "example.points.run";
+const SERVICE: &str = "example.points.echo";
+const PANEL: &str = "example.points.panel";
+const LOG: &str = "example.points.log";
+
+/// The plugin, as a WASM module and as a native library.
+fn both_kinds() -> [(&'static str, PluginFile); 2] {
+    [("native", None), ("wasm", Some(WASM_TARGET))].map(|(kind, target)| {
+        let name = format!("sdk-points-{kind}");
+        let path = library_path(&name);
+        let plugin = ("../pleat-plugin-sdk/tests/points", "points");
+        cargo_plugin(plugin, target, &path).unwrap_or_else(|error| panic!("{error}"));
+        let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+        (kind, written(&name, bytes))
+    })
+}
+
+/// A host with the plugin and its `peers`, all of which have started.
+fn host(file: PluginFile, peers: &[Vec<u8>]) -> PluginHost {
+    let mut files = named_files(peers);
+    files.push(file);
+    let bytes: Vec<_> = files.iter().map(|file| file.bytes.clone()).collect();
+    let settings = trusted(&bytes, |_| Mode::Eager);
+    let quarantine = Quarantine::default();
+    let mut host = PluginHost::new(files, &Policy::Digest, &quarantine, |id| Settings {
+        native_trusted: true,
+        grants: grants(),
+        ..settings(id)
+    });
+    host.start(&mut abc());
+    assert_eq!(host.diagnostics(), []);
+    host
+}
+
+#[test]
+fn a_plugin_of_the_sdk_uses_each_extension_point() {
+    for (kind, file) in both_kinds() {
+        registers(&mut host(file.clone(), &[]), kind);
+        highlights(&mut host(file.clone(), &[]), kind);
+        transforms(&mut host(file.clone(), &[]), kind);
+        renders(&mut host(file.clone(), &[]), kind);
+        provides_a_service(file.clone(), kind);
+        calls_a_service_and_publishes(file.clone(), kind);
+        receives_an_event(file, kind);
+    }
+}
+
+fn registers(host: &mut PluginHost, kind: &str) {
+    let commands: Vec<_> = host.commands().iter().map(|c| c.id.clone()).collect();
+    assert_eq!(commands, [COMMAND, "example.points.short"], "{kind}");
+    let highlighter = Highlighter {
+        id: "example.points.syntax".to_owned(),
+        languages: vec!["rust".to_owned(), "c".to_owned()],
+        styles: vec!["name".to_owned(), "text".to_owned()],
+    };
+    assert_eq!(host.highlighters(), [&highlighter], "{kind}");
+    let transform = Transform {
+        id: "example.points.reverse".to_owned(),
+        title: "Reverse \"it\"".to_owned(),
+    };
+    assert_eq!(host.transforms(), [&transform], "{kind}");
+    let surfaces = host.surfaces();
+    let surfaces: Vec<_> = surfaces
+        .iter()
+        .map(|s| {
+            let styles = s.styles.join(" ");
+            (
+                s.id.as_str(),
+                s.title.as_str(),
+                s.kind,
+                styles,
+                s.document_bound,
+            )
+        })
+        .collect();
+    assert_eq!(
+        surfaces,
+        [
+            (
+                PANEL,
+                "Panel",
+                SurfaceKind::Panel,
+                "text code".to_owned(),
+                true
+            ),
+            (LOG, "Log", SurfaceKind::Surface, "text".to_owned(), false),
+        ],
+        "{kind}"
+    );
+}
+
+fn highlights(host: &mut PluginHost, kind: &str) {
+    let mut buffer = Buffer::from_text("x \u{e9}x xx");
+    let mut spans = |language: &str, range| {
+        let found = host.highlight("example.points.syntax", language, range, &mut buffer);
+        found.map(|found| {
+            let spans = found.spans.into_iter();
+            spans
+                .map(|span| (span.range, span.style))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        spans("rust", 1..7),
+        Ok(vec![(4..5, 1), (6..7, 1)]),
+        "{kind}"
+    );
+    assert_eq!(spans("rust", 1..3), Ok(Vec::new()), "{kind}");
+    // The error of the plugin, with the language that it received.
+    let error = failed(Status::NotFound, "c");
+    assert_eq!(spans("c", 0..8), Err(error), "{kind}");
+}
+
+fn transforms(host: &mut PluginHost, kind: &str) {
+    let mut buffer = Buffer::from_text("a h\u{e9}y bab");
+    let mut run = |anchor, head| {
+        let selected = buffer.set_selection(Selection::new(anchor, head));
+        selected.unwrap_or_else(|error| panic!("{error}"));
+        let result = host.run_transform("example.points.reverse", &mut buffer);
+        (result, buffer.text(), buffer.revision())
+    };
+    assert_eq!(
+        run(2, 6),
+        (Ok(()), "a y\u{e9}h bab".to_owned(), 1),
+        "{kind}"
+    );
+    // No changes: also no new revision.
+    assert_eq!(
+        run(7, 10),
+        (Ok(()), "a y\u{e9}h bab".to_owned(), 1),
+        "{kind}"
+    );
+}
+
+fn renders(host: &mut PluginHost, kind: &str) {
+    let mut show = |id: &str, reason| {
+        let result = host.render_surface(id, reason, (320, 200), &mut abc());
+        assert_eq!(result, Ok(()), "{kind}");
+        let surfaces = host.surfaces();
+        let surface = surfaces.into_iter().find(|surface| surface.id == id);
+        let tree = surface.and_then(|surface| surface.tree.clone());
+        let tree = tree.unwrap_or_else(|| panic!("{kind}: no tree"));
+        let nodes = tree.nodes.into_iter();
+        let nodes = nodes.map(|n| (n.kind, n.parent, n.style, n.text));
+        (tree.revision, nodes.collect::<Vec<_>>())
+    };
+    let node = |kind, parent, style, text: &str| (kind, parent, style, text.to_owned());
+    let image = NodeKind::Image;
+    let mut nodes = vec![
+        node(NodeKind::Column, None, 0, ""),
+        node(NodeKind::Text, Some(0), 1, "Open 320x200"),
+        node(NodeKind::Table(1), Some(0), 0, ""),
+        node(NodeKind::Border(1), Some(0), 0, ""),
+        node(image(ImageFolder::Plugin), Some(0), 0, "a/b.png"),
+        node(image(ImageFolder::Document), Some(0), 0, "c.svg"),
+        node(NodeKind::TableRow, Some(2), 0, ""),
+        node(NodeKind::Row, Some(3), 0, ""),
+        node(NodeKind::TableCell, Some(6), 0, ""),
+        node(NodeKind::Text, Some(8), 0, "cell"),
+    ];
+    assert_eq!(
+        show(PANEL, RenderReason::Open),
+        (Some(0), nodes.clone()),
+        "{kind}"
+    );
+    "Document 320x200".clone_into(&mut nodes[1].3);
+    assert_eq!(
+        show(PANEL, RenderReason::Document),
+        (Some(0), nodes),
+        "{kind}"
+    );
+}
+
+/// A caller in WAT: the answer, and an error with its message.
+fn provides_a_service(file: PluginFile, kind: &str) {
+    let mut good = Code::default();
+    good.command = good.find(SERVICE, "^1.1") + &good.call("say", r#"{"n":[1.50,"}"]}"#) + SAY;
+    let mut bad = Code::default();
+    bad.command = bad.find(SERVICE, "^1.1") + &bad.call("fail", "{}");
+    let mut host = host(file, &[good.build(UPPER), bad.build(A)]);
+    let answer = format!(
+        r#"{{"service":"{SERVICE}","method":"say","params":{{"n":[1.50,"}}"]}},"caller":"{UPPER}"}}"#
+    );
+    let said = Err(PluginError::Failed {
+        status: 1,
+        message: answer,
+    });
+    assert_eq!(host.run_command(RUN, &mut abc()), said, "{kind}");
+    assert_eq!(host.diagnostics(), [], "{kind}");
+    let result = host.run_command("example.aaaaa.run", &mut abc());
+    assert_eq!(result, Err(failed(Status::PluginFailed, "")), "{kind}");
+    let error = failed(Status::NotFound, "no such \u{e9}");
+    let problem = Problem::Service(SERVICE.to_owned(), error);
+    assert_eq!(problems(&host), [(POINTS, &problem)], "{kind}");
+}
+
+/// A provider in WAT, which answers with what it received and reports the
+/// event that follows.
+fn calls_a_service_and_publishes(file: PluginFile, kind: &str) {
+    let mut other = providing(A);
+    other.service = REFLECT.to_owned();
+    other.event = events::ECHO.to_owned();
+    let subscribe = other.subscribe("example.points.ran");
+    other.activate += &subscribe;
+    let mut host = host(file, &[other.build(A)]);
+    let mut buffer = abc();
+    assert_eq!(host.run_command(COMMAND, &mut buffer), Ok(()), "{kind}");
+    let call = format!(
+        r#"{{"service":"{A}.echo","method":"say","params":{{"n":1.50}},"caller":"{POINTS}"}}"#
+    );
+    let text = format!("{A} 1.2.0 Some(Incompatible) {call}\nabc");
+    assert_eq!(buffer.text(), text, "{kind}");
+    let event =
+        format!(r#"{{"event":"example.points.ran","payload":{{"n":1.50}},"source":"{POINTS}"}}"#);
+    let echo = PluginError::Failed {
+        status: 1,
+        message: event,
+    };
+    let problem = Problem::Event("example.points.ran".to_owned(), echo);
+    assert_eq!(problems(&host), [(A, &problem)], "{kind}");
+}
+
+/// It shows the event in its surface.
+fn receives_an_event(file: PluginFile, kind: &str) {
+    let mut other = Code::default();
+    other.command = other.publish("example.upper.said", r#"{"n":1.50}"#);
+    let mut host = host(file, &[other.build(UPPER)]);
+    let shown = |host: &PluginHost| {
+        let surfaces = host.surfaces().into_iter();
+        let mut trees = surfaces.filter_map(|surface| surface.tree.as_ref());
+        trees
+            .next()
+            .map(|tree| (tree.revision, tree.nodes[0].text.clone()))
+    };
+    host.trigger(Trigger::Language("rust"), &mut abc());
+    assert_eq!(shown(&host), None, "{kind}");
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()), "{kind}");
+    let text = r#"example.upper.said example.upper {"n":1.50}"#;
+    assert_eq!(shown(&host), Some((None, text.to_owned())), "{kind}");
+    assert_eq!(host.diagnostics(), [], "{kind}");
+}

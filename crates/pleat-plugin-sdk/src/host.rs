@@ -99,6 +99,24 @@ impl Host {
             .map(drop)
     }
 
+    /// Adds a command as [`register_command`](Self::register_command) does,
+    /// with a proposal for its shortcut, such as `ctrl+shift+u`. Pleat does
+    /// not use it yet.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_command_with_shortcut(
+        &self,
+        id: &str,
+        title: &str,
+        shortcut: &str,
+    ) -> Result<(), Error> {
+        let (title, shortcut) = (string(title), string(shortcut));
+        let fields = format!(r#""title":{title},"shortcut":{shortcut}"#);
+        self.register("command", id, &fields).map(drop)
+    }
+
     /// Adds a highlighter for these languages. A [`HighlightSpan`] names one
     /// of `styles`, at most 256 names of theme tokens, by its index. Needs the
     /// capability `document.read`.

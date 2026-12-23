@@ -1,0 +1,144 @@
+//! A plugin for the conformance tests of the SDK (AC-016): it registers one
+//! contribution at each extension point of plugin API 0.1 and shows what it
+//! receives there.
+
+use pleat_plugin_sdk::{
+    Change, Command, Edit, Error, Event, HighlightRequest, HighlightSpan, Host, ImageFolder, Level,
+    Node, Plugin, Range, Render, Replacement, ServiceCall, Status, Transform, View, plugin,
+};
+
+#[cfg(target_family = "wasm")]
+plugin!(Points, include_str!("../wasm.json"));
+#[cfg(not(target_family = "wasm"))]
+plugin!(Points, include_str!("../native.json"));
+
+/// The service of the other plugin.
+const OTHER: &str = "example.aaaaa.echo";
+
+struct Points {
+    /// The surface that shows what the plugin received last.
+    log: u64,
+}
+
+impl Plugin for Points {
+    fn activate(host: &Host) -> Result<Self, Error> {
+        host.register_command("example.points.run", "Run")?;
+        let shortcut = "ctrl+shift+u";
+        host.register_command_with_shortcut("example.points.short", "Short", shortcut)?;
+        host.register_highlighter("example.points.syntax", &["rust", "c"], &["name", "text"])?;
+        host.register_transform("example.points.reverse", "Reverse \"it\"")?;
+        let panel = View {
+            title: "Panel",
+            styles: &["text", "code"],
+            document_bound: true,
+        };
+        host.register_panel("example.points.panel", &panel)?;
+        let log = View {
+            title: "Log",
+            styles: &["text"],
+            document_bound: false,
+        };
+        let log = host.register_surface("example.points.log", &log)?;
+        host.register_service("example.points.echo", "1.2.0")?;
+        host.subscribe("example.upper.said")?;
+        Ok(Self { log })
+    }
+
+    /// Calls the other plugin's service and puts what it answers in front of
+    /// the document. Then it publishes an event.
+    fn command(&mut self, host: &Host, command: &Command) -> Result<(), Error> {
+        for level in [Level::Error, Level::Warn, Level::Info, Level::Debug] {
+            host.log(level, "The command runs")?;
+        }
+        if host.is_cancelled() {
+            return Err(Error::new(Status::Cancelled, String::new()));
+        }
+        let newer = host.find_service(OTHER, "^2");
+        let status = newer.err().map(|error| error.status());
+        let service = host.find_service(OTHER, "^1.1")?;
+        let answer = host.call_service(service.handle, "say", r#"{"n":1.50}"#)?;
+        let text = format!(
+            "{} {} {status:?} {answer}\n",
+            service.provider, service.version
+        );
+        host.edit(&Edit {
+            document: command.document,
+            base_revision: command.revision,
+            replacements: vec![Replacement {
+                start: 0,
+                end: 0,
+                text: &text,
+            }],
+        })?;
+        host.publish("example.points.ran", r#"{"n":1.50}"#)
+    }
+
+    /// Styles each `x`.
+    fn highlight(
+        &mut self,
+        host: &Host,
+        request: &HighlightRequest,
+    ) -> Result<Vec<HighlightSpan>, Error> {
+        if (request.highlighter, request.language) != ("example.points.syntax", "rust") {
+            return Err(Error::new(Status::NotFound, request.language.to_owned()));
+        }
+        let part = host.read_text(Range {
+            document: request.document,
+            revision: request.revision,
+            start: request.start,
+            end: request.end,
+        })?;
+        let found = part.text.match_indices('x');
+        let spans = found.map(|(at, text)| {
+            let start = part.start + at as u64;
+            HighlightSpan {
+                start,
+                end: start + text.len() as u64,
+                style: 1,
+            }
+        });
+        Ok(spans.collect())
+    }
+
+    fn transform(&mut self, _: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {
+        let reversed: String = transform.text.chars().rev().collect();
+        if reversed == transform.text {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Change {
+            start: transform.start,
+            end: transform.start + transform.text.len() as u64,
+            text: reversed,
+        }])
+    }
+
+    /// Shows the request and a node of each kind.
+    fn render(&mut self, _: &Host, render: &Render) -> Result<Node, Error> {
+        let request = format!("{:?} {}x{}", render.reason, render.width, render.height);
+        let mut nodes = vec![
+            Node::text(request).style(1),
+            Node::table(1, vec![vec![Node::text("cell")]]),
+            Node::border(1, vec![Node::row(Vec::new())]),
+            Node::image(ImageFolder::Plugin, "a/b.png"),
+        ];
+        if render.document.is_some() {
+            nodes.push(Node::image(ImageFolder::Document, "c.svg"));
+        }
+        Ok(Node::column(nodes))
+    }
+
+    fn service(&mut self, _: &Host, call: &ServiceCall) -> Result<String, Error> {
+        match call.method.as_str() {
+            "fail" => Err(Error::new(Status::NotFound, "no such \u{e9}".to_owned())),
+            method => Ok(format!(
+                r#"{{"service":"{}","method":"{method}","params":{},"caller":"{}"}}"#,
+                call.service, call.params, call.caller
+            )),
+        }
+    }
+
+    fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {
+        let text = format!("{} {} {}", event.name, event.source, event.payload);
+        host.update_surface(self.log, None, &Node::text(text))
+    }
+}

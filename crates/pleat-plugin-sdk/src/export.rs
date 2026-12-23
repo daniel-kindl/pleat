@@ -254,6 +254,8 @@ pub const fn blob<const N: usize>(json: &str) -> [u8; N] {
 
 #[cfg(test)]
 mod tests {
+    use pleat_plugin_api::HighlightSpan;
+
     use super::*;
 
     /// Panics when it is dropped.
@@ -282,5 +284,87 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(slot.activate(0), Status::PluginFailed.code());
         }
+    }
+
+    /// Has the one span that it was asked for.
+    struct Whole;
+
+    impl Plugin for Whole {
+        fn activate(_: &Host) -> Result<Self, Error> {
+            Ok(Self)
+        }
+
+        fn highlight(
+            &mut self,
+            _: &Host,
+            request: &HighlightRequest,
+        ) -> Result<Vec<HighlightSpan>, Error> {
+            Ok(vec![HighlightSpan {
+                start: request.start,
+                end: request.end,
+                style: 0,
+            }])
+        }
+    }
+
+    fn request(document: u64) -> HighlightRequest<'static> {
+        HighlightRequest {
+            document,
+            revision: document + 1,
+            start: document + 2,
+            end: document + 5,
+            highlighter: "example.whole.all",
+            language: "c",
+        }
+    }
+
+    /// Pleat asks for one part at a time, so only this sends a batch.
+    #[test]
+    fn a_batch_of_requests_to_highlight_gets_a_batch_of_answers() {
+        for (batch, documents) in [(true, vec![7, 3]), (true, vec![7]), (false, vec![7])] {
+            let requests: Vec<_> = documents.iter().map(|&d| request(d).write()).collect();
+            let input = if batch {
+                write_batch(HighlightRequest::MAGIC, &requests)
+            } else {
+                requests.concat()
+            };
+            let output = highlight(&mut Whole, &Host::new(0), &input);
+            let output = output.unwrap_or_else(|error| panic!("{error}"));
+            let answers =
+                read_items::<Highlight>(&output).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(answers.batch, batch);
+            let answers: Vec<_> = answers
+                .items
+                .iter()
+                .map(|answer| {
+                    (
+                        answer.document,
+                        answer.revision,
+                        answer.spans[0].start,
+                        answer.spans[0].end,
+                    )
+                })
+                .collect();
+            let expected: Vec<_> = documents
+                .iter()
+                .map(|d| (*d, d + 1, d + 2, d + 5))
+                .collect();
+            assert_eq!(answers, expected);
+        }
+    }
+
+    #[test]
+    fn what_a_plugin_does_not_answer_is_unsupported() {
+        let text = Transform {
+            document: 1,
+            revision: 1,
+            start: 0,
+            transform: "example.whole.none",
+            text: "a",
+        };
+        let error = transform(&mut Whole, &Host::new(0), &text.write()).err();
+        let error = error.map(|error| (error.status(), error.to_string()));
+        let message = "the plugin has no transforms".to_owned();
+        assert_eq!(error, Some((Status::Unsupported, message)));
     }
 }

@@ -19,11 +19,11 @@ const FIND: u32 = 0x0203;
 const CALL: u32 = 0x0204;
 
 /// Answers with its input.
-const REFLECT: &str = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
+pub const REFLECT: &str = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
       (i32.const 4000) (i32.const 1000)))
     (drop (call $output_write (local.get $call) (i32.const 8000) (local.get $length)))";
 /// Returns the result of the last request as the error message.
-const SAY: &str = "(drop (call $result_read (local.get $call) (i32.const 0) (i32.const 8000)
+pub const SAY: &str = "(drop (call $result_read (local.get $call) (i32.const 0) (i32.const 8000)
       (i32.const 4000) (i32.const 1000)))
     (drop (call $error_set (local.get $call) (i32.const 8000) (i32.load (i32.const 1000))))
     (return (i32.const 1))";
