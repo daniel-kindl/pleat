@@ -38,6 +38,7 @@ pub struct Code {
     pub event: String,
     pub service: String,
     pub transform: String,
+    pub highlight: String,
     /// More keys of the manifest, each with a comma before it.
     pub manifest: String,
     /// More that `contributes` has, and more triggers, in the same way.
@@ -79,8 +80,9 @@ impl Code {
             "(if (i32.eq (local.get $kind) (i32.const 2)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 3)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 5)) (then {} (return (i32.const 0))))
+             (if (i32.eq (local.get $kind) (i32.const 4)) (then {} (return (i32.const 0))))
              {} (i32.const 0)",
-            self.event, self.service, self.transform, self.command
+            self.event, self.service, self.transform, self.highlight, self.command
         );
         let data = format!(
             "{} (global $status (mut i32) (i32.const 0)) (global $kept",

@@ -1,4 +1,7 @@
-use super::{Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, Transform};
+use super::{
+    Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, Items, Range, Record,
+    Replacement, TextChunk, Transform,
+};
 use super::{edit_text_size, read_items, write_batch};
 use crate::Status;
 
@@ -67,6 +70,13 @@ fn the_golden_records_read_back() {
         ],
     };
     assert_eq!(Edit::read(&golden!("edit")), Ok(edit));
+    let span = |start, end, style| HighlightSpan { start, end, style };
+    let highlight = Highlight {
+        document: DOCUMENT,
+        revision: 7,
+        spans: vec![span(0, 3, 0), span(4, 10, 1)],
+    };
+    assert_eq!(Highlight::read(&golden!("highlight")), Ok(highlight));
 }
 
 #[test]
@@ -110,6 +120,15 @@ fn the_written_records_are_the_golden_ones() {
         text: "héllo",
     };
     assert_eq!(transform.write(), golden!("transform"));
+    let request = HighlightRequest {
+        document: DOCUMENT,
+        revision: 7,
+        start: 0,
+        end: 15,
+        highlighter: "example.syntax",
+        language: "rust",
+    };
+    assert_eq!(request.write(), golden!("highlight-request"));
     // An empty span is (0, 0).
     let bare = Command {
         arguments: "",
@@ -186,6 +205,40 @@ fn an_edit_that_breaks_a_rule_is_refused() {
 }
 
 #[test]
+fn a_highlight_that_breaks_a_rule_is_refused() {
+    let highlight = golden!("highlight");
+    let size = |bytes: &[u8]| with(bytes, 8, &[u8::try_from(bytes.len()).unwrap_or(0)]);
+    for (bytes, expected) in [
+        (Vec::new(), Status::BadSize),
+        (golden!("edit"), Status::BadMagic),
+        (size(&highlight[..39]), Status::BadSize),
+        (with(&highlight, 8, &[87]), Status::BadSize),
+        // The spans do not fill the record: too many, too few, a part of
+        // one, and a count whose size overflows.
+        (with(&highlight, 32, &[3]), Status::BadLength),
+        (with(&highlight, 32, &[1]), Status::BadLength),
+        (with(&highlight, 32, &[0]), Status::BadLength),
+        (size(&highlight[..87]), Status::BadLength),
+        (with(&highlight, 32, &[255; 4]), Status::BadLength),
+        (with(&highlight, 36, &[1]), Status::InvalidArgument),
+        (with(&highlight, 60, &[1]), Status::InvalidArgument),
+        (with(&highlight, 84, &[1]), Status::InvalidArgument),
+        // The revision is never 0.
+        (with(&highlight, 24, &[0]), Status::InvalidArgument),
+        // Empty, backwards, and before the end of the one before it.
+        (with(&highlight, 48, &[0]), Status::InvalidArgument),
+        (with(&highlight, 72, &[3]), Status::InvalidArgument),
+        (with(&highlight, 64, &[2]), Status::InvalidArgument),
+    ] {
+        assert_eq!(status(Highlight::read(&bytes)), Some(expected), "{bytes:?}");
+    }
+    // Two may touch, and there may be none.
+    let spans = |bytes: &[u8]| Highlight::read(bytes).map(|highlight| highlight.spans.len());
+    assert_eq!(spans(&with(&highlight, 64, &[3])), Ok(2));
+    assert_eq!(spans(&size(&with(&highlight[..40], 32, &[0]))), Ok(0));
+}
+
+#[test]
 fn a_batch_is_read_whole_or_not_at_all() {
     let range = golden!("range");
     let edit = golden!("edit");
@@ -248,10 +301,11 @@ fn damaged_records_never_panic() {
     let edit = golden!("edit");
     let ranges = write_batch(Range::MAGIC, &[range.clone(), range.clone()]);
     let edits = write_batch(Edit::MAGIC, &[edit.clone(), edit.clone()]);
-    for bytes in [range, edit, ranges, edits] {
+    for bytes in [range, edit, ranges, edits, golden!("highlight")] {
         for length in 0..=bytes.len() {
             damage::<Range>(&bytes[..length]);
             damage::<Edit>(&bytes[..length]);
+            damage::<Highlight>(&bytes[..length]);
             // With a size that fits, so the checks after it run too.
             if let Ok(size) = u32::try_from(length)
                 && length >= 12
@@ -259,6 +313,7 @@ fn damaged_records_never_panic() {
                 let cut = with(&bytes[..length], 8, &size.to_le_bytes());
                 damage::<Range>(&cut);
                 damage::<Edit>(&cut);
+                damage::<Highlight>(&cut);
             }
         }
         for at in 0..bytes.len() {
@@ -266,6 +321,7 @@ fn damaged_records_never_panic() {
                 let damaged = with(&bytes, at, &[value]);
                 damage::<Range>(&damaged);
                 damage::<Edit>(&damaged);
+                damage::<Highlight>(&damaged);
             }
         }
     }

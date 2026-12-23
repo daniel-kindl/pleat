@@ -10,8 +10,8 @@ mod record;
 mod status;
 
 pub use record::{
-    Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, Transform,
-    edit_text_size, read_items, write_batch,
+    Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, Items, Range, Record,
+    Replacement, TextChunk, Transform, edit_text_size, read_items, write_batch,
 };
 pub use status::{Refusal, Status};
 
@@ -32,6 +32,8 @@ pub const MAX_LOG_LENGTH: usize = 4_096;
 pub const MAX_BATCH_COUNT: usize = 4_096;
 /// The most replacements in one edit.
 pub const MAX_EDIT_ENTRIES: usize = 4_096;
+/// The most styles that a highlighter, a panel or a surface registers.
+pub const MAX_STYLES: usize = 256;
 
 /// The kinds of host requests (section 8.5).
 pub mod request {
@@ -67,6 +69,8 @@ pub mod invoke {
     pub const EVENT: u32 = 2;
     /// Calls a service.
     pub const SERVICE: u32 = 3;
+    /// Highlights text.
+    pub const HIGHLIGHT: u32 = 4;
     /// Transforms text.
     pub const TRANSFORM: u32 = 5;
 }
