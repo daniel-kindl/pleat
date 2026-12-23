@@ -4,9 +4,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-use pleat_plugin_api::{Command, Record, invoke};
+use pleat_plugin_api::{
+    Command, Edit, Highlight, HighlightRequest, Record, Replacement, Transform, invoke, read_items,
+    write_batch,
+};
 
-use crate::{Error, Host, Plugin, Status};
+use crate::{Error, Event, Host, Plugin, Render, ServiceCall, Status};
 
 /// Exports a plugin: its type, which implements [`Plugin`], and the JSON of
 /// its manifest as a constant string. The manifest names the kind that the
@@ -91,10 +94,20 @@ impl<P: Plugin> Slot<P> {
     pub fn invoke(&self, call: u64, kind: u32, length: u32) -> i32 {
         self.run(call, |slot, host| {
             let plugin = active(slot.as_mut())?;
+            let input = host.input(length)?;
             match kind {
-                invoke::COMMAND => {
-                    let input = host.input(length)?;
-                    plugin.command(host, &Command::read(&input)?)
+                invoke::COMMAND => plugin.command(host, &Command::read(&input)?),
+                invoke::EVENT => plugin.event(host, &Event::read(&input)?),
+                invoke::SERVICE => {
+                    let answer = plugin.service(host, &ServiceCall::read(&input)?)?;
+                    host.output(answer.as_bytes())
+                }
+                invoke::HIGHLIGHT => host.output(&highlight(plugin, host, &input)?),
+                invoke::TRANSFORM => host.output(&transform(plugin, host, &input)?),
+                invoke::RENDER => {
+                    let render = Render::read(&input)?;
+                    let root = plugin.render(host, &render)?;
+                    host.output(&root.write(render.surface, render.document))
                 }
                 _ => Err(Error::new(
                     Status::Unsupported,
@@ -144,6 +157,53 @@ impl<P: Plugin> Default for Slot<P> {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The answer to one request to highlight, or to a batch of them.
+fn highlight<P: Plugin>(plugin: &mut P, host: &Host, input: &[u8]) -> Result<Vec<u8>, Error> {
+    let requests = read_items::<HighlightRequest>(input)?;
+    let mut answers = Vec::with_capacity(requests.items.len());
+    for request in &requests.items {
+        let highlight = Highlight {
+            document: request.document,
+            revision: request.revision,
+            spans: plugin.highlight(host, request)?,
+        };
+        answers.push(highlight.write());
+    }
+    Ok(if requests.batch {
+        write_batch(Highlight::MAGIC, &answers)
+    } else {
+        answers.concat()
+    })
+}
+
+/// The edit that a transform answers with.
+fn transform<P: Plugin>(plugin: &mut P, host: &Host, input: &[u8]) -> Result<Vec<u8>, Error> {
+    let input = Transform::read(input)?;
+    let changes = plugin.transform(host, &input)?;
+    let mut replacements: Vec<Replacement> = changes
+        .iter()
+        .map(|change| Replacement {
+            start: change.start,
+            end: change.end,
+            text: &change.text,
+        })
+        .collect();
+    if replacements.is_empty() {
+        // An edit has at least one, and one of nothing changes nothing.
+        replacements.push(Replacement {
+            start: input.start,
+            end: input.start,
+            text: "",
+        });
+    }
+    let edit = Edit {
+        document: input.document,
+        base_revision: input.revision,
+        replacements,
+    };
+    Ok(edit.write())
 }
 
 fn active<T>(plugin: Option<T>) -> Result<T, Error> {

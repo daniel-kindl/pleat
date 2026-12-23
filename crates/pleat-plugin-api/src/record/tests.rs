@@ -187,6 +187,18 @@ fn both_sides_read_what_the_other_writes() {
     let command = golden!("command");
     let read = Command::read(&command).map(|command| command.write());
     assert_eq!(read, Ok(command));
+    let request = golden!("highlight-request");
+    let read = HighlightRequest::read(&request).map(|request| request.write());
+    assert_eq!(read, Ok(request));
+    let highlight = golden!("highlight");
+    let read = Highlight::read(&highlight).map(|highlight| highlight.write());
+    assert_eq!(read, Ok(highlight));
+    let transform = golden!("transform");
+    let read = Transform::read(&transform).map(|transform| transform.write());
+    assert_eq!(read, Ok(transform));
+    let tree = golden!("render-tree");
+    let read = RenderTree::read(&tree).map(|tree| tree.write());
+    assert_eq!(read, Ok(tree));
     let chunks = golden!("batch-text-chunks");
     let texts = read_items::<TextChunk>(&chunks)
         .map(|chunks| chunks.items.iter().map(|chunk| chunk.text).collect());
@@ -262,6 +274,78 @@ fn a_record_of_the_host_that_breaks_a_rule_is_refused() {
             assert_eq!(read, Some(Status::InvalidArgument), "{text:?}");
         }
     }
+}
+
+#[test]
+fn a_highlight_request_or_a_transform_that_breaks_a_rule_is_refused() {
+    let request = golden!("highlight-request");
+    let transform = golden!("transform");
+    for bytes in [&request, &transform] {
+        let read = |bytes: &[u8]| match bytes[..4] {
+            [b'P', b'H', ..] => status(HighlightRequest::read(bytes)),
+            _ => status(Transform::read(bytes)),
+        };
+        assert_eq!(read(bytes), None);
+        for (bytes, expected) in [
+            (with(&bytes[..63], 8, &[63]), Status::BadSize),
+            // A span past the end comes before a text that is not UTF-8.
+            (
+                with(&with(bytes, 64, &[0xff]), 60, &[0xff]),
+                Status::BadLength,
+            ),
+            (with(bytes, 64, &[0xff]), Status::InvalidUtf8),
+            // Revision 0, an end before the start, no identifier, and one
+            // with a U+0000 in it.
+            (with(bytes, 24, &[0]), Status::InvalidArgument),
+            (with(bytes, 32, &[99]), Status::InvalidArgument),
+            (with(bytes, 48, &[0; 8]), Status::InvalidArgument),
+            (with(bytes, 64, &[0]), Status::InvalidArgument),
+        ] {
+            assert_eq!(read(&bytes), Some(expected), "{bytes:?}");
+        }
+    }
+    // No language, and one with a U+0000 in it.
+    for bytes in [with(&request, 56, &[0; 8]), with(&request, 78, &[0])] {
+        let read = status(HighlightRequest::read(&bytes));
+        assert_eq!(read, Some(Status::InvalidArgument), "{bytes:?}");
+    }
+    // A range that is not as long as the text, whose U+0000 is content.
+    let bytes = with(&transform, 40, &[11]);
+    assert_eq!(
+        status(Transform::read(&bytes)),
+        Some(Status::InvalidArgument)
+    );
+    let bytes = with(&transform, 82, &[0]);
+    assert_eq!(
+        Transform::read(&bytes).map(|transform| transform.text),
+        Ok("\0\u{e9}llo")
+    );
+}
+
+/// Every kind of node, and a tree without a document.
+#[test]
+fn a_written_tree_keeps_the_values_of_its_nodes() {
+    let node = |kind, parent, text| RenderNode {
+        kind,
+        parent,
+        style: 3,
+        text,
+    };
+    let mut tree = RenderTree {
+        surface: 5,
+        document: DOCUMENT,
+        revision: 7,
+        nodes: vec![
+            node(NodeKind::Border(16), None, ""),
+            node(NodeKind::Row, Some(0), ""),
+            node(NodeKind::Image(ImageFolder::Plugin), Some(1), "a/b.png"),
+            node(NodeKind::Image(ImageFolder::Document), Some(1), "c.svg"),
+        ],
+    };
+    assert_eq!(RenderTree::read(&tree.write()), Ok(tree.clone()));
+    tree.nodes.pop();
+    (tree.document, tree.revision) = (0, 0);
+    assert_eq!(RenderTree::read(&tree.write()), Ok(tree));
 }
 
 #[test]

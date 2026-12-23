@@ -52,6 +52,30 @@ pub fn input_read(call: u64, buffer: &mut [u8]) -> Result<usize, i32> {
     checked(status).map(|()| copied as usize)
 }
 
+/// Appends to the output of the invocation.
+pub fn output_write(call: u64, data: &[u8]) -> Result<(), i32> {
+    #[allow(unsafe_code)]
+    // SAFETY: the pointer is that of `data`, with its length.
+    let status = unsafe { raw::output_write(call, data.as_ptr(), length(data)) };
+    checked(status)
+}
+
+/// Whether the host wants the call to end: 1, 0 or a status.
+pub fn is_cancelled(call: u64) -> i32 {
+    #[allow(unsafe_code)]
+    // SAFETY: it takes no pointer.
+    let answer = unsafe { raw::is_cancelled(call) };
+    answer
+}
+
+/// Writes to the local log.
+pub fn log(call: u64, level: u32, message: &[u8]) -> Result<(), i32> {
+    #[allow(unsafe_code)]
+    // SAFETY: the pointer is that of `message`, with its length.
+    let status = unsafe { raw::log(call, level, message.as_ptr(), length(message)) };
+    checked(status)
+}
+
 /// Copies the message of the last request that failed.
 pub fn error_get(call: u64, buffer: &mut [u8]) -> Result<usize, i32> {
     let (mut copied, capacity) = (0, length(buffer));

@@ -1,6 +1,5 @@
 //! The function tables of a native plugin (`docs/abi/v1.md`, section 9).
 
-use std::ffi::c_void;
 use std::sync::OnceLock;
 
 use pleat_plugin_api::{ABI_VERSION, Status};
@@ -17,21 +16,23 @@ struct Header {
 }
 
 type Read = unsafe extern "C" fn(u64, u32, *mut u8, u32, *mut u32) -> i32;
-type ErrorSet = unsafe extern "C" fn(u64, *const u8, u32) -> i32;
+type Write = unsafe extern "C" fn(u64, *const u8, u32) -> i32;
 type ErrorGet = unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> i32;
+type IsCancelled = unsafe extern "C" fn(u64) -> i32;
+type Log = unsafe extern "C" fn(u64, u32, *const u8, u32) -> i32;
 type Request = unsafe extern "C" fn(u64, u32, *const u8, u32, *mut u32) -> i32;
 
-/// `pleat_host_v1`. The functions that the SDK does not use have no type.
+/// `pleat_host_v1`.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct HostTable {
     header: Header,
     input_read: Option<Read>,
-    output_write: *const c_void,
-    error_set: Option<ErrorSet>,
+    output_write: Option<Write>,
+    error_set: Option<Write>,
     error_get: Option<ErrorGet>,
-    is_cancelled: *const c_void,
-    log: *const c_void,
+    is_cancelled: Option<IsCancelled>,
+    log: Option<Log>,
     request: Option<Request>,
     result_read: Option<Read>,
 }
@@ -74,11 +75,14 @@ impl PluginTable {
     }
 }
 
-/// The host functions that the SDK uses.
+/// The host functions.
 struct Functions {
     input_read: Read,
-    error_set: ErrorSet,
+    output_write: Write,
+    error_set: Write,
     error_get: ErrorGet,
+    is_cancelled: IsCancelled,
+    log: Log,
     request: Request,
     result_read: Read,
 }
@@ -125,14 +129,16 @@ pub unsafe fn enter(
     let functions = || {
         Some(Functions {
             input_read: host.input_read?,
+            output_write: host.output_write?,
             error_set: host.error_set?,
             error_get: host.error_get?,
+            is_cancelled: host.is_cancelled?,
+            log: host.log?,
             request: host.request?,
             result_read: host.result_read?,
         })
     };
-    let unused = [host.output_write, host.is_cancelled, host.log];
-    let Some(functions) = functions().filter(|_| !unused.iter().any(|f| f.is_null())) else {
+    let Some(functions) = functions() else {
         return Status::InvalidArgument.code();
     };
     let _ = HOST.set(functions);
@@ -161,6 +167,30 @@ pub unsafe fn input_read(
     HOST.get().map_or(NO_HOST, |host| {
         // SAFETY: the caller's promise, above.
         unsafe { (host.input_read)(call, offset, at, capacity, copied) }
+    })
+}
+
+#[allow(unsafe_code)]
+pub unsafe fn output_write(call: u64, data: *const u8, length: u32) -> i32 {
+    HOST.get().map_or(NO_HOST, |host| {
+        // SAFETY: the caller's promise, above.
+        unsafe { (host.output_write)(call, data, length) }
+    })
+}
+
+#[allow(unsafe_code)]
+pub unsafe fn is_cancelled(call: u64) -> i32 {
+    HOST.get().map_or(NO_HOST, |host| {
+        // SAFETY: the function takes no pointer.
+        unsafe { (host.is_cancelled)(call) }
+    })
+}
+
+#[allow(unsafe_code)]
+pub unsafe fn log(call: u64, level: u32, message: *const u8, length: u32) -> i32 {
+    HOST.get().map_or(NO_HOST, |host| {
+        // SAFETY: the caller's promise, above.
+        unsafe { (host.log)(call, level, message, length) }
     })
 }
 
@@ -233,6 +263,16 @@ mod tests {
     }
 
     #[allow(unsafe_code)]
+    unsafe extern "C" fn cancelled(_: u64) -> i32 {
+        0
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn log(_: u64, _: u32, _: *const u8, _: u32) -> i32 {
+        0
+    }
+
+    #[allow(unsafe_code)]
     unsafe extern "C" fn get(_: u64, _: *mut u8, _: u32, _: *mut u32) -> i32 {
         0
     }
@@ -252,11 +292,11 @@ mod tests {
                 reserved: 0,
             },
             input_read: Some(read),
-            output_write: read as *const c_void,
+            output_write: Some(set),
             error_set: Some(set),
             error_get: Some(get),
-            is_cancelled: read as *const c_void,
-            log: read as *const c_void,
+            is_cancelled: Some(cancelled),
+            log: Some(log),
             request: Some(ask),
             result_read: Some(read),
         }
@@ -300,15 +340,15 @@ mod tests {
             ),
             (
                 "output_write",
-                |t| t.output_write = std::ptr::null(),
+                |t| t.output_write = None,
                 Status::InvalidArgument,
             ),
             (
                 "is_cancelled",
-                |t| t.is_cancelled = std::ptr::null(),
+                |t| t.is_cancelled = None,
                 Status::InvalidArgument,
             ),
-            ("log", |t| t.log = std::ptr::null(), Status::InvalidArgument),
+            ("log", |t| t.log = None, Status::InvalidArgument),
             // The first rule that a table breaks counts.
             (
                 "order",

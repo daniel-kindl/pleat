@@ -1,0 +1,250 @@
+//! The JSON of the host (`docs/abi/v1.md`, section 11), without a crate for
+//! it. The SDK reads the fields that the ABI defines; the objects that
+//! plugins define stay text, for whatever reader the plugin has.
+
+use std::fmt::Write;
+
+use pleat_plugin_api::{Refusal as Error, Status};
+
+/// `text` as a JSON string.
+pub fn string(text: &str) -> String {
+    let mut json = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' | '\\' => json.extend(['\\', character]),
+            '\0'..='\x1f' => {
+                // Writing to a string cannot fail.
+                let _ = write!(json, "\\u{:04x}", u32::from(character));
+            }
+            _ => json.push(character),
+        }
+    }
+    json.push('"');
+    json
+}
+
+/// `texts` as a JSON array of strings.
+pub fn strings(texts: &[&str]) -> String {
+    let texts: Vec<String> = texts.iter().map(|text| string(text)).collect();
+    format!("[{}]", texts.join(","))
+}
+
+/// The fields of a message, each value as it is written.
+pub struct Fields<'a>(Vec<(String, &'a str)>);
+
+impl<'a> Fields<'a> {
+    /// The fields of the object `json`. The host wrote it, so only what is
+    /// needed to find the fields is checked.
+    ///
+    /// # Errors
+    ///
+    /// It is no such object.
+    pub fn read(json: &'a [u8]) -> Result<Self, Error> {
+        let json = std::str::from_utf8(json).map_err(|_| broken("is not UTF-8"))?;
+        Self::parse(json).ok_or_else(|| broken("is not a JSON object"))
+    }
+
+    fn parse(json: &'a str) -> Option<Self> {
+        let mut rest = json.trim_start().strip_prefix('{')?.trim_start();
+        let mut fields = Vec::new();
+        if rest.starts_with('}') {
+            return Some(Self(fields));
+        }
+        loop {
+            let (key, after) = split_value(rest)?;
+            let value = after.trim_start().strip_prefix(':')?.trim_start();
+            let (value, after) = split_value(value)?;
+            fields.push((unquoted(key)?, value));
+            let after = after.trim_start();
+            if after.starts_with('}') {
+                return Some(Self(fields));
+            }
+            rest = after.strip_prefix(',')?.trim_start();
+        }
+    }
+
+    /// The value of `key` as it is written.
+    pub fn raw(&self, key: &str) -> Result<&'a str, Error> {
+        let field = self.0.iter().find(|(found, _)| found == key);
+        let (_, value) = field.ok_or_else(|| broken(&format!("has no {key:?}")))?;
+        Ok(value)
+    }
+
+    /// The string that `key` has.
+    pub fn string(&self, key: &str) -> Result<String, Error> {
+        unquoted(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
+    }
+
+    /// The integer that `key` has.
+    pub fn integer(&self, key: &str) -> Result<u64, Error> {
+        let integer = self.raw(key)?.parse();
+        integer.map_err(|_| broken(&format!("has no integer as {key:?}")))
+    }
+
+    /// The handle that `key` has: 16 hexadecimal digits.
+    pub fn handle(&self, key: &str) -> Result<u64, Error> {
+        u64::from_str_radix(&self.string(key)?, 16)
+            .map_err(|_| broken(&format!("has no handle as {key:?}")))
+    }
+}
+
+/// The host breaks the ABI.
+fn broken(reason: &str) -> Error {
+    Error::new(Status::Internal, format!("a message of the host {reason}"))
+}
+
+/// The value at the start of `json`, and what follows it.
+fn split_value(json: &str) -> Option<(&str, &str)> {
+    let mut depth = 0_usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (at, byte) in json.bytes().enumerate() {
+        let ends = match byte {
+            _ if escaped => {
+                escaped = false;
+                false
+            }
+            b'\\' if in_string => {
+                escaped = true;
+                false
+            }
+            b'"' => {
+                in_string = !in_string;
+                !in_string && depth == 0
+            }
+            _ if in_string => false,
+            b'{' | b'[' => {
+                depth += 1;
+                false
+            }
+            b'}' | b']' if depth > 0 => {
+                depth -= 1;
+                depth == 0
+            }
+            // The end of a number or a word is not a part of it.
+            b',' | b'}' | b']' | b':' | b' ' | b'\t' | b'\r' | b'\n' if depth == 0 => {
+                return (at > 0).then(|| json.split_at(at));
+            }
+            _ => false,
+        };
+        if ends {
+            // The byte is ASCII, so the next one starts a character.
+            return Some(json.split_at(at + 1));
+        }
+    }
+    None
+}
+
+/// The text of a JSON string.
+fn unquoted(json: &str) -> Option<String> {
+    let mut rest = json.strip_prefix('"')?.strip_suffix('"')?;
+    let mut text = String::with_capacity(rest.len());
+    while let Some((before, after)) = rest.split_once('\\') {
+        text.push_str(before);
+        let escape = after.chars().next()?;
+        rest = &after[escape.len_utf8()..];
+        text.push(match escape {
+            '"' | '\\' | '/' => escape,
+            'b' => '\x08',
+            'f' => '\x0c',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'u' => {
+                let mut units = vec![unit(&mut rest)?];
+                if (0xd800..0xdc00).contains(&units[0]) {
+                    rest = rest.strip_prefix("\\u")?;
+                    units.push(unit(&mut rest)?);
+                }
+                char::decode_utf16(units).next()?.ok()?
+            }
+            _ => return None,
+        });
+    }
+    text.push_str(rest);
+    Some(text)
+}
+
+/// Takes the four digits of a `\u` escape.
+fn unit(rest: &mut &str) -> Option<u16> {
+    let (digits, after) = rest.split_at_checked(4)?;
+    *rest = after;
+    u16::from_str_radix(digits, 16).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_escaped() {
+        assert_eq!(
+            string("a \"b\" \\ \n\u{1f}\u{e9}"),
+            r#""a \"b\" \\ \u000a\u001fé""#
+        );
+        assert_eq!(strings(&[]), "[]");
+        assert_eq!(strings(&["a", "\""]), r#"["a","\""]"#);
+    }
+
+    #[test]
+    fn the_fields_of_a_message_are_found() -> Result<(), Error> {
+        let json = br#" { "event" : "a.b", "payload":{"a":"}\"","b":[{},1.50]} ,
+            "n":12,"\u0068":"00000001000000ff","none":null,"e":{} } "#;
+        let fields = Fields::read(json)?;
+        assert_eq!(fields.string("event")?, "a.b");
+        assert_eq!(fields.raw("payload")?, r#"{"a":"}\"","b":[{},1.50]}"#);
+        assert_eq!(fields.integer("n")?, 12);
+        assert_eq!(fields.handle("h")?, 0x0000_0001_0000_00ff);
+        assert_eq!(fields.raw("none")?, "null");
+        assert_eq!(fields.raw("e")?, "{}");
+        for wrong in [
+            fields.string("n").err(),
+            fields.integer("event").err(),
+            fields.handle("event").err(),
+            fields.string("other").err(),
+        ] {
+            assert_eq!(wrong.map(|error| error.status()), Some(Status::Internal));
+        }
+        assert_eq!(Fields::read(b"{}")?.0.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_string_is_read_back() {
+        for text in ["", "a", "\"\\/", "\u{8}\u{c}\n\r\t\0", "\u{e9}\u{1f600}"] {
+            assert_eq!(unquoted(&string(text)).as_deref(), Some(text));
+        }
+        let escaped = r#""\b\f\n\r\t\/\u00e9\ud83d\ude00é""#;
+        let text = "\u{8}\u{c}\n\r\t/\u{e9}\u{1f600}\u{e9}";
+        assert_eq!(unquoted(escaped).as_deref(), Some(text));
+    }
+
+    /// The host sends none of these. None panics or runs on.
+    #[test]
+    fn what_is_no_message_is_an_error() {
+        for json in [
+            "",
+            "[]",
+            "{",
+            "{\"a\"",
+            "{\"a\":",
+            "{\"a\":1",
+            "{\"a\":1,",
+            "{\"a\":\"",
+            "{\"a\":\"\\",
+            "{\"a\":[1}",
+            "{\"a\" 1}",
+            "{:1}",
+            "{a:1}",
+            "{\"\\u12\":1}",
+            "{\"\\u\u{e9}\u{e9}\":1}",
+            "{\"\\ud800\":1}",
+            "{\"\\udc00\":1}",
+            "{\"\\ud800\\u0041\":1}",
+            "{\"\\x\":1}",
+        ] {
+            assert!(Fields::read(json.as_bytes()).is_err(), "{json:?}");
+        }
+        assert!(Fields::read(b"{\"\xff\":1}").is_err());
+    }
+}
