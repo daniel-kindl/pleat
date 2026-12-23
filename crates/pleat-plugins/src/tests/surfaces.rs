@@ -723,8 +723,9 @@ fn the_trees_of_a_plugin_take_limited_memory() {
     assert_eq!(plugin.run_command(RUN, &mut abc()), full);
 }
 
-/// The same for a provider that is called twice in one action: the tree from
-/// the action before is replaced, so it does not count any more.
+/// The same for a provider that is called more than once in one action. The
+/// first call replaces the tree of the action before, which then does not
+/// count when the next call shows one on the other surface.
 #[test]
 fn a_tree_that_a_provider_replaced_does_not_count() {
     let bytes = overlapping(20, 3_100);
@@ -737,10 +738,19 @@ fn a_tree_that_a_provider_replaced_does_not_count() {
         let panel = input("panel", "example.aaaaa.panel", "");
         provider.activate =
             provider.provide(SERVICE, "1.0.0") + &provider.surface(PANEL_HANDLE, &panel);
+        let other = provider.surface(VIEW_HANDLE, &panel.replace(".panel", ".other"));
+        provider.activate += &other;
         provider.bytes(30_000, &bytes);
-        let show = aim(30_000, PANEL_HANDLE) + &update(30_000, bytes.len());
-        provider.command.clone_from(&show);
-        provider.service = show + OK;
+        let show = |handle: usize| aim(30_000, handle) + &update(30_000, bytes.len());
+        provider.command = show(PANEL_HANDLE);
+        provider.service = format!(
+            "(if (i64.eqz (i64.load (i32.const 7000)))
+               (then (i64.store (i32.const 7000) (i64.const 1))
+                 {} {OK} (return (i32.const 0))))
+             {} {OK}",
+            show(PANEL_HANDLE),
+            show(VIEW_HANDLE)
+        );
         let mut code = Code::default();
         for _ in 0..calls {
             code.command = std::mem::take(&mut code.command) + &code.use_service(SERVICE);
