@@ -63,4 +63,6 @@ pub mod request {
 pub mod invoke {
     /// Runs a command.
     pub const COMMAND: u32 = 1;
+    /// Delivers an event.
+    pub const EVENT: u32 = 2;
 }

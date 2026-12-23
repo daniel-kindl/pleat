@@ -209,7 +209,7 @@ impl Fields {
         Some(self.left.swap_remove(index).1)
     }
 
-    fn required(&mut self, key: &str) -> Result<Value, Refusal> {
+    pub fn required(&mut self, key: &str) -> Result<Value, Refusal> {
         self.optional(key)
             .ok_or_else(|| bad(format!("{} has no `{key}`", self.of)))
     }
@@ -279,7 +279,7 @@ fn api_version(text: &str) -> Option<ApiVersion> {
 }
 
 /// An identifier: `^[a-z0-9]+([._-][a-z0-9]+)*$`, at most 128 bytes.
-fn identifier(text: String) -> Result<String, Refusal> {
+pub fn identifier(text: String) -> Result<String, Refusal> {
     if text.len() > MAX_NAME {
         return Err(too_long("id"));
     }

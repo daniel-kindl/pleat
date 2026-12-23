@@ -213,7 +213,7 @@ fn a_deprecated_request_is_reported_also_if_its_call_fails() {
         let module = wat::parse_str(module).unwrap_or_else(|error| panic!("{error}"));
         let file = with_section(module, &blob(&manifest));
         let mut host = with_plugin(file, Mode::Eager, &REGISTER);
-        host.start();
+        host.start(&mut pleat_kernel::Buffer::default());
         host.stop();
         let deprecated =
             |diagnostic: &&Diagnostic| matches!(diagnostic.problem, Problem::Deprecated { .. });

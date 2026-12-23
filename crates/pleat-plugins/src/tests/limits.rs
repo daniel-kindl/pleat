@@ -57,7 +57,7 @@ fn start(file: Vec<u8>) -> Option<PluginError> {
         &Quarantine::default(),
         trusted(&files, |_| Mode::Eager),
     );
-    host.start();
+    host.start(&mut Buffer::default());
     host.diagnostics().first().map(|d| match &d.problem {
         Problem::Start(error) => error.clone(),
         other => panic!("{other:?}"),

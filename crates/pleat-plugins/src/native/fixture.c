@@ -113,12 +113,43 @@ static pleat_status edit(pleat_handle call, uint32_t *out_length) {
                        out_length);
 }
 
+/* Modes 42 and 43 are two ends of a chain with a WASM plugin between. */
+static pleat_status subscribe(pleat_handle call) {
+  static const uint8_t input[] = "{\"event\":\"example.aaaaa.said\"}";
+  uint32_t length;
+  return host->request(call, PLEAT_REQUEST_EVENT_SUBSCRIBE, input,
+                       sizeof(input) - 1, &length);
+}
+
+static pleat_status publish(pleat_handle call) {
+  static const uint8_t input[] =
+      "{\"event\":\"example.upper.said\",\"payload\":{\"n\":1.50}}";
+  uint32_t length;
+  return host->request(call, PLEAT_REQUEST_EVENT_PUBLISH, input,
+                       sizeof(input) - 1, &length);
+}
+
+/* Returns the input of the call as its error message. */
+static pleat_status echo(pleat_handle call) {
+  uint8_t input[256];
+  uint32_t length = 0;
+  host->input_read(call, 0, input, sizeof(input), &length);
+  host->error_set(call, input, length);
+  return 1;
+}
+
 static pleat_status fixture_activate(pleat_handle call) {
   static const uint8_t message[] = "not today";
   kept = call;
   if (mode() == 10) {
     host->error_set(call, message, sizeof(message) - 1);
     return PLEAT_ERR_NOT_FOUND;
+  }
+  if (mode() == 43) {
+    pleat_status status = subscribe(call);
+    if (status != PLEAT_OK) {
+      return status;
+    }
   }
   return activate(call);
 }
@@ -192,6 +223,10 @@ static pleat_status fixture_invoke(pleat_handle call, uint32_t kind,
     return host->is_cancelled(call);
   case 41:
     return edit(call, &length);
+  case 42:
+    return publish(call);
+  case 43:
+    return kind == PLEAT_INVOKE_EVENT ? echo(call) : 1;
   default:
     return invoke(call, kind, input_length);
   }

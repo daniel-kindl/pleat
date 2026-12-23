@@ -16,7 +16,7 @@ minisign-verify = "0.3.0"
 object = { version = "0.40.0", default-features = false, features = ["elf", "pe", "read_core", "unaligned"] }
 semver = "1.0.28"
 serde = { version = "1.0.228", default-features = false, features = ["std"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
 wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }

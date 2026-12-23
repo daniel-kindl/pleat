@@ -179,7 +179,7 @@ fn eager(files: Vec<PluginFile>, policy: &Policy, digest: Option<Digest>) -> Plu
         limits: Limits::default(),
         grants: sample_grants(),
     });
-    host.start();
+    host.start(&mut pleat_kernel::Buffer::default());
     host
 }
 
@@ -222,7 +222,10 @@ fn an_untrusted_plugin_loads_nothing() {
         ),
     ] {
         let mut host = eager(vec![untrusted], policy, recorded);
-        host.trigger(Trigger::Language("signed"));
+        host.trigger(
+            Trigger::Language("signed"),
+            &mut pleat_kernel::Buffer::default(),
+        );
         assert_eq!((host.engines_created(), host.stores_created()), (0, 0));
         let expected = Diagnostic {
             plugin: "example.signed".to_owned(),
