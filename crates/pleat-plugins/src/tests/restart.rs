@@ -51,6 +51,12 @@ fn stopping(stop: &str) -> Code {
     code
 }
 
+/// Stops if a method of the service `example.aaaaa.echo` has a `p`, 112, as
+/// its fourth letter, which is at 45: `stop`.
+const STOPPABLE: &str = "(drop (call $input_read (local.get $call) (i32.const 0)
+      (i32.const 8000) (i32.const 60) (i32.const 1000)))
+    (if (i32.eq (i32.load8_u (i32.const 8045)) (i32.const 112)) (then unreachable))";
+
 /// How many of each thing the plugins have registered.
 fn counts(host: &PluginHost) -> [usize; 4] {
     [
@@ -294,13 +300,7 @@ fn the_service_of_a_plugin_that_starts_anew_is_found_again() {
 }
 
 fn finds_again(mut other: Code) {
-    // Answers unless the method is `stop`, whose last letter is at 45.
-    other.service = format!(
-        "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
-           (i32.const 60) (i32.const 1000)))
-         (if (i32.eq (i32.load8_u (i32.const 8045)) (i32.const {})) (then unreachable)) {OK}",
-        u32::from('p')
-    );
+    other.service = STOPPABLE.to_owned() + OK;
     let mut code = Code::default();
     let find = code.find(ECHO, "*");
     let stop = ignore(&code.call("stop", "{}"));
@@ -442,9 +442,137 @@ fn a_plugin_starts_anew_without_the_one_it_requires() {
         assert!(!quarantine.contains(B));
         let restart = Problem::Restart(failed(Status::PluginFailed, ""));
         assert!(problems(&host).contains(&(B, &restart)));
-        let runs = |id: &str| host.commands().iter().any(|command| command.id == id);
-        assert!(runs(RUN_A));
+        assert!(is_active(&host, A));
     }
+}
+
+/// Whether the plugin has started. [`PluginHost::commands`] also has those of
+/// one that waits.
+fn is_active(host: &PluginHost, id: &str) -> bool {
+    let mut plugins = host.plugins.iter();
+    plugins.any(|plugin| plugin.manifest.id == id && plugin.active().is_some())
+}
+
+/// The same for the try of the next action.
+#[test]
+fn a_plugin_gets_another_try_without_the_one_it_requires() {
+    let c = "example.ccccc.echo";
+    // Starts only once.
+    let mut other = listed(B);
+    other.service = "unreachable".to_owned();
+    other.activate = other.use_service(c) + &other.activate;
+    let mut third = listed("example.ccccc");
+    third.service = format!("{CHECK} {MARK} {OK}");
+    let mut needs = Code {
+        service: "unreachable".to_owned(),
+        manifest: format!(
+            r#", "dependencies": [{{"id": "{B}", "version": "^0.1", "optional": false}}]"#
+        ),
+        ..Code::default()
+    };
+    // Its start succeeds, and the one after it fails.
+    needs.activate = needs.use_service("example.ddddd.echo") + &needs.provide(ECHO, "1.2.0");
+    let mut fourth = listed("example.ddddd");
+    fourth.service = format!(
+        "(i32.store (i32.const 7200) (i32.add (i32.load (i32.const 7200)) (i32.const 1)))
+         (if (i32.eq (i32.load (i32.const 7200)) (i32.const 2)) (then (return (i32.const -19))))
+         {OK}"
+    );
+    let mut code = Code::default();
+    code.command = [ECHO, "example.bbbbb.echo"]
+        .map(|name| ignore(&code.use_service(name)))
+        .concat();
+    let files = [
+        third.build("example.ccccc"),
+        fourth.build("example.ddddd"),
+        other.build(B),
+        needs.build(A),
+        code.build(UPPER),
+    ];
+    let mut host = started(&files);
+    assert_eq!(host.stores_created(), 5);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    assert_eq!(host.stores_created(), 7);
+    assert!(!is_active(&host, A) && !is_active(&host, B));
+    // Each gets its try. The one of the plugin that it requires is that one's
+    // third failure, which stops both.
+    host.trigger(crate::Trigger::Language("other"), &mut abc());
+    assert_eq!(host.stores_created(), 9);
+    let blocked = |problem: &Problem| {
+        matches!(
+            problem,
+            Problem::Restart(PluginError::Dependency { .. })
+                | Problem::Start(PluginError::Dependency { .. })
+        )
+    };
+    let problems = problems(&host);
+    assert!(!problems.iter().any(|(_, problem)| blocked(problem)));
+}
+
+/// The second one calls the service of the first one as it starts anew, after
+/// the first one's try.
+#[test]
+fn a_service_call_gives_no_second_try_after_an_action() {
+    let c = "example.ccccc.echo";
+    // Starts only once.
+    let mut first = listed(A);
+    first.triggers = r#", "on_service:example.aaaaa.echo""#.to_owned();
+    first.service = STOPPABLE.to_owned() + OK;
+    first.activate = first.use_service(c) + &first.activate;
+    let mut second = providing(B);
+    second.service = "unreachable".to_owned();
+    let call = second.use_service(ECHO);
+    second.activate += &ignore(&call);
+    let mut third = listed("example.ccccc");
+    third.service = format!("{CHECK} {MARK} {OK}");
+    let mut code = Code::default();
+    code.command = ignore(&code.use_service("example.bbbbb.echo"));
+    let stop = code.find(ECHO, "*") + &code.call("stop", "{}");
+    code.command += &ignore(&stop);
+    let quarantine = Quarantine::default();
+    let files = [
+        third.build("example.ccccc"),
+        first.build(A),
+        second.build(B),
+        code.build(UPPER),
+    ];
+    let mut host = host_with(&files, &quarantine, |_| Limits::default());
+    host.start(&mut abc());
+    assert_eq!((host.diagnostics(), host.stores_created()), (&[][..], 4));
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    assert_eq!(host.stores_created(), 6);
+    assert!(is_active(&host, B) && !is_active(&host, A));
+    assert!(!quarantine.contains(A));
+}
+
+/// Inside the start of another plugin, one may not start for a reason that is
+/// gone after it.
+#[test]
+fn a_first_start_that_failed_inside_another_one_is_tried_again() {
+    let mut first = listed(A);
+    let call = first.use_service("example.bbbbb.echo");
+    first.activate += &ignore(&call);
+    let mut second = listed(B);
+    second.triggers = r#", "on_service:example.bbbbb.echo""#.to_owned();
+    let call = second.use_service(ECHO);
+    second.activate += &call;
+    first.service = OK.to_owned();
+    let files = [first.build(A), second.build(B)];
+    let mut host = host_with(&files, &Quarantine::default(), |_| Limits::default());
+    host.start(&mut abc());
+    assert!(is_active(&host, A) && is_active(&host, B));
+    assert_eq!(host.stores_created(), 3);
+}
+
+/// Looking through them costs fuel, also through the ones that its manifest
+/// does not list.
+#[test]
+fn the_services_of_a_plugin_that_stopped_count() {
+    let mut host = started(&[providing(A).build(A)]);
+    let before = host.service_count();
+    assert_eq!(before, 1);
+    host.drop_instance(0, &mut crate::call::Transaction::default());
+    assert_eq!(host.service_count(), before);
 }
 
 /// The services that the action before used have had their fuel. What a plugin

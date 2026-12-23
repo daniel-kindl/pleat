@@ -12,7 +12,7 @@ use gpui::{
     canvas, div, prelude::*, px, relative, rgb,
 };
 use pleat_plugins::{
-    Node, NodeKind, PluginError, Problem, RenderReason, Surface, SurfaceKind, Tree, Trigger,
+    Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
 };
 
 use super::{Editor, ShowPanel};
@@ -251,24 +251,21 @@ impl Editor {
         let surfaces = host.surfaces();
         let mut panels = surfaces.iter();
         let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
-        let mut said = false;
         let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
             let text = self.layout.as_ref().map(|text| text.bounds.size.height);
             let size = panel_size(window.viewport_size(), text);
             let result = host.render_surface(&id, RenderReason::Open, size, &mut self.buffer);
-            said = result == Err(PluginError::Quarantined);
             result.map(|()| id).map_err(|error| error.to_string())
         } else if let Some(diagnostic) = host.diagnostics()[known..].first() {
-            said = diagnostic.problem == Problem::Quarantined;
             Err(diagnostic.problem.to_string())
         } else if host.is_quarantined(Trigger::Command(SAMPLE_COMMAND)) {
             // It was before this call, which therefore says nothing new.
-            said = true;
             Err(PluginError::Quarantined.to_string())
         } else {
             Err("the plugin has none".to_owned())
         };
         self.plugins = Some(host);
+        let said = result.as_ref().err().map_or("", String::as_str);
         let failure = self.after_plugins(known, revision, said, window, cx);
         match result {
             Ok(id) if self.open_panel(&id, cx) => {

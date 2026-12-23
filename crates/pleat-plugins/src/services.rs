@@ -33,8 +33,12 @@ impl PluginHost {
     pub(crate) fn service_count(&self) -> usize {
         let plugins = self.plugins.iter();
         let count = |plugin: &Plugin| {
-            let active = plugin.active();
-            active.map_or(plugin.manifest.services.len(), |a| a.services.len())
+            let services = match &plugin.state {
+                State::Active(active) => &active.services,
+                _ if plugin.restart == Restart::Now => &plugin.stopped_services,
+                _ => &plugin.manifest.services,
+            };
+            services.len()
         };
         self.service_handles.len() + plugins.map(count).sum::<usize>()
     }
