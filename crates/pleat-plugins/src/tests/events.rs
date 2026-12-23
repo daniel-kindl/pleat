@@ -14,6 +14,8 @@ use crate::{
 const UPPER: &str = "example.upper";
 const A: &str = "example.aaaaa";
 const B: &str = "example.bbbbb";
+/// Where the texts of [`Code`] begin.
+pub const TEXTS: usize = 20_000;
 const SUBSCRIBE: u32 = 0x0205;
 const PUBLISH: u32 = 0x0206;
 const EDIT: &str = "(drop (call $edit (local.get $call)))";
@@ -25,19 +27,27 @@ const ECHO: &str = "(drop (call $input_read (local.get $call) (i32.const 0) (i32
 
 /// The code of a plugin's functions, which may name the texts in `data`.
 #[derive(Default)]
-struct Code {
-    data: String,
-    used: usize,
-    activate: String,
-    deactivate: String,
-    command: String,
-    event: String,
+pub struct Code {
+    /// The data segments.
+    pub data: String,
+    /// The bytes of the texts.
+    pub used: usize,
+    pub activate: String,
+    pub deactivate: String,
+    pub command: String,
+    pub event: String,
+    pub service: String,
+    /// More keys of the manifest, each with a comma before it.
+    pub manifest: String,
+    /// More that `contributes` has, and more triggers, in the same way.
+    pub contributes: String,
+    pub triggers: String,
 }
 
 impl Code {
     /// Code that makes a request, and returns its status if it fails.
-    fn request(&mut self, kind: u32, input: &str) -> String {
-        let at = 20_000 + self.used;
+    pub fn request(&mut self, kind: u32, input: &str) -> String {
+        let at = TEXTS + self.used;
         self.used += input.len();
         assert!(self.used < 40_000);
         let text = input.replace('\\', "\\\\").replace('"', "\\\"");
@@ -51,23 +61,24 @@ impl Code {
         )
     }
 
-    fn subscribe(&mut self, event: &str) -> String {
+    pub fn subscribe(&mut self, event: &str) -> String {
         self.request(SUBSCRIBE, &format!(r#"{{"event":"{event}"}}"#))
     }
 
-    fn publish(&mut self, event: &str, payload: &str) -> String {
+    pub fn publish(&mut self, event: &str, payload: &str) -> String {
         let input = format!(r#"{{"event":"{event}","payload":{payload}}}"#);
         self.request(PUBLISH, &input)
     }
 
     /// The plugin `id`, which registers `<id>.run` when it starts.
-    fn build(&self, id: &str) -> Vec<u8> {
+    pub fn build(&self, id: &str) -> Vec<u8> {
         let activate = format!("(drop {ACTIVATE}) {} (i32.const 0)", self.activate);
         let deactivate = format!("{} (i32.const 0)", self.deactivate);
         let invoke = format!(
             "(if (i32.eq (local.get $kind) (i32.const 2)) (then {} (return (i32.const 0))))
+             (if (i32.eq (local.get $kind) (i32.const 3)) (then {} (return (i32.const 0))))
              {} (i32.const 0)",
-            self.event, self.command
+            self.event, self.service, self.command
         );
         let data = format!(
             "{} (global $status (mut i32) (i32.const 0)) (global $kept",
@@ -77,24 +88,37 @@ impl Code {
             .replace(UPPER, id)
             .replace("(global $kept", &data);
         let wasm = wat::parse_str(text).unwrap_or_else(|error| panic!("{error}"));
-        with_section(wasm, &blob(&manifest().replace(UPPER, id)))
+        with_section(wasm, &blob(&self.manifest().replace(UPPER, id)))
     }
-}
 
-/// The golden manifest with the capabilities of events, started by a
-/// language too.
-fn manifest() -> String {
-    let manifest = MANIFEST
-        .replace(
-            r#""commands.register"]"#,
-            r#""commands.register", "events.subscribe", "events.publish"]"#,
-        )
-        .replace(
-            r#"["on_command:example.upper.run"]"#,
-            r#"["on_command:example.upper.run", "on_language:rust"]"#,
-        );
-    assert!(manifest.contains("events.publish") && manifest.contains("rust"));
-    manifest
+    /// The golden manifest with the capabilities of events and services,
+    /// started by a language too.
+    fn manifest(&self) -> String {
+        let mut manifest = MANIFEST.to_owned();
+        for (old, new) in [
+            (
+                r#""commands.register"]"#,
+                r#""commands.register", "events.subscribe", "events.publish",
+                   "services.provide", "services.call"]"#
+                    .to_owned(),
+            ),
+            (
+                r#"["on_command:example.upper.run"]"#,
+                format!(
+                    r#"["on_command:example.upper.run", "on_language:rust"{}]{}"#,
+                    self.triggers, self.manifest
+                ),
+            ),
+            (
+                r#""Upper case selection" }]"#,
+                format!(r#""Upper case selection" }}]{}"#, self.contributes),
+            ),
+        ] {
+            assert_eq!(manifest.matches(old).count(), 1);
+            manifest = manifest.replace(old, &new);
+        }
+        manifest
+    }
 }
 
 /// A plugin that subscribes to `events` when it starts, and runs `event` for
@@ -131,17 +155,25 @@ fn publisher(events: &[(&str, &str)]) -> Vec<u8> {
 
 /// What the plugins here need.
 pub fn grants() -> Grants {
+    grants_but("")
+}
+
+/// The same without the capability `missing`.
+pub fn grants_but(missing: &str) -> Grants {
     let names = [
         "document.read",
         "document.edit",
         "commands.register",
         "events.subscribe",
         "events.publish",
+        "services.provide",
+        "services.call",
     ];
+    let names = names.into_iter().filter(|name| *name != missing);
     Grants::new(names).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn host_with(
+pub fn host_with(
     files: &[Vec<u8>],
     quarantine: &Quarantine,
     limits: impl Fn(&str) -> Limits,
@@ -157,14 +189,14 @@ fn host_with(
 }
 
 /// A host whose plugins have started without a problem.
-fn started(files: &[Vec<u8>]) -> PluginHost {
+pub fn started(files: &[Vec<u8>]) -> PluginHost {
     let mut host = host_with(files, &Quarantine::default(), |_| Limits::default());
     host.start(&mut Buffer::default());
     assert_eq!(host.diagnostics(), []);
     host
 }
 
-fn problems(host: &PluginHost) -> Vec<(&str, &Problem)> {
+pub fn problems(host: &PluginHost) -> Vec<(&str, &Problem)> {
     let diagnostics = host.diagnostics().iter();
     diagnostics
         .map(|d| (d.plugin.as_str(), &d.problem))

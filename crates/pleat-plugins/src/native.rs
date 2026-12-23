@@ -31,7 +31,7 @@ struct Loaded {
 }
 
 impl Program for Loaded {
-    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, Stop>) {
+    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>, u64) {
         let handle = call.handle();
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);
@@ -42,7 +42,11 @@ impl Program for Loaded {
             Function::Deactivate => self.plugin.deactivate(host, handle),
             Function::Invoke(kind) => self.plugin.invoke(host, handle, kind, length),
         };
-        (self.running.0.take(), Ok(status))
+        let Some(call) = self.running.0.take() else {
+            unreachable!("only this function takes the call");
+        };
+        // Native code is not metered.
+        (call, Ok(status), 0)
     }
 }
 
@@ -79,8 +83,8 @@ impl Host for Running {
         })
     }
 
-    fn output_write(&self, call: u64, _data: &[u8]) -> i32 {
-        self.status(|running| running.output_write(call))
+    fn output_write(&self, call: u64, data: &[u8]) -> i32 {
+        self.status(|running| running.output_write(call, data))
     }
 
     fn error_set(&self, call: u64, message: &[u8]) -> i32 {

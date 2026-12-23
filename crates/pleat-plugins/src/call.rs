@@ -18,8 +18,11 @@ use pleat_plugin_api::{
 use crate::grants::Grants;
 use crate::json;
 use crate::limits::Limit;
-use crate::manifest::{Command, Fields, Manifest, bad, identifier, own_identifier};
+use crate::manifest::{
+    Command, Fields, Manifest, bad, identifier, own_identifier, version, version_requirement,
+};
 use crate::versions::{API, Api, Deprecation};
+use crate::{PluginHost, Service};
 
 /// How many bytes that the host reads or writes cost one unit of fuel: as
 /// many as one WASM instruction moves.
@@ -49,17 +52,98 @@ pub const fn wrapped_room(message_limit: usize) -> usize {
 /// The size of a batch without items.
 const BATCH_SIZE: usize = 24;
 
-/// What a call may change, and nothing else changed yet.
-#[derive(Debug)]
+/// What a call may change, and nothing else changed yet. The effects of the
+/// services that it called are here too, so each names its plugin by index.
+#[derive(Debug, Default)]
 pub struct Transaction {
     /// The active document; none during `activate` and `deactivate`.
     pub document: Option<Document>,
     /// The commands it registered.
-    pub commands: Vec<Command>,
+    pub commands: Vec<(usize, Command)>,
+    /// The services it registered.
+    pub services: Vec<(usize, Service)>,
     /// The events it subscribed to.
-    pub subscriptions: Vec<String>,
+    pub subscriptions: Vec<(usize, String)>,
     /// The events it published, in order.
-    pub events: Vec<Event>,
+    pub events: Vec<(usize, Event)>,
+    /// The bytes of those events.
+    events_size: usize,
+}
+
+/// What a [`Transaction`] held at one time. Effects are only added, so their
+/// number is enough.
+pub struct Savepoint {
+    text: Option<RopeStorage>,
+    replacements: usize,
+    commands: usize,
+    services: usize,
+    subscriptions: usize,
+    events: usize,
+    events_size: usize,
+}
+
+impl Transaction {
+    /// One that may edit `document`.
+    pub fn on(document: Document) -> Self {
+        Self {
+            document: Some(document),
+            ..Self::default()
+        }
+    }
+
+    pub fn save(&self) -> Savepoint {
+        let document = self.document.as_ref();
+        Savepoint {
+            text: document.map(|document| document.text.clone()),
+            replacements: document.map_or(0, |document| document.staged.len()),
+            commands: self.commands.len(),
+            services: self.services.len(),
+            subscriptions: self.subscriptions.len(),
+            events: self.events.len(),
+            events_size: self.events_size,
+        }
+    }
+
+    /// Drops every effect since `savepoint`.
+    pub fn restore(&mut self, savepoint: Savepoint) {
+        if let (Some(document), Some(text)) = (&mut self.document, savepoint.text) {
+            document.text = text;
+            document.staged.truncate(savepoint.replacements);
+        }
+        self.commands.truncate(savepoint.commands);
+        self.services.truncate(savepoint.services);
+        self.subscriptions.truncate(savepoint.subscriptions);
+        self.events.truncate(savepoint.events);
+        self.events_size = savepoint.events_size;
+    }
+
+    /// Gives the document the handle that another plugin has of it, if any,
+    /// and returns the one before.
+    pub const fn change_handle(&mut self, handle: Option<u64>) -> Option<u64> {
+        match &mut self.document {
+            Some(document) => std::mem::replace(&mut document.handle, handle),
+            None => None,
+        }
+    }
+}
+
+/// What a plugin asks of a service.
+pub struct ServiceCall {
+    pub handle: u64,
+    pub method: String,
+    /// A JSON object, as the plugin wrote it.
+    pub params: String,
+}
+
+impl ServiceCall {
+    /// The input of the provider's call. Identifiers need no escapes in JSON.
+    pub fn input(&self, service: &str, caller: &str) -> Vec<u8> {
+        let Self { method, params, .. } = self;
+        format!(
+            r#"{{"service":"{service}","method":"{method}","params":{params},"caller":"{caller}"}}"#
+        )
+        .into_bytes()
+    }
 }
 
 /// An event that a plugin published.
@@ -82,7 +166,8 @@ impl Event {
 /// The active document as one call sees it: a snapshot with the staged edits.
 #[derive(Debug)]
 pub struct Document {
-    handle: u64,
+    /// The plugin's handle, if it received one.
+    handle: Option<u64>,
     /// The buffer's revision when the call began.
     base: u64,
     text: RopeStorage,
@@ -91,9 +176,9 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn new(handle: u64, buffer: &Buffer) -> Self {
+    pub fn new(handle: impl Into<Option<u64>>, buffer: &Buffer) -> Self {
         Self {
-            handle,
+            handle: handle.into(),
             base: buffer.revision(),
             text: buffer.storage().clone(),
             staged: Vec::new(),
@@ -123,7 +208,7 @@ impl Document {
 
     /// Checks the handle and the revision of a request.
     fn check(&self, handle: u64, revision: u64) -> Result<(), Refusal> {
-        if handle != self.handle {
+        if Some(handle) != self.handle {
             return Err(stale_document());
         }
         if revision != self.revision() {
@@ -166,7 +251,7 @@ impl Document {
     /// The chunk with the text at `place`.
     fn read(&self, place: ByteRange<usize>) -> Vec<u8> {
         let chunk = TextChunk {
-            document: self.handle,
+            document: self.handle.unwrap_or(0),
             revision: self.revision(),
             start: place.start as u64,
             length: self.text.len() as u64,
@@ -199,7 +284,7 @@ impl Document {
             }
         }
         EditResult {
-            document: self.handle,
+            document: self.handle.unwrap_or(0),
             revision: self.revision(),
         }
     }
@@ -217,16 +302,22 @@ fn stale_document() -> Refusal {
 #[derive(Debug)]
 pub struct Call {
     handle: u64,
+    /// The index of the plugin that runs.
+    plugin: usize,
     manifest: Arc<Manifest>,
     /// What configuration grants the plugin; nothing until
     /// [`with_grants`](Self::with_grants).
     grants: Option<Arc<Grants>>,
     /// The commands that all plugins registered before this call.
     registered: Vec<Command>,
-    /// The events that the plugin subscribed to before this call.
+    /// The services and the subscriptions that the plugin had before this
+    /// call.
+    services: Vec<Service>,
     subscribed: Vec<String>,
     input: Vec<u8>,
     transaction: Transaction,
+    /// The host, which is here while the plugin runs.
+    host: Option<PluginHost>,
     /// The result of the last request, if it succeeded.
     result: Option<Vec<u8>>,
     /// Why the last request failed.
@@ -236,8 +327,8 @@ pub struct Call {
     /// The bytes of the commands and subscriptions that the plugin has, the
     /// ones of this call too.
     own_size: usize,
-    /// The bytes of the events that it published in this call.
-    events_size: usize,
+    /// What it wrote, if this call has an output.
+    output: Option<Vec<u8>>,
     /// The most bytes of one message (R-014).
     message_limit: usize,
     /// The limit that the plugin exhausted.
@@ -267,22 +358,27 @@ impl Call {
     ) -> Self {
         Self {
             handle,
+            plugin: 0,
             manifest,
             grants: None,
             registered,
+            services: Vec::new(),
             subscribed: Vec::new(),
             input,
             transaction: Transaction {
                 document,
                 commands: Vec::new(),
+                services: Vec::new(),
                 subscriptions: Vec::new(),
                 events: Vec::new(),
+                events_size: 0,
             },
+            host: None,
             result: None,
             failure: None,
             message: None,
             own_size: 0,
-            events_size: 0,
+            output: None,
             message_limit: MESSAGE_LIMIT,
             exhausted: None,
             fuel: None,
@@ -299,13 +395,44 @@ impl Call {
         self
     }
 
+    /// The same call of the plugin `plugin`, which continues `transaction`.
+    pub fn continuing(mut self, plugin: usize, transaction: Transaction) -> Self {
+        self.plugin = plugin;
+        self.transaction = transaction;
+        self
+    }
+
     /// The same call of a plugin that has registered these commands and
-    /// subscribed to these events. All of them together take no more room
-    /// than one message.
-    pub fn with_own(mut self, commands: &[Command], subscriptions: &[String]) -> Self {
-        self.own_size = commands.iter().map(Command::size).sum::<usize>()
-            + subscriptions.iter().map(String::len).sum::<usize>();
-        self.subscribed = subscriptions.to_vec();
+    /// services and subscribed to these events. All of them together, with
+    /// the ones staged, take no more room than one message.
+    pub fn with_own(
+        mut self,
+        commands: &[Command],
+        services: &[Service],
+        subscriptions: &[String],
+    ) -> Self {
+        let Transaction {
+            commands: new_commands,
+            services: new_services,
+            subscriptions: new_subscriptions,
+            ..
+        } = &self.transaction;
+        let commands = commands.iter().chain(own(self.plugin, new_commands));
+        let services = services.iter().chain(own(self.plugin, new_services));
+        let subscriptions = subscriptions
+            .iter()
+            .chain(own(self.plugin, new_subscriptions));
+        self.own_size = commands.map(Command::size).sum::<usize>()
+            + services.clone().map(|s| s.id.len()).sum::<usize>()
+            + subscriptions.clone().map(String::len).sum::<usize>();
+        self.services = services.cloned().collect();
+        self.subscribed = subscriptions.cloned().collect();
+        self
+    }
+
+    /// The same call for an invocation with an output (section 8.6).
+    pub fn with_output(mut self) -> Self {
+        self.output = Some(Vec::new());
         self
     }
 
@@ -313,6 +440,17 @@ impl Call {
     pub fn with_grants(mut self, grants: Arc<Grants>) -> Self {
         self.grants = Some(grants);
         self
+    }
+
+    /// The same call with the host that makes it.
+    pub fn with_host(mut self, host: PluginHost) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// Gives the host back.
+    pub const fn take_host(&mut self) -> Option<PluginHost> {
+        self.host.take()
     }
 
     /// The same call with messages of at most `bytes`.
@@ -378,6 +516,11 @@ impl Call {
         (self.transaction, self.message)
     }
 
+    /// Takes what the plugin wrote as its output.
+    pub fn take_output(&mut self) -> Vec<u8> {
+        self.output.take().unwrap_or_default()
+    }
+
     fn check(&self, call: u64) -> Answer<()> {
         if call == self.handle {
             Ok(())
@@ -404,14 +547,25 @@ impl Call {
         rest(result, offset)
     }
 
-    /// `output_write`. The host makes no invocation with an output yet
-    /// (section 8.6), so it is always refused.
-    pub fn output_write(&self, call: u64) -> Answer<()> {
+    /// `output_write`: appends to the output.
+    pub fn output_write(&mut self, call: u64, data: &[u8]) -> Answer<()> {
         self.check(call)?;
-        Err(Refusal::new(
-            Status::InvalidArgument,
-            "this call has no output".to_owned(),
-        ))
+        let limit = self.message_limit;
+        let output = self.output.as_mut().ok_or_else(|| {
+            Refusal::new(
+                Status::InvalidArgument,
+                "this call has no output".to_owned(),
+            )
+        })?;
+        if data.len() > limit - output.len() {
+            self.exhausted = Some(Limit::Message(limit));
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("the output is longer than {limit} bytes"),
+            ));
+        }
+        output.extend(data);
+        Ok(())
     }
 
     /// `error_set`.
@@ -522,6 +676,14 @@ impl Call {
             request::EVENT_PUBLISH => {
                 self.grant("events.publish")?;
                 self.event_publish(input)
+            }
+            request::SERVICE_FIND => {
+                self.grant("services.call")?;
+                self.service_find(input)
+            }
+            request::SERVICE_CALL => {
+                self.grant("services.call")?;
+                self.service_call(input)
             }
             // The other kinds of API 0.1 come with plan increments 10 and 11.
             _ => {
@@ -647,14 +809,19 @@ impl Call {
         for capability in capabilities {
             self.grant(capability)?;
         }
-        // The other extension points come with plan increments 10 and 11.
-        if point != "command" {
+        // The other extension points come with plan increment 11.
+        if point != "command" && point != "service" {
             return Err(Refusal::new(
                 Status::Unsupported,
                 format!("this Pleat has no extension point {point:?}"),
             ));
         }
         let id = own_identifier(&self.manifest.id, fields.string("id")?)?;
+        if point == "service" {
+            let version = version(&fields.string("version")?)?;
+            fields.end()?;
+            return self.register_service(Service { id, version });
+        }
         let title = fields.string("title")?;
         // Checked only: shortcuts come with the shell (plan increment 12).
         match fields.optional("shortcut") {
@@ -662,18 +829,98 @@ impl Call {
             Some(_) => return Err(bad("`shortcut` is not a string".to_owned())),
         }
         fields.end()?;
-        self.charge((self.registered.len() + self.transaction.commands.len()) as u64)?;
-        let staged = &self.transaction.commands;
-        if self.registered.iter().chain(staged).any(|c| c.id == id) {
-            return Err(Refusal::new(
-                Status::InvalidArgument,
-                format!("the command {id:?} is registered already"),
-            ));
-        }
+        self.check_new(&id)?;
         let command = Command { id, title };
         self.own_size = self.kept(command.size())?;
-        self.transaction.commands.push(command);
+        self.transaction.commands.push((self.plugin, command));
         Ok(b"{}".to_vec())
+    }
+
+    fn register_service(&mut self, service: Service) -> Answer<Vec<u8>> {
+        self.check_new(&service.id)?;
+        self.own_size = self.kept(service.id.len())?;
+        self.transaction.services.push((self.plugin, service));
+        Ok(b"{}".to_vec())
+    }
+
+    /// Checks that nothing is registered as `id` (section 11.3).
+    fn check_new(&mut self, id: &str) -> Answer<()> {
+        let count = self.registered.len()
+            + self.services.len()
+            + self.transaction.commands.len()
+            + self.transaction.services.len();
+        self.charge(count as u64)?;
+        let staged = self.transaction.commands.iter().map(|(_, c)| c);
+        let mut commands = self.registered.iter().chain(staged);
+        let staged = self.transaction.services.iter().map(|(_, s)| s);
+        let mut services = self.services.iter().chain(staged);
+        if commands.any(|c| c.id == id) || services.any(|s| s.id == id) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                format!("{id:?} is registered already"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn service_find(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let object = json::parse(utf8(input)?)?;
+        let mut fields = Fields::new("the input of `service_find`", object);
+        let id = identifier(fields.string("service")?)?;
+        let version = version_requirement(&fields.string("version")?)?;
+        fields.end()?;
+        let count = self.host.as_ref().map_or(0, PluginHost::service_count);
+        self.charge(count as u64)?;
+        let host = self.host.as_mut().ok_or_else(no_host)?;
+        let (handle, provider, version) = host.find_service(self.plugin, &id, &version)?;
+        let result = format!(
+            r#"{{"handle":"{handle:016x}","provider":"{provider}","version":"{version}"}}"#
+        );
+        Ok(result.into_bytes())
+    }
+
+    fn service_call(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let text = utf8(input)?;
+        let mut fields = Fields::new("the input of `service_call`", json::parse(text)?);
+        let handle = json_handle(&fields.string("handle")?)?;
+        let method = identifier(fields.string("method")?)?;
+        let params = fields.required("params")?;
+        fields.end()?;
+        let params = self.wrapped(text, "params", &params)?;
+        let call = ServiceCall {
+            handle,
+            method,
+            params,
+        };
+        // The provider's call continues the transaction, with the host.
+        let mut host = self.host.take().ok_or_else(no_host)?;
+        let transaction = std::mem::take(&mut self.transaction);
+        let (transaction, answer) =
+            host.call_service(self.plugin, &call, self.message_limit, transaction);
+        self.transaction = transaction;
+        self.host = Some(host);
+        answer
+    }
+
+    /// The text of `value`, the object at `key` of the message `json`, if the
+    /// host can wrap it in a message of its own (section 11.1).
+    fn wrapped(&self, json: &str, key: &str, value: &json::Value) -> Answer<String> {
+        if !matches!(value, json::Value::Object(_)) {
+            return Err(bad(format!("`{key}` is not an object")));
+        }
+        let too_much = |what: String| Err(Refusal::new(Status::LimitExceeded, what));
+        if value.depth() > MAX_WRAPPED_DEPTH {
+            return too_much(format!(
+                "`{key}` nests deeper than {MAX_WRAPPED_DEPTH} levels"
+            ));
+        }
+        let text = json::raw(json, key)
+            .ok_or_else(|| Refusal::new(Status::Internal, format!("`{key}` cannot be read")))?;
+        let room = wrapped_room(self.message_limit);
+        if text.len() > room {
+            return too_much(format!("`{key}` is longer than {room} bytes"));
+        }
+        Ok(text)
     }
 
     /// The bytes that the plugin keeps in the host with `more`, if it may.
@@ -685,7 +932,7 @@ impl Call {
         }
         Err(Refusal::new(
             Status::LimitExceeded,
-            format!("the plugin's commands and subscriptions need more than {limit} bytes"),
+            format!("what the plugin registers needs more than {limit} bytes"),
         ))
     }
 
@@ -705,11 +952,12 @@ impl Call {
         let staged = &self.transaction.subscriptions;
         let count = self.subscribed.len() + staged.len();
         self.charge(count as u64)?;
-        let staged = &self.transaction.subscriptions;
         // A second subscription changes nothing.
-        if !self.subscribed.iter().chain(staged).any(|s| *s == name) {
+        let known = own(self.plugin, &self.transaction.subscriptions).any(|s| *s == name)
+            || self.subscribed.contains(&name);
+        if !known {
             self.own_size = self.kept(name.len())?;
-            self.transaction.subscriptions.push(name);
+            self.transaction.subscriptions.push((self.plugin, name));
         }
         Ok(b"{}".to_vec())
     }
@@ -726,32 +974,42 @@ impl Call {
                 format!("{name:?} is the name of an event of Pleat"),
             ));
         }
-        if !matches!(payload, json::Value::Object(_)) {
-            return Err(bad("`payload` is not an object".to_owned()));
-        }
-        let too_much = |what: String| Err(Refusal::new(Status::LimitExceeded, what));
-        if payload.depth() > MAX_WRAPPED_DEPTH {
-            return too_much(format!(
-                "`payload` nests deeper than {MAX_WRAPPED_DEPTH} levels"
-            ));
-        }
-        let payload = json::raw(text, "payload")
-            .ok_or_else(|| Refusal::new(Status::Internal, "`payload` cannot be read".to_owned()))?;
-        let room = wrapped_room(self.message_limit);
-        if payload.len() > room {
-            return too_much(format!("`payload` is longer than {room} bytes"));
-        }
-        let size = self.events_size + name.len() + payload.len();
+        let payload = self.wrapped(text, "payload", &payload)?;
+        let size = self.transaction.events_size + name.len() + payload.len();
         if size > self.message_limit {
-            return too_much(format!(
-                "the events of one call need more than {} bytes",
-                self.message_limit
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!(
+                    "the events of one call need more than {} bytes",
+                    self.message_limit
+                ),
             ));
         }
-        self.events_size = size;
-        self.transaction.events.push(Event { name, payload });
+        self.transaction.events_size = size;
+        let event = Event { name, payload };
+        self.transaction.events.push((self.plugin, event));
         Ok(b"{}".to_vec())
     }
+}
+
+/// What of `staged` belongs to `plugin`.
+fn own<T>(plugin: usize, staged: &[(usize, T)]) -> impl Iterator<Item = &T> + Clone {
+    let own = staged.iter().filter(move |(index, _)| *index == plugin);
+    own.map(|(_, effect)| effect)
+}
+
+/// A handle in JSON: exactly 16 lowercase hexadecimal digits (section 5).
+fn json_handle(text: &str) -> Answer<u64> {
+    let digit = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    let handle = Some(text).filter(|text| text.len() == 16 && text.bytes().all(digit));
+    handle
+        .and_then(|text| u64::from_str_radix(text, 16).ok())
+        .ok_or_else(|| bad(format!("{text:?} is not a handle")))
+}
+
+/// Only a call that no host makes has none, as in the tests of this module.
+fn no_host() -> Refusal {
+    Refusal::new(Status::Internal, "the call has no host".to_owned())
 }
 
 /// The refusal of a call handle that is not the running call's.
@@ -766,7 +1024,6 @@ pub fn stale_call() -> Refusal {
 const fn capability(kind: u32) -> Option<&'static str> {
     match kind {
         request::SURFACE_UPDATE => Some("ui.render"),
-        request::SERVICE_FIND | request::SERVICE_CALL => Some("services.call"),
         request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
         _ => None,
     }

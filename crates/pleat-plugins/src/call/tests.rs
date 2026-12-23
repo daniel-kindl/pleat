@@ -338,6 +338,7 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         Err(Status::InvalidUtf8)
     );
     let commands = call.finish().0.commands;
+    let commands: Vec<_> = commands.into_iter().map(|(_, command)| command).collect();
     assert_eq!(
         commands,
         [Command {
@@ -372,7 +373,7 @@ fn every_host_function_refuses_another_call_handle() {
         let statuses = [
             call.input_read(handle, 0).err(),
             call.result_read(handle, 0).err(),
-            call.output_write(handle).err(),
+            call.output_write(handle, b"x").err(),
             call.error_set(handle, b"x").err(),
             call.error_get(handle).err(),
             call.is_cancelled(handle).err(),
@@ -449,7 +450,7 @@ fn texts_for_the_host_are_checked() {
     );
     assert_eq!(status(call.error_set(CALL, &long.as_bytes()[1..])), None);
     assert_eq!(
-        status(call.output_write(CALL)),
+        status(call.output_write(CALL, b"x")),
         Some(Status::InvalidArgument)
     );
     assert_eq!(call.is_cancelled(CALL), Ok(false));

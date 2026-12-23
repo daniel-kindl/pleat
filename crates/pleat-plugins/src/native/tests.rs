@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use pleat_kernel::{Buffer, Selection};
 
-use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, trusted};
+use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
     Policy, Problem, Quarantine, Settings, Status,
@@ -416,31 +416,26 @@ fn two_native_plugins_run_next_to_each_other() {
     assert_eq!(buffer.text(), "xBC");
 }
 
-/// An event goes from native code to a WASM plugin, and its own one from
-/// there to other native code (AC-018).
-#[test]
-fn native_and_wasm_plugins_exchange_events() {
-    // The same length, so the manifest stays whole.
-    let with = |mode, capability: &str| {
-        let old = r#""document.read", "document.edit","#;
-        let mut file = fixture(mode);
-        let at = file
-            .windows(old.len())
-            .position(|part| part == old.as_bytes());
-        let at = at.unwrap_or_else(|| panic!("no capabilities"));
-        let new = format!("{:<1$}", format!("{capability:?},"), old.len());
-        file[at..at + old.len()].copy_from_slice(new.as_bytes());
-        file
-    };
-    let files = [
-        named(&with(43, "events.subscribe"), "example.lower"),
-        events::relay("example.aaaaa", "example.upper.said", "example.aaaaa.said"),
-        with(42, "events.publish"),
-    ];
-    let settings = trusted(&files, |_| Mode::Eager);
-    let names = ["event-last", "event-relay", "event-first"];
-    let files = names.iter().zip(&files);
-    let files = files.map(|(name, file)| written(name, file.clone()));
+/// The fixture in `mode`, whose manifest declares `capability` in place of
+/// those on documents. The length stays, so the manifest stays whole.
+fn with_capability(mode: u32, capability: &str) -> Vec<u8> {
+    let old = r#""document.read", "document.edit","#;
+    let mut file = fixture(mode);
+    let at = file
+        .windows(old.len())
+        .position(|part| part == old.as_bytes());
+    let at = at.unwrap_or_else(|| panic!("no capabilities"));
+    let new = format!("{:<1$}", format!("{capability:?},"), old.len());
+    file[at..at + old.len()].copy_from_slice(new.as_bytes());
+    file
+}
+
+/// A host whose plugins, native ones too, are trusted and have started. `name`
+/// must be the test's own.
+fn started(name: &str, files: &[Vec<u8>]) -> PluginHost {
+    let settings = trusted(files, |_| Mode::Eager);
+    let files = files.iter().enumerate();
+    let files = files.map(|(index, file)| written(&format!("{name}-{index}"), file.clone()));
     let mut host = PluginHost::new(
         files.collect(),
         &Policy::Digest,
@@ -453,6 +448,19 @@ fn native_and_wasm_plugins_exchange_events() {
     );
     host.start(&mut abc());
     assert_eq!(host.diagnostics(), []);
+    host
+}
+
+/// An event goes from native code to a WASM plugin, and its own one from
+/// there to other native code (AC-018).
+#[test]
+fn native_and_wasm_plugins_exchange_events() {
+    let files = [
+        named(&with_capability(43, "events.subscribe"), "example.lower"),
+        events::relay("example.aaaaa", "example.upper.said", "example.aaaaa.said"),
+        with_capability(42, "events.publish"),
+    ];
+    let mut host = started("event", &files);
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
     let error = PluginError::Failed {
         status: 1,
@@ -463,6 +471,26 @@ fn native_and_wasm_plugins_exchange_events() {
     let problems: Vec<_> = host.diagnostics().iter().map(|d| &d.problem).collect();
     assert_eq!(problems, [&problem]);
     assert_eq!(host.diagnostics()[0].plugin, "example.lower");
+}
+
+/// Native code calls a WASM plugin, which calls other native code (AC-018).
+#[test]
+fn native_and_wasm_plugins_call_each_other() {
+    let files = [
+        named(&with_capability(45, "services.call"), "example.lower"),
+        services::relay("example.aaaaa", "example.upper.echo"),
+        with_capability(44, "services.provide"),
+    ];
+    let mut host = started("service", &files);
+    let result = host.run_command("example.lower.run", &mut abc());
+    let message =
+        r#"{"service":"example.upper.echo","method":"run","params":{},"caller":"example.aaaaa"}"#;
+    let error = PluginError::Failed {
+        status: 1,
+        message: message.to_owned(),
+    };
+    assert_eq!(result, Err(error));
+    assert_eq!(host.diagnostics(), []);
 }
 
 /// The fixture with load-time code that creates `sentinel`.
