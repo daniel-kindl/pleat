@@ -1,6 +1,6 @@
 # After a restart, a plugin in the quarantine file does not load (plan
 # increment 10c, R-022). scripts/smoke.sh opens `abc` with the good sample
-# plugin and the file that the case plugin-quarantine left.
+# plugin and the file that the case plugin-quarantine must leave.
 
 key shift-end
 key f5
