@@ -7,7 +7,7 @@ use pleat_kernel::{Buffer, Selection};
 use crate::tests::{MANIFEST, RUN, abc, named, sample, sample_grants};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Settings, Status,
+    Policy, Problem, Quarantine, Settings, Status,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -109,16 +109,18 @@ fn written(name: &str, bytes: Vec<u8>) -> PluginFile {
 /// A host with one lazy plugin that is trusted as native code.
 fn host(file: PluginFile) -> PluginHost {
     let digest = Some(Digest::of(&file.bytes));
-    PluginHost::new(vec![file], &Policy::Digest, |_| Settings {
-        mode: Mode::Lazy,
-        digest,
-        native_trusted: true,
-        // Enough for the long case of the WASM sample.
-        limits: Limits {
-            fuel: 1_000_000_000,
-            ..Limits::default()
-        },
-        grants: sample_grants(),
+    PluginHost::new(vec![file], &Policy::Digest, &Quarantine::default(), |_| {
+        Settings {
+            mode: Mode::Lazy,
+            digest,
+            native_trusted: true,
+            // Enough for the long case of the WASM sample.
+            limits: Limits {
+                fuel: 1_000_000_000,
+                ..Limits::default()
+            },
+            grants: sample_grants(),
+        }
     })
 }
 
@@ -129,15 +131,17 @@ fn a_smaller_message_limit_holds_for_native_code() {
     let run = |message: usize| {
         let file = written(&format!("message-{message}"), fixture(41));
         let digest = Some(Digest::of(&file.bytes));
-        let mut host = PluginHost::new(vec![file], &Policy::Digest, |_| Settings {
-            mode: Mode::Lazy,
-            digest,
-            native_trusted: true,
-            limits: Limits {
-                message,
-                ..Limits::default()
-            },
-            grants: sample_grants(),
+        let mut host = PluginHost::new(vec![file], &Policy::Digest, &Quarantine::default(), |_| {
+            Settings {
+                mode: Mode::Lazy,
+                digest,
+                native_trusted: true,
+                limits: Limits {
+                    message,
+                    ..Limits::default()
+                },
+                grants: sample_grants(),
+            }
         });
         let mut buffer = abc();
         (host.run_command(RUN, &mut buffer), buffer.text())
@@ -347,7 +351,8 @@ fn a_native_call_that_fails_changes_nothing() {
     );
 }
 
-/// Its library stays loaded until Pleat ends, and `activate` runs once.
+/// Its library stays loaded until Pleat ends, and `activate` runs once. That
+/// is one failure, so it does not go into quarantine.
 #[test]
 fn a_native_plugin_that_fails_to_start_gets_no_second_try() {
     let sentinel = folder().join(format!("second-try-{}", std::process::id()));
@@ -358,13 +363,12 @@ fn a_native_plugin_that_fails_to_start_gets_no_second_try() {
     };
     assert_eq!(host.run_command(RUN, &mut abc()), Err(error.clone()));
     assert!(take(&sentinel));
-    assert_eq!(host.run_command(RUN, &mut abc()), Err(error.clone()));
-    assert!(!take(&sentinel));
+    for _ in 0..3 {
+        assert_eq!(host.run_command(RUN, &mut abc()), Err(error.clone()));
+        assert!(!take(&sentinel));
+    }
     let problems: Vec<_> = host.diagnostics().iter().map(|d| &d.problem).collect();
-    assert_eq!(
-        problems,
-        [&Problem::Start(error.clone()), &Problem::Start(error)]
-    );
+    assert_eq!(problems, [&Problem::Start(error); 4]);
     assert_eq!(host.commands().len(), 1);
     host.disable("example.upper");
     assert_eq!(host.commands().len(), 0);
@@ -394,12 +398,14 @@ fn two_native_plugins_run_next_to_each_other() {
         written("two-lower", lower),
     ];
     let digests: Vec<_> = files.iter().map(|file| Digest::of(&file.bytes)).collect();
-    let mut host = PluginHost::new(files, &Policy::Digest, |id| Settings {
-        mode: Mode::Lazy,
-        digest: Some(digests[usize::from(id == "example.lower")]),
-        native_trusted: true,
-        limits: Limits::default(),
-        grants: sample_grants(),
+    let mut host = PluginHost::new(files, &Policy::Digest, &Quarantine::default(), |id| {
+        Settings {
+            mode: Mode::Lazy,
+            digest: Some(digests[usize::from(id == "example.lower")]),
+            native_trusted: true,
+            limits: Limits::default(),
+            grants: sample_grants(),
+        }
     });
     let mut buffer = abc();
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
@@ -436,13 +442,18 @@ fn a_library_loads_only_when_it_is_trusted_as_native_code() {
         (None, true, Distrust::NoDigest),
         (other, true, Distrust::Modified),
     ] {
-        let mut host = PluginHost::new(vec![file()], &Policy::Digest, |_| Settings {
-            mode: Mode::Eager,
-            digest,
-            native_trusted,
-            limits: Limits::default(),
-            grants: sample_grants(),
-        });
+        let mut host = PluginHost::new(
+            vec![file()],
+            &Policy::Digest,
+            &Quarantine::default(),
+            |_| Settings {
+                mode: Mode::Eager,
+                digest,
+                native_trusted,
+                limits: Limits::default(),
+                grants: sample_grants(),
+            },
+        );
         host.start();
         let unknown = PluginError::UnknownCommand(RUN.to_owned());
         assert_eq!(host.run_command(RUN, &mut abc()), Err(unknown));

@@ -5,7 +5,7 @@ use crate::tests::lifecycle::dependent;
 use crate::tests::{abc, named, sample, sample_grants};
 use crate::{
     DependencyProblem, Diagnostic, Limits, Mode, PluginError, PluginFile, PluginHost, Problem,
-    Settings, Trigger, Unavailable,
+    Quarantine, Settings, Trigger, Unavailable,
 };
 
 const SIGNED: &str = include_str!("fixtures/signed.hex");
@@ -172,7 +172,7 @@ fn file(name: &str, bytes: Vec<u8>, signature: Option<&str>) -> PluginFile {
 /// Every plugin is eager, so an untrusted one would start with the host.
 fn eager(files: Vec<PluginFile>, policy: &Policy, digest: Option<Digest>) -> PluginHost {
     let mode = Mode::Eager;
-    let mut host = PluginHost::new(files, policy, |_| Settings {
+    let mut host = PluginHost::new(files, policy, &Quarantine::default(), |_| Settings {
         mode,
         digest,
         native_trusted: false,
@@ -243,12 +243,14 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
             file("needs.wasm", dependent.clone(), None),
         ]
     };
-    let mut host = PluginHost::new(files(), &Policy::Digest, |id| Settings {
-        mode: Mode::Lazy,
-        digest: (id != untrusted).then_some(digest),
-        native_trusted: false,
-        limits: Limits::default(),
-        grants: sample_grants(),
+    let mut host = PluginHost::new(files(), &Policy::Digest, &Quarantine::default(), |id| {
+        Settings {
+            mode: Mode::Lazy,
+            digest: (id != untrusted).then_some(digest),
+            native_trusted: false,
+            limits: Limits::default(),
+            grants: sample_grants(),
+        }
     });
     assert_eq!(host.commands().len(), 0);
     let problems: Vec<_> = host.diagnostics().iter().map(|d| &d.problem).collect();
@@ -274,7 +276,7 @@ fn an_untrusted_plugin_offers_nothing_and_blocks_who_requires_it() {
         limits: Limits::default(),
         grants: sample_grants(),
     };
-    let host = PluginHost::new(files(), &Policy::Digest, disabled);
+    let host = PluginHost::new(files(), &Policy::Digest, &Quarantine::default(), disabled);
     assert_eq!(host.diagnostics(), []);
 }
 

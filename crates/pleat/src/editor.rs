@@ -8,6 +8,7 @@
 
 mod autosave;
 mod external;
+mod quarantine;
 mod recovery;
 mod windows;
 
@@ -26,7 +27,10 @@ use gpui::{
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::{Grants, Limits, Mode, PluginFile, PluginHost, Policy, Settings};
+use pleat_plugins::{
+    Grants, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine,
+    Settings,
+};
 
 use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
@@ -422,15 +426,15 @@ impl Editor {
     /// The recovery session is closed from its own hooks, whatever a plugin
     /// does. Fuel ends a WASM plugin that does not return.
     fn stop_plugins_at_the_end(cx: &Context<Self>) {
-        cx.on_release(|editor, _| editor.stop_plugins()).detach();
-        cx.on_app_quit(|editor, _| {
-            editor.stop_plugins();
+        cx.on_release(|editor, cx| editor.stop_plugins(cx)).detach();
+        cx.on_app_quit(|editor, cx| {
+            editor.stop_plugins(cx);
             std::future::ready(())
         })
         .detach();
     }
 
-    fn stop_plugins(&mut self) {
+    fn stop_plugins(&mut self, cx: &App) {
         let Some(mut host) = self.plugins.take() else {
             return;
         };
@@ -439,6 +443,9 @@ impl Editor {
         // No window is left to show them.
         for diagnostic in &host.diagnostics()[known..] {
             eprintln!("pleat: {diagnostic}");
+        }
+        if let Err(error) = quarantine::save(cx) {
+            eprintln!("pleat: {error}");
         }
     }
 
@@ -1078,7 +1085,7 @@ impl Editor {
         }
         let mut host = match self.plugins.take() {
             Some(host) => host,
-            None => match read_sample_plugin() {
+            None => match quarantine::shared(cx).and_then(|q| read_sample_plugin(&q)) {
                 Ok(host) => host,
                 Err(message) => {
                     self.report(message, cx);
@@ -1086,14 +1093,27 @@ impl Editor {
                 }
             },
         };
+        let known = host.diagnostics().len();
         let result = host.run_command(SAMPLE_COMMAND, &mut self.buffer);
+        let mut new = host.diagnostics()[known..].iter();
+        // An error that says so itself needs no more words.
+        let disabled = result != Err(PluginError::Quarantined)
+            && new.any(|diagnostic| diagnostic.problem == Problem::Quarantined);
         self.plugins = Some(host);
+        let saved = quarantine::save(cx);
         match result {
             Ok(()) => {
                 self.text_changed(window, cx);
                 self.status = "Ran the sample plugin".into();
             }
-            Err(error) => self.report(format!("The sample plugin failed: {error}"), cx),
+            Err(error) => {
+                let disabled = if disabled { ". It is now disabled" } else { "" };
+                let unsaved = saved.err().map_or_else(String::new, |error| {
+                    format!(". Pleat cannot keep it disabled after a restart: {error}")
+                });
+                let message = format!("The sample plugin failed: {error}{disabled}{unsaved}");
+                self.report(message, cx);
+            }
         }
     }
 
@@ -1879,7 +1899,7 @@ fn line_to_f32(line: usize) -> f32 {
 
 /// A host with the sample plugin from the folder of the running binary. The
 /// plugin is lazy: its command starts it.
-fn read_sample_plugin() -> Result<PluginHost, String> {
+fn read_sample_plugin(quarantine: &Quarantine) -> Result<PluginHost, String> {
     let name = std::env::var(PLUGIN_FILE_ENV).unwrap_or_else(|_| SAMPLE_PLUGIN.to_owned());
     if std::path::Path::new(&name).file_name() != Some(name.as_ref()) {
         return Err(format!("{PLUGIN_FILE_ENV} is not a file name: {name}"));
@@ -1909,7 +1929,7 @@ fn read_sample_plugin() -> Result<PluginHost, String> {
         bytes,
         signature: None,
     };
-    let host = PluginHost::new(vec![file], &Policy::Digest, |_| Settings {
+    let host = PluginHost::new(vec![file], &Policy::Digest, quarantine, |_| Settings {
         mode: Mode::Lazy,
         digest,
         native_trusted,

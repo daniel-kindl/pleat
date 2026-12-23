@@ -1,0 +1,8 @@
+# A plugin that is no longer in the quarantine file runs again (plan
+# increment 10c, R-022).
+
+key shift-end
+key f5
+expect-start ABC
+key ctrl-s
+close

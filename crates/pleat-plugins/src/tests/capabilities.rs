@@ -3,7 +3,7 @@
 
 use super::{ACTIVATE, MANIFEST, abc, module_text, named_files, trusted};
 use crate::manifest_section::{blob, with_section};
-use crate::{Grants, Mode, PluginError, PluginHost, Policy, Settings, Status};
+use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
 /// The requests of API 0.1 with the capability of each.
 const REQUESTS: [(&str, u32); 9] = [
@@ -68,10 +68,15 @@ fn run(declared: &[&str], granted: &[&str], kind: u32, input: &str) -> Result<()
     let manifest = MANIFEST.replace(old, &format!("{declared:?}"));
     let files = [with_section(wasm, &blob(&manifest))];
     let settings = trusted(&files, |_| Mode::Lazy);
-    let mut host = PluginHost::new(named_files(&files), &Policy::Digest, |id| Settings {
-        grants: grants(granted),
-        ..settings(id)
-    });
+    let mut host = PluginHost::new(
+        named_files(&files),
+        &Policy::Digest,
+        &Quarantine::default(),
+        |id| Settings {
+            grants: grants(granted),
+            ..settings(id)
+        },
+    );
     let mut buffer = abc();
     let result = host.run_command(super::RUN, &mut buffer);
     assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
@@ -135,10 +140,15 @@ fn a_plugin_without_grants_does_not_start() {
     let files = [super::sample()];
     let settings = trusted(&files, |_| Mode::Lazy);
     let run = |names: &[&str]| {
-        let mut host = PluginHost::new(named_files(&files), &Policy::Digest, |id| Settings {
-            grants: grants(names),
-            ..settings(id)
-        });
+        let mut host = PluginHost::new(
+            named_files(&files),
+            &Policy::Digest,
+            &Quarantine::default(),
+            |id| Settings {
+                grants: grants(names),
+                ..settings(id)
+            },
+        );
         let mut buffer = abc();
         let result = host.run_command(super::RUN, &mut buffer);
         (result, buffer.text())

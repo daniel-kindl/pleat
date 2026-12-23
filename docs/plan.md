@@ -326,7 +326,12 @@ Verification: `cargo test -p pleat-plugins`; the smoke case `plugin-ungranted`; 
 Needs OK: none.
 
 #### 10c. A plugin that keeps failing is quarantined (R-022)
-One line until it is next: three traps, activation errors or exhausted limits in 10 minutes of an injected clock disable the plugin and write `data/quarantine.toml`, which holds after a restart until the user enables it again. Check first which TOML crate it can use without a new one in `Cargo.lock`.
+Depends on: 10a, 10b
+Tests first: the third trap within ten minutes, on an injected clock, disables the plugin; one a millisecond later does not. Limits and failed starts count too, a success in between does not help, and an error that a command returns does not count. The windows of one Pleat count together. A plugin that requires it stops but is not in quarantine itself; the other plugins run. After a restart it does not load, also as a new version, until it is no longer in the file. A file that Pleat cannot read is never overwritten.
+Work: `Quarantine`, one record that the hosts of all windows share; the host counts and stops, the application reads and writes `data/quarantine.toml`. A trap in `deactivate` counts. Native code that failed to start is not tried again, so that counts once. A plugin without a grant that it needs in `activate` fails to start, which counts.
+Not in 10c: enabling a plugin in the settings (12), until then the user removes it from the file while Pleat is closed; the local log (14). Failures are counted from the start of Pleat, not across a restart.
+Verification: `cargo test -p pleat-plugins`; the smoke cases `plugin-quarantine`, `plugin-quarantined` and `plugin-enabled`; the size gate, as `toml` is new in the binary; the Windows gate on the notebook.
+Needs OK: none, unless a gate grows by more than 5 %.
 
 #### 10d. Safe mode after two failed starts (R-022)
 One line until it is next: a sentinel in `data/` counts the starts that did not reach a ready window; after two, the next start offers safe mode, and `--safe-mode` loads no optional plugin and changes no configuration. Only `crates/pleat` changes, so it can go in parallel with 10b and 10c. A smoke case that kills Pleat must not leave a sentinel for the next one.

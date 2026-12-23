@@ -1,5 +1,5 @@
 //! Plugin host of Pleat (plan increments 4c and 9; spec R-012, R-013, R-015,
-//! R-019, R-020, R-021, R-025).
+//! R-019, R-020, R-021, R-022, R-025).
 //!
 //! Before any plugin code loads, the host reads every [`Manifest`] from its
 //! file, refuses one that is malformed or made for another version, checks
@@ -23,6 +23,9 @@
 //! A plugin gets only the capabilities that its manifest declares and
 //! configuration grants (R-014).
 //!
+//! A plugin that fails three times within ten minutes is disabled until the
+//! user enables it again ([`Quarantine`], R-022).
+//!
 //! Not here yet: cancellation, and every request but `text_read`, `edit` and
 //! `register` of a command (plan increments 10 to 12).
 
@@ -33,6 +36,7 @@ mod json;
 mod limits;
 mod manifest;
 mod native;
+mod quarantine;
 mod section;
 mod trust;
 mod versions;
@@ -56,6 +60,7 @@ pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
 pub use manifest::{Command, Dependency, Kind, Manifest, Service};
 pub use pleat_plugin_api::{Refusal, Status};
+pub use quarantine::Quarantine;
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 
 /// Why a plugin could not load or run. The buffer is unchanged after each.
@@ -87,8 +92,18 @@ pub enum PluginError {
     },
     /// No plugin has registered this command.
     UnknownCommand(String),
+    /// The plugin of the command is disabled because it failed too often.
+    Quarantined,
     /// The plugin's edits could not be made.
     Commit(Refusal),
+}
+
+impl PluginError {
+    /// Whether the plugin did not return from a call. That counts towards
+    /// quarantine, unlike an error that it returned.
+    const fn stopped_plugin(&self) -> bool {
+        matches!(self, Self::Trap(_) | Self::Limit(_))
+    }
 }
 
 impl fmt::Display for PluginError {
@@ -116,6 +131,7 @@ impl fmt::Display for PluginError {
             Self::UnknownCommand(id) => {
                 write!(formatter, "no plugin has registered the command {id:?}")
             }
+            Self::Quarantined => formatter.write_str(QUARANTINED),
             Self::Commit(refusal) => {
                 write!(formatter, "the plugin's edits could not be made: {refusal}")
             }
@@ -124,6 +140,10 @@ impl fmt::Display for PluginError {
 }
 
 impl std::error::Error for PluginError {}
+
+/// What the user reads about a plugin in quarantine.
+const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
+     To enable it, close Pleat and remove it from data/quarantine.toml";
 
 /// Loads the code of plugins of one kind.
 trait Runtime {
@@ -259,6 +279,9 @@ pub enum Problem {
     Refused(Refusal),
     /// The file is not trusted, so the plugin does not load.
     Untrusted(Distrust),
+    /// It failed too often, so it is disabled until the user enables it
+    /// again (R-022).
+    Quarantined,
     /// Something is wrong with its dependencies.
     Dependency(DependencyProblem),
     /// It did not start. The next trigger tries again.
@@ -284,6 +307,7 @@ impl fmt::Display for Problem {
             Self::Untrusted(reason) => {
                 write!(formatter, "the plugin does not load: {reason}")
             }
+            Self::Quarantined => formatter.write_str(QUARANTINED),
             Self::Dependency(problem) => problem.fmt(formatter),
             Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
             Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
@@ -373,6 +397,7 @@ pub struct PluginHost {
     /// For each plugin, the ones it requires directly.
     requires: Vec<Vec<usize>>,
     diagnostics: Vec<Diagnostic>,
+    quarantine: Quarantine,
     /// The next handle. Each is used once, so a stale one never comes back
     /// and no plugin gets another one's.
     next_handle: u64,
@@ -393,21 +418,24 @@ impl fmt::Debug for PluginHost {
 impl PluginHost {
     /// Reads the manifests of the installed plugins, checks the files
     /// under `policy` and resolves the dependencies. `settings` gives what
-    /// configuration says about the plugin with an identifier.
-    /// Runs no plugin code, loads no library and creates no WASM engine; what is wrong with a
-    /// plugin is in [`diagnostics`](Self::diagnostics).
+    /// configuration says about the plugin with an identifier, and
+    /// `quarantine` which ones may not start. Runs no plugin code, loads no
+    /// library and creates no WASM engine; what is wrong with a plugin is in
+    /// [`diagnostics`](Self::diagnostics).
     pub fn new(
         files: Vec<PluginFile>,
         policy: &Policy,
+        quarantine: &Quarantine,
         settings: impl Fn(&str) -> Settings,
     ) -> Self {
-        Self::with_api(files, policy, settings, &API)
+        Self::with_api(files, policy, quarantine, settings, &API)
     }
 
     /// [`new`](Self::new) with another plugin API than this Pleat's.
     fn with_api(
         files: Vec<PluginFile>,
         policy: &Policy,
+        quarantine: &Quarantine,
         settings: impl Fn(&str) -> Settings,
         api: &'static Api,
     ) -> Self {
@@ -442,6 +470,12 @@ impl PluginHost {
             };
             out.push(if mode == Mode::Disabled {
                 Some(Unavailable::Disabled)
+            } else if quarantine.contains(&manifest.id) {
+                diagnostics.push(Diagnostic {
+                    plugin: manifest.id.clone(),
+                    problem: Problem::Quarantined,
+                });
+                Some(Unavailable::Quarantined)
             } else if let Err(reason) = trusted() {
                 diagnostics.push(Diagnostic {
                     plugin: manifest.id.clone(),
@@ -483,6 +517,7 @@ impl PluginHost {
             order,
             requires,
             diagnostics,
+            quarantine: quarantine.clone(),
             next_handle: 1,
         }
     }
@@ -523,6 +558,8 @@ impl PluginHost {
     /// Starts the chosen plugins that are ready, each after the ones it
     /// requires. Returns the ones that failed.
     fn start_where(&mut self, chosen: impl Fn(&Plugin) -> bool) -> Vec<(usize, PluginError)> {
+        // Another window's host may have put one in quarantine.
+        self.stop_quarantined();
         let mut starting = vec![false; self.plugins.len()];
         // From the last to the first, so a plugin comes before what it
         // requires.
@@ -553,20 +590,38 @@ impl PluginHost {
                 failed.push((index, error));
             }
         }
+        self.stop_quarantined();
         failed
     }
 
     /// Starts a plugin, unless it has started. If that fails, a WASM plugin
     /// stays ready, and a new instance gets the next try.
     fn start_one(&mut self, index: usize) -> Result<(), PluginError> {
+        // Native code that failed is not tried again: the same failure.
+        let tries = !matches!(self.plugins[index].state, State::Failed(_));
         let result = self.activate(index);
         let plugin = &mut self.plugins[index];
-        if let Err(error) = &result
-            && plugin.manifest.kind == Kind::Native
-        {
-            plugin.state = State::Failed(error.clone());
+        if let Err(error) = &result {
+            if plugin.manifest.kind == Kind::Native {
+                plugin.state = State::Failed(error.clone());
+            }
+            if tries {
+                self.quarantine.failed(&plugin.manifest.id);
+            }
         }
         result
+    }
+
+    /// Stops the plugins that are in quarantine and have not been stopped.
+    fn stop_quarantined(&mut self) {
+        for index in self.order.clone() {
+            let plugin = &self.plugins[index];
+            let stopped = matches!(plugin.state, State::Off);
+            if !stopped && self.quarantine.contains(&plugin.manifest.id) {
+                self.report(index, Problem::Quarantined);
+                self.turn_off(index, &Unavailable::Quarantined);
+            }
+        }
     }
 
     /// Loads and activates a plugin that has not started.
@@ -680,7 +735,18 @@ impl PluginHost {
                 rest.is_some_and(|rest| rest.starts_with('.'))
                     && plugin.answers(Trigger::Command(command))
             });
-            let unknown = || PluginError::UnknownCommand(command.to_owned());
+            let unknown = || {
+                let mut plugins = self.plugins.iter().map(|plugin| &plugin.manifest);
+                let disabled = plugins.any(|manifest| {
+                    manifest.commands.iter().any(|c| c.id == command)
+                        && self.quarantine.contains(&manifest.id)
+                });
+                if disabled {
+                    PluginError::Quarantined
+                } else {
+                    PluginError::UnknownCommand(command.to_owned())
+                }
+            };
             return Err(failed.next().map_or_else(unknown, |(_, error)| error));
         };
         let handle = *active.document.get_or_insert_with(|| next(handles));
@@ -704,6 +770,9 @@ impl PluginHost {
         let known = active.deprecated.len();
         let result = active.run(Function::Invoke(invoke::COMMAND), call.with_api(self.api));
         let deprecated = active.deprecated[known..].to_vec();
+        if result.as_ref().is_err_and(PluginError::stopped_plugin) {
+            self.quarantine.failed(&active.manifest.id);
+        }
         let result = result.and_then(|transaction| {
             if let Some(document) = transaction.document {
                 document.commit(buffer).map_err(PluginError::Commit)?;
@@ -712,6 +781,7 @@ impl PluginHost {
             Ok(())
         });
         self.report_deprecated(index, &deprecated);
+        self.stop_quarantined();
         result
     }
 
@@ -734,6 +804,11 @@ impl PluginHost {
         if matches!(self.plugins[disabled].state, State::Off) {
             return;
         }
+        self.turn_off(disabled, &Unavailable::Disabled);
+    }
+
+    /// Stops a plugin after the ones that require it, and tells those why.
+    fn turn_off(&mut self, disabled: usize, why: &Unavailable) {
         // Each plugin comes after the ones it requires.
         let mut stopping = vec![disabled];
         for &index in &self.order {
@@ -744,7 +819,7 @@ impl PluginHost {
             if let Some(&required) = requires.iter().find(|other| stopping.contains(other)) {
                 stopping.push(index);
                 let reason = if required == disabled {
-                    Unavailable::Disabled
+                    why.clone()
                 } else {
                     Unavailable::Blocked
                 };
@@ -789,7 +864,11 @@ impl PluginHost {
         let result = active.run(Function::Deactivate, call);
         self.report_deprecated(index, &active.deprecated[known..]);
         if let Err(error) = result {
+            let counts = error.stopped_plugin();
             self.report(index, Problem::Stop(error));
+            if counts && self.quarantine.failed(&self.plugins[index].manifest.id) {
+                self.report(index, Problem::Quarantined);
+            }
         }
     }
 }

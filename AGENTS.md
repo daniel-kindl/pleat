@@ -65,7 +65,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   the plugin's SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST`
   to it and `PLEAT_PLUGIN_GRANTS` to
   `document.read,document.edit,commands.register`, and for the native one also `PLEAT_PLUGIN_FILE` to its file name and
-  `PLEAT_PLUGIN_NATIVE_TRUSTED` to `on`. The
+  `PLEAT_PLUGIN_NATIVE_TRUSTED` to `on`. After three failures in ten
+  minutes, Pleat disables the plugin: close Pleat and remove it from
+  `data/quarantine.toml` next to the binary. The
   suite replaces the system clipboard; on a desktop
   session, do not use the keyboard or mouse while it runs. The clipboard
   cases need real input on Wayland: on headless Weston, `xdotool` clicks

@@ -8,7 +8,7 @@ use crate::manifest_section::{blob, with_section};
 use crate::tests::{ACTIVATE, MANIFEST, RUN, abc, module_text, sample_grants};
 use crate::{
     Diagnostic, Digest, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem,
-    Settings,
+    Quarantine, Settings,
 };
 
 const MATRIX: &str = include_str!("../../../../docs/plugin-compatibility.md");
@@ -44,6 +44,7 @@ fn with_plugin(file: Vec<u8>, mode: Mode, api: &'static Api) -> PluginHost {
     PluginHost::with_api(
         vec![file],
         &Policy::Digest,
+        &Quarantine::default(),
         |_| Settings {
             mode,
             digest,
