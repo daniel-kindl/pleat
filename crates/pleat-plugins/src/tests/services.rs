@@ -46,6 +46,13 @@ fn edit(revision: u64, with: char) -> String {
     )
 }
 
+/// The same requests, whatever their status.
+fn ignore(code: &str) -> String {
+    let end = "(if (global.get $status) (then (return (global.get $status))))";
+    assert!(code.contains(end));
+    code.replace(end, "")
+}
+
 impl Code {
     /// Registers a service.
     fn provide(&mut self, service: &str, version: &str) -> String {
@@ -477,12 +484,6 @@ fn a_caller_that_requires_a_provider_in_quarantine_stops_after_its_call() {
     };
     let call = code.use_service(ECHO);
     let handle = code.call("run", "{}");
-    let ignore = |code: &str| {
-        code.replace(
-            "(if (global.get $status) (then (return (global.get $status))))",
-            "",
-        )
-    };
     // In the same command, the handle is stale from the third trap on.
     code.command = format!(
         "{KNOW} {} {} {} {}
@@ -641,21 +642,144 @@ fn a_provider_that_does_not_start_fails_the_call() {
     assert_eq!(host.diagnostics(), []);
 }
 
+/// A plugin that waits for `<id>.echo` and requires `other`.
+fn waiting_with(id: &str, other: &str) -> Vec<u8> {
+    let service = format!("{id}.echo");
+    let mut code = Code {
+        contributes: format!(r#", "services": [{{"id": "{service}", "version": "1.2.0"}}]"#),
+        triggers: format!(r#", "on_service:{service}""#),
+        manifest: format!(
+            r#", "dependencies": [{{"id": "{other}", "version": "^0.1", "optional": false}}]"#
+        ),
+        service: OK.to_owned(),
+        ..Code::default()
+    };
+    code.activate = code.provide(&service, "1.2.0");
+    code.build(id)
+}
+
+#[test]
+fn the_handle_of_a_provider_that_never_started_becomes_stale() {
+    // Finds in its first run and calls in the next ones.
+    let mut code = Code::default();
+    let find = code.find(ECHO, "*");
+    let call = code.call("run", "{}");
+    code.command = format!(
+        "(if (i64.eqz (i64.load (i32.const 7000))) (then {find} (return (i32.const 0)))) {call}"
+    );
+    let mut host = lazy(&[code.build(UPPER), waiting(A, "", "1.2.0")]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    host.disable(A, &mut abc());
+    let stale = Err(failed(Status::StaleHandle, ""));
+    assert_eq!(host.run_command(RUN, &mut abc()), stale);
+    assert_eq!(host.stores_created(), 1);
+}
+
+/// A plugin that stops calls another one, which calls it back.
+#[test]
+fn a_plugin_that_stops_is_not_called_again() {
+    let mut first = providing(B);
+    first.deactivate = first.use_service(ECHO);
+    let mut second = providing(A);
+    let find = second.find("example.bbbbb.echo", "*");
+    second.activate += &find;
+    second.service = second.call("run", "{}");
+    let mut host = started(&[first.build(B), second.build(A)]);
+    host.disable(B, &mut abc());
+    let inner = Problem::Service(ECHO.to_owned(), failed(Status::Reentrant, ""));
+    let stop = Problem::Stop(failed(Status::PluginFailed, ""));
+    assert_eq!(problems(&host), [(A, &inner), (B, &stop)]);
+}
+
+/// The caller tries four times in one call, so nothing stops in between.
+#[test]
+fn a_plugin_in_quarantine_does_not_start_inside_a_call() {
+    let mut code = Code::default();
+    code.command = code.find("example.bbbbb.echo", "*");
+    for _ in 0..4 {
+        let call = code.call("run", "{}");
+        code.command += &ignore(&call);
+    }
+    let trap = Code {
+        activate: "unreachable".to_owned(),
+        ..Code::default()
+    };
+    let mut host = lazy(&[code.build(UPPER), waiting_with(B, A), trap.build(A)]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    // The caller, and three times the one that traps.
+    assert_eq!(host.stores_created(), 4);
+
+    // It runs already, traps in its service, and then something needs it.
+    let mut code = Code::default();
+    code.command = code.find(ECHO, "*");
+    for _ in 0..3 {
+        let call = code.call("run", "{}");
+        code.command += &ignore(&call);
+    }
+    let last = code.use_service("example.ccccc.echo");
+    code.command += &last;
+    let mut host = lazy(&[
+        code.build(UPPER),
+        waiting_with("example.ccccc", B),
+        waiting_with(B, A),
+        provider(A, "unreachable"),
+    ]);
+    // The first two run, so only the last one would start.
+    host.trigger(Trigger::Service("example.bbbbb.echo"), &mut abc());
+    assert_eq!(host.stores_created(), 2);
+    let error = Err(failed(Status::PluginFailed, ""));
+    assert_eq!(host.run_command(RUN, &mut abc()), error);
+    assert_eq!(host.stores_created(), 3);
+    let quarantined = problems(&host);
+    let quarantined = quarantined
+        .iter()
+        .filter(|(_, p)| **p == Problem::Quarantined);
+    assert_eq!(quarantined.count(), 1);
+}
+
+#[test]
+fn a_provider_that_fails_as_its_caller_stops_goes_into_quarantine_at_once() {
+    let mut code = Code::default();
+    code.deactivate = code.find(ECHO, "*");
+    for _ in 0..3 {
+        let call = code.call("run", "{}");
+        code.deactivate += &ignore(&call);
+    }
+    let mut host = started(&[code.build(UPPER), provider(A, "unreachable")]);
+    host.disable(UPPER, &mut abc());
+    assert_eq!(problems(&host).last(), Some(&(A, &Problem::Quarantined)));
+    assert_eq!(host.commands().len(), 0);
+}
+
+/// The one that stops comes after the one that it makes fail.
+#[test]
+fn a_plugin_that_fails_as_one_in_quarantine_stops_goes_there_too() {
+    let mut second = providing(B);
+    second.service = "unreachable".to_owned();
+    second.deactivate = second.find(ECHO, "*");
+    let mut code = Code::default();
+    code.command = code.find("example.bbbbb.echo", "*");
+    for _ in 0..3 {
+        let call = second.call("run", "{}");
+        second.deactivate += &ignore(&call);
+        let call = code.call("run", "{}");
+        code.command += &ignore(&call);
+    }
+    let mut host = started(&[
+        code.build(UPPER),
+        second.build(B),
+        provider(A, "unreachable"),
+    ]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    assert_eq!(problems(&host).last(), Some(&(A, &Problem::Quarantined)));
+}
+
 /// The provider requires the plugin whose `activate` calls it.
 #[test]
 fn a_plugin_that_starts_is_not_required_by_what_it_calls() {
-    let mut code = Code {
-        contributes: format!(r#", "services": [{{"id": "{ECHO}", "version": "1.2.0"}}]"#),
-        triggers: format!(r#", "on_service:{ECHO}""#),
-        manifest: format!(
-            r#", "dependencies": [{{"id": "{B}", "version": "^0.1", "optional": false}}]"#
-        ),
-        ..Code::default()
-    };
-    code.activate = code.provide(ECHO, "1.2.0");
     let mut first = Code::default();
     first.activate = first.use_service(ECHO);
-    let mut host = lazy(&[first.build(B), code.build(A)]);
+    let mut host = lazy(&[first.build(B), waiting_with(A, B)]);
     host.trigger(Trigger::Command("example.bbbbb.run"), &mut abc());
     let start = Problem::Start(failed(Status::Reentrant, ""));
     assert_eq!(problems(&host), [(B, &start)]);

@@ -395,6 +395,8 @@ enum State {
     Failed(PluginError),
     /// It has started.
     Active(Active),
+    /// Its `deactivate` runs.
+    Stopping,
 }
 
 /// A plugin that has started.
@@ -414,14 +416,18 @@ impl Plugin {
     const fn active(&self) -> Option<&Active> {
         match &self.state {
             State::Active(active) => Some(active),
-            State::Off | State::Ready(_) | State::Starting | State::Failed(_) => None,
+            State::Off | State::Ready(_) | State::Starting | State::Failed(_) | State::Stopping => {
+                None
+            }
         }
     }
 
     const fn active_mut(&mut self) -> Option<&mut Active> {
         match &mut self.state {
             State::Active(active) => Some(active),
-            State::Off | State::Ready(_) | State::Starting | State::Failed(_) => None,
+            State::Off | State::Ready(_) | State::Starting | State::Failed(_) | State::Stopping => {
+                None
+            }
         }
     }
 
@@ -657,7 +663,7 @@ impl PluginHost {
         // requires.
         for &index in self.order.iter().rev() {
             let plugin = &self.plugins[index];
-            if plugin.is_waiting() && (starting[index] || chosen(plugin)) {
+            if starting[index] || (plugin.is_waiting() && chosen(plugin)) {
                 starting[index] = true;
                 for &required in &self.requires[index] {
                     starting[required] = true;
@@ -670,15 +676,24 @@ impl PluginHost {
                 continue;
             }
             let requires = &self.requires[index];
-            let result = match failed.iter().find(|(other, _)| requires.contains(other)) {
-                Some((other, error)) => Err(PluginError::Dependency {
+            let blocked = failed.iter().find(|(other, _)| requires.contains(other));
+            // Inside a call, one in quarantine has not been stopped yet, and
+            // neither have the ones that require it.
+            let result = if self.quarantine.contains(&self.plugins[index].manifest.id) {
+                Err(PluginError::Quarantined)
+            } else if let Some((other, error)) = blocked {
+                Err(PluginError::Dependency {
                     id: self.plugins[*other].manifest.id.clone(),
                     reason: Box::new(error.clone()),
-                }),
-                None => self.start_one(index),
+                })
+            } else {
+                self.start_one(index)
             };
             if let Err(error) = result {
-                self.report(index, Problem::Start(error.clone()));
+                // `stop_quarantined` reports the others.
+                if error != PluginError::Quarantined && self.plugins[index].is_waiting() {
+                    self.report(index, Problem::Start(error.clone()));
+                }
                 failed.push((index, error));
             }
         }
@@ -710,13 +725,14 @@ impl PluginHost {
         if self.running > 0 {
             return;
         }
-        for index in self.order.clone() {
+        // Anew after each: a plugin that stops may put any other one there.
+        while let Some(index) = self.order.iter().copied().find(|&index| {
             let plugin = &self.plugins[index];
             let stopped = matches!(plugin.state, State::Off);
-            if !stopped && self.quarantine.contains(&plugin.manifest.id) {
-                self.report(index, Problem::Quarantined);
-                self.turn_off(index, &Unavailable::Quarantined);
-            }
+            !stopped && self.quarantine.contains(&plugin.manifest.id)
+        }) {
+            self.report(index, Problem::Quarantined);
+            self.turn_off(index, &Unavailable::Quarantined);
         }
     }
 
@@ -724,7 +740,7 @@ impl PluginHost {
     fn activate(&mut self, index: usize) -> Result<(), PluginError> {
         let plugin = &mut self.plugins[index];
         let file = match &plugin.state {
-            State::Off | State::Starting | State::Active(_) => return Ok(()),
+            State::Off | State::Starting | State::Active(_) | State::Stopping => return Ok(()),
             State::Failed(error) => return Err(error.clone()),
             State::Ready(file) => file,
         };
@@ -955,7 +971,7 @@ impl PluginHost {
         let mut commands = Vec::new();
         for plugin in &self.plugins {
             match &plugin.state {
-                State::Off | State::Starting => {}
+                State::Off | State::Starting | State::Stopping => {}
                 State::Ready(_) | State::Failed(_) => {
                     let listed = plugin.manifest.commands.iter();
                     commands.extend(listed.filter(|c| plugin.answers(Trigger::Command(&c.id))));
@@ -1052,6 +1068,8 @@ impl PluginHost {
             return;
         }
         self.turn_off(disabled, &Unavailable::Disabled);
+        // One that stopped may have called a service that failed too often.
+        self.stop_quarantined();
         self.deliver_events(buffer);
     }
 
@@ -1096,20 +1114,26 @@ impl PluginHost {
     /// Deactivates a plugin if it has started, and drops it with everything
     /// it registered, also if that fails.
     fn stop_one(&mut self, index: usize) {
-        let state = std::mem::replace(&mut self.plugins[index].state, State::Off);
-        let State::Active(Active {
+        let state = std::mem::replace(&mut self.plugins[index].state, State::Stopping);
+        let ran = if let State::Active(Active {
             program: Some(mut program),
             ..
         }) = state
-        else {
-            return;
+        {
+            let call = self.call(index, Vec::new(), Transaction::default());
+            let call = call.deactivating();
+            Some(self.run(index, &mut *program, Function::Deactivate, call))
+        } else {
+            None
         };
-        let call = self.call(index, Vec::new(), Transaction::default());
-        let call = call.deactivating();
-        let (transaction, result) = self.run(index, &mut *program, Function::Deactivate, call);
+        self.plugins[index].state = State::Off;
+        // Also if it never started: others may have found its services.
         let mut handles = std::mem::take(&mut self.service_handles);
         handles.retain(|h| h.holder != index && h.provider != index);
         self.service_handles = handles;
+        let Some((transaction, result)) = ran else {
+            return;
+        };
         match result {
             Ok(_) => self.commit(transaction),
             Err(error) => {

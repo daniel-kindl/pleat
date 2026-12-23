@@ -159,7 +159,7 @@ impl PluginHost {
         };
         let provider = &self.plugins[service.provider];
         let running = provider.active().is_some_and(|a| a.program.is_none());
-        if running || self.is_starting(service.provider) {
+        if running || self.is_changing(service.provider) {
             return refuse(
                 Status::Reentrant,
                 "the provider, or a plugin that it requires, is running",
@@ -201,11 +201,13 @@ impl PluginHost {
         }
     }
 
-    /// Whether a plugin, or one that it requires, runs its `activate`.
-    fn is_starting(&self, index: usize) -> bool {
-        let starting = matches!(self.plugins[index].state, State::Starting);
+    /// Whether a plugin, or one that it requires, runs its `activate` or its
+    /// `deactivate`.
+    fn is_changing(&self, index: usize) -> bool {
+        let state = &self.plugins[index].state;
+        let changing = matches!(state, State::Starting | State::Stopping);
         let mut requires = self.requires[index].iter();
-        starting || requires.any(|&required| self.is_starting(required))
+        changing || requires.any(|&required| self.is_changing(required))
     }
 }
 
