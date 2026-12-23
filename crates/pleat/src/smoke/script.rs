@@ -108,6 +108,7 @@ pub enum Step {
     WaitForCheckpoint,
     ExpectCheckpoints(u64),
     Blur,
+    SlowClose(u64),
     WriteFile(String),
     DeleteFile,
     WaitForStatus(String),
@@ -160,6 +161,7 @@ impl fmt::Display for Step {
             Self::WaitForCheckpoint => write!(formatter, "wait-for-checkpoint"),
             Self::ExpectCheckpoints(count) => write!(formatter, "expect-checkpoints {count}"),
             Self::Blur => write!(formatter, "blur"),
+            Self::SlowClose(milliseconds) => write!(formatter, "slow-close {milliseconds}"),
             Self::WriteFile(text) => write!(formatter, "write-file {text}"),
             Self::DeleteFile => write!(formatter, "delete-file"),
             Self::WaitForStatus(text) => write!(formatter, "wait-for-status {text}"),
@@ -329,6 +331,7 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
 fn number_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
     let (make, what): (fn(u64) -> Step, &str) = match command {
         "wait" => (Step::Wait, "milliseconds"),
+        "slow-close" => (Step::SlowClose, "milliseconds"),
         "expect-checkpoints" => (Step::ExpectCheckpoints, "a count"),
         "expect-windows" => (Step::ExpectWindows, "a count"),
         "wait-for-windows" => (Step::WaitForWindows, "a count"),
@@ -379,7 +382,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -411,6 +414,7 @@ mod tests {
                 Step::WaitForCheckpoint,
                 Step::ExpectCheckpoints(2),
                 Step::Blur,
+                Step::SlowClose(1500),
                 Step::WriteFile("theirs".to_owned()),
                 Step::DeleteFile,
                 Step::WaitForStatus("changed on disk".to_owned()),

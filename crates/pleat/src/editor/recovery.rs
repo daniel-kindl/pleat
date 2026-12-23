@@ -7,10 +7,11 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Global, Window};
 use pleat_files::recovery::{
     Checkpoint, DEFAULT_CAP, DocumentId, Orphan, Outcome, Schedule, Store,
 };
@@ -26,6 +27,70 @@ const DIRECTORY_ENV: &str = "PLEAT_RECOVERY_DIR";
 /// The store, shared with the background writes. None once the session is
 /// closed.
 type Shared = Arc<Mutex<Option<Store>>>;
+
+/// How long the app waits for its sessions to close when it quits: longer
+/// than a slow disk takes, and less than a later launch waits for this
+/// process to end.
+const CLOSE_LIMIT: Duration = Duration::from_secs(5);
+
+/// The sessions of this process that may still be open, one for each window
+/// shown.
+#[derive(Default)]
+struct Sessions(Vec<Shared>);
+
+impl Global for Sessions {}
+
+impl Sessions {
+    /// Adds a new window's session and drops those that have closed. One in
+    /// use counts as open.
+    fn add(&mut self, store: Shared) {
+        self.0
+            .retain(|store| store.try_lock().map_or(true, |store| store.is_some()));
+        self.0.push(store);
+    }
+
+    /// Closes every session and waits until they are closed, together up to
+    /// `limit`. Returns whether they are.
+    fn close(self, limit: Duration) -> bool {
+        let (closing, closed) = mpsc::channel::<()>();
+        for store in self.0 {
+            let closing = closing.clone();
+            // A thread of its own: GPUI's executor may have no free one, and
+            // one that waits for a stuck disk must not hold the others.
+            let started = std::thread::Builder::new()
+                .name("recovery-close".to_owned())
+                .spawn(move || {
+                    close(&store);
+                    drop(closing);
+                });
+            if let Err(error) = started {
+                eprintln!("pleat: cannot close the recovery session: {error}");
+            }
+        }
+        drop(closing);
+        // Nothing is sent: the channel ends with the last thread.
+        closed.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected)
+    }
+}
+
+/// Closes the recovery sessions when the app quits. It blocks in the hook
+/// itself, since GPUI drops what a hook returns after 200 ms, which a slow
+/// disk can exceed. The hook is the app's, so it also runs after the windows
+/// are gone. A close cut short leaves the session looking crashed: its edits
+/// are offered, not lost.
+pub fn close_at_quit(cx: &App) {
+    cx.on_app_quit(|cx| {
+        if !std::mem::take(cx.default_global::<Sessions>()).close(CLOSE_LIMIT) {
+            eprintln!(
+                "pleat: the recovery session did not close within {} s: \
+                 the next launch may offer its edits",
+                CLOSE_LIMIT.as_secs()
+            );
+        }
+        std::future::ready(())
+    })
+    .detach();
+}
 
 /// The recovery state of the editor's document.
 pub struct Recovery {
@@ -372,28 +437,18 @@ impl Editor {
     }
 
     /// Ends the session cleanly when its window closes or the app quits: its
-    /// checkpoints are not offered at the next launch. The quit hook is the
-    /// app's, not the editor's, so it runs even after the window and the
-    /// editor are gone, and waits for a close that the window started. The
-    /// close runs on the background executor, after a checkpoint being
-    /// written; GPUI waits for it up to its shutdown timeout. A close cut
-    /// short leaves the session looking crashed: its edits are offered, not
-    /// lost.
-    pub(super) fn close_recovery_at_the_end(&self, cx: &Context<Self>) {
+    /// checkpoints are not offered at the next launch. The close runs on the
+    /// background executor, after a checkpoint being written; [`Sessions`]
+    /// waits for it when the app quits.
+    pub(super) fn close_recovery_at_the_end(&self, cx: &mut Context<Self>) {
         let Some(store) = self.recovery.store.clone() else {
             return;
         };
-        let released = Arc::clone(&store);
+        cx.default_global::<Sessions>().add(Arc::clone(&store));
         cx.on_release(move |_, cx| {
             cx.background_executor()
-                .spawn(async move { close(&released) })
+                .spawn(async move { close(&store) })
                 .detach();
-        })
-        .detach();
-        // The app's hook: `cx.on_app_quit` would end with the editor.
-        App::on_app_quit(cx, move |cx| {
-            let store = Arc::clone(&store);
-            cx.background_executor().spawn(async move { close(&store) })
         })
         .detach();
     }
@@ -526,6 +581,22 @@ impl Editor {
         }
     }
 
+    /// Keeps the store busy for `time` from now, as a write to a slow disk
+    /// does, for the smoke driver.
+    pub fn hold_recovery(&self, time: Duration) {
+        let Some(store) = self.recovery.store.clone() else {
+            return;
+        };
+        let (sender, held) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _store = lock(&store);
+            sender.send(()).ok();
+            std::thread::sleep(time);
+        });
+        // Until the thread has the store.
+        held.recv().ok();
+    }
+
     /// How many checkpoints were written, for the smoke driver.
     pub fn checkpoints_written(&self) -> u64 {
         self.recovery.written
@@ -535,11 +606,15 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
 
-    use pleat_files::recovery::{DocumentId, Outcome};
+    use pleat_files::recovery::{DEFAULT_CAP, DocumentId, Outcome, Store};
 
     use super::{
-        Taken, WarningChange, deleted_needs_new_document, discard_status, take_offer, warning_after,
+        Sessions, Shared, Taken, WarningChange, close, deleted_needs_new_document, discard_status,
+        lock, take_offer, warning_after,
     };
 
     #[test]
@@ -588,9 +663,86 @@ mod tests {
         );
     }
 
+    /// A session in a new folder, and that folder.
+    fn session(name: &str) -> io::Result<(Shared, PathBuf)> {
+        let root = std::env::temp_dir().join(format!(
+            "pleat-editor-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos())
+        ));
+        std::fs::create_dir(&root)?;
+        let store = Store::open(&root, DEFAULT_CAP)?;
+        Ok((Arc::new(Mutex::new(Some(store))), root))
+    }
+
+    #[test]
+    fn quitting_waits_for_a_slow_session_and_closes_every_one() -> io::Result<()> {
+        let (slow, slow_root) = session("slow")?;
+        let (other, other_root) = session("other")?;
+        let mut sessions = Sessions::default();
+        sessions.add(Arc::clone(&slow));
+        sessions.add(Arc::clone(&other));
+        let (sender, held) = mpsc::channel();
+        let busy = Arc::clone(&slow);
+        let holder = std::thread::spawn(move || {
+            let _store = lock(&busy);
+            sender.send(()).ok();
+            std::thread::sleep(Duration::from_millis(400));
+        });
+        held.recv().map_err(io::Error::other)?;
+        assert!(sessions.close(Duration::from_secs(60)));
+        assert!(lock(&slow).is_none());
+        assert!(lock(&other).is_none());
+        assert!(holder.join().is_ok());
+        std::fs::remove_dir_all(slow_root)?;
+        std::fs::remove_dir_all(other_root)
+    }
+
+    #[test]
+    fn quitting_gives_up_on_a_stuck_session_and_closes_the_others() -> io::Result<()> {
+        let (stuck, stuck_root) = session("stuck")?;
+        let (other, other_root) = session("beside-stuck")?;
+        let mut sessions = Sessions::default();
+        sessions.add(Arc::clone(&stuck));
+        sessions.add(Arc::clone(&other));
+        let held = lock(&stuck);
+        assert!(!sessions.close(Duration::from_millis(500)));
+        assert!(held.is_some());
+        assert!(lock(&other).is_none());
+        drop(held);
+        // The thread that waited closes it now; a second close waits for it.
+        close(&stuck);
+        assert!(lock(&stuck).is_none());
+        std::fs::remove_dir_all(stuck_root)?;
+        std::fs::remove_dir_all(other_root)
+    }
+
+    #[test]
+    fn a_new_window_drops_only_the_closed_sessions() -> io::Result<()> {
+        let (closed, closed_root) = session("closed")?;
+        let (busy, busy_root) = session("busy")?;
+        let (new, new_root) = session("new")?;
+        let mut sessions = Sessions::default();
+        sessions.add(Arc::clone(&closed));
+        sessions.add(Arc::clone(&busy));
+        close(&closed);
+        let held = lock(&busy);
+        sessions.add(Arc::clone(&new));
+        drop(held);
+        let left: Vec<_> = sessions.0.iter().map(Arc::as_ptr).collect();
+        assert_eq!(left, [Arc::as_ptr(&busy), Arc::as_ptr(&new)]);
+        assert!(sessions.close(Duration::from_secs(60)));
+        for root in [closed_root, busy_root, new_root] {
+            std::fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn an_offer_another_launch_took_gives_way_to_the_next() -> io::Result<()> {
-        use pleat_files::recovery::{Checkpoint, DEFAULT_CAP, Store};
+        use pleat_files::recovery::Checkpoint;
         let root = std::env::temp_dir().join(format!(
             "pleat-editor-offers-{}-{}",
             std::process::id(),

@@ -408,6 +408,12 @@ printf 'focus\n' >"$work/focus-loss.txt"
 cp "$work/focus-loss.txt" "$work/focus-loss-expected.txt"
 run_case focus-loss "$work/focus-loss.txt" "$work/focus-loss-expected.txt" "$here/../tests/smoke/focus-loss.script"
 
+# A slow disk does not leave the recovery session of a clean exit open, which
+# would offer the discarded edits at the next launch (R-009).
+printf 'slow\n' >"$work/slow-close.txt"
+cp "$work/slow-close.txt" "$work/slow-close-expected.txt"
+run_case slow-close "$work/slow-close.txt" "$work/slow-close-expected.txt" "$here/../tests/smoke/slow-close.script"
+
 # A store that cannot be created, as in a read-only installation: recovery
 # is off with a warning that stays, and saving works (R-001, R-009).
 printf 'off\n' >"$work/recovery-off.txt"

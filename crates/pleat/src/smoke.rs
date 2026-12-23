@@ -265,6 +265,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::WaitForCheckpoint
         | Step::ExpectCheckpoints(_)
         | Step::Blur
+        | Step::SlowClose(_)
         | Step::Crash => return perform_recovery_step(run, step, window, cx),
         Step::WriteFile(_)
         | Step::DeleteFile
@@ -303,6 +304,10 @@ fn perform_recovery_step(
             }
         }
         Step::Blur => window.blur(cx),
+        Step::SlowClose(milliseconds) => run
+            .editor
+            .read(cx)
+            .hold_recovery(Duration::from_millis(*milliseconds)),
         Step::Crash => {
             crash();
         }

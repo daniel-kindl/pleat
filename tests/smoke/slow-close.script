@@ -1,0 +1,8 @@
+# The recovery session ends cleanly also when the disk is slow as the window
+# closes: longer than the 200 ms that GPUI gives quit hooks (R-009).
+
+type X
+wait-for-checkpoint
+expect-modified
+slow-close 1500
+close
