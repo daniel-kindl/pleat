@@ -111,8 +111,10 @@ fn a_plugin_that_stops_in_any_call_starts_anew() {
 
 #[test]
 fn a_plugin_that_returns_an_error_keeps_its_instance() {
-    let mut code = Code::default();
-    code.command = format!("{CHECK} {MARK} (return (i32.const 7))");
+    let code = Code {
+        command: format!("{CHECK} {MARK} (return (i32.const 7))"),
+        ..Code::default()
+    };
     let mut host = started(&[code.build(UPPER)]);
     let error = |status| {
         Err(PluginError::Failed {
@@ -275,7 +277,7 @@ fn the_staged_effects_of_an_instance_that_stopped_are_gone() {
         let call = code.call("run", "{}");
         code.command = format!("{find} {call} {}", ignore(&call));
         if again {
-            code.command += &format!("{find} {call}");
+            code.command += &(find + &call);
         }
         let mut host = started(&[code.build(UPPER), other.build(A)]);
         assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
