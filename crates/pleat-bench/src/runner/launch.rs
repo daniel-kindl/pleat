@@ -36,7 +36,7 @@ impl Drop for Launch {
 }
 
 impl Launch {
-    pub(super) fn read_events(&self) -> Result<Vec<Event>, String> {
+    fn read_events(&self) -> Result<Vec<Event>, String> {
         match fs::read_to_string(&self.events) {
             Ok(text) => events::parse(&text).map_err(|error| error.to_string()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
