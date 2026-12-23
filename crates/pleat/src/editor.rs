@@ -10,6 +10,7 @@ mod autosave;
 mod external;
 mod quarantine;
 mod recovery;
+mod safe_mode;
 mod windows;
 
 use std::io;
@@ -37,6 +38,7 @@ use crate::save_target::{SaveError, SaveTarget};
 use autosave::AutosaveState;
 use external::External;
 pub use recovery::Recovery;
+pub use safe_mode::Plugins;
 pub use windows::window_showing;
 
 actions!(
@@ -83,6 +85,8 @@ actions!(
         Cut,
         Paste,
         RunPlugin,
+        KeepPluginsOff,
+        TurnPluginsOn,
         Close,
     ]
 );
@@ -132,6 +136,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-x", Cut, None),
         KeyBinding::new("ctrl-v", Paste, None),
         KeyBinding::new("f5", RunPlugin, None),
+        KeyBinding::new("f7", KeepPluginsOff, None),
+        KeyBinding::new("shift-f7", TurnPluginsOn, None),
         KeyBinding::new("ctrl-w", Close, None),
     ]);
 }
@@ -1027,8 +1033,8 @@ impl Editor {
     }
 
     /// The status line as drawn, for the smoke driver.
-    pub fn status(&self) -> SharedString {
-        self.status_line()
+    pub fn status(&self, cx: &App) -> SharedString {
+        self.status_line(cx)
     }
 
     fn path_display(&self) -> String {
@@ -1081,6 +1087,10 @@ impl Editor {
         }
         if self.buffer.selection().is_empty() {
             self.report("Select text to run the plugin".to_owned(), cx);
+            return;
+        }
+        if Plugins::now(cx) != Plugins::On {
+            self.report("The plugin did not run: plugins are off".to_owned(), cx);
             return;
         }
         let mut host = match self.plugins.take() {
@@ -1454,6 +1464,8 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::cut))
                     .on_action(cx.listener(Self::paste))
                     .on_action(cx.listener(Self::run_plugin))
+                    .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
+                    .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
                     .on_action(|_: &Close, window, _| window.remove_window())
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1468,13 +1480,13 @@ impl Render for Editor {
                     .px(px(8.))
                     .bg(rgb(0x00ee_eeee))
                     .text_size(px(13.))
-                    .child(self.status_line()),
+                    .child(self.status_line(cx)),
             )
     }
 }
 
 impl Editor {
-    fn status_line(&self) -> SharedString {
+    fn status_line(&self, cx: &App) -> SharedString {
         let selection = self.buffer.selection();
         let line = self.buffer.line_of(selection.head()).unwrap_or(0) + 1;
         let read_only = if self.read_only.is_some() || self.comparison {
@@ -1487,10 +1499,14 @@ impl Editor {
             self.buffer.line_count(),
             format_name(self.target.format())
         );
-        let notices: Vec<String> = [self.external_notice(), self.recovery_notice()]
-            .into_iter()
-            .flatten()
-            .collect();
+        let notices: Vec<String> = [
+            self.external_notice(),
+            self.recovery_notice(),
+            Plugins::now(cx).notice(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let notice = (!notices.is_empty()).then(|| notices.join("  ·  "));
         status_text(position, notice.as_deref(), &self.status).into()
     }

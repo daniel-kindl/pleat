@@ -69,8 +69,9 @@
 //!   as with a second launch.
 //! - `close`: closes the window, and any other window the run opened. It
 //!   must be the last step.
-//! - `crash`: ends the process at once, as a crash or a kill does: no
-//!   cleanup runs. It may be the last step in place of `close`.
+//! - `crash`: ends the process at once, as a crash or a kill does, and before
+//!   the window opens if it is the first step: no cleanup runs. It may be
+//!   the last step in place of `close`.
 //!
 //! Empty lines and lines that start with `#` are ignored.
 

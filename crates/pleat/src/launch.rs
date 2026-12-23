@@ -1,17 +1,19 @@
 //! One process per installation (plan increment 8f, spec R-047): the first
 //! launch runs, and opens the files of the later ones in its windows.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, Bounds, Focusable, WindowBounds, WindowHandle, WindowOptions, prelude::*, px,
-    size,
+    App, AsyncApp, Bounds, Focusable, Window, WindowBounds, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
 use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 
 use crate::editor::{self, Editor, Recovery};
+use crate::startup::Startup;
 use crate::{bench, smoke};
 
 /// How long a launch waits for the running process to open its file.
@@ -25,28 +27,30 @@ pub struct Start {
     pub steps: Option<Vec<smoke::Step>>,
     pub bench: Option<bench::Bench>,
     pub outcome: smoke::Outcome,
+    /// Until the window is there.
+    pub startup: Rc<RefCell<Option<Startup>>>,
     pub requests: Requests,
 }
 
 /// Becomes the running process of this installation, or hands `file` to the
-/// one that runs: then None, and this launch is done. A `driven` launch, of
-/// the smoke suite or the benchmark, is about its own process, so it never
-/// hands over.
+/// one that runs: then None, and this launch is done. A launch about its
+/// `own_process`, as in safe mode, of the smoke suite or of the benchmark,
+/// never hands over.
 ///
 /// # Errors
 ///
 /// Fails when the file could not be opened there, and when nothing tells
 /// whether it was. Such a launch must not run: a second process would not
 /// know of the first one's edits.
-pub fn claim(file: Option<&Path>, driven: bool) -> Result<Option<Requests>, String> {
+pub fn claim(file: Option<&Path>, own_process: bool) -> Result<Option<Requests>, String> {
     let endpoint = installation()
         .and_then(|folder| Endpoint::of(&folder))
         .map_err(|error| format!("cannot find the installation: {error}"))?;
-    let server = if driven {
+    let server = if own_process {
         endpoint
             .claim()
             .map_err(|error| error.to_string())?
-            .ok_or("Pleat already runs from this installation")?
+            .ok_or("Pleat already runs from this installation: close it first")?
     } else {
         let files: Vec<PathBuf> = file.map(Path::to_path_buf).into_iter().collect();
         match endpoint.launch(&files, LIMIT) {
@@ -91,12 +95,14 @@ pub fn open_first_window(
         steps,
         bench,
         outcome,
+        startup,
         requests,
     } = start;
     let opening = open_window(document, path, Recovery::start(), bench, cx);
     cx.spawn(async move |cx| {
         let result = match opening.await {
             Ok(handle) => handle.update(cx, |_, window, cx| {
+                ready_when_drawn(Rc::clone(&startup), window);
                 if let Some(steps) = steps {
                     smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
                 }
@@ -104,6 +110,9 @@ pub fn open_first_window(
             Err(error) => Err(error),
         };
         if let Err(error) = result {
+            if let Some(startup) = startup.take() {
+                startup.failed();
+            }
             *outcome.borrow_mut() = Some(Err(format!("cannot open the window: {error:#}")));
             cx.update(|cx| cx.quit());
             return;
@@ -117,6 +126,18 @@ pub fn open_first_window(
     })
     .detach();
     cx.activate(true);
+}
+
+/// Ends the start when the window has drawn a frame.
+fn ready_when_drawn(startup: Rc<RefCell<Option<Startup>>>, window: &Window) {
+    window.on_next_frame(move |window, _| {
+        if window.frames_drawn() == 0 {
+            window.refresh();
+            ready_when_drawn(startup, window);
+        } else if let Some(startup) = startup.take() {
+            startup.ready();
+        }
+    });
 }
 
 /// Opens a window that shows `document`.

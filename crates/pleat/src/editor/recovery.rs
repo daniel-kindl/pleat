@@ -64,7 +64,7 @@ impl Recovery {
     }
 
     fn open(with_offers: bool) -> Self {
-        let root = match store_root() {
+        let root = match crate::data::path(DIRECTORY_ENV, "recovery") {
             Ok(root) => root,
             Err(error) => return Self::off(format!("Recovery is off: {error}")),
         };
@@ -120,23 +120,6 @@ impl Recovery {
             saved: None,
         }
     }
-}
-
-/// `data/recovery` in the installation directory (spec R-001 and D-004),
-/// unless [`DIRECTORY_ENV`] names another folder.
-fn store_root() -> io::Result<PathBuf> {
-    if let Some(folder) = std::env::var_os(DIRECTORY_ENV) {
-        if folder.is_empty() {
-            // Not the working folder: a store there would be written anywhere.
-            return Err(io::Error::other(format!("{DIRECTORY_ENV} is empty")));
-        }
-        return Ok(PathBuf::from(folder));
-    }
-    let program = std::env::current_exe()?;
-    let installation = program
-        .parent()
-        .ok_or_else(|| io::Error::other("the program's folder is unknown"))?;
-    Ok(installation.join("data").join("recovery"))
 }
 
 /// What a checkpoint's outcome does to the warning.

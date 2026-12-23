@@ -26,7 +26,8 @@ pub fn shared(cx: &mut App) -> Result<Quarantine, String> {
     if let Some(shared) = cx.try_global::<Shared>() {
         return Ok(shared.quarantine.clone());
     }
-    let file = file().map_err(|error| format!("Plugins are off: {error}"))?;
+    let file = crate::data::path(FILE_ENV, "quarantine.toml")
+        .map_err(|error| format!("Plugins are off: {error}"))?;
     let quarantine = read(&file)
         .map_err(|error| format!("Plugins are off: cannot read {}: {error}", file.display()))?;
     cx.set_global(Shared {
@@ -42,20 +43,6 @@ pub fn save(cx: &App) -> Result<(), String> {
         return Ok(());
     };
     write(file, quarantine).map_err(|error| format!("cannot write {}: {error}", file.display()))
-}
-
-fn file() -> io::Result<PathBuf> {
-    if let Some(file) = std::env::var_os(FILE_ENV) {
-        if file.is_empty() {
-            return Err(io::Error::other(format!("{FILE_ENV} is empty")));
-        }
-        return Ok(PathBuf::from(file));
-    }
-    let program = std::env::current_exe()?;
-    let installation = program
-        .parent()
-        .ok_or_else(|| io::Error::other("the program's folder is unknown"))?;
-    Ok(installation.join("data").join("quarantine.toml"))
 }
 
 fn read(file: &Path) -> Result<Quarantine, String> {

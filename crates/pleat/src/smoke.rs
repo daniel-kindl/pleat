@@ -126,6 +126,13 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     });
 }
 
+/// Ends the process as a crash does. A script whose first step is `crash`
+/// does it before the window opens.
+pub fn crash() -> ! {
+    eprintln!("smoke: crashing on purpose");
+    std::process::abort();
+}
+
 /// Ends the run with `message`.
 fn fail(outcome: &Outcome, message: String, cx: &App) {
     *outcome.borrow_mut() = Some(Err(message));
@@ -164,7 +171,7 @@ fn expect_top_line(run: &Run, expected: usize, cx: &App) -> Result<(), String> {
 /// Checks the status line or whether the text changed.
 fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
     let editor = run.editor.read(cx);
-    let status = editor.status();
+    let status = editor.status(cx);
     let passed = match step {
         Step::ExpectStatus(text) => status.contains(text.as_str()),
         Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
@@ -297,8 +304,7 @@ fn perform_recovery_step(
         }
         Step::Blur => window.blur(cx),
         Step::Crash => {
-            eprintln!("smoke: crashing on purpose");
-            std::process::abort();
+            crash();
         }
         _ => return Ok(wait(run, step, cx)),
     }
@@ -405,12 +411,12 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
                 .map_err(|error| format!("cannot delete {}: {error}", file.display()))?;
         }
         Step::WaitForStatus(text) => {
-            if !run.editor.read(cx).status().contains(text.as_str()) {
+            if !run.editor.read(cx).status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);
             }
         }
         Step::WaitForStatusNot(text) => {
-            if run.editor.read(cx).status().contains(text.as_str()) {
+            if run.editor.read(cx).status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);
             }
         }
@@ -460,7 +466,7 @@ fn perform_window_step(
             }
         }
         Step::WaitForOtherStatus(text) => {
-            if !other_editor(window, cx)?.status().contains(text.as_str()) {
+            if !other_editor(window, cx)?.status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);
             }
         }

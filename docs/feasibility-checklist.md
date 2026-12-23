@@ -37,6 +37,7 @@ and Windows:
 | Ctrl+Shift+S | Save as, through the platform's save dialog |
 | F5 | Run the sample plugin on the selection (item 10) |
 | F6 | Reopen the file with the next encoding (UTF-8, UTF-16LE, UTF-16BE, Windows-1252, Shift_JIS, GB18030, EUC-KR); refused with unsaved edits |
+| F7, Shift+F7 | After two failed starts, when Pleat offers safe mode: keep plugins off, or turn them on |
 | F8 | After a save the file's encoding cannot represent: save there as UTF-8 without a BOM. Does nothing once another message replaced the offer |
 | Esc | Dismiss the offer in the status line |
 | F9 | Recover the edits a crashed session left, offered in the status line at launch; refused with unsaved edits |

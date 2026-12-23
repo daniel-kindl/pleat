@@ -1,0 +1,16 @@
+# The user accepts the offer of safe mode (plan increment 10d, R-022).
+
+key f7
+expect-status-not Pleat failed to start twice
+expect-status Safe mode: plugins are off
+key shift-end
+key f5
+expect-status The plugin did not run: plugins are off
+expect-start abc
+# There is no offer left to answer.
+key shift-f7
+expect-status Safe mode: plugins are off
+key left
+type x
+key ctrl-s
+close

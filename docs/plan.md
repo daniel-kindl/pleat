@@ -334,7 +334,12 @@ Verification: `cargo test -p pleat-plugins`; the smoke cases `plugin-quarantine`
 Needs OK: none, unless a gate grows by more than 5 %.
 
 #### 10d. Safe mode after two failed starts (R-022)
-One line until it is next: a sentinel in `data/` counts the starts that did not reach a ready window; after two, the next start offers safe mode, and `--safe-mode` loads no optional plugin and changes no configuration. Only `crates/pleat` changes, so it can go in parallel with 10b and 10c. A smoke case that kills Pleat must not leave a sentinel for the next one.
+Depends on: 10c, only for the files that both change
+Tests first: two starts that crash before the window has drawn a frame make the next one offer safe mode; one does not, and neither does a crash after that. A start that ends early, because the file to open cannot be read, changes nothing. Until the user chooses, no plugin runs. `--safe-mode` runs none, and editing works.
+Work: `data/startup` gets one byte for each start, and is removed when the first window has drawn a frame. The offer is in the status line: F7 keeps plugins off, Shift+F7 turns them on. The answer is for all windows of this Pleat. With `--safe-mode`, a launch does not hand its file to a running Pleat, which may have plugins: it fails and says so. A read-only installation cannot count, and starts as before.
+Not in 10d: eager plugins, which come with the configuration (12). They must start after the offer is answered and before a start counts as ready, or a plugin that crashes Pleat as it starts is not found.
+Verification: `cargo test -p pleat`; the smoke cases `safe-mode`, `safe-mode-refused`, `safe-mode-accepted` and `safe-mode-not-offered`; every other smoke case, whose start must not count as failed; the Windows gate on the notebook.
+Needs OK: none.
 
 #### 10e. Plugins publish and receive events (R-018)
 One line until it is next: subscriptions and published events are staged like edits, and the host delivers them in order after the publishing call returned.

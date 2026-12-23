@@ -1,0 +1,8 @@
+# One failed start is not enough for the offer (plan increment 10d, R-022).
+
+expect-status-not plugins are off
+key shift-end
+key f5
+expect-start ABC
+key ctrl-s
+close
