@@ -37,7 +37,7 @@ use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
 use autosave::AutosaveState;
 use external::External;
-pub use recovery::{Recovery, close_at_quit};
+pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
 pub use windows::window_showing;
 

@@ -123,6 +123,7 @@ pub enum Step {
     SaveAs(String),
     Signal(String),
     Close,
+    Quit,
     Crash,
 }
 
@@ -176,6 +177,7 @@ impl fmt::Display for Step {
             Self::SaveAs(path) => write!(formatter, "save-as {path}"),
             Self::Signal(text) => write!(formatter, "signal {text}"),
             Self::Close => write!(formatter, "close"),
+            Self::Quit => write!(formatter, "quit"),
             Self::Crash => write!(formatter, "crash"),
         }
     }
@@ -196,8 +198,8 @@ impl fmt::Display for ParseError {
     }
 }
 
-/// Parses a smoke script. The script must end with `close` or `crash`, and
-/// neither may appear before the end.
+/// Parses a smoke script. The script must end with `close`, `quit` or `crash`,
+/// and none of them may appear before the end.
 pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     let mut steps = Vec::new();
     let mut last_line = 0;
@@ -209,7 +211,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             continue;
         }
         let error = |message: String| ParseError { line, message };
-        if let Some(last @ (Step::Close | Step::Crash)) = steps.last() {
+        if let Some(last @ (Step::Close | Step::Quit | Step::Crash)) = steps.last() {
             return Err(error(format!("a step after {last}")));
         }
         let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
@@ -291,10 +293,10 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
         };
         steps.push(step);
     }
-    if !matches!(steps.last(), Some(Step::Close | Step::Crash)) {
+    if !matches!(steps.last(), Some(Step::Close | Step::Quit | Step::Crash)) {
         return Err(ParseError {
             line: last_line,
-            message: "the script must end with close or crash".to_owned(),
+            message: "the script must end with close, quit or crash".to_owned(),
         });
     }
     Ok(steps)
@@ -357,6 +359,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "blur" => Step::Blur,
         "delete-file" => Step::DeleteFile,
         "close" => Step::Close,
+        "quit" => Step::Quit,
         "crash" => Step::Crash,
         _ => return None,
     })
@@ -467,8 +470,12 @@ mod tests {
                 "resize needs a width and a height, got \"0 10\"",
             ),
             ("close\nkey a", 2, "a step after close"),
-            ("key a\n", 1, "the script must end with close or crash"),
-            ("", 0, "the script must end with close or crash"),
+            (
+                "key a\n",
+                1,
+                "the script must end with close, quit or crash",
+            ),
+            ("", 0, "the script must end with close, quit or crash"),
             ("crash\nclose", 2, "a step after crash"),
             (
                 "wait soon\nclose",

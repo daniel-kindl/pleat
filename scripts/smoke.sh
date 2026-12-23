@@ -380,6 +380,19 @@ crash_run() {
   fi
 }
 
+# Runs a script that ends with quit. Usage: quit_run <script> <store> <file>
+quit_run() {
+  local status=0
+  PLEAT_STARTUP_FILE=$(native_path "$work/startup-quit") \
+    PLEAT_RECOVERY_DIR=$(native_path "$2") PLEAT_SMOKE_SCRIPT=$1 \
+    timeout 180 "$binary" "$3" >"$1.log" 2>&1 || status=$?
+  cat "$1.log"
+  if ((status != 0)); then
+    echo "smoke: FAIL ($(basename "$1" .script)): pleat exited with status $status" >&2
+    exit 1
+  fi
+}
+
 # Ends pleat as a crash does, before its window opens. The start is counted in
 # the file <startup>. Usage: crash_start <startup>
 crash_start() {
@@ -402,6 +415,37 @@ printf 'original text\n' >"$work/recover.txt"
 cp "$work/recover.txt" "$work/recover-expected.txt"
 crash_run crash "$work/recovery-kill" "$work/recover.txt" 'type edited \nwait 6000\ncrash\n'
 store=$work/recovery-kill run_case recover "$work/recover.txt" "$work/recover-expected.txt" "$here/../tests/smoke/recover.script"
+
+# Pleat may have to quit while a window has unsaved edits, as when the user
+# signs out of Windows: the next launch offers them, also the ones typed just
+# before (R-009). A window without edits leaves nothing.
+printf 'original text\n' >"$work/quit.txt"
+cp "$work/quit.txt" "$work/quit-expected.txt"
+printf 'compositor %s\ntype edited \nquit\n' "$compositor" >"$work/quit.script"
+quit_run "$work/quit.script" "$work/recovery-quit" "$work/quit.txt"
+store=$work/recovery-quit run_case quit-recover "$work/quit.txt" "$work/quit-expected.txt" "$here/../tests/smoke/quit-recover.script"
+printf 'compositor %s\nquit\n' "$compositor" >"$work/quit-clean.script"
+quit_run "$work/quit-clean.script" "$work/recovery-quit-clean" "$work/quit.txt"
+check_closed "$work/recovery-quit-clean" quit-clean
+
+# The same through the messages that Windows sends when the user signs out.
+if [[ $compositor == Windows ]]; then
+  cp "$work/quit.txt" "$work/sign-out.txt"
+  printf 'compositor Windows\ntype edited \nsignal ready\nwait 60000\nclose\n' >"$work/sign-out.script"
+  : >"$work/sign-out.script.log"
+  {
+    wait_for_signal "$work/sign-out.script.log" ready
+    powershell.exe -NoProfile -ExecutionPolicy Bypass \
+      -File "$(cygpath -w "$here/end-session.ps1")" "$(cygpath -w "$binary")"
+  } &
+  sender=$!
+  quit_run "$work/sign-out.script" "$work/recovery-sign-out" "$work/sign-out.txt"
+  if ! wait "$sender"; then
+    echo "smoke: FAIL (sign-out): the messages were not sent" >&2
+    exit 1
+  fi
+  store=$work/recovery-sign-out run_case sign-out-recover "$work/sign-out.txt" "$work/quit-expected.txt" "$here/../tests/smoke/quit-recover.script"
+fi
 
 # Losing the focus checkpoints the edits at once; they stay unsaved.
 printf 'focus\n' >"$work/focus-loss.txt"
