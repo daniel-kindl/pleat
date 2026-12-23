@@ -104,10 +104,8 @@ impl Kept {
         };
         // The user discarded or saved the documents shown before. A task that
         // removes their checkpoints may still wait for the store.
-        for earlier in 1..self.document.0 {
-            if let Err(error) = store.forget(DocumentId(earlier), u64::MAX) {
-                eprintln!("pleat: cannot remove a recovery checkpoint: {error}");
-            }
+        if let Err(error) = store.forget_before(self.document) {
+            eprintln!("pleat: cannot remove a recovery checkpoint: {error}");
         }
         match store.checkpoint(self.document, self.revision, self.checkpoint) {
             // Stale: this text has its checkpoint already.
@@ -836,14 +834,15 @@ mod tests {
             let mut store = lock(store);
             let store = store.as_mut().ok_or(io::ErrorKind::NotFound)?;
             store.checkpoint(DocumentId(1), 1, checkpoint("discarded"))?;
-            store.checkpoint(DocumentId(2), 1, checkpoint("older"))?;
+            store.checkpoint(DocumentId(2), 1, checkpoint("discarded too"))?;
+            store.checkpoint(DocumentId(3), 1, checkpoint("older"))?;
         }
         let mut sessions = Sessions::default();
         sessions.add(Arc::clone(&edited));
         sessions.add(clean);
         let kept = Kept {
             store: edited,
-            document: DocumentId(2),
+            document: DocumentId(3),
             revision: 2,
             checkpoint: checkpoint("latest"),
         };

@@ -370,6 +370,23 @@ impl Store {
         remove_document(&self.session, id, revision)
     }
 
+    /// The documents before `document` were saved or closed without saving:
+    /// all their checkpoints are removed, in one pass over the session.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a checkpoint cannot be removed. The others are gone.
+    pub fn forget_before(&mut self, document: DocumentId) -> io::Result<()> {
+        self.unprotected.retain(|&id| id >= document.0);
+        let mut result = Ok(());
+        for (found, _, file) in checkpoints_in(&self.session)? {
+            if found < document.0 {
+                result = result.and(remove_if_present(&file));
+            }
+        }
+        result
+    }
+
     /// Makes the orphan's checkpoint the one of `document` at `revision` in
     /// this session, by moving it: a recovered document takes no second
     /// copy's space. The crashed session's other checkpoints of it go.
