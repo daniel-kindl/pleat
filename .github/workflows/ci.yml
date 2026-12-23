@@ -128,6 +128,7 @@ jobs:
         run: |
           cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
           cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/lines.wasm
+          scripts/build-example.sh target/release/sdk.wasm
           cargo run --locked -p pleat-plugins --example sample-native -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
 
       # AC-047: another user gets nothing through the single-instance
@@ -161,6 +162,7 @@ jobs:
             target/release/pleat
             target/release/uppercase.wasm
             target/release/lines.wasm
+            target/release/sdk.wasm
             target/release/uppercase.so
             target/release/pleat-bench
             target/release/pleat-fixtures

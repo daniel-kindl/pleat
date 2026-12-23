@@ -6,7 +6,9 @@ use pleat_plugin_api::{Refusal, Status, invoke};
 use semver::{Version, VersionReq};
 
 use crate::call::{Answer, ServiceCall, Transaction, wrapped_room};
-use crate::{Plugin, PluginError, PluginHost, Problem, Service, State, Trigger, json, next};
+use crate::{
+    Plugin, PluginError, PluginHost, Problem, Restart, Service, State, Trigger, json, next,
+};
 
 /// The most service calls inside each other (section 6 of the ABI document).
 const MAX_NESTED_CALLS: usize = 8;
@@ -31,8 +33,12 @@ impl PluginHost {
     pub(crate) fn service_count(&self) -> usize {
         let plugins = self.plugins.iter();
         let count = |plugin: &Plugin| {
-            let active = plugin.active();
-            active.map_or(plugin.manifest.services.len(), |a| a.services.len())
+            let services = match &plugin.state {
+                State::Active(active) => &active.services,
+                _ if plugin.restart == Restart::Now => &plugin.stopped_services,
+                _ => &plugin.manifest.services,
+            };
+            services.len()
         };
         self.service_handles.len() + plugins.map(count).sum::<usize>()
     }
@@ -53,6 +59,7 @@ impl PluginHost {
             }
             let services = match &plugin.state {
                 State::Active(active) => &active.services,
+                State::Ready(_) if plugin.restart == Restart::Now => &plugin.stopped_services,
                 State::Ready(_) | State::Failed(_) if plugin.answers(Trigger::Service(id)) => {
                     &plugin.manifest.services
                 }

@@ -50,10 +50,11 @@
 //! The complete example is in `examples/rust-plugin`.
 //!
 //! A panic ends the call in which it happens, and none of its effects happen.
-//! It can leave the plugin half changed, so every later call fails until Pleat
-//! starts again. The same holds for a WASM module that uses up a limit in the
-//! middle of a call. A native library that is built with `panic = "abort"`
-//! ends Pleat instead.
+//! It can leave the plugin half changed. Pleat starts a WASM plugin anew then,
+//! also after it used up a limit: `activate` runs again, in a new instance
+//! that knows nothing of the old one, and `deactivate` does not run. A native
+//! library cannot start anew, so every later call fails until Pleat starts
+//! again; one that is built with `panic = "abort"` ends Pleat instead.
 
 mod binding;
 mod export;

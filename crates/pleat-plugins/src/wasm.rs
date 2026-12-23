@@ -2,7 +2,9 @@
 //! [`Runtime`] trait. It checks every offset and length against the plugin's
 //! memory, enforces the limits of R-014 and leaves the rest to [`Call`].
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use pleat_plugin_api::{MAX_ERROR_LENGTH, MAX_LOG_LENGTH, Refusal, Status};
 use wasmi::{
@@ -13,7 +15,7 @@ use wasmi::{
 
 use crate::call::{Answer, Call, fuel_for, stale_call};
 use crate::limits::{Limit, Limits};
-use crate::{Function, PluginError, Program, Runtime, Stop};
+use crate::{Code, Function, PluginError, Program, Runtime, Stop};
 
 /// The only module a plugin may import from.
 const HOST_MODULE: &str = "pleat_v1";
@@ -29,7 +31,7 @@ const FUEL_PER_CALL: u64 = 100;
 pub struct WasmiRuntime {
     engine: Option<Engine>,
     engines_created: usize,
-    stores_created: usize,
+    stores_created: Rc<Cell<usize>>,
 }
 
 impl WasmiRuntime {
@@ -50,11 +52,38 @@ impl WasmiRuntime {
 }
 
 impl Runtime for WasmiRuntime {
-    fn load(&mut self, wasm: &[u8], limits: Limits) -> Result<Box<dyn Program>, PluginError> {
-        let load_error = |error: Error| PluginError::Load(error.to_string());
-        let module = Module::new(self.engine(), wasm).map_err(load_error)?;
-        self.stores_created += 1;
-        let mut store = Store::new(self.engine(), State::new(limits));
+    fn compile(&mut self, wasm: &[u8]) -> Result<Rc<dyn Code>, PluginError> {
+        let module = Module::new(self.engine(), wasm).map_err(|error| load_error(&error))?;
+        Ok(Rc::new(Compiled {
+            module,
+            stores_created: Rc::clone(&self.stores_created),
+        }))
+    }
+
+    fn engines_created(&self) -> usize {
+        self.engines_created
+    }
+
+    fn stores_created(&self) -> usize {
+        self.stores_created.get()
+    }
+}
+
+fn load_error(error: &Error) -> PluginError {
+    PluginError::Load(error.to_string())
+}
+
+/// A module, and the runtime's count of stores.
+struct Compiled {
+    module: Module,
+    stores_created: Rc<Cell<usize>>,
+}
+
+impl Code for Compiled {
+    fn load(&self, limits: Limits) -> Result<Box<dyn Program>, PluginError> {
+        let module = &self.module;
+        self.stores_created.set(self.stores_created.get() + 1);
+        let mut store = Store::new(module.engine(), State::new(limits));
         store.limiter(|state| &mut state.usage);
         let functions = host_functions(&mut store);
         let mut imports = Vec::new();
@@ -78,9 +107,9 @@ impl Runtime for WasmiRuntime {
             })?;
             imports.push(Extern::Func(function));
         }
-        let instance = Instance::new(&mut store, &module, &imports).map_err(|error| {
+        let instance = Instance::new(&mut store, module, &imports).map_err(|error| {
             let exhausted = store.data().usage.exhausted;
-            exhausted.map_or_else(|| load_error(error), PluginError::Limit)
+            exhausted.map_or_else(|| load_error(&error), PluginError::Limit)
         })?;
         let memory = instance
             .get_memory(&store, "memory")
@@ -102,14 +131,6 @@ impl Runtime for WasmiRuntime {
             deactivate,
             invoke,
         }))
-    }
-
-    fn engines_created(&self) -> usize {
-        self.engines_created
-    }
-
-    fn stores_created(&self) -> usize {
-        self.stores_created
     }
 }
 

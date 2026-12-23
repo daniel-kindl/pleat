@@ -30,8 +30,7 @@ use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::{
-    Grants, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine,
-    Settings,
+    Diagnostic, Grants, Limits, Mode, PluginFile, PluginHost, Policy, Problem, Quarantine, Settings,
 };
 
 use crate::caret::{LineGeometry, shaping_text};
@@ -298,6 +297,27 @@ pub struct Editor {
     /// Set in the window that shows the file as it is on disk, for Compare:
     /// edits and saves are refused.
     comparison: bool,
+}
+
+/// What a message about a failure adds when a plugin does not run any more, as
+/// the `new` diagnostics say, but not what it has `said` already.
+fn plugin_state(new: &[Diagnostic], said: &str) -> String {
+    let mut problems = new.iter().map(|diagnostic| &diagnostic.problem);
+    if problems.clone().any(|p| *p == Problem::Quarantined) {
+        let disabled = said.contains(&Problem::Quarantined.to_string());
+        let state = if disabled { "" } else { ". It is now disabled" };
+        return state.to_owned();
+    }
+    let restart = problems.find_map(|problem| match problem {
+        Problem::Restart(error) => Some((problem.to_string(), error.to_string())),
+        _ => None,
+    });
+    match restart {
+        Some((problem, _)) if said.contains(&problem) => String::new(),
+        Some((_, error)) if said.contains(&error) => ". It did not start again".to_owned(),
+        Some((_, error)) => format!(". It did not start again: {error}"),
+        None => String::new(),
+    }
 }
 
 /// The status line: the position, then the recovery notice, which stays
@@ -1104,17 +1124,14 @@ impl Editor {
         let revision = self.buffer.revision();
         let result = host.run_command(SAMPLE_COMMAND, &mut self.buffer);
         self.plugins = Some(host);
-        let said = result == Err(PluginError::Quarantined);
-        let failure = self.after_plugins(known, revision, said, window, cx);
-        match result {
-            Ok(()) => {
-                self.text_changed(window, cx);
-                self.status = "Ran the sample plugin".into();
-            }
-            Err(error) => {
-                let message = format!("The sample plugin failed: {error}{failure}");
-                self.report(message, cx);
-            }
+        let said = result.as_ref().err().map(ToString::to_string);
+        let said = said.unwrap_or_default();
+        let failure = self.after_plugins(known, revision, &said, window, cx);
+        if result.is_ok() {
+            self.text_changed(window, cx);
+            self.status = "Ran the sample plugin".into();
+        } else {
+            self.report(format!("The sample plugin failed: {said}{failure}"), cx);
         }
     }
 
@@ -1136,12 +1153,12 @@ impl Editor {
     /// Follows a call of the host, which had `known` diagnostics before it,
     /// when the text had `revision`: the text and the panel are up to date,
     /// and a newly disabled plugin is kept so. Returns what a message about
-    /// a failure adds, unless it has `said` that the plugin is disabled.
+    /// a failure adds to what it has `said`.
     fn after_plugins(
         &mut self,
         known: usize,
         revision: u64,
-        said: bool,
+        said: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> String {
@@ -1149,25 +1166,18 @@ impl Editor {
             .plugins
             .as_ref()
             .map_or(&[][..], |host| &host.diagnostics()[known..]);
-        let disabled = new
-            .iter()
-            .any(|diagnostic| diagnostic.problem == Problem::Quarantined);
+        let state = plugin_state(new, said);
         // Also after a call that failed: an event may have edited the text.
         if self.buffer.revision() != revision {
             self.text_changed(window, cx);
         }
         self.sync_panel(cx);
-        let disabled = if disabled && !said {
-            ". It is now disabled"
-        } else {
-            ""
-        };
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| {
                 format!(". Pleat cannot keep it disabled after a restart: {error}")
             });
-        format!("{disabled}{unsaved}")
+        format!("{state}{unsaved}")
     }
 
     fn on_mouse_down(
@@ -2039,7 +2049,40 @@ mod tests {
 
     use std::io;
 
-    use super::{horizontal_scroll, load, read_file, status_text};
+    use pleat_plugins::{Diagnostic, PluginError, Problem};
+
+    use super::{horizontal_scroll, load, plugin_state, read_file, status_text};
+
+    #[test]
+    fn a_failure_says_that_the_plugin_does_not_run_any_more() {
+        let new = |problem| Diagnostic {
+            plugin: "example.upper".to_owned(),
+            problem,
+        };
+        let trap = || PluginError::Trap("reason".to_owned());
+        let restart = new(Problem::Restart(trap()));
+        assert_eq!(plugin_state(&[], ""), "");
+        // The message has this one.
+        assert_eq!(plugin_state(&[new(Problem::Start(trap()))], ""), "");
+        assert_eq!(
+            plugin_state(&[new(Problem::Quarantined), restart.clone()], "a"),
+            ". It is now disabled"
+        );
+        let said = PluginError::Quarantined.to_string();
+        assert_eq!(
+            plugin_state(&[restart.clone(), new(Problem::Quarantined)], &said),
+            ""
+        );
+        // No reason twice.
+        let restart = [restart];
+        let reason = trap().to_string();
+        assert_eq!(
+            plugin_state(&restart, "a"),
+            format!(". It did not start again: {reason}")
+        );
+        assert_eq!(plugin_state(&restart, &reason), ". It did not start again");
+        assert_eq!(plugin_state(&restart, &restart[0].problem.to_string()), "");
+    }
 
     #[test]
     fn a_message_never_replaces_the_recovery_notice() {

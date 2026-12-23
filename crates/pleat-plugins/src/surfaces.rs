@@ -159,7 +159,8 @@ impl PluginHost {
     ///
     /// # Errors
     ///
-    /// A [`PluginError`]; the surface shows what it did before.
+    /// A [`PluginError`]; the surface shows what it did before, or nothing if
+    /// the plugin had to start anew.
     pub fn render_surface(
         &mut self,
         id: &str,
@@ -181,8 +182,8 @@ impl PluginHost {
         (width, height): (u32, u32),
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
-        // Another window's host may have put its plugin in quarantine.
-        self.stop_quarantined();
+        self.begin();
+        self.settle();
         let handles = &mut self.next_handle;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, rendering, active)) = plugins.find_map(|(index, plugin)| {
@@ -223,7 +224,7 @@ impl PluginHost {
     /// Shows the trees that a successful call staged.
     pub(crate) fn show(&mut self, trees: Vec<(usize, StagedTree)>) {
         for (index, staged) in trees {
-            let Some(active) = self.plugins[index].active_mut() else {
+            let Some(active) = self.active_mut(index) else {
                 continue;
             };
             let mut surfaces = active.surfaces.iter_mut();

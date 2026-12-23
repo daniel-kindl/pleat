@@ -348,6 +348,8 @@ fn the_spans_cost_fuel() {
                 assert_eq!(result, Err(PluginError::Limit(Limit::Fuel(fuel))));
             }
         }
+        // It starts anew after each but the last.
+        assert_eq!(host.stores_created(), if enough { 1 } else { 3 });
         // It counts, as in a request.
         let quarantined = [(UPPER, &Problem::Quarantined)];
         assert_eq!(problems(&host), quarantined[usize::from(enough)..]);
