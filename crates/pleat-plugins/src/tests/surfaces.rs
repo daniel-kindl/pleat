@@ -1,0 +1,852 @@
+//! R-016, R-017: a plugin describes panels and surfaces.
+
+use std::fmt::Write as _;
+
+use pleat_kernel::Buffer;
+
+use super::events::{Code, grants_but, host_with, problems, started};
+use super::services::{KNOW, OK, edit, ignore};
+use super::{RUN, abc, named_files, trusted};
+use crate::{
+    ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
+    Quarantine, RenderReason, Settings, Status, SurfaceKind, Tree,
+};
+
+const UPPER: &str = "example.upper";
+const A: &str = "example.aaaaa";
+const PANEL: &str = "example.upper.panel";
+/// Bound to the document.
+const VIEW: &str = "example.upper.aview";
+const SERVICE: &str = "example.aaaaa.echo";
+const REGISTER: u32 = 0x0201;
+const ROOT: u32 = u32::MAX;
+/// Where the trees are, and where the handles of the two surfaces are kept.
+const TREE: usize = 14_000;
+const OTHER: usize = 16_000;
+const PANEL_HANDLE: usize = 7_400;
+const VIEW_HANDLE: usize = 7_408;
+
+/// The kind, the parent, the value, the style and the text of a node.
+type Raw<'a> = (u32, u32, u32, u32, &'a str);
+
+/// A tree without a surface and a document.
+fn record(nodes: &[Raw<'_>]) -> Vec<u8> {
+    let int = |value: usize| u32::try_from(value).unwrap_or(0).to_le_bytes();
+    let mut text = 48 + nodes.len() * 24;
+    let size = text + nodes.iter().map(|node| node.4.len()).sum::<usize>();
+    let mut bytes = b"PRND\x01\0\0\0".to_vec();
+    bytes.extend(int(size));
+    bytes.extend([0; 28]);
+    bytes.extend(int(nodes.len()));
+    bytes.extend([0; 4]);
+    for (kind, parent, value, style, words) in nodes {
+        for int in [*kind, *parent, *style, *value] {
+            bytes.extend(int.to_le_bytes());
+        }
+        bytes.extend(int(if words.is_empty() { 0 } else { text }));
+        bytes.extend(int(words.len()));
+        text += words.len();
+    }
+    for node in nodes {
+        bytes.extend(node.4.as_bytes());
+    }
+    bytes
+}
+
+/// A tree of one text.
+fn word(text: &str) -> Vec<u8> {
+    record(&[(3, ROOT, 0, 0, text)])
+}
+
+/// The same as the host shows it.
+fn shown(revision: Option<u64>, text: &str) -> Tree {
+    Tree {
+        revision,
+        nodes: vec![Node {
+            kind: NodeKind::Text,
+            parent: None,
+            style: 0,
+            text: text.to_owned(),
+        }],
+    }
+}
+
+impl Code {
+    fn bytes(&mut self, at: usize, bytes: &[u8]) {
+        let mut data = String::new();
+        for byte in bytes {
+            let _ = write!(data, "\\{byte:02x}");
+        }
+        let _ = writeln!(self.data, "(data (i32.const {at}) \"{data}\")");
+    }
+
+    /// Registers a panel or a surface and keeps its handle at `keep`.
+    fn surface(&mut self, keep: usize, input: &str) -> String {
+        self.request(REGISTER, input)
+            + "(drop (call $result_read (local.get $call) (i32.const 0) (i32.const 8000)
+                 (i32.const 100) (i32.const 1000)))"
+            + &hex(8_011, keep)
+    }
+}
+
+/// Puts the handle whose digits are at `from` at `to`.
+fn hex(from: usize, to: usize) -> String {
+    let mut code = format!("(i64.store (i32.const {to}) (i64.const 0))");
+    for at in from..from + 16 {
+        let digit = format!("(i64.load8_u (i32.const {at}))");
+        let _ = write!(
+            code,
+            "(i64.store (i32.const {to}) (i64.add
+               (i64.shl (i64.load (i32.const {to})) (i64.const 4))
+               (i64.sub {digit} (select (i64.const 87) (i64.const 48)
+                 (i64.gt_u {digit} (i64.const 57))))))"
+        );
+    }
+    code
+}
+
+fn input(point: &str, id: &str, more: &str) -> String {
+    format!(r#"{{"point":"{point}","id":"{id}","title":"T","styles":["text","code"]{more}}}"#)
+}
+
+/// A plugin with a panel and a surface that is bound to the document.
+fn plugin() -> Code {
+    let mut code = Code::default();
+    code.activate = code.surface(PANEL_HANDLE, &input("panel", PANEL, ""))
+        + &code.surface(
+            VIEW_HANDLE,
+            &input("surface", VIEW, r#","document_bound":true"#),
+        );
+    code
+}
+
+/// Makes the tree at `tree` one of the surface whose handle is at `handle`.
+fn aim(tree: usize, handle: usize) -> String {
+    format!(
+        "(i64.store (i32.const {}) (i64.load (i32.const {handle})))",
+        tree + 16
+    )
+}
+
+/// Makes the tree at `tree` one of the document of a command.
+fn bind(tree: usize) -> String {
+    format!(
+        "(drop (call $input_read (local.get $call) (i32.const 16)
+           (i32.const {}) (i32.const 16) (i32.const 1000)))",
+        tree + 24
+    )
+}
+
+fn store(at: usize, value: u64) -> String {
+    format!("(i64.store (i32.const {at}) (i64.const {value}))")
+}
+
+/// Sends the `length` bytes at `at` with `surface_update`.
+fn update(at: usize, length: usize) -> String {
+    format!(
+        "(global.set $status (call $request (local.get $call) (i32.const 0x0103)
+           (i32.const {at}) (i32.const {length}) (i32.const 1000)))
+         (if (global.get $status) (then (return (global.get $status))))\n"
+    )
+}
+
+fn write(at: usize, length: usize) -> String {
+    format!("(drop (call $output_write (local.get $call) (i32.const {at}) (i32.const {length})))")
+}
+
+fn tree<'a>(host: &'a PluginHost, id: &str) -> Option<&'a Tree> {
+    let surfaces = host.surfaces();
+    let surface = surfaces.into_iter().find(|surface| surface.id == id);
+    let surface = surface.unwrap_or_else(|| panic!("there is no surface {id}"));
+    surface.tree.as_ref()
+}
+
+fn failed(status: Status) -> PluginError {
+    PluginError::Failed {
+        status: status.code(),
+        message: String::new(),
+    }
+}
+
+fn open(host: &mut PluginHost, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+    host.render_surface(id, RenderReason::Open, (320, 200), buffer)
+}
+
+/// Makes the tree at [`TREE`] one of the view, whose `render` this is: the
+/// handle in its input, and `revision`.
+fn answer_view(length: usize, revision: u64) -> String {
+    let before =
+        r#"{"surface":"0000000000000000","reason":"open","width":320,"height":200,"document":""#;
+    format!(
+        "(drop (call $input_read (local.get $call) (i32.const {}) (i32.const 8000)
+           (i32.const 16) (i32.const 1000)))
+         {} {} {} {}",
+        before.len(),
+        hex(8_000, TREE + 24),
+        store(TREE + 32, revision),
+        aim(TREE, VIEW_HANDLE),
+        write(TREE, length)
+    )
+}
+
+#[test]
+fn a_command_shows_a_tree_on_a_panel() {
+    let mut code = plugin();
+    let nodes = [
+        (1, ROOT, 0, 0, ""),
+        (3, 0, 0, 1, "h\u{e9}"),
+        (4, 0, 2, 0, ""),
+        (8, 2, 0, 0, "a.png"),
+        (5, 0, 1, 0, ""),
+        (6, 4, 0, 0, ""),
+        (7, 5, 0, 1, ""),
+        (2, 6, 0, 0, ""),
+    ];
+    let first = record(&nodes);
+    code.bytes(TREE, &first);
+    code.bytes(OTHER, &word("second"));
+    code.command = format!(
+        "(if (i64.eqz (i64.load (i32.const 7000)))
+           (then (i64.store (i32.const 7000) (i64.const 1))
+             {} {} (return (i32.const 0))))
+         {} {}",
+        aim(TREE, PANEL_HANDLE),
+        update(TREE, first.len()),
+        aim(OTHER, PANEL_HANDLE),
+        update(OTHER, word("second").len())
+    );
+    let mut host = started(&[code.build(UPPER)]);
+    let surfaces = host.surfaces();
+    let [panel, view] = surfaces[..] else {
+        panic!("{surfaces:?}");
+    };
+    assert_eq!((panel.id.as_str(), panel.kind), (PANEL, SurfaceKind::Panel));
+    assert_eq!((view.id.as_str(), view.kind), (VIEW, SurfaceKind::Surface));
+    assert_eq!((panel.document_bound, view.document_bound), (false, true));
+    assert_eq!((panel.title.as_str(), &panel.tree), ("T", &None));
+    assert_eq!(panel.styles, ["text", "code"]);
+
+    let mut buffer = abc();
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    let node = |kind, parent, style, text: &str| Node {
+        kind,
+        parent,
+        style,
+        text: text.to_owned(),
+    };
+    let expected = Tree {
+        revision: None,
+        nodes: vec![
+            node(NodeKind::Column, None, 0, ""),
+            node(NodeKind::Text, Some(0), 1, "h\u{e9}"),
+            node(NodeKind::Border(2), Some(0), 0, ""),
+            node(NodeKind::Image(ImageFolder::Plugin), Some(2), 0, "a.png"),
+            node(NodeKind::Table(1), Some(0), 0, ""),
+            node(NodeKind::TableRow, Some(4), 0, ""),
+            node(NodeKind::TableCell, Some(5), 1, ""),
+            node(NodeKind::Row, Some(6), 0, ""),
+        ],
+    };
+    assert_eq!(tree(&host, PANEL), Some(&expected));
+    assert_eq!(tree(&host, VIEW), None);
+    // The next one replaces it.
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert_eq!(tree(&host, PANEL), Some(&shown(None, "second")));
+    assert_eq!(buffer.revision(), 0);
+    assert_eq!(host.diagnostics(), []);
+}
+
+#[test]
+fn a_plugin_shows_a_tree_as_it_starts() {
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    code.activate += &(aim(TREE, PANEL_HANDLE) + &update(TREE, word("hello").len()));
+    let host = started(&[code.build(UPPER)]);
+    assert_eq!(tree(&host, PANEL), Some(&shown(None, "hello")));
+
+    // There is no document yet, so no tree can be of one.
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    code.activate += &(store(TREE + 24, 1) + &store(TREE + 32, 1) + &aim(TREE, VIEW_HANDLE));
+    code.activate += &update(TREE, word("hello").len());
+    let mut host = host_with(&[code.build(UPPER)], &Quarantine::default(), |_| {
+        Limits::default()
+    });
+    host.start(&mut abc());
+    let stale = Problem::Start(failed(Status::StaleHandle));
+    assert_eq!(problems(&host), [(UPPER, &stale)]);
+    assert_eq!(host.surfaces().len(), 0);
+}
+
+/// Two trees in one batch, each of 74 bytes and so with 6 of padding.
+fn batch() -> Vec<u8> {
+    let mut batch = b"PBAT\x01\0\0\0".to_vec();
+    batch.extend(184_u64.to_le_bytes());
+    batch.extend(b"PRND\x02\0\0\0");
+    for text in ["ab", "cd"] {
+        batch.extend(word(text));
+        batch.extend([0; 6]);
+    }
+    batch
+}
+
+#[test]
+fn a_batch_shows_a_tree_on_each_surface_or_on_none() {
+    assert_eq!(batch().len(), 184);
+    let (first, second) = (TREE + 24, TREE + 104);
+    let both = aim(first, PANEL_HANDLE) + &aim(second, VIEW_HANDLE);
+    let twice = aim(first, PANEL_HANDLE) + &aim(second, PANEL_HANDLE);
+    // A style that the second surface does not have.
+    let style = both.clone() + &format!("(i32.store (i32.const {}) (i32.const 2))", second + 56);
+    for (change, status) in [
+        (both.clone(), None),
+        (twice, Some(Status::InvalidArgument)),
+        (style, Some(Status::InvalidArgument)),
+        (both + &store(second + 16, 99), Some(Status::StaleHandle)),
+    ] {
+        let mut code = plugin();
+        code.bytes(TREE, &batch());
+        // It names the item in the message, and the result is empty.
+        let says = "(then (drop (call $error_get (local.get $call) (i32.const 8000)
+              (i32.const 4000) (i32.const 1000)))
+            (drop (call $error_set (local.get $call) (i32.const 8000) (i32.const 7)))
+            (return (global.get $status)))";
+        let update = update(TREE, 184).replace("(then (return (global.get $status)))", says);
+        code.command =
+            change + &update + "(if (i32.load (i32.const 1000)) (then (return (i32.const 1))))";
+        let mut host = started(&[code.build(UPPER)]);
+        let result = host.run_command(RUN, &mut abc());
+        if let Some(status) = status {
+            let error = PluginError::Failed {
+                status: status.code(),
+                message: "item 1:".to_owned(),
+            };
+            assert_eq!(result, Err(error));
+            assert_eq!((tree(&host, PANEL), tree(&host, VIEW)), (None, None));
+        } else {
+            assert_eq!(result, Ok(()));
+            assert_eq!(tree(&host, PANEL), Some(&shown(None, "ab")));
+            assert_eq!(tree(&host, VIEW), Some(&shown(None, "cd")));
+        }
+    }
+}
+
+#[test]
+fn a_tree_that_names_something_else_changes_nothing() {
+    let length = word("new").len();
+    let style = format!("(i32.store (i32.const {}) (i32.const 2))", TREE + 56);
+    let bound = bind(TREE);
+    for (change, status) in [
+        (store(TREE + 16, 99), Status::StaleHandle),
+        (store(TREE + 16, 0), Status::StaleHandle),
+        (style.clone(), Status::InvalidArgument),
+        // The surface comes before its styles, and those before the document
+        // and the revision.
+        (store(TREE + 16, 99) + &style, Status::StaleHandle),
+        (
+            bound.clone() + &store(TREE + 24, 99) + &style,
+            Status::InvalidArgument,
+        ),
+        (
+            bound.clone() + &store(TREE + 24, 99) + &store(TREE + 32, 7),
+            Status::StaleHandle,
+        ),
+        (bound + &store(TREE + 32, 7), Status::StaleRevision),
+        // No tree at all.
+        (store(TREE, 0), Status::BadMagic),
+    ] {
+        let mut code = plugin();
+        code.bytes(OTHER, &word("old"));
+        code.bytes(TREE, &word("new"));
+        code.activate += &(aim(OTHER, PANEL_HANDLE) + &update(OTHER, length));
+        code.command = aim(TREE, PANEL_HANDLE) + &change + &update(TREE, length);
+        let mut host = started(&[code.build(UPPER)]);
+        assert_eq!(host.run_command(RUN, &mut abc()), Err(failed(status)));
+        assert_eq!(tree(&host, PANEL), Some(&shown(None, "old")), "{change}");
+    }
+}
+
+#[test]
+fn a_surface_belongs_to_its_plugin() {
+    let mut first = plugin();
+    first.bytes(TREE, &word("mine"));
+    // The handles count from 1: this tries all of the other plugin.
+    first.command = (1..20).fold(String::new(), |code, handle| {
+        code + &store(TREE + 16, handle) + &ignore(&update(TREE, word("mine").len()))
+    });
+    let mut second = plugin();
+    second.data = second.data.replace(UPPER, A);
+    let mut host = started(&[first.build(UPPER), second.build(A)]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    assert_eq!(tree(&host, PANEL), Some(&shown(None, "mine")));
+    assert_eq!(tree(&host, "example.aaaaa.panel"), None);
+    // And it goes with it.
+    host.disable(UPPER, &mut abc());
+    let left: Vec<_> = host.surfaces().iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(left, ["example.aaaaa.panel", "example.aaaaa.aview"]);
+}
+
+/// Section 8.8: a tree is of the text as it is after the commit.
+#[test]
+fn a_tree_and_an_edit_fit_together() {
+    let length = word("view").len();
+    let old = bind(TREE) + &aim(TREE, VIEW_HANDLE) + &update(TREE, length);
+    let new = bind(TREE) + &aim(TREE, VIEW_HANDLE) + &store(TREE + 32, 2) + &update(TREE, length);
+    let edit = KNOW.to_owned() + &edit(1, 'x');
+    let commit = |result: &Result<(), PluginError>| match result {
+        Err(PluginError::Commit(refusal)) => Some(refusal.status()),
+        Err(error) => panic!("{error}"),
+        Ok(()) => None,
+    };
+    for (command, revision) in [
+        (old.clone(), Some(0)),
+        (edit.clone() + &new, Some(1)),
+        // An edit after the tree, unless another tree follows.
+        (old.clone() + &edit, None),
+        (old + &edit + &new, Some(1)),
+    ] {
+        let mut code = plugin();
+        code.bytes(TREE, &word("view"));
+        code.command = command;
+        let mut host = started(&[code.build(UPPER)]);
+        let mut buffer = abc();
+        let result = host.run_command(RUN, &mut buffer);
+        let expected = revision.is_none().then_some(Status::StaleRevision);
+        assert_eq!(commit(&result), expected);
+        let view = revision.map(|_| shown(revision, "view"));
+        assert_eq!(tree(&host, VIEW), view.as_ref());
+        // The edit is gone too.
+        assert_eq!(buffer.revision(), revision.unwrap_or(0));
+        assert_eq!(buffer.text() == "xbc", revision == Some(1));
+        // Another document has nothing to do with this one.
+        host.close_document();
+        assert_eq!(tree(&host, VIEW), None);
+    }
+}
+
+#[test]
+fn a_tree_without_a_document_outlives_it() {
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    code.activate += &(aim(TREE, PANEL_HANDLE) + &update(TREE, word("hello").len()));
+    let mut host = started(&[code.build(UPPER)]);
+    host.close_document();
+    assert_eq!(tree(&host, PANEL), Some(&shown(None, "hello")));
+}
+
+/// The caller shows the text and calls a service, whose edit makes that old.
+#[test]
+fn the_edit_of_a_provider_makes_a_tree_old() {
+    let length = word("view").len();
+    let mut provider = Code::default();
+    provider.activate = provider.provide(SERVICE, "1.0.0");
+    provider.command = KNOW.to_owned();
+    provider.service = edit(1, 'z') + OK;
+    let mut code = plugin();
+    code.bytes(TREE, &word("view"));
+    code.command =
+        bind(TREE) + &aim(TREE, VIEW_HANDLE) + &update(TREE, length) + &code.use_service(SERVICE);
+    let mut host = started(&[code.build(UPPER), provider.build(A)]);
+    let mut buffer = abc();
+    assert_eq!(host.run_command("example.aaaaa.run", &mut buffer), Ok(()));
+    let result = host.run_command(RUN, &mut buffer);
+    assert!(
+        matches!(&result, Err(PluginError::Commit(r)) if r.status() == Status::StaleRevision),
+        "{result:?}"
+    );
+    assert_eq!((buffer.text().as_str(), tree(&host, VIEW)), ("abc", None));
+}
+
+/// A provider shows "one", then fails after it showed "two".
+#[test]
+fn a_provider_that_fails_leaves_the_tree_before_it() {
+    let length = word("one").len();
+    let mut provider = Code::default();
+    let panel = input("panel", "example.aaaaa.panel", "");
+    provider.activate =
+        provider.provide(SERVICE, "1.0.0") + &provider.surface(PANEL_HANDLE, &panel);
+    provider.bytes(TREE, &word("one"));
+    provider.bytes(OTHER, &word("two"));
+    provider.service = format!(
+        "(if (i64.ne (i64.load (i32.const 7000)) (i64.const 0))
+           (then {} {} (return (i32.const -19))))
+         (i64.store (i32.const 7000) (i64.const 1))
+         {} {} {OK}",
+        aim(OTHER, PANEL_HANDLE),
+        update(OTHER, length),
+        aim(TREE, PANEL_HANDLE),
+        update(TREE, length)
+    );
+    let mut code = Code::default();
+    let call = code.use_service(SERVICE);
+    code.command = call + &ignore(&code.use_service(SERVICE));
+    let mut host = started(&[code.build(UPPER), provider.build(A)]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    let one = shown(None, "one");
+    assert_eq!(tree(&host, "example.aaaaa.panel"), Some(&one));
+}
+
+#[test]
+fn a_call_that_fails_shows_nothing() {
+    for (end, traps) in [("(return (i32.const -19))", false), ("unreachable", true)] {
+        let mut code = plugin();
+        code.bytes(TREE, &word("new"));
+        code.command = aim(TREE, PANEL_HANDLE) + &update(TREE, word("new").len()) + end;
+        code.render = aim(TREE, PANEL_HANDLE) + &write(TREE, word("new").len()) + end;
+        let mut host = started(&[code.build(UPPER)]);
+        let mut buffer = abc();
+        assert!(host.run_command(RUN, &mut buffer).is_err());
+        assert!(open(&mut host, PANEL, &mut buffer).is_err());
+        assert_eq!(tree(&host, PANEL), None);
+        // Traps of a render count too.
+        assert!(open(&mut host, PANEL, &mut buffer).is_err());
+        assert_eq!(host.surfaces().is_empty(), traps);
+        let unknown = Err(PluginError::UnknownSurface(PANEL.to_owned()));
+        assert_eq!(open(&mut host, PANEL, &mut buffer) == unknown, traps);
+    }
+}
+
+#[test]
+fn a_render_receives_its_place_and_answers_with_a_tree() {
+    // It says what it received.
+    let mut code = plugin();
+    code.render = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
+          (i32.const 4000) (i32.const 1000)))
+        (drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
+        (return (i32.const 1))"
+        .to_owned();
+    let mut host = started(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    assert_eq!(buffer.replace(0..0, "x"), Ok(()));
+    let mut says = |id, reason, size| match host.render_surface(id, reason, size, &mut buffer) {
+        Err(PluginError::Failed { status: 1, message }) => message,
+        other => panic!("{other:?}"),
+    };
+    let panel = |reason, width, height| {
+        format!(
+            r#","reason":"{reason}","width":{width},"height":{height},"document":null,"revision":0}}"#
+        )
+    };
+    for (reason, name) in [
+        (RenderReason::Open, "open"),
+        (RenderReason::Resize, "resize"),
+        (RenderReason::Update, "update"),
+        (RenderReason::Document, "document"),
+    ] {
+        let text = says(PANEL, reason, (0, u32::MAX));
+        assert!(text.starts_with(r#"{"surface":"00000000000000"#), "{text}");
+        assert_eq!(text[29..], panel(name, 0, u32::MAX));
+    }
+    let text = says(VIEW, RenderReason::Open, (320, 200));
+    let end = r#","reason":"open","width":320,"height":200,"document":"00000000000000"#;
+    assert!(text[29..].starts_with(end), "{text}");
+    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2}"#);
+
+    // The panel answers without a document, the view with it.
+    let length = word("hello").len();
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    code.render = aim(TREE, PANEL_HANDLE) + &write(TREE, length);
+    let mut host = started(&[code.build(UPPER)]);
+    assert_eq!(open(&mut host, PANEL, &mut buffer), Ok(()));
+    assert_eq!(tree(&host, PANEL), Some(&shown(None, "hello")));
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    code.render = answer_view(length, 2);
+    let mut host = started(&[code.build(UPPER)]);
+    assert_eq!(open(&mut host, VIEW, &mut buffer), Ok(()));
+    assert_eq!(tree(&host, VIEW), Some(&shown(Some(1), "hello")));
+    assert_eq!(host.diagnostics(), []);
+}
+
+#[test]
+fn an_answer_for_something_else_shows_nothing() {
+    let length = word("hello").len();
+    let panel = aim(TREE, PANEL_HANDLE) + &write(TREE, length);
+    let know = "(i64.store (i32.const 144) (i64.load (i32.const 14024)))";
+    for (id, render, status) in [
+        (PANEL, String::new(), Status::BadSize),
+        (PANEL, write(TREE, 60), Status::BadSize),
+        (PANEL, panel.clone() + &panel, Status::BadSize),
+        // A batch.
+        (
+            PANEL,
+            store(TREE, 0x0001_5441_4250) + &panel,
+            Status::BadMagic,
+        ),
+        // The other surface; a document where there is none, and none where
+        // there is one.
+        (VIEW, panel.clone(), Status::InvalidArgument),
+        (
+            PANEL,
+            store(TREE + 24, 1) + &store(TREE + 32, 1) + &panel,
+            Status::InvalidArgument,
+        ),
+        (
+            VIEW,
+            aim(TREE, VIEW_HANDLE) + &write(TREE, length),
+            Status::InvalidArgument,
+        ),
+        (VIEW, answer_view(length, 7), Status::StaleRevision),
+        // It edits the text and answers for the one before.
+        (
+            VIEW,
+            answer_view(length, 1) + know + &edit(1, 'x'),
+            Status::StaleRevision,
+        ),
+    ] {
+        let mut code = plugin();
+        code.bytes(TREE, &word("hello"));
+        code.render.clone_from(&render);
+        let mut host = started(&[code.build(UPPER)]);
+        let mut buffer = abc();
+        // It answered, so this is no reason for quarantine.
+        for _ in 0..4 {
+            match open(&mut host, id, &mut buffer) {
+                Err(PluginError::Output(refusal)) => assert_eq!(refusal.status(), status),
+                other => panic!("{other:?} {render}"),
+            }
+        }
+        assert_eq!((tree(&host, id), buffer.revision()), (None, 0));
+        assert_eq!(host.diagnostics(), []);
+    }
+}
+
+/// Nodes that all have the same long text: the record is short.
+fn overlapping(count: usize, length: usize) -> Vec<u8> {
+    let mut nodes = vec![(1, ROOT, 0, 0, "")];
+    nodes.resize(count + 1, (3, 0, 0, 0, ""));
+    let mut bytes = record(&nodes);
+    let at = bytes.len();
+    let int = |value: usize| u32::try_from(value).unwrap_or(0).to_le_bytes();
+    for node in 1..=count {
+        let span = 48 + node * 24 + 16;
+        bytes[span..span + 4].copy_from_slice(&int(at));
+        bytes[span + 4..span + 8].copy_from_slice(&int(length));
+    }
+    bytes.resize(at + length, b'a');
+    let size = int(bytes.len());
+    bytes[8..12].copy_from_slice(&size);
+    bytes
+}
+
+/// The texts of a tree cost what they have together, and each node costs 20.
+#[test]
+fn a_tree_costs_fuel() {
+    for (bytes, needs) in [
+        // 800,000 bytes, so 100,000 units.
+        (overlapping(200, 4_000), 100_000 + 4_020),
+        // The nodes alone.
+        (overlapping(800, 1), 16_020),
+    ] {
+        for (fuel, enough) in [(needs + 5_000, true), (needs - 100, false)] {
+            let length = bytes.len();
+            let limits = |_: &str| Limits {
+                fuel,
+                ..Limits::default()
+            };
+            let mut code = plugin();
+            code.bytes(30_000, &bytes);
+            code.render = aim(30_000, PANEL_HANDLE) + &write(30_000, length);
+            code.command = aim(30_000, PANEL_HANDLE) + &update(30_000, length);
+            let files = [code.build(UPPER)];
+            for render in [false, true] {
+                let mut host = host_with(&files, &Quarantine::default(), limits);
+                host.start(&mut Buffer::default());
+                let result = if render {
+                    open(&mut host, PANEL, &mut abc())
+                } else {
+                    host.run_command(RUN, &mut abc())
+                };
+                let expected = if enough {
+                    Ok(())
+                } else {
+                    Err(PluginError::Limit(Limit::Fuel(fuel)))
+                };
+                assert_eq!(result, expected, "{render}");
+                assert_eq!(tree(&host, PANEL).is_some(), enough);
+            }
+        }
+    }
+}
+
+/// All trees of a plugin together take at most 16 times its message limit.
+/// Each of these takes a bit more than 6 times that.
+#[test]
+fn the_trees_of_a_plugin_take_limited_memory() {
+    let bytes = overlapping(20, 3_100);
+    let limits = |_: &str| Limits {
+        message: 10_000,
+        ..Limits::default()
+    };
+    let show = |handle: usize| aim(30_000, handle) + &update(30_000, bytes.len());
+    let full = Err(failed(Status::LimitExceeded));
+    let host = |commands: &[String]| {
+        let mut code = plugin();
+        let third = input("panel", "example.upper.three", "");
+        let third = code.surface(7_416, &third);
+        code.activate += &third;
+        code.bytes(30_000, &bytes);
+        for (index, command) in commands.iter().enumerate() {
+            let _ = write!(
+                code.command,
+                "(if (i64.eq (i64.load (i32.const 7000)) (i64.const {index}))
+                   (then (i64.store (i32.const 7000) (i64.const {}))
+                     {command} (return (i32.const 0))))",
+                index + 1
+            );
+        }
+        let mut host = host_with(&[code.build(UPPER)], &Quarantine::default(), limits);
+        host.start(&mut Buffer::default());
+        assert_eq!(host.diagnostics(), []);
+        host
+    };
+    let (one, two, three) = (show(PANEL_HANDLE), show(VIEW_HANDLE), show(7_416));
+    // Over calls: two fit, also when one is replaced, but not three.
+    let mut plugin = host(&[one.clone(), two.clone(), one.clone(), three.clone()]);
+    for _ in 0..3 {
+        assert_eq!(plugin.run_command(RUN, &mut abc()), Ok(()));
+    }
+    assert_eq!(plugin.run_command(RUN, &mut abc()), full);
+    assert_eq!(tree(&plugin, "example.upper.three"), None);
+    // In one call: what a later tree replaces is there until it ends.
+    let mut plugin = host(&[one.clone() + &one, one.clone() + &two + &one, two + &three]);
+    assert_eq!(plugin.run_command(RUN, &mut abc()), Ok(()));
+    assert_eq!(plugin.run_command(RUN, &mut abc()), full);
+    // The panel still has its tree from the first call.
+    assert_eq!(plugin.run_command(RUN, &mut abc()), full);
+}
+
+#[test]
+fn a_surface_needs_ui_render() {
+    let files = [plugin().build(UPPER)];
+    let settings = trusted(&files, |_| Mode::Eager);
+    let mut host = PluginHost::new(
+        named_files(&files),
+        &Policy::Digest,
+        &Quarantine::default(),
+        |id| Settings {
+            grants: grants_but("ui.render"),
+            ..settings(id)
+        },
+    );
+    host.start(&mut Buffer::default());
+    let denied = Problem::Start(failed(Status::Denied));
+    assert_eq!(problems(&host), [(UPPER, &denied)]);
+    assert_eq!(host.surfaces().len(), 0);
+}
+
+#[test]
+fn a_registration_of_a_surface_is_checked() {
+    let new = input("panel", "example.upper.new", "");
+    let styles = |count: usize| {
+        let styles = vec![r#""a""#; count].join(",");
+        new.replace(r#""text","code""#, &styles)
+    };
+    let more = |more: &str| input("surface", "example.upper.new", more);
+    let taken = |id: &str| new.replace("example.upper.new", id);
+    for (input, status) in [
+        (new.clone(), None),
+        (styles(0), None),
+        (styles(256), None),
+        (styles(257), Some(Status::LimitExceeded)),
+        (more(r#","document_bound":false"#), None),
+        (more(r#","document_bound":1"#), Some(Status::BadJson)),
+        (more(r#","languages":[]"#), Some(Status::BadJson)),
+        (new.replace("\"title\"", "\"name\""), Some(Status::BadJson)),
+        (
+            new.replace("\"styles\"", "\"style\""),
+            Some(Status::BadJson),
+        ),
+        (new.replace(r#""code""#, "1"), Some(Status::BadJson)),
+        (taken("example.aaaaa.new"), Some(Status::BadJson)),
+        (taken(PANEL), Some(Status::InvalidArgument)),
+        (taken(VIEW), Some(Status::InvalidArgument)),
+        (taken(RUN), Some(Status::InvalidArgument)),
+    ] {
+        let mut code = plugin();
+        code.command = code.request(REGISTER, &input);
+        let mut host = started(&[code.build(UPPER)]);
+        let expected = status.map_or(Ok(()), |status| Err(failed(status)));
+        let count = 2 + usize::from(expected.is_ok());
+        assert_eq!(host.run_command(RUN, &mut abc()), expected, "{input}");
+        assert_eq!(host.surfaces().len(), count);
+    }
+    // Twice in one call; and nothing else can take its name.
+    let command = format!(r#"{{"point":"command","id":"{PANEL}","title":"T"}}"#);
+    for (first, second) in [(&new, &new), (&new, &command)] {
+        let mut code = plugin();
+        code.command = code.request(REGISTER, first) + &code.request(REGISTER, second);
+        let mut host = started(&[code.build(UPPER)]);
+        let taken = Err(failed(Status::InvalidArgument));
+        assert_eq!(host.run_command(RUN, &mut abc()), taken);
+        assert_eq!(host.surfaces().len(), 2);
+    }
+}
+
+/// All that a plugin registers takes no more room than one message.
+#[test]
+fn surfaces_count_towards_what_a_plugin_keeps() {
+    let limits = |_: &str| Limits {
+        message: 4_000,
+        ..Limits::default()
+    };
+    let long = "t".repeat(1_800);
+    let title = input("panel", "example.upper.new", "").replace("\"T\"", &format!("\"{long}\""));
+    let many = vec![r#""a""#; 80].join(",");
+    let many = input("panel", "example.upper.new", "").replace(r#""text","code""#, &many);
+    for new in [title, many] {
+        let mut code = plugin();
+        let first = code.request(REGISTER, &new);
+        let second = code.request(REGISTER, &new.replace("upper.new", "upper.old"));
+        let full = Err(failed(Status::LimitExceeded));
+        // Both in one call, then one each call.
+        let both = format!("{first} {second}");
+        let each = format!(
+            "(if (i64.eqz (i64.load (i32.const 7000)))
+               (then (i64.store (i32.const 7000) (i64.const 1)) {first} (return (i32.const 0))))
+             {second}"
+        );
+        code.command = both;
+        let mut host = host_with(&[code.build(UPPER)], &Quarantine::default(), limits);
+        host.start(&mut Buffer::default());
+        assert_eq!(host.run_command(RUN, &mut abc()), full);
+        assert_eq!(host.surfaces().len(), 2);
+        code.command = each;
+        let mut host = host_with(&[code.build(UPPER)], &Quarantine::default(), limits);
+        host.start(&mut Buffer::default());
+        assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+        assert_eq!(host.run_command(RUN, &mut abc()), full);
+        assert_eq!(host.surfaces().len(), 3);
+    }
+}
+
+#[test]
+fn the_events_of_a_render_follow_it() {
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    let publish = code.publish("example.upper.said", "{}");
+    code.render = aim(TREE, PANEL_HANDLE) + &write(TREE, word("hello").len()) + &publish;
+    let mut other = Code::default();
+    other.activate = other.subscribe("example.upper.said");
+    other.event = "unreachable".to_owned();
+    let mut host = started(&[code.build(UPPER), other.build(A)]);
+    assert_eq!(open(&mut host, PANEL, &mut abc()), Ok(()));
+    let problems = problems(&host);
+    assert!(
+        matches!(problems[..], [(A, Problem::Event(..))]),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn an_unknown_surface_starts_nothing() {
+    let mut host = super::host(&[plugin().build(UPPER)]);
+    let unknown = PluginError::UnknownSurface(PANEL.to_owned());
+    assert_eq!(open(&mut host, PANEL, &mut abc()), Err(unknown.clone()));
+    assert_eq!(host.stores_created(), 0);
+    assert_eq!(
+        unknown.to_string(),
+        "no plugin has registered the surface \"example.upper.panel\""
+    );
+}

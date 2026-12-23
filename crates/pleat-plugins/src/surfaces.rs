@@ -1,0 +1,234 @@
+//! Panels and surfaces: what plugins show, described as trees that the host
+//! draws (R-016, R-017; `docs/abi/v1.md`, sections 7.8 and 11.8).
+
+use pleat_kernel::Buffer;
+use pleat_plugin_api::{NodeKind, RenderTree, invoke};
+
+use crate::call::{Document, Transaction};
+use crate::{Plugin, PluginError, PluginHost, next};
+
+/// How many times its message limit the trees of one plugin may take in
+/// memory: each surface keeps one, and a plugin can have many surfaces.
+pub const TREE_ROOM: usize = 16;
+
+/// A panel or a surface that a plugin registered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Surface {
+    /// Its identifier.
+    pub id: String,
+    /// What the user sees as its name.
+    pub title: String,
+    /// Whether it is a panel of the host's window or a custom surface.
+    pub kind: SurfaceKind,
+    /// The theme tokens of its styles; a node has the index of one.
+    pub styles: Vec<String>,
+    /// Whether it shows the open document, so each of its revisions needs a
+    /// new tree.
+    pub document_bound: bool,
+    /// What it shows; none before the first tree.
+    pub tree: Option<Tree>,
+    /// The handle that its plugin has.
+    pub(crate) handle: u64,
+}
+
+impl Surface {
+    /// The bytes of its texts and of the list, whose texts may be short.
+    pub(crate) fn size(&self) -> usize {
+        let styles = self.styles.iter();
+        let styles = styles.map(|style| size_of::<String>() + style.len());
+        size_of::<Self>() + self.id.len() + self.title.len() + styles.sum::<usize>()
+    }
+}
+
+/// The two kinds of [`Surface`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceKind {
+    /// A panel of the host's window.
+    Panel,
+    /// A custom surface.
+    Surface,
+}
+
+/// What a surface shows: checked nodes, the root first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tree {
+    /// The revision of the buffer that it was built from, if it was. When the
+    /// buffer has another one, the tree is old (R-036).
+    pub revision: Option<u64>,
+    /// The nodes, each after its parent.
+    pub nodes: Vec<Node>,
+}
+
+/// One node of a [`Tree`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    /// What it is.
+    pub kind: NodeKind,
+    /// The index of its parent; none for the root.
+    pub parent: Option<usize>,
+    /// The index of its style in [`Surface::styles`].
+    pub style: usize,
+    /// The text of a text node, or the path of an image.
+    pub text: String,
+}
+
+/// A tree that a call staged for a surface.
+#[derive(Debug)]
+pub struct StagedTree {
+    pub surface: u64,
+    /// The revision it names, as the ABI counts, or 0 without a document.
+    pub revision: u64,
+    pub size: usize,
+    pub tree: Tree,
+}
+
+/// The bytes that `tree`, whose texts have `text` bytes, takes in memory.
+pub const fn tree_size(tree: &RenderTree<'_>, text: usize) -> usize {
+    size_of::<Tree>() + tree.nodes.len() * size_of::<Node>() + text
+}
+
+/// What a call knows of a surface of its plugin.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnSurface {
+    pub handle: u64,
+    /// How many styles it has.
+    pub styles: usize,
+    /// The bytes of the tree it shows, until the call stages another one.
+    pub shown: usize,
+}
+
+impl From<&Surface> for OwnSurface {
+    fn from(surface: &Surface) -> Self {
+        let size = |tree: &Tree| {
+            let texts = tree.nodes.iter().map(|node| node.text.len());
+            size_of::<Tree>() + tree.nodes.len() * size_of::<Node>() + texts.sum::<usize>()
+        };
+        Self {
+            handle: surface.handle,
+            styles: surface.styles.len(),
+            shown: surface.tree.as_ref().map_or(0, size),
+        }
+    }
+}
+
+/// The surface that a `render` invocation is for.
+#[derive(Clone, Copy, Debug)]
+pub struct Rendering {
+    pub surface: u64,
+    pub document_bound: bool,
+}
+
+/// Why a surface needs a new tree (section 11.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderReason {
+    /// The user opened it.
+    Open,
+    /// It has another size.
+    Resize,
+    /// Something else that it shows changed.
+    Update,
+    /// Its document has a new revision.
+    Document,
+}
+
+impl RenderReason {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Resize => "resize",
+            Self::Update => "update",
+            Self::Document => "document",
+        }
+    }
+}
+
+impl PluginHost {
+    /// The panels and surfaces of the plugins that have started, with what
+    /// they show.
+    #[must_use]
+    pub fn surfaces(&self) -> Vec<&Surface> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active.flat_map(|active| &active.surfaces).collect()
+    }
+
+    /// Asks a plugin for a new tree of its panel or surface `id`, which is
+    /// `width` by `height` logical pixels. The tree is then in
+    /// [`surfaces`](Self::surfaces). `buffer` is the open document, which a
+    /// surface that is bound to it shows.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`]; the surface shows what it did before.
+    pub fn render_surface(
+        &mut self,
+        id: &str,
+        reason: RenderReason,
+        (width, height): (u32, u32),
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        let result = self.only_render(id, reason, (width, height), buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`render_surface`](Self::render_surface) without the events that
+    /// follow.
+    fn only_render(
+        &mut self,
+        id: &str,
+        reason: RenderReason,
+        (width, height): (u32, u32),
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        // Another window's host may have put its plugin in quarantine.
+        self.stop_quarantined();
+        let handles = &mut self.next_handle;
+        let mut plugins = self.plugins.iter_mut().enumerate();
+        let Some((index, rendering, active)) = plugins.find_map(|(index, plugin)| {
+            let active = plugin.active_mut()?;
+            let surface = active.surfaces.iter().find(|surface| surface.id == id)?;
+            let rendering = Rendering {
+                surface: surface.handle,
+                document_bound: surface.document_bound,
+            };
+            Some((index, rendering, active))
+        }) else {
+            return Err(PluginError::UnknownSurface(id.to_owned()));
+        };
+        let handle = if rendering.document_bound {
+            Some(*active.document.get_or_insert_with(|| next(handles)))
+        } else {
+            active.document
+        };
+        let document = Document::new(handle, buffer);
+        let (shown, revision) = match handle {
+            Some(handle) if rendering.document_bound => {
+                (format!("\"{handle:016x}\""), document.revision())
+            }
+            _ => ("null".to_owned(), 0),
+        };
+        let input = format!(
+            r#"{{"surface":"{:016x}","reason":"{}","width":{width},"height":{height},"document":{shown},"revision":{revision}}}"#,
+            rendering.surface,
+            reason.name()
+        );
+        let transaction = Transaction::on(document).rendering(rendering);
+        let input = input.into_bytes();
+        let result = self.invoke(index, invoke::RENDER, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(drop)
+    }
+
+    /// Shows the trees that a successful call staged.
+    pub(crate) fn show(&mut self, trees: Vec<(usize, StagedTree)>) {
+        for (index, staged) in trees {
+            let Some(active) = self.plugins[index].active_mut() else {
+                continue;
+            };
+            let mut surfaces = active.surfaces.iter_mut();
+            if let Some(surface) = surfaces.find(|surface| surface.handle == staged.surface) {
+                surface.tree = Some(staged.tree);
+            }
+        }
+    }
+}

@@ -1,8 +1,8 @@
 use super::{
-    Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, Items, Range, Record,
-    Replacement, TextChunk, Transform,
+    Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, ImageFolder, Items,
+    NodeKind, Range, Record, RenderNode, RenderTree, Replacement, TextChunk, Transform,
 };
-use super::{edit_text_size, read_items, write_batch};
+use super::{edit_text_size, read_items, tree_text_size, write_batch};
 use crate::Status;
 
 /// The document handle of the golden payloads.
@@ -77,6 +77,26 @@ fn the_golden_records_read_back() {
         spans: vec![span(0, 3, 0), span(4, 10, 1)],
     };
     assert_eq!(Highlight::read(&golden!("highlight")), Ok(highlight));
+    let node = |kind, parent, style, text| RenderNode {
+        kind,
+        parent,
+        style,
+        text,
+    };
+    let tree = RenderTree {
+        surface: 0x0000_0001_0000_0005,
+        document: DOCUMENT,
+        revision: 7,
+        nodes: vec![
+            node(NodeKind::Column, None, 0, ""),
+            node(NodeKind::Text, Some(0), 1, "Hello"),
+            node(NodeKind::Table(1), Some(0), 0, ""),
+            node(NodeKind::TableRow, Some(2), 0, ""),
+            node(NodeKind::TableCell, Some(3), 0, ""),
+            node(NodeKind::Text, Some(4), 1, "cell"),
+        ],
+    };
+    assert_eq!(RenderTree::read(&golden!("render-tree")), Ok(tree));
 }
 
 #[test]
@@ -151,6 +171,194 @@ fn the_malformed_golden_records_are_refused() {
         status(Edit::read(&golden!("bad-edit-order"))),
         Some(Status::InvalidArgument)
     );
+}
+
+#[test]
+fn a_tree_that_breaks_a_rule_is_refused() {
+    for bytes in [golden!("bad-render-parent"), golden!("bad-root-row")] {
+        let expected = Some(Status::InvalidArgument);
+        assert_eq!(status(RenderTree::read(&bytes)), expected);
+    }
+    let tree = golden!("render-tree");
+    let node = |index: usize, at: usize| 48 + index * 24 + at;
+    for (bytes, expected) in [
+        (golden!("edit"), Status::BadMagic),
+        (with(&tree[..47], 8, &[47]), Status::BadSize),
+        // The count: none, past the record, over the limit.
+        (with(&tree, 40, &[0]), Status::InvalidArgument),
+        (with(&tree, 40, &[7]), Status::BadLength),
+        (with(&tree, 40, &[0, 0, 1]), Status::BadLength),
+        (with(&tree, 40, &[1, 0, 1]), Status::LimitExceeded),
+        (with(&tree, 44, &[1]), Status::InvalidArgument),
+        // A document without a revision, and the other way around.
+        (with(&tree, 32, &[0]), Status::InvalidArgument),
+        (with(&tree, 24, &[0; 8]), Status::InvalidArgument),
+        // Every span comes before every text, and those before the nodes.
+        (with(&tree, node(5, 20), &[5]), Status::BadLength),
+        (with(&tree, node(0, 16), &[1]), Status::BadLength),
+        (
+            with(&with(&tree, 192, &[0xff]), node(5, 20), &[5]),
+            Status::BadLength,
+        ),
+        (
+            with(&with(&tree, 197, &[0xff]), node(0, 0), &[9]),
+            Status::InvalidUtf8,
+        ),
+    ] {
+        assert_eq!(status(RenderTree::read(&bytes)), Some(expected));
+    }
+}
+
+/// A tree of these nodes: kind, parent, value and text.
+fn tree(document: u64, nodes: &[(u32, u32, u32, &str)]) -> Vec<u8> {
+    let mut bytes = b"PRND\x01\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+    let int = |value: usize| u32::try_from(value).unwrap_or(0).to_le_bytes();
+    for long in [5, document, document] {
+        bytes.extend(long.to_le_bytes());
+    }
+    bytes.extend(int(nodes.len()));
+    bytes.extend([0; 4]);
+    let mut at = 48 + nodes.len() * 24;
+    for (kind, parent, value, text) in nodes {
+        for int in [*kind, *parent, 0, *value] {
+            bytes.extend(int.to_le_bytes());
+        }
+        bytes.extend(int(if text.is_empty() { 0 } else { at }));
+        bytes.extend(int(text.len()));
+        at += text.len();
+    }
+    for (.., text) in nodes {
+        bytes.extend(text.as_bytes());
+    }
+    let size = int(bytes.len());
+    with(&bytes, 8, &size)
+}
+
+#[test]
+fn each_node_of_a_tree_is_checked() {
+    const ROOT: u32 = u32::MAX;
+    let reads = |nodes: &[(u32, u32, u32, &str)]| {
+        let bytes = tree(0, nodes);
+        let result = RenderTree::read(&bytes).map(|tree| tree.nodes.len());
+        if let Err(refusal) = &result {
+            assert_eq!(refusal.status(), Status::InvalidArgument, "{nodes:?}");
+        }
+        result.is_ok()
+    };
+    // Every kind that can be alone, and the ones that cannot.
+    for (kind, value, text, good) in [
+        (0, 0, "", false),
+        (1, 0, "", true),
+        (1, 1, "", false),
+        (1, 0, "a", false),
+        (2, 0, "", true),
+        (2, 1, "", false),
+        (3, 0, "", true),
+        (3, 0, "\u{feff}a\0", true),
+        (3, 1, "a", false),
+        (4, 0, "", true),
+        (4, 16, "", true),
+        (4, 17, "", false),
+        (4, 1, "a", false),
+        (5, 1, "", true),
+        (5, 64, "", true),
+        (5, 0, "", false),
+        (5, 65, "", false),
+        (5, 1, "a", false),
+        (6, 0, "", false),
+        (7, 0, "", false),
+        (8, 0, "a.png", true),
+        (8, 1, "a.png", false),
+        (8, 2, "a.png", false),
+        (9, 0, "", false),
+        // A flag.
+        (0x0001_0001, 0, "", false),
+    ] {
+        let result = reads(&[(kind, ROOT, value, text)]);
+        assert_eq!(result, good, "{kind} {value} {text:?}");
+    }
+    // The root and the order.
+    assert!(!reads(&[(1, 0, 0, "")]));
+    assert!(!reads(&[(1, ROOT, 0, ""), (1, ROOT, 0, "")]));
+    assert!(!reads(&[(1, ROOT, 0, ""), (1, 2, 0, ""), (1, 0, 0, "")]));
+    assert!(reads(&[(1, ROOT, 0, ""), (1, 0, 0, ""), (1, 0, 0, "")]));
+    // What may be in what: only these.
+    let texts = ["", "", "", "", "", "", "", "", "a.svg"];
+    let values = [0, 0, 0, 0, 0, 1, 0, 0, 0];
+    // The nodes that `parent` needs above it.
+    let above: [&[u32]; 9] = [&[], &[], &[], &[], &[], &[], &[5], &[5, 6], &[]];
+    for parent in 1..=8_usize {
+        for child in 1..=8_usize {
+            let kinds = above[parent].iter().map(|&kind| kind as usize);
+            let kinds = kinds.chain([parent, child]).enumerate();
+            let nodes: Vec<_> = kinds
+                .map(|(index, kind)| {
+                    let number = |n: usize| u32::try_from(n).unwrap_or(0);
+                    let above = index.checked_sub(1).map_or(ROOT, number);
+                    (number(kind), above, values[kind], texts[kind])
+                })
+                .collect();
+            let good = match (parent, child) {
+                (5, child) => child == 6,
+                (6, child) => child == 7,
+                (3 | 8, _) | (_, 6 | 7) => false,
+                _ => true,
+            };
+            assert_eq!(reads(&nodes), good, "{child} in {parent}");
+        }
+    }
+    // Two columns: two cells in each row, not three.
+    let mut nodes = vec![
+        (5, ROOT, 2, ""),
+        (6, 0, 0, ""),
+        (7, 1, 0, ""),
+        (7, 1, 0, ""),
+    ];
+    nodes.extend([(6, 0, 0, ""), (7, 4, 0, ""), (7, 4, 0, "")]);
+    assert!(reads(&nodes));
+    nodes.push((7, 1, 0, ""));
+    assert!(!reads(&nodes));
+}
+
+#[test]
+fn an_image_stays_in_its_folder() {
+    let image = |document, folder, path| {
+        let bytes = tree(document, &[(8, u32::MAX, folder, path)]);
+        RenderTree::read(&bytes).map(|tree| tree.nodes[0].kind)
+    };
+    let kind = NodeKind::Image(ImageFolder::Document);
+    assert_eq!(image(7, 1, "a.png"), Ok(kind));
+    let kind = NodeKind::Image(ImageFolder::Plugin);
+    for path in ["a.png", "b/a..b/c d.SVG", "...png", "\u{e9}.svg"] {
+        assert_eq!(image(7, 0, path), Ok(kind), "{path}");
+    }
+    for path in [
+        "",
+        "a",
+        "png",
+        "a.jpg",
+        "a.png/b",
+        "/a.png",
+        "../a.png",
+        "a/../b.png",
+        "a\\b.png",
+        "..\\a.png",
+        "C:a.png",
+        "\u{feff}a.png",
+        "a\0.png",
+    ] {
+        assert_eq!(status(image(7, 0, path)), Some(Status::InvalidArgument));
+    }
+}
+
+#[test]
+fn the_text_size_of_a_tree_counts_each_node() {
+    let tree = golden!("render-tree");
+    assert_eq!(tree_text_size(&tree), 9);
+    let batch = write_batch(RenderTree::MAGIC, &[tree.clone(), tree]);
+    assert_eq!(tree_text_size(&batch), 18);
+    assert_eq!(tree_text_size(&golden!("edit")), 0);
+    assert_eq!(edit_text_size(&batch), 0);
 }
 
 #[test]
@@ -302,11 +510,14 @@ fn damaged_records_never_panic() {
     let edit = golden!("edit");
     let ranges = write_batch(Range::MAGIC, &[range.clone(), range.clone()]);
     let edits = write_batch(Edit::MAGIC, &[edit.clone(), edit.clone()]);
-    for bytes in [range, edit, ranges, edits, golden!("highlight")] {
+    let highlight = golden!("highlight");
+    let tree = golden!("render-tree");
+    for bytes in [range, edit, ranges, edits, highlight, tree] {
         for length in 0..=bytes.len() {
             damage::<Range>(&bytes[..length]);
             damage::<Edit>(&bytes[..length]);
             damage::<Highlight>(&bytes[..length]);
+            damage::<RenderTree>(&bytes[..length]);
             // With a size that fits, so the checks after it run too.
             if let Ok(size) = u32::try_from(length)
                 && length >= 12
@@ -315,6 +526,7 @@ fn damaged_records_never_panic() {
                 damage::<Range>(&cut);
                 damage::<Edit>(&cut);
                 damage::<Highlight>(&cut);
+                damage::<RenderTree>(&cut);
             }
         }
         for at in 0..bytes.len() {
@@ -323,6 +535,7 @@ fn damaged_records_never_panic() {
                 damage::<Range>(&damaged);
                 damage::<Edit>(&damaged);
                 damage::<Highlight>(&damaged);
+                damage::<RenderTree>(&damaged);
             }
         }
     }
