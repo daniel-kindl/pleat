@@ -18,7 +18,7 @@ use pleat_plugin_api::{
 use crate::grants::Grants;
 use crate::json;
 use crate::limits::Limit;
-use crate::manifest::{Command, Fields, Manifest, bad, own_identifier};
+use crate::manifest::{Command, Fields, Manifest, bad, identifier, own_identifier};
 use crate::versions::{API, Api, Deprecation};
 
 /// How many bytes that the host reads or writes cost one unit of fuel: as
@@ -32,6 +32,20 @@ pub const fn fuel_for(bytes: u64) -> u64 {
     bytes / BYTES_PER_FUEL
 }
 
+/// The room that the host keeps in a message for its own part around a
+/// plugin's JSON object (section 11.1).
+const ENVELOPE_SIZE: usize = 4_096;
+/// The most levels of such an object.
+const MAX_WRAPPED_DEPTH: usize = 62;
+/// How the names of the host's own events begin.
+const HOST_EVENTS: &str = "pleat.";
+
+/// The most bytes of a JSON object that the host wraps in a message of at
+/// most `message_limit`.
+pub const fn wrapped_room(message_limit: usize) -> usize {
+    message_limit.saturating_sub(ENVELOPE_SIZE)
+}
+
 /// The size of a batch without items.
 const BATCH_SIZE: usize = 24;
 
@@ -42,6 +56,27 @@ pub struct Transaction {
     pub document: Option<Document>,
     /// The commands it registered.
     pub commands: Vec<Command>,
+    /// The events it subscribed to.
+    pub subscriptions: Vec<String>,
+    /// The events it published, in order.
+    pub events: Vec<Event>,
+}
+
+/// An event that a plugin published.
+#[derive(Debug)]
+pub struct Event {
+    pub name: String,
+    /// A JSON object, as the plugin wrote it.
+    pub payload: String,
+}
+
+impl Event {
+    /// The input of the call that delivers it from the plugin `source`.
+    /// Identifiers need no escapes in JSON.
+    pub fn input(&self, source: &str) -> Vec<u8> {
+        let Self { name, payload } = self;
+        format!(r#"{{"event":"{name}","payload":{payload},"source":"{source}"}}"#).into_bytes()
+    }
 }
 
 /// The active document as one call sees it: a snapshot with the staged edits.
@@ -188,6 +223,8 @@ pub struct Call {
     grants: Option<Arc<Grants>>,
     /// The commands that all plugins registered before this call.
     registered: Vec<Command>,
+    /// The events that the plugin subscribed to before this call.
+    subscribed: Vec<String>,
     input: Vec<u8>,
     transaction: Transaction,
     /// The result of the last request, if it succeeded.
@@ -196,9 +233,11 @@ pub struct Call {
     failure: Option<Refusal>,
     /// The message that the plugin set.
     message: Option<String>,
-    /// The bytes of the commands that the plugin has registered, in this call
-    /// too.
+    /// The bytes of the commands and subscriptions that the plugin has, the
+    /// ones of this call too.
     own_size: usize,
+    /// The bytes of the events that it published in this call.
+    events_size: usize,
     /// The most bytes of one message (R-014).
     message_limit: usize,
     /// The limit that the plugin exhausted.
@@ -231,15 +270,19 @@ impl Call {
             manifest,
             grants: None,
             registered,
+            subscribed: Vec::new(),
             input,
             transaction: Transaction {
                 document,
                 commands: Vec::new(),
+                subscriptions: Vec::new(),
+                events: Vec::new(),
             },
             result: None,
             failure: None,
             message: None,
             own_size: 0,
+            events_size: 0,
             message_limit: MESSAGE_LIMIT,
             exhausted: None,
             fuel: None,
@@ -256,10 +299,13 @@ impl Call {
         self
     }
 
-    /// The same call of a plugin that has registered these commands. All its
-    /// commands together take no more room than one message.
-    pub fn with_own_commands(mut self, commands: &[Command]) -> Self {
-        self.own_size = commands.iter().map(Command::size).sum();
+    /// The same call of a plugin that has registered these commands and
+    /// subscribed to these events. All of them together take no more room
+    /// than one message.
+    pub fn with_own(mut self, commands: &[Command], subscriptions: &[String]) -> Self {
+        self.own_size = commands.iter().map(Command::size).sum::<usize>()
+            + subscriptions.iter().map(String::len).sum::<usize>();
+        self.subscribed = subscriptions.to_vec();
         self
     }
 
@@ -469,6 +515,14 @@ impl Call {
                 self.edit(input)
             }
             request::REGISTER => self.register(input),
+            request::EVENT_SUBSCRIBE => {
+                self.grant("events.subscribe")?;
+                self.event_subscribe(input)
+            }
+            request::EVENT_PUBLISH => {
+                self.grant("events.publish")?;
+                self.event_publish(input)
+            }
             // The other kinds of API 0.1 come with plan increments 10 and 11.
             _ => {
                 if let Some(capability) = capability(kind) {
@@ -609,26 +663,93 @@ impl Call {
         }
         fields.end()?;
         self.charge((self.registered.len() + self.transaction.commands.len()) as u64)?;
-        let staged = &mut self.transaction.commands;
-        if self.registered.iter().chain(&*staged).any(|c| c.id == id) {
+        let staged = &self.transaction.commands;
+        if self.registered.iter().chain(staged).any(|c| c.id == id) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
                 format!("the command {id:?} is registered already"),
             ));
         }
         let command = Command { id, title };
-        let kept = self.own_size + command.size();
-        if kept > self.message_limit {
+        self.own_size = self.kept(command.size())?;
+        self.transaction.commands.push(command);
+        Ok(b"{}".to_vec())
+    }
+
+    /// The bytes that the plugin keeps in the host with `more`, if it may.
+    fn kept(&self, more: usize) -> Answer<usize> {
+        let limit = self.message_limit;
+        let kept = self.own_size + more;
+        if kept <= limit {
+            return Ok(kept);
+        }
+        Err(Refusal::new(
+            Status::LimitExceeded,
+            format!("the plugin's commands and subscriptions need more than {limit} bytes"),
+        ))
+    }
+
+    fn event_subscribe(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let object = json::parse(utf8(input)?)?;
+        let mut fields = Fields::new("the input of `event_subscribe`", object);
+        let name = identifier(fields.string("event")?)?;
+        fields.end()?;
+        // The only one of API 0.1 goes to the plugin whose job ended, without
+        // a subscription (section 11.7).
+        if name.starts_with(HOST_EVENTS) {
             return Err(Refusal::new(
-                Status::LimitExceeded,
-                format!(
-                    "the plugin's commands need more than {} bytes",
-                    self.message_limit
-                ),
+                Status::NotFound,
+                format!("no plugin can subscribe to an event {name:?} of Pleat"),
             ));
         }
-        self.own_size = kept;
-        staged.push(command);
+        let staged = &self.transaction.subscriptions;
+        let count = self.subscribed.len() + staged.len();
+        self.charge(count as u64)?;
+        let staged = &self.transaction.subscriptions;
+        // A second subscription changes nothing.
+        if !self.subscribed.iter().chain(staged).any(|s| *s == name) {
+            self.own_size = self.kept(name.len())?;
+            self.transaction.subscriptions.push(name);
+        }
+        Ok(b"{}".to_vec())
+    }
+
+    fn event_publish(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let text = utf8(input)?;
+        let mut fields = Fields::new("the input of `event_publish`", json::parse(text)?);
+        let name = own_identifier(&self.manifest.id, fields.string("event")?)?;
+        let payload = fields.required("payload")?;
+        fields.end()?;
+        if name.starts_with(HOST_EVENTS) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                format!("{name:?} is the name of an event of Pleat"),
+            ));
+        }
+        if !matches!(payload, json::Value::Object(_)) {
+            return Err(bad("`payload` is not an object".to_owned()));
+        }
+        let too_much = |what: String| Err(Refusal::new(Status::LimitExceeded, what));
+        if payload.depth() > MAX_WRAPPED_DEPTH {
+            return too_much(format!(
+                "`payload` nests deeper than {MAX_WRAPPED_DEPTH} levels"
+            ));
+        }
+        let payload = json::raw(text, "payload")
+            .ok_or_else(|| Refusal::new(Status::Internal, "`payload` cannot be read".to_owned()))?;
+        let room = wrapped_room(self.message_limit);
+        if payload.len() > room {
+            return too_much(format!("`payload` is longer than {room} bytes"));
+        }
+        let size = self.events_size + name.len() + payload.len();
+        if size > self.message_limit {
+            return too_much(format!(
+                "the events of one call need more than {} bytes",
+                self.message_limit
+            ));
+        }
+        self.events_size = size;
+        self.transaction.events.push(Event { name, payload });
         Ok(b"{}".to_vec())
     }
 }
@@ -646,8 +767,6 @@ const fn capability(kind: u32) -> Option<&'static str> {
     match kind {
         request::SURFACE_UPDATE => Some("ui.render"),
         request::SERVICE_FIND | request::SERVICE_CALL => Some("services.call"),
-        request::EVENT_SUBSCRIBE => Some("events.subscribe"),
-        request::EVENT_PUBLISH => Some("events.publish"),
         request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
         _ => None,
     }

@@ -26,8 +26,11 @@
 //! A plugin that fails three times within ten minutes is disabled until the
 //! user enables it again ([`Quarantine`], R-022).
 //!
-//! Not here yet: cancellation, and every request but `text_read`, `edit` and
-//! `register` of a command (plan increments 10 to 12).
+//! Plugins that do not know each other exchange events (R-018). What a call
+//! publishes is delivered after it succeeded, before the host returns.
+//!
+//! Not here yet: cancellation, services, jobs, settings and the extension
+//! points other than commands (plan increments 10 to 12).
 
 mod call;
 mod grants;
@@ -42,6 +45,7 @@ mod trust;
 mod versions;
 mod wasm;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,7 +53,7 @@ use std::sync::Arc;
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{Command as CommandInput, invoke};
 
-use call::{Call, Document, Transaction};
+use call::{Call, Document, Event, Transaction, wrapped_room};
 use graph::Graph;
 use section::Target;
 use versions::{API, Api, Deprecation};
@@ -63,7 +67,12 @@ pub use pleat_plugin_api::{Refusal, Status};
 pub use quarantine::Quarantine;
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 
-/// Why a plugin could not load or run. The buffer is unchanged after each.
+/// The most event calls after one action of the user. Each has its own fuel,
+/// so without this two plugins that answer each other's events would never
+/// end. Together they get as much as one background job.
+const MAX_EVENT_CALLS: usize = 100;
+
+/// Why a plugin could not load or run. Its call changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PluginError {
     /// The host refused the plugin before it ran any of its code.
@@ -288,6 +297,14 @@ pub enum Problem {
     Start(PluginError),
     /// It failed when it was told to stop. It is stopped all the same.
     Stop(PluginError),
+    /// It failed on the event with this name.
+    Event(String, PluginError),
+    /// It did not get the event with this name, whose payload is longer than
+    /// its message limit allows.
+    EventTooLong(String),
+    /// It published this event, but too many followed from one action, so
+    /// Pleat dropped this one and the ones after it.
+    TooManyEvents(String),
     /// It uses a host request that a later plugin API will not have. Said
     /// once each time the plugin starts.
     Deprecated {
@@ -311,6 +328,21 @@ impl fmt::Display for Problem {
             Self::Dependency(problem) => problem.fmt(formatter),
             Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
             Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
+            Self::Event(name, error) => {
+                write!(
+                    formatter,
+                    "the plugin failed on the event {name:?}: {error}"
+                )
+            }
+            Self::EventTooLong(name) => write!(
+                formatter,
+                "the plugin did not get the event {name:?}, which is longer than its messages may be"
+            ),
+            Self::TooManyEvents(name) => write!(
+                formatter,
+                "Pleat dropped the event {name:?} and the ones after it: more than \
+                 {MAX_EVENT_CALLS} event calls followed from one action"
+            ),
             Self::Deprecated {
                 request,
                 instead,
@@ -353,6 +385,8 @@ struct Active {
     grants: Arc<Grants>,
     program: Box<dyn Program>,
     commands: Vec<Command>,
+    /// The events it subscribed to.
+    subscriptions: Vec<String>,
     /// Its handle of the open document, once it received one.
     document: Option<u64>,
     /// The deprecated requests it has made, each once.
@@ -398,6 +432,9 @@ pub struct PluginHost {
     requires: Vec<Vec<usize>>,
     diagnostics: Vec<Diagnostic>,
     quarantine: Quarantine,
+    /// The published events that have not been delivered, each with the index
+    /// of its publisher.
+    events: VecDeque<(usize, Event)>,
     /// The next handle. Each is used once, so a stale one never comes back
     /// and no plugin gets another one's.
     next_handle: u64,
@@ -518,6 +555,7 @@ impl PluginHost {
             requires,
             diagnostics,
             quarantine: quarantine.clone(),
+            events: VecDeque::new(),
             next_handle: 1,
         }
     }
@@ -544,15 +582,20 @@ impl PluginHost {
 
     /// Starts the eager plugins, and the ones they require. One that fails
     /// gives a diagnostic and stops no other but its dependents.
-    pub fn start(&mut self) {
+    ///
+    /// Here and in the other functions that take it, `buffer` is the open
+    /// document: a plugin may edit it when it receives an event.
+    pub fn start(&mut self, buffer: &mut Buffer) {
         self.start_where(|plugin| plugin.mode == Mode::Eager);
+        self.deliver_events(buffer);
     }
 
     /// Starts the plugins that name `trigger` in their manifest and have not
     /// started, and the ones they require. One that fails gives a diagnostic
     /// and starts anew on its next trigger.
-    pub fn trigger(&mut self, trigger: Trigger<'_>) {
+    pub fn trigger(&mut self, trigger: Trigger<'_>, buffer: &mut Buffer) {
         self.start_where(|plugin| plugin.answers(trigger));
+        self.deliver_events(buffer);
     }
 
     /// Starts the chosen plugins that are ready, each after the ones it
@@ -644,6 +687,7 @@ impl PluginHost {
                 Kind::Native => native::load(&plugin.path, file)?,
             },
             commands: Vec::new(),
+            subscriptions: Vec::new(),
             document: None,
             deprecated: Vec::new(),
         };
@@ -656,8 +700,91 @@ impl PluginHost {
         );
         let result = active.run(Function::Activate, call.with_api(self.api));
         self.report_deprecated(index, &active.deprecated);
-        active.commands = result?.commands;
+        let transaction = result?;
+        active.commands = transaction.commands;
+        active.subscriptions = transaction.subscriptions;
         self.plugins[index].state = State::Active(active);
+        self.queue(index, transaction.events);
+        Ok(())
+    }
+
+    fn queue(&mut self, publisher: usize, events: Vec<Event>) {
+        let events = events.into_iter().map(|event| (publisher, event));
+        self.events.extend(events);
+    }
+
+    /// Delivers the published events, and the ones that follow from them, in
+    /// order. Each goes to the plugins that have subscribed to it by then.
+    fn deliver_events(&mut self, buffer: &mut Buffer) {
+        let mut calls = 0;
+        while let Some((publisher, event)) = self.events.pop_front() {
+            let source = Arc::clone(&self.plugins[publisher].manifest);
+            for index in self.order.clone() {
+                let Some(active) = self.plugins[index].active() else {
+                    continue;
+                };
+                if index == publisher || !active.subscriptions.contains(&event.name) {
+                    continue;
+                }
+                if event.payload.len() > wrapped_room(active.limits.message) {
+                    self.report(index, Problem::EventTooLong(event.name.clone()));
+                    continue;
+                }
+                if calls == MAX_EVENT_CALLS {
+                    self.report(publisher, Problem::TooManyEvents(event.name));
+                    self.events.clear();
+                    return;
+                }
+                calls += 1;
+                // Only a plugin that knows the document can use it.
+                let document = active.document.map(|handle| Document::new(handle, buffer));
+                let input = event.input(&source.id);
+                if let Err(error) = self.invoke(index, invoke::EVENT, input, document, buffer) {
+                    self.report(index, Problem::Event(event.name.clone(), error));
+                }
+                self.stop_quarantined();
+            }
+        }
+    }
+
+    /// Runs one invocation of a plugin that has started, and commits its
+    /// effects if it succeeded.
+    fn invoke(
+        &mut self,
+        index: usize,
+        kind: u32,
+        input: Vec<u8>,
+        document: Option<Document>,
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        let registered = self.registered();
+        let Some(active) = self.plugins[index].active_mut() else {
+            return Ok(());
+        };
+        let call = Call::new(
+            next(&mut self.next_handle),
+            Arc::clone(&active.manifest),
+            registered,
+            input,
+            document,
+        );
+        let known = active.deprecated.len();
+        let result = active.run(Function::Invoke(kind), call.with_api(self.api));
+        let deprecated = active.deprecated[known..].to_vec();
+        if result.as_ref().is_err_and(PluginError::stopped_plugin) {
+            self.quarantine.failed(&active.manifest.id);
+        }
+        let result = result.and_then(|transaction| {
+            // First, as it is the only effect that can fail.
+            if let Some(document) = transaction.document {
+                document.commit(buffer).map_err(PluginError::Commit)?;
+            }
+            active.commands.extend(transaction.commands);
+            active.subscriptions.extend(transaction.subscriptions);
+            Ok(transaction.events)
+        });
+        self.report_deprecated(index, &deprecated);
+        self.queue(index, result?);
         Ok(())
     }
 
@@ -715,11 +842,18 @@ impl PluginHost {
     /// # Errors
     ///
     /// A [`PluginError`] if no plugin has the command, or if its plugin does
-    /// not start, traps, exhausts a limit or returns an error. The buffer is
-    /// then unchanged.
+    /// not start, traps, exhausts a limit or returns an error. The command has
+    /// then changed nothing, but a plugin that it started may have published
+    /// an event, and one that received it may have edited the buffer.
     pub fn run_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        let result = self.run_only_command(command, buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`run_command`](Self::run_command) without the events that follow.
+    fn run_only_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
         let failed = self.start_where(|plugin| plugin.answers(Trigger::Command(command)));
-        let registered = self.registered();
         let handles = &mut self.next_handle;
         let mut active = self.plugins.iter_mut().enumerate();
         let Some((index, active)) = active.find_map(|(index, plugin)| {
@@ -760,27 +894,8 @@ impl PluginHost {
             command,
             arguments: "",
         };
-        let call = Call::new(
-            next(handles),
-            Arc::clone(&active.manifest),
-            registered,
-            input.write(),
-            Some(document),
-        );
-        let known = active.deprecated.len();
-        let result = active.run(Function::Invoke(invoke::COMMAND), call.with_api(self.api));
-        let deprecated = active.deprecated[known..].to_vec();
-        if result.as_ref().is_err_and(PluginError::stopped_plugin) {
-            self.quarantine.failed(&active.manifest.id);
-        }
-        let result = result.and_then(|transaction| {
-            if let Some(document) = transaction.document {
-                document.commit(buffer).map_err(PluginError::Commit)?;
-            }
-            active.commands.extend(transaction.commands);
-            Ok(())
-        });
-        self.report_deprecated(index, &deprecated);
+        let input = input.write();
+        let result = self.invoke(index, invoke::COMMAND, input, Some(document), buffer);
         self.stop_quarantined();
         result
     }
@@ -796,7 +911,7 @@ impl PluginHost {
     /// Stops the plugin `id`, if it is there, after the plugins that require
     /// it. Their commands are gone, and they do not start again in this
     /// host (R-027).
-    pub fn disable(&mut self, id: &str) {
+    pub fn disable(&mut self, id: &str, buffer: &mut Buffer) {
         let found = |&&index: &&usize| self.plugins[index].manifest.id == id;
         let Some(&disabled) = self.order.iter().find(found) else {
             return;
@@ -805,6 +920,7 @@ impl PluginHost {
             return;
         }
         self.turn_off(disabled, &Unavailable::Disabled);
+        self.deliver_events(buffer);
     }
 
     /// Stops a plugin after the ones that require it, and tells those why.
@@ -838,7 +954,7 @@ impl PluginHost {
     }
 
     /// Stops every plugin, each before the ones it depends on. None starts
-    /// again in this host.
+    /// again in this host, and none receives an event any more.
     pub fn stop(&mut self) {
         for index in self.order.clone().into_iter().rev() {
             self.stop_one(index);
@@ -863,11 +979,14 @@ impl PluginHost {
         let call = call.with_api(self.api).deactivating();
         let result = active.run(Function::Deactivate, call);
         self.report_deprecated(index, &active.deprecated[known..]);
-        if let Err(error) = result {
-            let counts = error.stopped_plugin();
-            self.report(index, Problem::Stop(error));
-            if counts && self.quarantine.failed(&self.plugins[index].manifest.id) {
-                self.report(index, Problem::Quarantined);
+        match result {
+            Ok(transaction) => self.queue(index, transaction.events),
+            Err(error) => {
+                let counts = error.stopped_plugin();
+                self.report(index, Problem::Stop(error));
+                if counts && self.quarantine.failed(&self.plugins[index].manifest.id) {
+                    self.report(index, Problem::Quarantined);
+                }
             }
         }
     }
@@ -878,7 +997,7 @@ impl Active {
     fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
         let call = call
             .with_message_limit(self.limits.message)
-            .with_own_commands(&self.commands)
+            .with_own(&self.commands, &self.subscriptions)
             .with_grants(Arc::clone(&self.grants));
         let (call, result) = self.program.call(function, call);
         for &deprecation in call.iter().flat_map(Call::deprecated) {

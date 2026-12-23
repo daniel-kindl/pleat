@@ -5,9 +5,11 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt;
 
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 
 use pleat_plugin_api::{Refusal, Status};
 
@@ -33,6 +35,24 @@ pub enum Value {
 
 /// The keys and values of an object, in the order they were written.
 pub type Object = Vec<(String, Value)>;
+
+impl Value {
+    /// How many levels it nests: 0 for a value that is no array or object.
+    pub fn depth(&self) -> usize {
+        match self {
+            Self::Array(items) => 1 + items.iter().map(Self::depth).max().unwrap_or(0),
+            Self::Object(entries) => 1 + entries.iter().map(|(_, v)| v.depth()).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+}
+
+/// The text of the value of `key` in `json`, which [`parse`] accepted, as it
+/// was written: a [`Value`] does not keep every number.
+pub fn raw(json: &str, key: &str) -> Option<String> {
+    let values: HashMap<String, &RawValue> = serde_json::from_str(json).ok()?;
+    values.get(key).map(|value| value.get().to_owned())
+}
 
 /// Parses a message, whose top level must be an object.
 pub fn parse(json: &str) -> Result<Object, Refusal> {

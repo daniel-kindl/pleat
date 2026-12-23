@@ -64,8 +64,8 @@ const RUST: &str = r#""on_language:rust""#;
 #[test]
 fn a_disabled_plugin_never_starts() {
     let mut host = host_with(&[sample()], |_| Mode::Disabled);
-    host.start();
-    host.trigger(Trigger::Command(RUN));
+    host.start(&mut abc());
+    host.trigger(Trigger::Command(RUN), &mut abc());
     assert_eq!(host.commands(), [] as [&Command; 0]);
     assert_eq!(
         host.run_command(RUN, &mut abc()),
@@ -80,15 +80,15 @@ fn a_disabled_plugin_never_starts() {
 fn only_an_eager_plugin_starts_with_the_host() {
     let files = [plugin(A, RUST, ""), plugin(B, RUST, "")];
     let mut lazy = host(&files);
-    lazy.start();
+    lazy.start(&mut abc());
     assert_eq!((lazy.engines_created(), lazy.stores_created()), (0, 0));
     let eager = |id: &str| if id == B { Mode::Eager } else { Mode::Lazy };
     let mut host = host_with(&files, eager);
     // Not before the host starts.
     assert_eq!((host.engines_created(), host.stores_created()), (0, 0));
-    host.start();
+    host.start(&mut abc());
     assert_eq!(started(&host), [B]);
-    host.start();
+    host.start(&mut abc());
     assert_eq!((host.engines_created(), host.stores_created()), (1, 1));
 }
 
@@ -110,12 +110,12 @@ fn a_lazy_plugin_starts_once_on_its_own_trigger() {
         ];
         let mut host = host(&[plugin(A, &format!("{name:?}"), "")]);
         for other in others {
-            host.trigger(other);
+            host.trigger(other, &mut abc());
         }
         assert_eq!(host.stores_created(), 0, "{name}");
-        host.trigger(trigger);
+        host.trigger(trigger, &mut abc());
         assert_eq!(started(&host), [A], "{name}");
-        host.trigger(trigger);
+        host.trigger(trigger, &mut abc());
         assert_eq!(host.stores_created(), 1, "{name}");
     }
 }
@@ -130,7 +130,7 @@ fn a_command_is_listed_only_if_it_can_run() {
         host.run_command(&run, &mut abc()),
         Err(PluginError::UnknownCommand(run.clone()))
     );
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(host.commands().len(), 1);
     let mut buffer = abc();
     assert_eq!(host.run_command(&run, &mut buffer), Ok(()));
@@ -146,7 +146,7 @@ fn a_required_plugin_starts_first_and_an_optional_one_does_not() {
         plugin(B, "", ""),
         plugin(C, "", ""),
     ]);
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(started(&host), [A, B]);
     assert_eq!(host.diagnostics(), []);
 }
@@ -160,7 +160,7 @@ fn a_plugin_does_not_start_if_one_it_requires_fails() {
         // Nothing to do with them.
         plugin("example.other", RUST, ""),
     ]);
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(started(&host), ["example.other"]);
     let failed = PluginError::Failed {
         status: -19,
@@ -193,8 +193,8 @@ fn a_blocked_plugin_loads_nothing_and_the_others_run() {
         ],
         |id| if id == A { Mode::Eager } else { Mode::Lazy },
     );
-    host.start();
-    host.trigger(Trigger::Language("rust"));
+    host.start(&mut abc());
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(host.stores_created(), 0);
     let problem = |plugin: &str, problem| Diagnostic {
         plugin: plugin.to_owned(),
@@ -227,7 +227,7 @@ fn a_command_that_a_required_plugin_registered_first_is_taken() {
     let manifest = MANIFEST.replace(id, &dependencies);
     let dependent = with_section(bare(ACTIVATE, "(i32.const 0)"), &blob(&manifest));
     let mut host = host(&[dependent, module(ACTIVATE, "(i32.const 0)")]);
-    host.trigger(Trigger::Command(RUN));
+    host.trigger(Trigger::Command(RUN), &mut abc());
     assert_eq!(started(&host), [UPPER]);
     match host.diagnostics() {
         [
@@ -283,7 +283,7 @@ fn a_command_names_the_required_plugin_that_did_not_start() {
 #[test]
 fn a_plugin_is_deactivated_once_and_can_create_nothing_then() {
     let mut host = host(&[plugin_that(A, RUST, "", ACTIVATE, ACTIVATE)]);
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(host.commands().len(), 1);
     host.stop();
     host.stop();
@@ -301,7 +301,7 @@ fn a_plugin_is_deactivated_once_and_can_create_nothing_then() {
     );
     assert_eq!(host.commands(), [] as [&Command; 0]);
     assert_eq!(started(&host), [""; 0]);
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(host.stores_created(), 1);
 }
 
@@ -323,11 +323,11 @@ fn disabling_a_plugin_stops_the_ones_that_require_it_first() {
         stop(C, ""),
         sample(),
     ]);
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(started(&host), [A, B, C]);
-    host.disable("example.gone");
+    host.disable("example.gone", &mut abc());
     assert_eq!(host.diagnostics(), []);
-    host.disable(C);
+    host.disable(C, &mut abc());
     assert_eq!(started(&host), [""; 0]);
     let required = |id: &str, reason| {
         let id = id.to_owned();
@@ -354,10 +354,10 @@ fn disabling_a_plugin_stops_the_ones_that_require_it_first() {
     assert_eq!(host.diagnostics(), expected);
     // All three have stopped, so nothing more is said about them.
     for id in [A, B, C] {
-        host.disable(id);
+        host.disable(id, &mut abc());
     }
     assert_eq!(host.diagnostics().len(), 5);
-    host.trigger(Trigger::Language("rust"));
+    host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(host.stores_created(), 3);
     // The unrelated plugin still runs.
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
@@ -370,8 +370,8 @@ fn disabling_a_plugin_says_nothing_about_dependents_that_have_stopped() {
         plugin(B, "", &needs(C)),
         plugin(C, "", ""),
     ]);
-    host.disable(B);
+    host.disable(B, &mut abc());
     assert_eq!(host.diagnostics().len(), 1);
-    host.disable(C);
+    host.disable(C, &mut abc());
     assert_eq!(host.diagnostics().len(), 1);
 }

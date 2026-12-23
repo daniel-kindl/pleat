@@ -180,7 +180,7 @@ fn a_plugin_that_requires_one_in_quarantine_stops_but_is_not_in_it() {
     let settings = trusted(&files, |_| Mode::Eager);
     let quarantine = Quarantine::default();
     let mut host = PluginHost::new(named_files(&files), &Policy::Digest, &quarantine, settings);
-    host.start();
+    host.start(&mut abc());
     let edit = "example.bbbbb.run";
     assert_eq!(host.run_command(edit, &mut abc()), Ok(()));
     for _ in 0..3 {
