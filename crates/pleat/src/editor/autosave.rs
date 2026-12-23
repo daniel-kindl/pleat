@@ -13,7 +13,8 @@ use std::time::Instant;
 use gpui::{Context, Window};
 use pleat_files::autosave::{Autosave, DEFAULT_DELAY};
 
-use super::{Editor, format_name};
+use super::Editor;
+use super::document::format_name;
 use crate::save_target::SaveError;
 
 /// Turns autosave on with `on`. The configuration file comes with R-026.

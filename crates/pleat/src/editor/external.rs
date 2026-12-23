@@ -16,7 +16,8 @@ use gpui::{
 };
 use pleat_files::external::{Change, FileWatch, Known};
 
-use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk, read_file_as};
+use super::document::read_file_as;
+use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk};
 
 /// Hints of the watcher that arrive this close together are looked at once:
 /// a save by another program is often several writes.
