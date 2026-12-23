@@ -291,7 +291,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
 }
 
 /// Checks what the last frame painted of a plugin's panel: one text of it, or
-/// several that follow each other, with ` | ` between them; or that it is gone. The panel is at the right edge, and the text beside it.
+/// several that follow each other, with ` | ` between them; or that it is gone. The
+/// panel is in the right half of the window, and the text beside it.
 fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
     let editor = run.editor.read(cx);
     let text = editor.text_bounds().ok_or("the text is not laid out yet")?;
@@ -308,6 +309,9 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
             for (shown, bounds) in part {
                 if bounds.left() < text.right() || bounds.right() > width {
                     return Err(format!("{shown:?} is at {bounds:?}, the text at {text:?}"));
+                }
+                if bounds.left() < width * 0.5 {
+                    return Err(format!("{shown:?} is at {bounds:?} of {width:?}"));
                 }
             }
             Ok(())

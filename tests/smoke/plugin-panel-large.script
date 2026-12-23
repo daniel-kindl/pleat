@@ -4,7 +4,7 @@
 key f4
 expect-panel This panel is too large to show
 type X
-expect-panel Lines (out of date)
+expect-panel Lines | (out of date)
 key ctrl-s
 expect-status Saved
 close

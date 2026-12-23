@@ -92,8 +92,9 @@ fn memory_file() -> std::io::Result<std::fs::File> {
 }
 
 /// Opens `file` to read while nobody can write, rename or delete it. `new` is
-/// the handle that wrote it, if it is new; one of the handles is open all the
-/// time.
+/// the handle that wrote it, if it is new. One of the handles is open all the
+/// time, so nobody can delete the file. Somebody could write to it before the
+/// last one opens: the caller compares the content after that.
 #[cfg(windows)]
 pub fn hold(file: &Path, new: Option<std::fs::File>) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;

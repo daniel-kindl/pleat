@@ -367,7 +367,7 @@ Moved out of 10, which 9b's note named: background jobs and cancellation need th
 Depends on: 10
 Done when: 11a–11f, with 11c2 and 11c3, are merged; AC-016, AC-017, AC-023, AC-024a and AC-045 are PASS in `docs/evidence.md`, or each part that needs a later increment names it (AC map).
 
-The extension points of R-016 fall into three groups. `docs/abi/v1.md` defines transforms, highlighters, panels and surfaces, so the host can offer them now. Commands, services and events are done (9b, 10e, 10f). Themes, renderers, file types and workspace providers are only reserved names there, so they need an addition to the document first. Seven slices, each one pull request.
+The extension points of R-016 fall into three groups. `docs/abi/v1.md` defines transforms, highlighters, panels and surfaces, so the host can offer them now. Commands, services and events are done (9b, 10e, 10f). Themes, renderers, file types and workspace providers are only reserved names there, so they need an addition to the document first. Eight slices, each one pull request.
 
 What waits for the shell (12): the keymap, so `shortcut` stays checked only; a live theme change (AC-017); jobs and cancellation, which need the worker pool; loading from `plugins/` by configuration, which AC-023 and AC-024a use.
 
