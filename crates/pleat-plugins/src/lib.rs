@@ -802,10 +802,13 @@ impl PluginHost {
             if !starting[index] {
                 continue;
             }
+            // Inside a call, one in quarantine has not been stopped yet, and
+            // neither have the ones that require it.
+            let quarantined = self.quarantine.contains(&self.plugins[index].manifest.id);
             let plugin = &mut self.plugins[index];
             // It had its try in this action. A plugin that started before it
             // may have called its service, for example.
-            if plugin.restart == Restart::NextAction && plugin.is_waiting() {
+            if !quarantined && plugin.restart == Restart::NextAction && plugin.is_waiting() {
                 failed.extend(plugin.failure.clone().map(|error| (index, error)));
                 continue;
             }
@@ -816,9 +819,7 @@ impl PluginHost {
             let requires = &self.requires[index];
             let mut blocking = failed.iter().filter(|_| !anew);
             let blocked = blocking.find(|(other, _)| requires.contains(other));
-            // Inside a call, one in quarantine has not been stopped yet, and
-            // neither have the ones that require it.
-            let result = if self.quarantine.contains(&self.plugins[index].manifest.id) {
+            let result = if quarantined {
                 Err(PluginError::Quarantined)
             } else if let Some((other, error)) = blocked {
                 Err(PluginError::Dependency {
@@ -898,7 +899,8 @@ impl PluginHost {
 
     /// Begins an action of the user: a plugin that did not start anew after
     /// an earlier one gets another try, by the next [`settle`](Self::settle)
-    /// or [`start_for`](Self::start_for).
+    /// or [`start_for`](Self::start_for). Each function of the host that runs
+    /// a plugin for the user is one, but not [`disable`](Self::disable).
     fn begin(&mut self) {
         for plugin in &mut self.plugins {
             if plugin.restart == Restart::NextAction {

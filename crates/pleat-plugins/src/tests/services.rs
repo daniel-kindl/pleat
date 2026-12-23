@@ -756,6 +756,9 @@ fn a_plugin_in_quarantine_does_not_start_inside_a_call() {
         let call = code.use_service(ECHO);
         code.command += &ignore(&call);
     }
+    // Asked again, it still does not start: what it requires is off.
+    let first = code.use_service("example.ccccc.echo");
+    code.command += &ignore(&first);
     let last = code.use_service("example.ccccc.echo");
     code.command += &last;
     let mut host = lazy(&[
@@ -772,7 +775,7 @@ fn a_plugin_in_quarantine_does_not_start_inside_a_call() {
     // The caller, and anew the one that traps, but not after the third time.
     assert_eq!(host.stores_created(), 5);
     // The ones that ran did not fail to start.
-    assert_eq!(failed_starts(&host), ["example.ccccc"]);
+    assert_eq!(failed_starts(&host), ["example.ccccc", "example.ccccc"]);
 }
 
 #[test]
