@@ -365,9 +365,9 @@ Moved out of 10, which 9b's note named: background jobs and cancellation need th
 
 ### 11. SDK and extension points (R-016, R-017, R-023, R-024a, R-045)
 Depends on: 10
-Done when: 11a–11f are merged; AC-016, AC-017, AC-023, AC-024a and AC-045 are PASS in `docs/evidence.md`, or each part that needs a later increment names it (AC map).
+Done when: 11a–11f, with 11c2, are merged; AC-016, AC-017, AC-023, AC-024a and AC-045 are PASS in `docs/evidence.md`, or each part that needs a later increment names it (AC map).
 
-The extension points of R-016 fall into three groups. `docs/abi/v1.md` defines transforms, highlighters, panels and surfaces, so the host can offer them now. Commands, services and events are done (9b, 10e, 10f). Themes, renderers, file types and workspace providers are only reserved names there, so they need an addition to the document first. Six slices, each one pull request.
+The extension points of R-016 fall into three groups. `docs/abi/v1.md` defines transforms, highlighters, panels and surfaces, so the host can offer them now. Commands, services and events are done (9b, 10e, 10f). Themes, renderers, file types and workspace providers are only reserved names there, so they need an addition to the document first. Seven slices, each one pull request.
 
 What waits for the shell (12): the keymap, so `shortcut` stays checked only; a live theme change (AC-017); jobs and cancellation, which need the worker pool; loading from `plugins/` by configuration, which AC-023 and AC-024a use.
 
@@ -390,7 +390,16 @@ Verification: `cargo test -p pleat-plugin-api -p pleat-plugins`; every smoke cas
 Needs OK: none.
 
 #### 11c. A plugin describes panels and surfaces (R-016, R-017)
-Render trees checked by the rules of 7.8, `surface_update`, the `render` invocation; one host panel in the window.
+Depends on: 11b
+Tests first: a panel and a surface are registered with a handle; a tree that `surface_update` sends, alone or in a batch, and one that `render` answers with, is what the host shows for that surface. The rules of 7.8 for the tree, its nodes, tables and image paths, each with the status of the ABI document; a handle of another plugin, a style that is not registered, another document or revision, the same surface twice in a batch: each changes nothing. A tree commits only if it names the revision that the text has after the commit, also when a provider made the edit. A failed call or service leaves the tree before it. Registering and updating need `ui.render`; a name is taken once across all extension points; a plugin that stops takes its surfaces with it.
+Work: `register` with the points `panel` and `surface`; the record `pleat_render_tree`; the request `surface_update`; the invocation `render`; `PluginHost::surfaces` and `render_surface`.
+Limits: the trees of one plugin together take at most 16 times its message limit in memory. A tree of a closed document is dropped. Image files are not read yet.
+Not in 11c: drawing (11c2); choosing when to render, closing a surface and the names of styles, which come with the shell and themes (12). So there is no new smoke case.
+Verification: `cargo test -p pleat-plugin-api -p pleat-plugins`; every smoke case; the size gate; the Windows gate on the notebook.
+Needs OK: none.
+
+#### 11c2. The window shows the panel of a plugin (R-017)
+One host panel in the window that draws a tree: text, layout, borders, tables and images. It needs a second sample plugin with `ui.render`, a smoke case that reads the panel, and perhaps a decoder for images; live theme changes wait for themes (12).
 
 #### 11d. A plugin written in Rust uses an SDK (R-023, R-045)
 The SDK crate for WASM and native plugins, with the readers that 9b left to it (`bad-span`, `bad-utf8`, `bad-empty-span`), and an example outside the workspace. Needs OK: a third exception for `unsafe`, for the imports, the exports and the entry table; the Rust target `wasm32-unknown-unknown` on the build machines.

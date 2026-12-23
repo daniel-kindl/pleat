@@ -12,8 +12,8 @@ use std::sync::Arc;
 use pleat_kernel::{Buffer, EditError, RopeStorage, TextStorage};
 use pleat_plugin_api::{
     Edit, EditResult, Highlight, HighlightSpan, Items, MAX_ERROR_LENGTH, MAX_LOG_LENGTH,
-    MAX_STYLES, MESSAGE_LIMIT, Range, Record, Refusal, Status, TextChunk, edit_text_size, invoke,
-    read_items, request, write_batch,
+    MAX_STYLES, MESSAGE_LIMIT, Range, Record, Refusal, RenderTree, Status, TextChunk,
+    edit_text_size, invoke, read_items, request, tree_text_size, write_batch,
 };
 
 use crate::grants::Grants;
@@ -23,14 +23,17 @@ use crate::manifest::{
     Command, Fields, Highlighter, Manifest, Transform, bad, identifier, own_identifier, strings,
     version, version_requirement,
 };
+use crate::surfaces::{
+    Node, OwnSurface, Rendering, StagedTree, Surface, SurfaceKind, TREE_ROOM, Tree, tree_size,
+};
 use crate::versions::{API, Api, Deprecation};
-use crate::{PluginHost, Service, StyledRange};
+use crate::{PluginHost, Service, StyledRange, next};
 
 /// How many bytes that the host reads or writes cost one unit of fuel: as
 /// many as one WASM instruction moves.
 const BYTES_PER_FUEL: u64 = 8;
-/// The fuel that each range read, each replacement of an edit and each span
-/// of a highlight costs.
+/// The fuel that each range read, each replacement of an edit, each span
+/// of a highlight and each node of a tree costs.
 const FUEL_PER_ITEM: u64 = 20;
 
 /// The fuel for `bytes` that the host reads or writes.
@@ -67,6 +70,11 @@ pub struct Transaction {
     pub transforms: Vec<(usize, Transform)>,
     /// The highlighters it registered.
     pub highlighters: Vec<(usize, Highlighter)>,
+    /// The panels and surfaces it registered.
+    pub surfaces: Vec<(usize, Surface)>,
+    /// The trees it sent, in order: a later one replaces an earlier one of
+    /// the same surface.
+    pub trees: Vec<(usize, StagedTree)>,
     /// The services it registered.
     pub services: Vec<(usize, Service)>,
     /// The events it subscribed to.
@@ -79,6 +87,8 @@ pub struct Transaction {
     styles: usize,
     /// The spans it answered with.
     pub spans: Vec<StyledRange>,
+    /// The surface that is rendered, if one is.
+    rendering: Option<Rendering>,
 }
 
 /// What a [`Transaction`] held at one time. Effects are only added, so their
@@ -89,6 +99,8 @@ pub struct Savepoint {
     commands: usize,
     transforms: usize,
     highlighters: usize,
+    surfaces: usize,
+    trees: usize,
     services: usize,
     subscriptions: usize,
     events: usize,
@@ -110,6 +122,29 @@ impl Transaction {
         self
     }
 
+    /// The same for the `render` invocation of a surface.
+    pub const fn rendering(mut self, rendering: Rendering) -> Self {
+        self.rendering = Some(rendering);
+        self
+    }
+
+    /// Checks that each surface gets a tree of the text as it is after the
+    /// commit (section 8.8).
+    pub fn check_trees(&self) -> Result<(), Refusal> {
+        let revision = self.document.as_ref().map_or(0, Document::revision);
+        let mut last = HashSet::new();
+        for (_, tree) in self.trees.iter().rev() {
+            let old = tree.revision != 0 && tree.revision != revision;
+            if last.insert(tree.surface) && old {
+                return Err(Refusal::new(
+                    Status::StaleRevision,
+                    "a tree is not of the text after the last edit".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn save(&self) -> Savepoint {
         let document = self.document.as_ref();
         Savepoint {
@@ -118,6 +153,8 @@ impl Transaction {
             commands: self.commands.len(),
             transforms: self.transforms.len(),
             highlighters: self.highlighters.len(),
+            surfaces: self.surfaces.len(),
+            trees: self.trees.len(),
             services: self.services.len(),
             subscriptions: self.subscriptions.len(),
             events: self.events.len(),
@@ -134,6 +171,8 @@ impl Transaction {
         self.commands.truncate(savepoint.commands);
         self.transforms.truncate(savepoint.transforms);
         self.highlighters.truncate(savepoint.highlighters);
+        self.surfaces.truncate(savepoint.surfaces);
+        self.trees.truncate(savepoint.trees);
         self.services.truncate(savepoint.services);
         self.subscriptions.truncate(savepoint.subscriptions);
         self.events.truncate(savepoint.events);
@@ -331,13 +370,18 @@ pub struct Call {
     /// What configuration grants the plugin; nothing until
     /// [`with_grants`](Self::with_grants).
     grants: Option<Arc<Grants>>,
-    /// The identifiers of the commands, transforms and highlighters that all
-    /// plugins registered before this call.
+    /// The identifiers that all plugins registered before this call, but for
+    /// those of services.
     registered: Vec<String>,
     /// The services and the subscriptions that the plugin had before this
     /// call.
     services: Vec<Service>,
     subscribed: Vec<String>,
+    /// The panels and surfaces that the plugin has, the ones of this call too.
+    surfaces: Vec<OwnSurface>,
+    /// The bytes of the trees that the plugin keeps in the host: those its
+    /// surfaces show, and those it staged.
+    trees_size: usize,
     input: Vec<u8>,
     transaction: Transaction,
     /// The host, which is here while the plugin runs.
@@ -394,13 +438,18 @@ impl Call {
                 commands: Vec::new(),
                 transforms: Vec::new(),
                 highlighters: Vec::new(),
+                surfaces: Vec::new(),
+                trees: Vec::new(),
                 services: Vec::new(),
                 subscriptions: Vec::new(),
                 events: Vec::new(),
                 events_size: 0,
                 styles: 0,
                 spans: Vec::new(),
+                rendering: None,
             },
+            surfaces: Vec::new(),
+            trees_size: 0,
             host: None,
             result: None,
             failure: None,
@@ -431,7 +480,8 @@ impl Call {
     }
 
     /// The same call of a plugin that has registered these commands,
-    /// transforms, highlighters and services and subscribed to these events.
+    /// transforms, highlighters, surfaces and services and subscribed to these
+    /// events.
     /// All of them together, with the ones staged, take no more room than one
     /// message.
     pub fn with_own(
@@ -439,6 +489,7 @@ impl Call {
         commands: &[Command],
         transforms: &[Transform],
         highlighters: &[Highlighter],
+        surfaces: &[Surface],
         services: &[Service],
         subscriptions: &[String],
     ) -> Self {
@@ -446,6 +497,8 @@ impl Call {
             commands: new_commands,
             transforms: new_transforms,
             highlighters: new_highlighters,
+            surfaces: new_surfaces,
+            trees,
             services: new_services,
             subscriptions: new_subscriptions,
             ..
@@ -455,6 +508,7 @@ impl Call {
         let highlighters = highlighters
             .iter()
             .chain(own(self.plugin, new_highlighters));
+        let surfaces = surfaces.iter().chain(own(self.plugin, new_surfaces));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
             .iter()
@@ -462,10 +516,20 @@ impl Call {
         self.own_size = commands.map(Command::size).sum::<usize>()
             + transforms.map(Transform::size).sum::<usize>()
             + highlighters.map(Highlighter::size).sum::<usize>()
+            + surfaces.clone().map(Surface::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();
         self.services = services.cloned().collect();
         self.subscribed = subscriptions.cloned().collect();
+        self.surfaces = surfaces.map(OwnSurface::from).collect();
+        self.trees_size = self.surfaces.iter().map(|surface| surface.shown).sum();
+        for tree in own(self.plugin, trees) {
+            let mut surfaces = self.surfaces.iter_mut();
+            if let Some(surface) = surfaces.find(|own| own.handle == tree.surface) {
+                self.trees_size -= std::mem::take(&mut surface.shown);
+            }
+            self.trees_size += tree.size;
+        }
         self
     }
 
@@ -571,9 +635,133 @@ impl Call {
         match kind {
             invoke::TRANSFORM => self.edit_output(&output)?,
             invoke::HIGHLIGHT => self.highlight_output(&output)?,
+            invoke::RENDER => self.render_output(&output)?,
             _ => return Ok(output),
         }
         Ok(Vec::new())
+    }
+
+    /// Stages the tree that a `render` invocation wrote, like the input of a
+    /// `surface_update` request. It is for the surface and the document that
+    /// the plugin received (section 11.8).
+    fn render_output(&mut self, output: &[u8]) -> Answer<()> {
+        // Not a batch, which a request may be.
+        if !output.starts_with(&RenderTree::MAGIC) {
+            return RenderTree::read(output).map(drop);
+        }
+        self.charge_trees(output)?;
+        let tree = RenderTree::read(output)?;
+        let other = self.transaction.rendering.is_none_or(|rendering| {
+            tree.surface != rendering.surface || (tree.document != 0) != rendering.document_bound
+        });
+        if other {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                "the tree is for another surface or document than the render".to_owned(),
+            ));
+        }
+        self.stage_trees(&[tree], false)
+    }
+
+    /// Takes the fuel for reading trees, whose texts may overlap, so they can
+    /// be far longer than the input, which is paid for.
+    fn charge_trees(&mut self, input: &[u8]) -> Answer<()> {
+        let more = tree_text_size(input).saturating_sub(input.len() as u64);
+        self.charge(fuel_for(more))
+    }
+
+    fn surface_update(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        self.charge_trees(input)?;
+        let Items { items, batch } = read_items::<RenderTree>(input)?;
+        let mut surfaces = HashSet::new();
+        for (index, tree) in items.iter().enumerate() {
+            if !surfaces.insert(tree.surface) {
+                let twice = "an earlier item has a tree for the same surface".to_owned();
+                return Err(Refusal::new(Status::InvalidArgument, twice).in_item(index));
+            }
+        }
+        self.stage_trees(&items, batch)?;
+        Ok(Vec::new())
+    }
+
+    /// Stages trees of distinct surfaces, or none of them.
+    fn stage_trees(&mut self, trees: &[RenderTree<'_>], batch: bool) -> Answer<()> {
+        let nodes = trees.iter().map(|tree| tree.nodes.len() as u64);
+        let look = trees.len() as u64 * self.surfaces.len() as u64;
+        self.charge(nodes.sum::<u64>() * FUEL_PER_ITEM + look)?;
+        let limit = self.message_limit.saturating_mul(TREE_ROOM);
+        let mut replaced = 0;
+        let mut added = 0_usize;
+        let mut places = Vec::new();
+        for (index, tree) in trees.iter().enumerate() {
+            let place = self.check_tree(tree);
+            let place = place.map_err(|refusal| item(batch, index, refusal))?;
+            let text = tree.nodes.iter().map(|node| node.text.len()).sum();
+            let size = tree_size(tree.nodes.len(), text);
+            replaced += self.surfaces[place].shown;
+            added = added.saturating_add(size);
+            places.push((place, size));
+        }
+        // A batch counts as a whole, whatever the order of its trees.
+        let kept = (self.trees_size - replaced).saturating_add(added);
+        if kept > limit {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("the trees of the plugin need more than {limit} bytes"),
+            ));
+        }
+        self.trees_size = kept;
+        for (tree, (place, size)) in trees.iter().zip(places) {
+            self.surfaces[place].shown = 0;
+            let nodes = tree.nodes.iter().map(|node| Node {
+                kind: node.kind,
+                parent: node.parent,
+                style: usize::try_from(node.style).unwrap_or(usize::MAX),
+                text: node.text.to_owned(),
+            });
+            let staged = StagedTree {
+                surface: tree.surface,
+                revision: tree.revision,
+                size,
+                tree: Tree {
+                    // The buffer counts from 0.
+                    revision: tree.revision.checked_sub(1),
+                    nodes: nodes.collect(),
+                },
+            };
+            self.transaction.trees.push((self.plugin, staged));
+        }
+        Ok(())
+    }
+
+    /// Checks what a tree names. Returns the place of its surface.
+    fn check_tree(&self, tree: &RenderTree<'_>) -> Answer<usize> {
+        let mut surfaces = self.surfaces.iter();
+        let place = surfaces.position(|own| own.handle == tree.surface);
+        let place = place.ok_or_else(|| {
+            Refusal::new(
+                Status::StaleHandle,
+                "the surface handle is not valid".to_owned(),
+            )
+        })?;
+        let styles = self.surfaces[place].styles;
+        for (index, node) in tree.nodes.iter().enumerate() {
+            if usize::try_from(node.style).map_or(true, |style| style >= styles) {
+                return Err(Refusal::new(
+                    Status::InvalidArgument,
+                    format!(
+                        "node {index} has style {}, but the surface has {styles}",
+                        node.style
+                    ),
+                ));
+            }
+        }
+        if tree.document != 0 {
+            let document = self.transaction.document.as_ref();
+            let document = document.ok_or_else(stale_document)?;
+            document.check(tree.document, tree.revision)?;
+        }
+        Ok(place)
     }
 
     /// Stages the spans that a highlighter wrote, for the text that it
@@ -769,6 +957,10 @@ impl Call {
                 self.grant("document.edit")?;
                 self.edit(input)
             }
+            request::SURFACE_UPDATE => {
+                self.grant("ui.render")?;
+                self.surface_update(input)
+            }
             request::REGISTER => self.register(input),
             request::EVENT_SUBSCRIBE => {
                 self.grant("events.subscribe")?;
@@ -786,7 +978,7 @@ impl Call {
                 self.grant("services.call")?;
                 self.service_call(input)
             }
-            // The other kinds of API 0.1 come with plan increments 10 and 11.
+            // The other kinds of API 0.1 come with plan increment 12.
             _ => {
                 if let Some(capability) = capability(kind) {
                     self.grant(capability)?;
@@ -910,8 +1102,8 @@ impl Call {
         for capability in capabilities {
             self.grant(capability)?;
         }
-        // The other extension points come with plan increment 11.
-        if !["command", "transform", "highlighter", "service"].contains(&point.as_str()) {
+        // The other extension points come with a later API.
+        if capabilities.is_empty() {
             return Err(Refusal::new(
                 Status::Unsupported,
                 format!("this Pleat has no extension point {point:?}"),
@@ -934,6 +1126,13 @@ impl Call {
             });
         }
         let title = fields.string("title")?;
+        if let Some(kind) = match point.as_str() {
+            "panel" => Some(SurfaceKind::Panel),
+            "surface" => Some(SurfaceKind::Surface),
+            _ => None,
+        } {
+            return self.register_surface(kind, id, title, fields);
+        }
         if point == "transform" {
             fields.end()?;
             self.check_new(&id)?;
@@ -955,15 +1154,45 @@ impl Call {
         Ok(b"{}".to_vec())
     }
 
+    fn register_surface(
+        &mut self,
+        kind: SurfaceKind,
+        id: String,
+        title: String,
+        mut fields: Fields,
+    ) -> Answer<Vec<u8>> {
+        let styles = strings("styles", fields.required("styles")?)?;
+        let document_bound = match fields.optional("document_bound") {
+            None => false,
+            Some(json::Value::Bool(bound)) => bound,
+            Some(_) => return Err(bad("`document_bound` is not true or false".to_owned())),
+        };
+        fields.end()?;
+        check_styles(&styles)?;
+        self.check_new(&id)?;
+        let mut surface = Surface {
+            id,
+            title,
+            kind,
+            styles,
+            document_bound,
+            tree: None,
+            handle: 0,
+        };
+        let own_size = self.kept(surface.size())?;
+        let host = self.host.as_mut().ok_or_else(no_host)?;
+        surface.handle = next(&mut host.next_handle);
+        self.own_size = own_size;
+        self.surfaces.push(OwnSurface::from(&surface));
+        let result = format!(r#"{{"handle":"{:016x}"}}"#, surface.handle);
+        self.transaction.surfaces.push((self.plugin, surface));
+        Ok(result.into_bytes())
+    }
+
     fn register_highlighter(&mut self, mut highlighter: Highlighter) -> Answer<Vec<u8>> {
         let languages = highlighter.languages.into_iter().map(identifier);
         highlighter.languages = languages.collect::<Answer<_>>()?;
-        if highlighter.styles.len() > MAX_STYLES {
-            return Err(Refusal::new(
-                Status::LimitExceeded,
-                format!("the highlighter has more than {MAX_STYLES} styles"),
-            ));
-        }
+        check_styles(&highlighter.styles)?;
         self.check_new(&highlighter.id)?;
         self.own_size = self.kept(highlighter.size())?;
         let staged = &mut self.transaction.highlighters;
@@ -985,12 +1214,14 @@ impl Call {
             + self.transaction.commands.len()
             + self.transaction.transforms.len()
             + self.transaction.highlighters.len()
+            + self.transaction.surfaces.len()
             + self.transaction.services.len();
         self.charge(count as u64)?;
         let Transaction {
             commands,
             transforms,
             highlighters,
+            surfaces,
             services,
             ..
         } = &self.transaction;
@@ -999,6 +1230,7 @@ impl Call {
             .chain(commands.iter().map(|(_, command)| &command.id))
             .chain(transforms.iter().map(|(_, transform)| &transform.id))
             .chain(highlighters.iter().map(|(_, highlighter)| &highlighter.id))
+            .chain(surfaces.iter().map(|(_, surface)| &surface.id))
             .chain(self.services.iter().map(|service| &service.id))
             .chain(services.iter().map(|(_, service)| &service.id));
         if known.any(|known| known == id) {
@@ -1139,6 +1371,16 @@ impl Call {
     }
 }
 
+fn check_styles(styles: &[String]) -> Answer<()> {
+    if styles.len() <= MAX_STYLES {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        Status::LimitExceeded,
+        format!("there are more than {MAX_STYLES} styles"),
+    ))
+}
+
 /// What of `staged` belongs to `plugin`.
 fn own<T>(plugin: usize, staged: &[(usize, T)]) -> impl Iterator<Item = &T> + Clone {
     let own = staged.iter().filter(move |(index, _)| *index == plugin);
@@ -1170,7 +1412,6 @@ pub fn stale_call() -> Refusal {
 /// The capability of a request kind that the host does not answer yet.
 const fn capability(kind: u32) -> Option<&'static str> {
     match kind {
-        request::SURFACE_UPDATE => Some("ui.render"),
         request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
         _ => None,
     }

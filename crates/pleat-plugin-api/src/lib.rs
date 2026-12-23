@@ -10,8 +10,9 @@ mod record;
 mod status;
 
 pub use record::{
-    Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, Items, Range, Record,
-    Replacement, TextChunk, Transform, edit_text_size, read_items, write_batch,
+    Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, ImageFolder, Items,
+    NodeKind, Range, Record, RenderNode, RenderTree, Replacement, TextChunk, Transform,
+    edit_text_size, read_items, tree_text_size, write_batch,
 };
 pub use status::{Refusal, Status};
 
@@ -34,6 +35,8 @@ pub const MAX_BATCH_COUNT: usize = 4_096;
 pub const MAX_EDIT_ENTRIES: usize = 4_096;
 /// The most styles that a highlighter, a panel or a surface registers.
 pub const MAX_STYLES: usize = 256;
+/// The most nodes in one render tree.
+pub const MAX_RENDER_NODES: usize = 65_536;
 
 /// The kinds of host requests (section 8.5).
 pub mod request {
@@ -73,4 +76,6 @@ pub mod invoke {
     pub const HIGHLIGHT: u32 = 4;
     /// Transforms text.
     pub const TRANSFORM: u32 = 5;
+    /// Renders a panel or a surface.
+    pub const RENDER: u32 = 6;
 }

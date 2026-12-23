@@ -39,6 +39,7 @@ pub struct Code {
     pub service: String,
     pub transform: String,
     pub highlight: String,
+    pub render: String,
     /// More keys of the manifest, each with a comma before it.
     pub manifest: String,
     /// More that `contributes` has, and more triggers, in the same way.
@@ -81,8 +82,9 @@ impl Code {
              (if (i32.eq (local.get $kind) (i32.const 3)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 5)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 4)) (then {} (return (i32.const 0))))
+             (if (i32.eq (local.get $kind) (i32.const 6)) (then {} (return (i32.const 0))))
              {} (i32.const 0)",
-            self.event, self.service, self.transform, self.highlight, self.command
+            self.event, self.service, self.transform, self.highlight, self.render, self.command
         );
         let data = format!(
             "{} (global $status (mut i32) (i32.const 0)) (global $kept",
@@ -103,7 +105,7 @@ impl Code {
             (
                 r#""commands.register"]"#,
                 r#""commands.register", "events.subscribe", "events.publish",
-                   "services.provide", "services.call"]"#
+                   "services.provide", "services.call", "ui.render"]"#
                     .to_owned(),
             ),
             (
@@ -172,6 +174,7 @@ pub fn grants_but(missing: &str) -> Grants {
         "events.publish",
         "services.provide",
         "services.call",
+        "ui.render",
     ];
     let names = names.into_iter().filter(|name| *name != missing);
     Grants::new(names).unwrap_or_else(|error| panic!("{error}"))

@@ -33,10 +33,10 @@
 //!
 //! A plugin may also register text transforms, which get the selected text and
 //! answer with an edit, and highlighters, which answer with styled spans
-//! (R-016).
+//! (R-016). It describes panels and custom surfaces as trees that the host
+//! draws (R-017).
 //!
-//! Not here yet: panels and surfaces (plan increment 11);
-//! cancellation, jobs and settings (12).
+//! Not here yet: cancellation, jobs and settings (plan increment 12).
 
 mod call;
 mod grants;
@@ -48,6 +48,7 @@ mod native;
 mod quarantine;
 mod section;
 mod services;
+mod surfaces;
 mod trust;
 mod versions;
 mod wasm;
@@ -74,8 +75,9 @@ pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
 pub use manifest::{Command, Dependency, Highlighter, Kind, Manifest, Service, Transform};
-pub use pleat_plugin_api::{Refusal, Status};
+pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
 pub use quarantine::Quarantine;
+pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 
 /// The most event calls after one action of the user. Each has its own fuel,
@@ -143,6 +145,8 @@ pub enum PluginError {
         /// The language.
         language: String,
     },
+    /// No plugin has registered this panel or surface.
+    UnknownSurface(String),
     /// The selection is longer than the plugin can receive in one message of
     /// at most this many bytes.
     SelectionTooLong(usize),
@@ -151,7 +155,7 @@ pub enum PluginError {
     /// The plugin's edits could not be made.
     Commit(Refusal),
     /// The output is not what the ABI allows: the JSON object of a service,
-    /// the edit of a transform, or the spans of a highlighter.
+    /// the edit of a transform, the spans of a highlighter, or a render tree.
     Output(Refusal),
 }
 
@@ -195,6 +199,9 @@ impl fmt::Display for PluginError {
                 formatter,
                 "no plugin has registered the highlighter {id:?} for {language:?}"
             ),
+            Self::UnknownSurface(id) => {
+                write!(formatter, "no plugin has registered the surface {id:?}")
+            }
             Self::SelectionTooLong(limit) => write!(
                 formatter,
                 "the selection does not fit in the plugin's message limit of {limit} bytes"
@@ -461,6 +468,8 @@ struct Active {
     transforms: Vec<Transform>,
     /// The highlighters it registered.
     highlighters: Vec<Highlighter>,
+    /// The panels and surfaces it registered.
+    surfaces: Vec<Surface>,
     /// The services it registered.
     services: Vec<Service>,
     /// The events it subscribed to.
@@ -819,6 +828,7 @@ impl PluginHost {
             commands: Vec::new(),
             transforms: Vec::new(),
             highlighters: Vec::new(),
+            surfaces: Vec::new(),
             services: Vec::new(),
             subscriptions: Vec::new(),
             document: None,
@@ -844,6 +854,12 @@ impl PluginHost {
                 active.highlighters.push(highlighter);
             }
         }
+        for (index, surface) in transaction.surfaces {
+            if let Some(active) = self.plugins[index].active_mut() {
+                active.surfaces.push(surface);
+            }
+        }
+        self.show(transaction.trees);
         for (index, service) in transaction.services {
             if let Some(active) = self.plugins[index].active_mut() {
                 active.services.push(service);
@@ -873,11 +889,19 @@ impl PluginHost {
                     commands,
                     transforms,
                     highlighters,
+                    surfaces,
                     services,
                     subscriptions,
                     ..
                 } = active;
-                call.with_own(commands, transforms, highlighters, services, subscriptions)
+                call.with_own(
+                    commands,
+                    transforms,
+                    highlighters,
+                    surfaces,
+                    services,
+                    subscriptions,
+                )
             }
             None => call,
         }
@@ -983,6 +1007,7 @@ impl PluginHost {
     ) -> Result<Vec<StyledRange>, PluginError> {
         let (mut transaction, result) = self.enter(index, kind, input, transaction);
         result?;
+        transaction.check_trees().map_err(PluginError::Commit)?;
         // First, as it is the only effect that can fail.
         if let Some(document) = transaction.document.take() {
             document.commit(buffer).map_err(PluginError::Commit)?;
@@ -1006,7 +1031,8 @@ impl PluginHost {
             unreachable!("the caller checked that the plugin can run");
         };
         let mut call = self.call(index, input, transaction);
-        if [invoke::SERVICE, invoke::HIGHLIGHT, invoke::TRANSFORM].contains(&kind) {
+        // Every kind but these two has an output (section 8.6).
+        if ![invoke::COMMAND, invoke::EVENT].contains(&kind) {
             call = call.with_output();
         }
         let (transaction, result) = self.run(index, &mut *program, Function::Invoke(kind), call);
@@ -1047,8 +1073,8 @@ impl PluginHost {
         }
     }
 
-    /// The identifiers of the commands, transforms and highlighters that the
-    /// plugins have registered.
+    /// The identifiers that the plugins have registered, but for those of
+    /// services.
     fn registered(&self) -> Vec<String> {
         let active = self.plugins.iter().filter_map(Plugin::active);
         active
@@ -1056,7 +1082,11 @@ impl PluginHost {
                 let commands = active.commands.iter().map(|command| &command.id);
                 let transforms = active.transforms.iter().map(|transform| &transform.id);
                 let highlighters = active.highlighters.iter().map(|h| &h.id);
-                commands.chain(transforms).chain(highlighters)
+                let surfaces = active.surfaces.iter().map(|surface| &surface.id);
+                commands
+                    .chain(transforms)
+                    .chain(highlighters)
+                    .chain(surfaces)
             })
             .cloned()
             .collect()
@@ -1283,10 +1313,14 @@ impl PluginHost {
     }
 
     /// Tells the host that the open document closed or that another one took
-    /// its place: the handles that plugins hold of it become stale.
+    /// its place: the handles that plugins hold of it become stale, and no
+    /// surface shows it any more.
     pub fn close_document(&mut self) {
         for active in self.plugins.iter_mut().filter_map(Plugin::active_mut) {
             active.document = None;
+            for surface in &mut active.surfaces {
+                surface.tree.take_if(|tree| tree.revision.is_some());
+            }
         }
     }
 

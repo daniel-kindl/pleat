@@ -28,14 +28,14 @@ const SAY: &str = "(drop (call $result_read (local.get $call) (i32.const 0) (i32
     (drop (call $error_set (local.get $call) (i32.const 8000) (i32.load (i32.const 1000))))
     (return (i32.const 1))";
 /// Answers `{}`, of which the last two bytes of any text are.
-const OK: &str = "(i32.store16 (i32.const 7100) (i32.const 0x7d7b))
+pub const OK: &str = "(i32.store16 (i32.const 7100) (i32.const 0x7d7b))
     (drop (call $output_write (local.get $call) (i32.const 7100) (i32.const 2)))";
 /// Keeps the handle of the document in the edit at 128.
-const KNOW: &str = "(drop (call $input_read (local.get $call) (i32.const 16)
+pub const KNOW: &str = "(drop (call $input_read (local.get $call) (i32.const 16)
       (i32.const 144) (i32.const 8) (i32.const 1000)))";
 
 /// Puts `with` for the first byte of the document, in its `revision`.
-fn edit(revision: u64, with: char) -> String {
+pub fn edit(revision: u64, with: char) -> String {
     format!(
         "(i64.store (i32.const 152) (i64.const {revision}))
          (i32.store8 (i32.const 192) (i32.const {}))
@@ -47,7 +47,7 @@ fn edit(revision: u64, with: char) -> String {
 }
 
 /// The same requests, whatever their status.
-fn ignore(code: &str) -> String {
+pub fn ignore(code: &str) -> String {
     let end = "(if (global.get $status) (then (return (global.get $status))))";
     assert!(code.contains(end));
     code.replace(end, "")
@@ -55,7 +55,7 @@ fn ignore(code: &str) -> String {
 
 impl Code {
     /// Registers a service.
-    fn provide(&mut self, service: &str, version: &str) -> String {
+    pub fn provide(&mut self, service: &str, version: &str) -> String {
         let input = format!(r#"{{"point":"service","id":"{service}","version":"{version}"}}"#);
         self.request(PROVIDE, &input)
     }
@@ -85,7 +85,7 @@ impl Code {
     }
 
     /// Finds and calls `service`.
-    fn use_service(&mut self, service: &str) -> String {
+    pub fn use_service(&mut self, service: &str) -> String {
         self.find(service, "*") + &self.call("run", "{}")
     }
 }
@@ -410,6 +410,10 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
                 PROVIDE,
                 r#"{"point":"highlighter","id":"example.aaaaa.syntax","languages":[],"styles":[]}"#,
             )
+            + &second.request(
+                PROVIDE,
+                r#"{"point":"panel","id":"example.aaaaa.panel","title":"T","styles":[]}"#,
+            )
             + &end;
         second.event = "unreachable".to_owned();
         // It calls without a check, keeps the status and shows the message.
@@ -438,6 +442,7 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
         assert_eq!(buffer.text(), "zbc", "{end}");
         assert_eq!(host.transforms().len(), 0);
         assert_eq!(host.highlighters().len(), 0);
+        assert_eq!(host.surfaces().len(), 0);
         // One diagnostic: no event reached anybody.
         let problems = problems(&host);
         let [(A, Problem::Service(service, got))] = problems[..] else {
