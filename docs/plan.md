@@ -365,7 +365,35 @@ Moved out of 10, which 9b's note named: background jobs and cancellation need th
 
 ### 11. SDK and extension points (R-016, R-017, R-023, R-024a, R-045)
 Depends on: 10
-Work: Rust SDK, C11 samples (native and wasm32), templates, one fixture per [Initial] extension point, declarative surfaces, external SDK example built outside the workspace.
+Done when: 11a–11f are merged; AC-016, AC-017, AC-023, AC-024a and AC-045 are PASS in `docs/evidence.md`, or each part that needs a later increment names it (AC map).
+
+The extension points of R-016 fall into three groups. `docs/abi/v1.md` defines transforms, highlighters, panels and surfaces, so the host can offer them now. Commands, services and events are done (9b, 10e, 10f). Themes, renderers, file types and workspace providers are only reserved names there, so they need an addition to the document first. Six slices, each one pull request.
+
+What waits for the shell (12): the keymap, so `shortcut` stays checked only; a live theme change (AC-017); jobs and cancellation, which need the worker pool; loading from `plugins/` by configuration, which AC-023 and AC-024a use.
+
+#### 11a. A plugin transforms the selected text (R-016)
+Depends on: 10f
+Tests first: a transform receives its name, the selected text and its place, and its answer replaces the text as one undo step; without a selection it can insert. No output, a part of one, a batch, another document, an old revision, a place outside the text or inside a character: each is an error with the status of the ABI document, and the text stays as it was. The same after an error status or a trap, which counts for quarantine. Registering needs `document.read` and `document.edit`; a name is taken once across commands, transforms and services; what a stopped plugin or a failed service registered is gone.
+Work: `register` with the point `transform`; the record `pleat_transform`; the invocation `transform`, whose output the host checks and stages like the input of an `edit` request, for the fuel that the call has left; `PluginHost::transforms` and `run_transform`.
+Limits: a selection that does not fit in one message is refused before the plugin runs. No trigger names a transform, so a lazy plugin offers its transforms only once it has started.
+Not in 11a: a way to run one in the window, which comes with the commands and the palette of the shell (12), so there is no new smoke case.
+Verification: `cargo test -p pleat-plugin-api -p pleat-plugins`; every smoke case; the size gate; the Windows gate on the notebook.
+Needs OK: none.
+
+#### 11b. A plugin highlights text (R-016)
+Highlighter registration, the request and the spans, for the document's revision only; showing them needs theme tokens (12).
+
+#### 11c. A plugin describes panels and surfaces (R-016, R-017)
+Render trees checked by the rules of 7.8, `surface_update`, the `render` invocation; one host panel in the window.
+
+#### 11d. A plugin written in Rust uses an SDK (R-023, R-045)
+The SDK crate for WASM and native plugins, with the readers that 9b left to it (`bad-span`, `bad-utf8`, `bad-empty-span`), and an example outside the workspace. Needs OK: a third exception for `unsafe`, for the imports, the exports and the entry table; the Rust target `wasm32-unknown-unknown` on the build machines.
+
+#### 11e. A plugin written in C11, and templates (R-023)
+C11 samples for native and wasm32, templates and the build guide, followed in a clean container. Needs `wasm-ld`.
+
+#### 11f. Themes, renderers, file types and workspace providers (R-016)
+Plugin API 0.2. Needs OK: the addition to `docs/abi/v1.md`, which is final for 0.1.
 
 ## Phase D: shell and bundled plugins (detail after increment 5)
 

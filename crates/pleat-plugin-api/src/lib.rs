@@ -10,8 +10,8 @@ mod record;
 mod status;
 
 pub use record::{
-    Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, edit_text_size,
-    read_items, write_batch,
+    Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, Transform,
+    edit_text_size, read_items, write_batch,
 };
 pub use status::{Refusal, Status};
 
@@ -67,4 +67,6 @@ pub mod invoke {
     pub const EVENT: u32 = 2;
     /// Calls a service.
     pub const SERVICE: u32 = 3;
+    /// Transforms text.
+    pub const TRANSFORM: u32 = 5;
 }

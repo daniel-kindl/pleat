@@ -11,15 +11,16 @@ use std::sync::Arc;
 
 use pleat_kernel::{Buffer, EditError, RopeStorage, TextStorage};
 use pleat_plugin_api::{
-    Edit, EditResult, Items, MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Range, Refusal,
-    Status, TextChunk, edit_text_size, read_items, request, write_batch,
+    Edit, EditResult, Items, MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Range, Record,
+    Refusal, Status, TextChunk, edit_text_size, read_items, request, write_batch,
 };
 
 use crate::grants::Grants;
 use crate::json;
 use crate::limits::Limit;
 use crate::manifest::{
-    Command, Fields, Manifest, bad, identifier, own_identifier, version, version_requirement,
+    Command, Fields, Manifest, Transform, bad, identifier, own_identifier, version,
+    version_requirement,
 };
 use crate::versions::{API, Api, Deprecation};
 use crate::{PluginHost, Service};
@@ -60,6 +61,8 @@ pub struct Transaction {
     pub document: Option<Document>,
     /// The commands it registered.
     pub commands: Vec<(usize, Command)>,
+    /// The text transforms it registered.
+    pub transforms: Vec<(usize, Transform)>,
     /// The services it registered.
     pub services: Vec<(usize, Service)>,
     /// The events it subscribed to.
@@ -76,6 +79,7 @@ pub struct Savepoint {
     text: Option<RopeStorage>,
     replacements: usize,
     commands: usize,
+    transforms: usize,
     services: usize,
     subscriptions: usize,
     events: usize,
@@ -97,6 +101,7 @@ impl Transaction {
             text: document.map(|document| document.text.clone()),
             replacements: document.map_or(0, |document| document.staged.len()),
             commands: self.commands.len(),
+            transforms: self.transforms.len(),
             services: self.services.len(),
             subscriptions: self.subscriptions.len(),
             events: self.events.len(),
@@ -111,6 +116,7 @@ impl Transaction {
             document.staged.truncate(savepoint.replacements);
         }
         self.commands.truncate(savepoint.commands);
+        self.transforms.truncate(savepoint.transforms);
         self.services.truncate(savepoint.services);
         self.subscriptions.truncate(savepoint.subscriptions);
         self.events.truncate(savepoint.events);
@@ -308,8 +314,9 @@ pub struct Call {
     /// What configuration grants the plugin; nothing until
     /// [`with_grants`](Self::with_grants).
     grants: Option<Arc<Grants>>,
-    /// The commands that all plugins registered before this call.
-    registered: Vec<Command>,
+    /// The identifiers of the commands and transforms that all plugins
+    /// registered before this call.
+    registered: Vec<String>,
     /// The services and the subscriptions that the plugin had before this
     /// call.
     services: Vec<Service>,
@@ -352,7 +359,7 @@ impl Call {
     pub const fn new(
         handle: u64,
         manifest: Arc<Manifest>,
-        registered: Vec<Command>,
+        registered: Vec<String>,
         input: Vec<u8>,
         document: Option<Document>,
     ) -> Self {
@@ -368,6 +375,7 @@ impl Call {
             transaction: Transaction {
                 document,
                 commands: Vec::new(),
+                transforms: Vec::new(),
                 services: Vec::new(),
                 subscriptions: Vec::new(),
                 events: Vec::new(),
@@ -402,27 +410,31 @@ impl Call {
         self
     }
 
-    /// The same call of a plugin that has registered these commands and
-    /// services and subscribed to these events. All of them together, with
+    /// The same call of a plugin that has registered these commands,
+    /// transforms and services and subscribed to these events. All of them together, with
     /// the ones staged, take no more room than one message.
     pub fn with_own(
         mut self,
         commands: &[Command],
+        transforms: &[Transform],
         services: &[Service],
         subscriptions: &[String],
     ) -> Self {
         let Transaction {
             commands: new_commands,
+            transforms: new_transforms,
             services: new_services,
             subscriptions: new_subscriptions,
             ..
         } = &self.transaction;
         let commands = commands.iter().chain(own(self.plugin, new_commands));
+        let transforms = transforms.iter().chain(own(self.plugin, new_transforms));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
             .iter()
             .chain(own(self.plugin, new_subscriptions));
         self.own_size = commands.map(Command::size).sum::<usize>()
+            + transforms.map(Transform::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();
         self.services = services.cloned().collect();
@@ -490,6 +502,11 @@ impl Call {
         if self.out_of_fuel { None } else { self.fuel }
     }
 
+    /// Whether the host's work needed more fuel than there was.
+    pub const fn is_out_of_fuel(&self) -> bool {
+        self.out_of_fuel
+    }
+
     /// Takes the fuel for work, before the host does it.
     fn charge(&mut self, cost: u64) -> Answer<()> {
         let Some(fuel) = self.fuel else {
@@ -519,6 +536,16 @@ impl Call {
     /// Takes what the plugin wrote as its output.
     pub fn take_output(&mut self) -> Vec<u8> {
         self.output.take().unwrap_or_default()
+    }
+
+    /// Stages `output`, the edit that a transform wrote, like the input of an
+    /// `edit` request (section 8.6).
+    pub fn edit_output(&mut self, output: &[u8]) -> Answer<()> {
+        // Not a batch, which a request may be.
+        if !output.starts_with(&Edit::MAGIC) {
+            return Edit::read(output).map(drop);
+        }
+        self.edit(output).map(drop)
     }
 
     fn check(&self, call: u64) -> Answer<()> {
@@ -810,7 +837,7 @@ impl Call {
             self.grant(capability)?;
         }
         // The other extension points come with plan increment 11.
-        if point != "command" && point != "service" {
+        if !["command", "transform", "service"].contains(&point.as_str()) {
             return Err(Refusal::new(
                 Status::Unsupported,
                 format!("this Pleat has no extension point {point:?}"),
@@ -823,6 +850,14 @@ impl Call {
             return self.register_service(Service { id, version });
         }
         let title = fields.string("title")?;
+        if point == "transform" {
+            fields.end()?;
+            self.check_new(&id)?;
+            let transform = Transform { id, title };
+            self.own_size = self.kept(transform.size())?;
+            self.transaction.transforms.push((self.plugin, transform));
+            return Ok(b"{}".to_vec());
+        }
         // Checked only: shortcuts come with the shell (plan increment 12).
         match fields.optional("shortcut") {
             None | Some(json::Value::String(_)) => {}
@@ -848,13 +883,22 @@ impl Call {
         let count = self.registered.len()
             + self.services.len()
             + self.transaction.commands.len()
+            + self.transaction.transforms.len()
             + self.transaction.services.len();
         self.charge(count as u64)?;
-        let staged = self.transaction.commands.iter().map(|(_, c)| c);
-        let mut commands = self.registered.iter().chain(staged);
-        let staged = self.transaction.services.iter().map(|(_, s)| s);
-        let mut services = self.services.iter().chain(staged);
-        if commands.any(|c| c.id == id) || services.any(|s| s.id == id) {
+        let Transaction {
+            commands,
+            transforms,
+            services,
+            ..
+        } = &self.transaction;
+        let known = self.registered.iter();
+        let mut known = known
+            .chain(commands.iter().map(|(_, command)| &command.id))
+            .chain(transforms.iter().map(|(_, transform)| &transform.id))
+            .chain(self.services.iter().map(|service| &service.id))
+            .chain(services.iter().map(|(_, service)| &service.id));
+        if known.any(|known| known == id) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
                 format!("{id:?} is registered already"),

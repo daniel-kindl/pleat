@@ -12,6 +12,7 @@ const EDIT_SIZE: usize = 40;
 const EDIT_ENTRY_SIZE: usize = 24;
 const EDIT_RESULT_SIZE: usize = 32;
 const COMMAND_SIZE: usize = 64;
+const TRANSFORM_SIZE: usize = 64;
 
 /// A record that a plugin sends to the host.
 pub trait Record<'a>: Sized {
@@ -112,6 +113,21 @@ pub struct Command<'a> {
     pub command: &'a str,
     /// A JSON object, or empty.
     pub arguments: &'a str,
+}
+
+/// The input of a text transform (section 7.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transform<'a> {
+    /// The document's handle.
+    pub document: u64,
+    /// The revision the text is from.
+    pub revision: u64,
+    /// The offset of its first byte.
+    pub start: u64,
+    /// The transform's identifier.
+    pub transform: &'a str,
+    /// The text to transform.
+    pub text: &'a str,
 }
 
 /// Reads one record, or a batch of them (section 7.3).
@@ -349,6 +365,26 @@ impl Command<'_> {
         writer.span(COMMAND_SIZE + self.command.len(), self.arguments);
         writer.bytes.extend(self.command.as_bytes());
         writer.bytes.extend(self.arguments.as_bytes());
+        writer.finish()
+    }
+}
+
+impl Transform<'_> {
+    /// The size of a record without its texts.
+    pub const EMPTY_SIZE: usize = TRANSFORM_SIZE;
+
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(*b"PTRF");
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.long(self.start);
+        writer.long(self.start + self.text.len() as u64);
+        writer.span(TRANSFORM_SIZE, self.transform);
+        writer.span(TRANSFORM_SIZE + self.transform.len(), self.text);
+        writer.bytes.extend(self.transform.as_bytes());
+        writer.bytes.extend(self.text.as_bytes());
         writer.finish()
     }
 }

@@ -59,6 +59,22 @@ impl Command {
     }
 }
 
+/// A text transform that the plugin registers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transform {
+    /// Its identifier.
+    pub id: String,
+    /// What the user sees.
+    pub title: String,
+}
+
+impl Transform {
+    /// The bytes of its texts.
+    pub(crate) const fn size(&self) -> usize {
+        self.id.len() + self.title.len()
+    }
+}
+
 /// A service that the plugin provides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {

@@ -323,7 +323,9 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         (REGISTER.replace("\"ctrl+shift+u\"", "1"), Status::BadJson),
         ("[]".to_owned(), Status::BadJson),
         (point("panel"), Status::Denied),
-        (point("transform"), Status::Unsupported),
+        // It takes no shortcut.
+        (point("transform"), Status::BadJson),
+        (point("highlighter"), Status::Unsupported),
         (point("theme"), Status::Unsupported),
         (point("nothing"), Status::Unsupported),
     ] {
@@ -347,8 +349,9 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         }]
     );
     // A command of an earlier call counts too.
+    let ids = commands.into_iter().map(|command| command.id).collect();
     let mut later =
-        Call::new(CALL, manifest(MANIFEST), commands, Vec::new(), None).with_grants(granted());
+        Call::new(CALL, manifest(MANIFEST), ids, Vec::new(), None).with_grants(granted());
     assert_eq!(
         ask(&mut later, request::REGISTER, REGISTER.as_bytes()),
         Err(Status::InvalidArgument)
@@ -489,10 +492,7 @@ fn one_chunk_fills_a_message_limit_that_is_no_multiple_of_8() {
 #[test]
 fn a_registration_costs_fuel_for_each_command_there_is() {
     let commands = |count: usize| {
-        let command = |index| Command {
-            id: format!("example.other.{index}"),
-            title: String::new(),
-        };
+        let command = |index| format!("example.other.{index}");
         (0..count).map(command).collect::<Vec<_>>()
     };
     let mut call =
