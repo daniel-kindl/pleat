@@ -6,7 +6,8 @@
 //! installation directory, spec R-001). Each process writes into a session
 //! folder of its own and holds a lock on the session's lock file while it
 //! runs. A session whose lock is free and that did not end cleanly belongs to
-//! a process that crashed: its checkpoints are offered for recovery. A
+//! a process that crashed, or that the system ended with unsaved edits, as
+//! when the user signs out: its checkpoints are offered for recovery. A
 //! session that ended cleanly is marked closed; its checkpoints are the first
 //! to go when the store is over its cap.
 //!
@@ -367,6 +368,23 @@ impl Store {
             self.unprotected.remove(&id);
         }
         remove_document(&self.session, id, revision)
+    }
+
+    /// The documents before `document` were saved or closed without saving:
+    /// all their checkpoints are removed, in one pass over the session.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a checkpoint cannot be removed. The others are gone.
+    pub fn forget_before(&mut self, document: DocumentId) -> io::Result<()> {
+        self.unprotected.retain(|&id| id >= document.0);
+        let mut result = Ok(());
+        for (found, _, file) in checkpoints_in(&self.session)? {
+            if found < document.0 {
+                result = result.and(remove_if_present(&file));
+            }
+        }
+        result
     }
 
     /// Makes the orphan's checkpoint the one of `document` at `revision` in

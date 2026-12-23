@@ -2,7 +2,7 @@
 # of Shift+F9: Alt+R asks again and the edits stay (plan increment 8e,
 # R-011). scripts/smoke.sh gives this case a store with edits to offer.
 
-expect-status from a crash: F9 recover
+expect-status from an earlier session: F9 recover
 type mine 
 write-file theirs
 wait-for-status changed on disk

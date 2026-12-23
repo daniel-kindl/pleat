@@ -101,7 +101,7 @@ fn main() -> ExitCode {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
-            editor::close_at_quit(cx);
+            editor::end_at_quit(cx);
             cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });
