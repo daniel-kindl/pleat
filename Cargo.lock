@@ -3885,6 +3885,7 @@ name = "pleat-images"
 version = "0.0.0"
 dependencies = [
  "image",
+ "pleat-os",
  "resvg",
 ]
 

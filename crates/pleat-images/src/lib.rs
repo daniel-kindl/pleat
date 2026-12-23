@@ -15,7 +15,7 @@ mod process;
 use std::path::Path;
 
 pub use decode::Space;
-pub use image::Frame;
+pub use image::{Frame, RgbaImage};
 pub use inside::MOST_BYTES;
 pub use process::{DECODER, TIME_LIMIT, run_decoder};
 

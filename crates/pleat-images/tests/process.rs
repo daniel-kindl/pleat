@@ -23,9 +23,11 @@ fn main() -> ExitCode {
     test.a_picture_comes_back();
     test.a_reason_comes_back();
     test.a_decoder_that_does_not_end_is_ended();
+    #[cfg(target_os = "linux")]
+    test.a_decoder_that_takes_too_much_memory_is_ended();
     test.a_decoder_that_fails_is_an_error();
     std::fs::remove_dir_all(&test.folder).ok();
-    eprintln!("the decoder process: 4 checks passed");
+    eprintln!("the decoder process: all checks passed");
     ExitCode::SUCCESS
 }
 
@@ -38,9 +40,13 @@ impl Test {
     fn load(&self, content: &str) -> Result<Picture, String> {
         let head = "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='40'>";
         let file = format!("{head}{content}</svg>");
+        self.load_in(PLACE, &file)
+    }
+
+    fn load_in(&self, space: Space, file: &str) -> Result<Picture, String> {
         let written = std::fs::write(self.folder.join("a.svg"), file);
         written.unwrap_or_else(|error| panic!("{error}"));
-        load(&self.program, &self.folder, "a.svg", PLACE)
+        load(&self.program, &self.folder, "a.svg", space)
     }
 
     fn a_picture_comes_back(&self) {
@@ -78,6 +84,23 @@ impl Test {
         let error = error.err().unwrap_or_default();
         assert!(limits.contains(&error.as_str()), "{error}");
         assert!(start.elapsed() < TIME_LIMIT + Duration::from_secs(5));
+    }
+
+    /// Each part of a filter keeps a picture of its own, here of 31 MB.
+    #[cfg(target_os = "linux")]
+    fn a_decoder_that_takes_too_much_memory_is_ended(&self) {
+        let size = "width='2800' height='2800'";
+        let parts = (0..99).map(|part| format!("<feFlood result='r{part}'/>"));
+        let parts: String = parts.collect();
+        let file = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' {size}><filter id='f'>{parts}</filter><rect {size} filter='url(#f)'/></svg>"
+        );
+        let space = Space {
+            width: 2800.,
+            scale: 1.,
+        };
+        let error = self.load_in(space, &file).err();
+        assert_eq!(error.as_deref(), Some("takes too much memory to draw"));
     }
 
     fn a_decoder_that_fails_is_an_error(&self) {

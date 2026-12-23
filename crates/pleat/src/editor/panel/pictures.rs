@@ -19,8 +19,8 @@ const MOST_PICTURES: usize = 64;
 /// The most bytes that their pixels have together.
 const MOST_BYTES: usize = 64 * 1024 * 1024;
 
-/// One panel at a time loads its images, so a file that keeps its decoder
-/// busy does so once.
+/// One image at a time is loaded, whatever the number of windows: a decoder
+/// takes a lot of memory. The panels take turns.
 static LOADING: Mutex<()> = Mutex::new(());
 
 /// The folder that the path of an image begins at, and the path.
@@ -61,23 +61,7 @@ impl Pictures {
     /// Begins to load the images of `nodes`, in the order they have there.
     /// The ones of an older tree go.
     pub fn of(nodes: &[Node], folders: &Folders, space: Space, cx: &mut Context<Panel>) -> Self {
-        let mut shown = HashMap::new();
-        let mut wanted = Vec::new();
-        for name in names(nodes) {
-            let folder = match name.0 {
-                ImageFolder::Plugin => &folders.plugin,
-                ImageFolder::Document => &folders.document,
-            };
-            let text = if wanted.len() == MOST_PICTURES {
-                failure(&name.1, "too many images")
-            } else if let Some(folder) = folder {
-                wanted.push((name.clone(), folder.clone()));
-                format!("Loading {}", one_line(&name.1)).into()
-            } else {
-                failure(&name.1, "the document has no folder yet")
-            };
-            shown.insert(name, Shown::Text(text));
-        }
+        let (shown, wanted) = begin(nodes, folders);
         let loading = (!wanted.is_empty()).then(|| {
             let (sender, loaded) = async_channel::unbounded();
             thread::spawn(move || load_all(wanted, space, &sender));
@@ -95,6 +79,29 @@ impl Pictures {
         });
         Self { shown, loading }
     }
+}
+
+/// What to show for the images of `nodes` until they are there, and the ones to
+/// load, each with its folder.
+fn begin(nodes: &[Node], folders: &Folders) -> (HashMap<Name, Shown>, Vec<(Name, PathBuf)>) {
+    let mut shown = HashMap::new();
+    let mut wanted = Vec::new();
+    for name in names(nodes) {
+        let folder = match name.0 {
+            ImageFolder::Plugin => &folders.plugin,
+            ImageFolder::Document => &folders.document,
+        };
+        let text = if wanted.len() == MOST_PICTURES {
+            failure(&name.1, "too many images")
+        } else if let Some(folder) = folder {
+            wanted.push((name.clone(), folder.clone()));
+            format!("Loading {}", one_line(&name.1)).into()
+        } else {
+            failure(&name.1, "the document has no folder yet")
+        };
+        shown.insert(name, Shown::Text(text));
+    }
+    (shown, wanted)
 }
 
 /// The images that the nodes name, each once.
@@ -117,10 +124,10 @@ fn load_all(
     space: Space,
     sender: &async_channel::Sender<(Name, Shown)>,
 ) {
-    let _one = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
     let program = std::env::current_exe();
     let mut bytes = 0;
     for (name, folder) in wanted {
+        let _one = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
         if sender.is_closed() {
             return;
         }
@@ -162,9 +169,12 @@ fn failure(path: &str, reason: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use pleat_images::{Frame, Picture, RgbaImage};
     use pleat_plugins::{ImageFolder, Node, NodeKind};
 
-    use super::{failure, names};
+    use super::{
+        Folders, MOST_BYTES, MOST_PICTURES, Shown, begin, failure, names, picture_or_text,
+    };
 
     #[test]
     fn each_image_is_loaded_once() {
@@ -187,6 +197,52 @@ mod tests {
             names(&nodes),
             expected.map(|(folder, path)| (folder, path.to_owned()))
         );
+    }
+
+    #[test]
+    fn a_panel_loads_a_limited_number_of_images() {
+        let nodes = |folder| {
+            let node = |index| Node {
+                kind: NodeKind::Image(folder),
+                parent: Some(0),
+                style: 0,
+                text: format!("{index}.png"),
+            };
+            (0..=MOST_PICTURES).map(node).collect::<Vec<_>>()
+        };
+        let folders = Folders {
+            plugin: Some("plugin".into()),
+            document: None,
+        };
+        let text = |shown: Option<&Shown>| match shown {
+            Some(Shown::Text(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        let name = |folder, index| (folder, format!("{index}.png"));
+        let plugin = ImageFolder::Plugin;
+        let (shown, wanted) = begin(&nodes(plugin), &folders);
+        assert_eq!(wanted.len(), MOST_PICTURES);
+        assert_eq!(text(shown.get(&name(plugin, 0))), "Loading 0.png");
+        let last = text(shown.get(&name(plugin, MOST_PICTURES)));
+        assert_eq!(last, format!("{MOST_PICTURES}.png: too many images"));
+        let document = ImageFolder::Document;
+        let (shown, wanted) = begin(&nodes(document), &folders);
+        assert_eq!(wanted, []);
+        let first = text(shown.get(&name(document, 0)));
+        assert_eq!(first, "0.png: the document has no folder yet");
+    }
+
+    #[test]
+    fn the_images_of_a_panel_have_limited_pixels() {
+        for (bytes, fits) in [(MOST_BYTES, true), (MOST_BYTES + 1, false)] {
+            let picture = Picture {
+                frame: Frame::new(RgbaImage::new(1, 1)),
+                width: 1.,
+                height: 1.,
+            };
+            let shown = picture_or_text(picture, "a.png", bytes);
+            assert_eq!(matches!(shown, Shown::Picture(..)), fits, "{bytes}");
+        }
     }
 
     #[test]

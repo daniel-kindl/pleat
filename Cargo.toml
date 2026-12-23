@@ -37,6 +37,22 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Only the decoder of images uses these, one image at a time in a process of
+# its own (plan increment 11c3), so their size counts more than their speed.
+# GPUI has the formats on that Pleat never reads: JPEG, WebP and GIF.
+[profile.release.package.resvg]
+opt-level = "z"
+[profile.release.package.tiny-skia]
+opt-level = "z"
+[profile.release.package.tiny-skia-path]
+opt-level = "z"
+[profile.release.package.zune-jpeg]
+opt-level = "z"
+[profile.release.package.image-webp]
+opt-level = "z"
+[profile.release.package.gif]
+opt-level = "z"
+
 # Callgrind needs symbols to find each benchmark function (plan increment
 # 7d). Without them every instruction count reads 0.
 [profile.bench]

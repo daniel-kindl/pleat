@@ -42,10 +42,15 @@ impl Plugin for Pictures {
             start = part.end();
             lines.push_str(&part.text);
         }
-        let nodes = lines.lines().map(|line| match line.split_once(' ') {
+        let node = |line: &str| match line.split_once(' ') {
             Some(("plugin", path)) => Node::image(ImageFolder::Plugin, path),
             Some(("document", path)) => Node::image(ImageFolder::Document, path),
             _ => Node::text(line),
+        };
+        // What has ` | ` between it is in one row.
+        let nodes = lines.lines().map(|line| match line.split_once(" | ") {
+            Some((left, right)) => Node::row(vec![node(left), node(right)]),
+            None => node(line),
         });
         Ok(Node::column(nodes.collect()))
     }

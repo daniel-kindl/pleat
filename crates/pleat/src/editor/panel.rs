@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Entity, Pixels, SharedString, Size, StyleRefinement, Window,
-    canvas, div, img, prelude::*, px, relative, rgb,
+    AnyElement, Bounds, Context, Corners, Div, Entity, Pixels, SharedString, Size, StyleRefinement,
+    Window, canvas, div, prelude::*, px, relative, rgb,
 };
 use pictures::{Folders, Pictures, Shown};
 use pleat_images::Space;
@@ -134,18 +134,39 @@ impl Panel {
     }
 
     /// The image, with its proportions also where it has less room, or a text
-    /// in its place.
-    fn picture(&self, folder: ImageFolder, path: &str) -> Div {
+    /// in its place. In a row it makes room for what is beside it.
+    fn picture(&self, folder: ImageFolder, path: &str, in_row: bool) -> Div {
         match self.pictures.get(folder, path) {
             Some(Shown::Picture(image, width, height)) => {
                 let path = one_line(path);
-                let mut place = div().flex_none().w(px(*width)).max_w_full();
-                place.style().aspect_ratio = Some(width / height);
-                let picture = img(Arc::clone(image)).size_full();
-                self.noted(place.child(picture), move |size| {
+                let place = div().w(px(*width)).max_w_full();
+                let place = if in_row {
+                    place.min_w_0()
+                } else {
+                    place.flex_none()
+                };
+                // Inside the place, as the layout keeps the height of what it
+                // makes narrower itself.
+                let mut inside = div().w_full();
+                inside.style().aspect_ratio = Some(width / height);
+                let image = Arc::clone(image);
+                // Not GPUI's `img`, which brings a decoder for each format
+                // that it knows into the binary.
+                let picture = canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let corners = Corners::default();
+                        let result = window.paint_image(bounds, bounds, corners, image, 0, false);
+                        if let Err(error) = result {
+                            eprintln!("pleat: cannot paint an image: {error:#}");
+                        }
+                    },
+                )
+                .size_full();
+                place.child(self.noted(inside.child(picture), move |size| {
                     let (width, height) = (whole(size.width.round()), whole(size.height.round()));
                     format!("{path} {width}x{height}").into()
-                })
+                }))
             }
             Some(Shown::Text(text)) => self.text(text.clone()).min_w_0(),
             // The tree is not drawn.
@@ -191,7 +212,11 @@ impl Panel {
                 border
             }
             NodeKind::TableCell => column().flex_none().w(relative(cell_width(nodes, node))),
-            NodeKind::Image(folder) => self.picture(folder, &node.text),
+            NodeKind::Image(folder) => {
+                let parent = node.parent.and_then(|parent| nodes.get(parent));
+                let in_row = parent.is_some_and(|parent| parent.kind == NodeKind::Row);
+                self.picture(folder, &node.text, in_row)
+            }
         };
         element.children(inside).into_any_element()
     }

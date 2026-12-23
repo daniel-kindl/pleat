@@ -6,6 +6,7 @@ expect-panel Loading endless.svg | Loading drawn.svg
 type X
 expect-start Xdocument
 key ctrl-s
+expect-panel Loading endless.svg
 wait-for-panel endless.svg: takes too long to draw | drawn.svg 200x50
 expect-panel Pictures | (out of date)
 close

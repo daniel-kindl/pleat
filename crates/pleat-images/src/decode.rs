@@ -4,7 +4,8 @@
 use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
-use image::{ImageFormat, ImageReader, Limits, RgbaImage, imageops};
+use image::codecs::png::PngDecoder;
+use image::{DynamicImage, ImageDecoder, Limits, RgbaImage, imageops};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::fontdb::{Database, Family, Query};
 use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Tree};
@@ -53,21 +54,19 @@ pub fn decode(bytes: &[u8], space: Space) -> Result<Decoded, String> {
     }
 }
 
-/// The size to draw in, and the columns and rows of pixels for it.
-fn fit(width: f32, height: f32, space: Space) -> Result<(f32, f32, u32, u32), String> {
+/// The size to draw in, and the columns and rows of pixels for it. Neither is
+/// less than a pixel of the display, so a flat picture is a line.
+fn fit(width: f32, height: f32, space: Space) -> (f32, f32, u32, u32) {
     let part = (space.width / width).min(1.);
-    let (width, height) = (width * part, height * part);
+    let least = 1. / space.scale;
+    let (width, height) = ((width * part).max(least), (height * part).max(least));
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "a cast from f32 keeps to the range of u32, and more than MOST_SIDE is refused"
+        reason = "a cast from f32 keeps to the range of u32, and the caller refuses a large one"
     )]
     let count = |length: f32| ((length * space.scale).round() as u32).max(1);
-    let (columns, rows) = (count(width), count(height));
-    if is_too_large(columns, rows) {
-        return Err(TOO_LARGE.to_owned());
-    }
-    Ok((width, height, columns, rows))
+    (width, height, count(width), count(height))
 }
 
 const fn is_too_large(columns: u32, rows: u32) -> bool {
@@ -76,23 +75,22 @@ const fn is_too_large(columns: u32, rows: u32) -> bool {
 
 fn png(bytes: &[u8], space: Space) -> Result<Decoded, String> {
     let broken = |error: &image::ImageError| format!("not a valid PNG file: {error}");
-    let reader = || ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
-    // From its header, before room for the pixels is taken.
-    let (columns, rows) = reader().into_dimensions().map_err(|error| broken(&error))?;
-    if is_too_large(columns, rows) {
-        return Err(TOO_LARGE.to_owned());
-    }
-    let mut reader = reader();
     let mut limits = Limits::default();
     // Up to 8 bytes a pixel.
     limits.max_alloc = Some(u64::from(MOST_PIXELS) * 8 + 1024 * 1024);
-    reader.limits(limits);
-    let picture = reader
-        .decode()
+    // Not `ImageReader`, which brings in the decoder of each format that GPUI
+    // has on. This one has read only the header yet.
+    let decoder = PngDecoder::with_limits(Cursor::new(bytes), limits);
+    let decoder = decoder.map_err(|error| broken(&error))?;
+    let (columns, rows) = decoder.dimensions();
+    if is_too_large(columns, rows) {
+        return Err(TOO_LARGE.to_owned());
+    }
+    let picture = DynamicImage::from_decoder(decoder)
         .map_err(|error| broken(&error))?
         .into_rgba8();
     #[expect(clippy::cast_precision_loss, reason = "at most MOST_SIDE")]
-    let (width, height, fit_columns, fit_rows) = fit(columns as f32, rows as f32, space)?;
+    let (width, height, fit_columns, fit_rows) = fit(columns as f32, rows as f32, space);
     // Not larger than it is: the window does that.
     let mut picture = if fit_columns < columns {
         smaller(&picture, fit_columns, fit_rows.min(rows))
@@ -141,7 +139,10 @@ fn svg(bytes: &[u8], space: Space) -> Result<Decoded, String> {
     let tree = Tree::from_str(text, &options())
         .map_err(|error| format!("neither a PNG nor a valid SVG file: {error}"))?;
     let size = tree.size();
-    let (width, height, columns, rows) = fit(size.width(), size.height(), space)?;
+    let (width, height, columns, rows) = fit(size.width(), size.height(), space);
+    if is_too_large(columns, rows) {
+        return Err(TOO_LARGE.to_owned());
+    }
     let mut pixmap = Pixmap::new(columns, rows).ok_or(TOO_LARGE)?;
     #[expect(clippy::cast_precision_loss, reason = "at most MOST_SIDE")]
     let transform =
@@ -304,6 +305,10 @@ mod tests {
         let sharp = Space { scale: 2., ..PLACE };
         let picture = decoded(&png(200, 20, &pixels), sharp);
         assert_eq!((picture.columns, picture.width), (200, 100.));
+        // A high one too, whose pixels are fewer than the display has there.
+        let high = png(1, 5000, &vec![[1, 2, 3, 255]; 5000]);
+        let picture = decoded(&high, sharp);
+        assert_eq!((picture.rows, picture.height), (5000, 5000.));
         // A small one stays as it is, also there.
         let picture = decoded(&png(1, 1, &[[1, 2, 3, 255]]), sharp);
         assert_eq!((picture.columns, picture.width), (1, 1.));
@@ -324,6 +329,9 @@ mod tests {
         assert_eq!((picture.width, picture.height), (20., 20.));
         assert_eq!(picture.pixels[..4], [0, 128, 255, 255]);
         assert_eq!(picture.pixels[29 * 4..30 * 4], [0; 4]);
+        // A flat one is a line of one pixel.
+        let flat = decoded(&svg("width='10' height='1e-40'", square), PLACE);
+        assert_eq!((flat.width, flat.height, flat.rows), (10., 1., 1));
         let wide = svg("width='400' height='40'", square);
         let picture = decoded(&wide, PLACE);
         assert_eq!((picture.columns, picture.rows), (100, 10));

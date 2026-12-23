@@ -7,6 +7,8 @@ use std::path::{Component, Path};
 /// The most bytes that the file of a picture has.
 pub const MOST_BYTES: u64 = 16 * 1024 * 1024;
 
+const NO_FILE: &str = "not a file";
+
 /// Reads the file at `path`, relative to `folder`.
 ///
 /// A link counts as the file it leads to, which has to be in the folder too.
@@ -21,19 +23,36 @@ pub fn read(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
     if !file.starts_with(&folder) {
         return Err("outside the folder".to_owned());
     }
-    // Before it is opened: that waits for a writer if it is a pipe.
+    // Before it is opened, which has an effect on some devices.
     let about = std::fs::metadata(&file).map_err(|error| reason(&error))?;
     if !about.is_file() {
-        return Err("not a file".to_owned());
+        return Err(NO_FILE.to_owned());
     }
     let mut bytes = Vec::new();
-    let file = File::open(&file).map_err(|error| reason(&error))?;
-    let read = file.take(MOST_BYTES + 1).read_to_end(&mut bytes);
+    let read = open(&file)?.take(MOST_BYTES + 1).read_to_end(&mut bytes);
     read.map_err(|error| reason(&error))?;
     if bytes.len() as u64 > MOST_BYTES {
         return Err("too large".to_owned());
     }
     Ok(bytes)
+}
+
+/// Opens a regular file. It may have become a pipe since it was checked, and
+/// to open that would wait for a writer.
+fn open(path: &Path) -> Result<File, String> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(pleat_os::OPEN_WITHOUT_WAITING);
+    }
+    let file = options.open(path).map_err(|error| reason(&error))?;
+    let about = file.metadata().map_err(|error| reason(&error))?;
+    if !about.is_file() {
+        return Err(NO_FILE.to_owned());
+    }
+    Ok(file)
 }
 
 /// Whether a part of a path is the name of an entry of its folder. On Windows
@@ -59,6 +78,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    #[cfg(unix)]
+    use super::open;
     use super::{MOST_BYTES, read};
 
     /// A folder with a file `a.png` in `inside/deeper`, and one beside
@@ -167,6 +188,9 @@ mod tests {
             .status();
         assert!(made.is_ok_and(|status| status.success()));
         assert_eq!(read(&folder.inside(), "p.png"), error("not a file"));
+        // Also one that takes the place of a file after the check.
+        let opened = open(&folder.inside().join("p.png")).map(drop);
+        assert_eq!(opened, Err("not a file".to_owned()));
     }
 
     #[test]

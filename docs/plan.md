@@ -417,7 +417,7 @@ Decoder process: `pleat --decode-image` decodes one image from its standard inpu
 Limits: one image at a time is decoded, at most 64 different ones in a panel, with 64 MiB of pixels together. An SVG shows no image inside it, and no compressed SVG is read. Pleat reads the images again only with a new tree. On Windows only the time limits the memory of the decoder. The decoder has the rights of the user: it is no sandbox.
 Not in 11c3: images of a custom surface, which is not in the window yet (12).
 Verification: the tests; every smoke case; the size gate; the Windows gate on the notebook.
-Needs OK: none. `image` and `resvg` become direct dependencies; both are in the binary already, through GPUI.
+Needs OK: none. `image` and `resvg` become direct dependencies; GPUI has both already. The binary is 4.7 % larger, so the crates that only the decoder uses are built for size.
 
 #### 11d. A plugin written in Rust uses an SDK (R-023, R-045)
 Depends on: 11c2
