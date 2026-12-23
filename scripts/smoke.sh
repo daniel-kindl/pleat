@@ -12,6 +12,8 @@
 # cargo run -p pleat-plugins --example sample-native -- target/release/uppercase.so
 # and the example of the SDK, examples/rust-plugin, compiled to sdk.wasm:
 # scripts/build-example.sh target/release/sdk.wasm
+# And the plugin whose panel shows images, with the same script:
+# scripts/build-example.sh target/release/pictures.wasm
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
 # target/release/pleat. The driver checks that GPUI uses the expected backend:
@@ -20,7 +22,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -743,6 +745,26 @@ cp "$fixtures/shift_jis-lf.txt" "$work/plugin-panel-utf8.txt"
 plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-utf8 "$work/plugin-panel-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/plugin-panel-utf8.script"
 run_case plugin-panel-none "$work/plugin-panel-none.txt" "$work/plugin-panel-none-expected.txt" "$here/../tests/smoke/plugin-panel-none.script"
 plugin=lines.wasm grants=document.read run_case plugin-panel-ungranted "$work/plugin-panel-ungranted.txt" "$work/plugin-panel-ungranted-expected.txt" "$here/../tests/smoke/plugin-panel-ungranted.script"
+
+# The images of a panel (plan increment 11c3, R-017): the lines of the document
+# name them. An installation of its own, for the image beside the plugin.
+mkdir -p "$work/installed-pictures/icons"
+cp "$binary" "$(dirname "$binary")/pictures.wasm" "$work/installed-pictures/"
+base64 -d >"$work/installed-pictures/icons/small.png" <<<iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAI0lEQVR42u3NsQ0AAAjAoP7/tJ7hIAk7TZ1ILBaLxWKx+E+8ffodDqIehz0AAAAASUVORK5CYII=
+base64 -d >"$work/wide.png" <<<iVBORw0KGgoAAAANSUhEUgAAAhAAAABkCAIAAABYTp4gAAABMUlEQVR42u3VMQ0AAAjAsPk3DRbgb1IFe1YNABxIAIBhAGAYABgGAIYBgGEAYBgAIAEAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAPC271l9xOMLO/UAAAAASUVORK5CYII=
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><rect width="99" height="50"/></svg>' >"$work/drawn.svg"
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><filter id="f"><feTurbulence numOctaves="999999999" baseFrequency="0.1"/></filter><rect width="99" height="99" filter="url(#f)"/></svg>' >"$work/endless.svg"
+printf '\377\n' >"$work/words.svg"
+printf 'plugin icons/small.png\ndocument drawn.svg\ndocument wide.png\ndocument icons/small.png\ndocument words.svg\ndocument drawn.svg | document wide.png\nplugin icons/small.png | a label that is longer than the panel is wide, so that it has to wrap beside the icon\ndocument wide.png | a label that wraps beside a wide image\nthe end\n' >"$work/plugin-pictures.txt"
+printf 'document endless.svg\ndocument drawn.svg\n' >"$work/plugin-pictures-endless.txt"
+cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
+{
+  printf 'X'
+  cat "$work/plugin-pictures-endless.txt"
+} >"$work/plugin-pictures-endless-expected.txt"
+for name in plugin-pictures plugin-pictures-endless; do
+  binary=$work/installed-pictures/$program plugin=pictures.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+done
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).

@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
-# Compiles the example plugin of the SDK, examples/rust-plugin, for WASM. Needs
-# the target wasm32-unknown-unknown, which rust-toolchain.toml names.
+# Compiles a plugin of the SDK for WASM. The name of the file to write says
+# which: sdk.wasm is examples/rust-plugin, and pictures.wasm the test plugin
+# whose panel shows images. Needs the target wasm32-unknown-unknown, which
+# rust-toolchain.toml names.
 #
 # Usage: scripts/build-example.sh <file to write>, for example
 # target/release/sdk.wasm
 set -euo pipefail
 out=${1:?usage: build-example.sh <file to write>}
 folder=$(cd "$(dirname "$out")" && pwd)
+name=$(basename "$out")
 wasm=wasm32-unknown-unknown
-cd "$(dirname "${BASH_SOURCE[0]}")/../examples/rust-plugin"
+case "$name" in
+  sdk.wasm) plugin=examples/rust-plugin built=uppercase.wasm ;;
+  pictures.wasm) plugin=crates/pleat-plugin-sdk/tests/pictures built=pictures.wasm ;;
+  *)
+    echo "build-example: $name names no plugin: sdk.wasm or pictures.wasm" >&2
+    exit 2
+    ;;
+esac
+cd "$(dirname "${BASH_SOURCE[0]}")/../$plugin"
 
 cargo build --release --locked --target "$wasm" --target-dir "$folder/sdk-example"
-cp "$folder/sdk-example/$wasm/release/uppercase.wasm" "$folder/$(basename "$out")"
+cp "$folder/sdk-example/$wasm/release/$built" "$folder/$name"

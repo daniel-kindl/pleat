@@ -1714,7 +1714,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1779,7 +1779,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1790,7 +1790,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1800,7 +1800,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1817,7 +1817,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -1832,7 +1832,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "async-task",
@@ -1871,7 +1871,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -1892,7 +1892,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -1935,7 +1935,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -1974,7 +1974,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2004,7 +2004,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2032,7 +2032,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2040,7 +2040,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2056,7 +2056,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2083,7 +2083,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2098,7 +2098,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "schemars",
  "serde",
@@ -2108,7 +2108,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "heapless",
  "rayon",
@@ -2117,7 +2117,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=92b44d1e27574e0270ba3e2f0895e011d16adf37#92b44d1e27574e0270ba3e2f0895e011d16adf37"
+source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
 dependencies = [
  "anyhow",
  "log",
@@ -3842,6 +3842,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "pleat-files",
+ "pleat-images",
  "pleat-instance",
  "pleat-instrument",
  "pleat-kernel",
@@ -3877,6 +3878,15 @@ name = "pleat-fixtures"
 version = "0.0.0"
 dependencies = [
  "sha2",
+]
+
+[[package]]
+name = "pleat-images"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "pleat-os",
+ "resvg",
 ]
 
 [[package]]
@@ -4421,15 +4431,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1572844b6727a1bf842190e9947641a68ac44bed83f50afb4bd1407a2564bee8"
 dependencies = [
  "bytemuck",
- "gif",
- "image-webp",
  "log",
  "pico-args",
  "rgb",
  "svgtypes",
  "tiny-skia",
  "usvg",
- "zune-jpeg",
 ]
 
 [[package]]

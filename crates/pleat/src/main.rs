@@ -29,7 +29,16 @@ use startup::Startup;
 
 fn main() -> ExitCode {
     let process_start = Instant::now();
-    let Some((safe_mode, file)) = arguments(std::env::args_os().skip(1)) else {
+    let mut words = std::env::args_os().skip(1).peekable();
+    // Another process of Pleat asks for one picture: no window, no plugin and
+    // no file of this installation.
+    if words
+        .next_if(|word| word == pleat_images::DECODER)
+        .is_some()
+    {
+        return pleat_images::run_decoder(words);
+    }
+    let Some((safe_mode, file)) = arguments(words) else {
         eprintln!("usage: pleat [--safe-mode] [FILE]");
         return ExitCode::from(2);
     };

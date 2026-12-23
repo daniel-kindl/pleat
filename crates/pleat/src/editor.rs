@@ -967,7 +967,7 @@ impl Editor {
         if let Some(host) = &mut self.plugins {
             host.close_document();
         }
-        self.sync_panel(cx);
+        self.sync_panel(window, cx);
         self.read_only = read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
@@ -1171,7 +1171,7 @@ impl Editor {
         if self.buffer.revision() != revision {
             self.text_changed(window, cx);
         }
-        self.sync_panel(cx);
+        self.sync_panel(window, cx);
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| {

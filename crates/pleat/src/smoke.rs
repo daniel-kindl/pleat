@@ -27,6 +27,10 @@ pub use script::Step;
 /// How long a smoke run may take before the watchdog ends the process.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long a `wait-for-panel` step waits: longer than the decoder of an
+/// image may take.
+const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The result of a smoke run: the checked compositor on success.
 pub type Outcome = Rc<RefCell<Option<Result<String, String>>>>;
 
@@ -75,7 +79,7 @@ struct Run {
     /// The editor's mouse press and release counts when a `wait-for-click`
     /// step started.
     clicks_before: RefCell<Option<(u64, u64)>>,
-    /// When a `wait` step ends, or the checkpoint count when a
+    /// When a `wait` or `wait-for-panel` step ends, or the checkpoint count when a
     /// `wait-for-checkpoint` step started.
     waiting: RefCell<Option<Waiting>>,
 }
@@ -285,6 +289,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             return perform_window_step(run, step, window, cx);
         }
         Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
+        Step::WaitForPanel(text) => return wait_for_panel(run, text, window, cx),
         Step::Close => close_all(window, cx)?,
         // With the windows open, as when a Windows session ends.
         Step::Quit => cx.quit(),
@@ -303,7 +308,10 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         (Step::ExpectPanel(expected), Some(painted)) => {
             let expected: Vec<_> = expected.split(" | ").collect();
             let mut parts = painted.windows(expected.len());
-            let part = parts.find(|part| part.iter().map(|(text, _)| text).eq(&expected));
+            let part = parts.find(|part| {
+                let mut both = part.iter().zip(&expected);
+                both.all(|((text, _), expected)| is_shown(expected, text))
+            });
             let Some(part) = part else {
                 let texts: Vec<_> = painted.iter().map(|(text, _)| text).collect();
                 return Err(format!("the panel shows {texts:?}"));
@@ -323,6 +331,41 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         // The text has the whole width but its margins.
         (_, None) if text.right() + px(8.) >= width => Ok(()),
         (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+    }
+}
+
+/// Whether a panel's text is the expected one. The size of an image, as in
+/// `a.png 40x20`, may differ by one each way: the window moves the edges to
+/// whole pixels of the display, which are less than one here.
+fn is_shown(expected: &str, shown: &str) -> bool {
+    fn image(text: &str) -> Option<(&str, u32, u32)> {
+        let (path, size) = text.rsplit_once(' ')?;
+        let (width, height) = size.split_once('x')?;
+        Some((path, width.parse().ok()?, height.parse().ok()?))
+    }
+    if expected == shown {
+        return true;
+    }
+    let (Some(expected), Some(shown)) = (image(expected), image(shown)) else {
+        return false;
+    };
+    expected.0 == shown.0 && expected.1.abs_diff(shown.1) <= 1 && expected.2.abs_diff(shown.2) <= 1
+}
+
+/// The images of a panel come later than the panel (plan increment 11c3).
+fn wait_for_panel(run: &Run, text: &str, window: &Window, cx: &App) -> Result<Flow, String> {
+    let expected = Step::ExpectPanel(text.to_owned());
+    let result = expect_panel(run, &expected, window, cx);
+    let mut waiting = run.waiting.borrow_mut();
+    let end = Waiting::Until(Instant::now() + PANEL_TIMEOUT);
+    match (result, *waiting.get_or_insert(end)) {
+        (Ok(()), _) => {
+            *waiting = None;
+            Ok(Flow::Next)
+        }
+        // It says what the panel shows, which the watchdog cannot.
+        (Err(message), Waiting::Until(end)) if Instant::now() >= end => Err(message),
+        (Err(_), _) => Ok(Flow::Again),
     }
 }
 
@@ -740,7 +783,23 @@ fn file_bytes(text: &str) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_bytes;
+    use super::{file_bytes, is_shown};
+
+    #[test]
+    fn the_size_of_an_image_may_differ_by_a_pixel() {
+        for (shown, is) in [
+            ("a b.png 40x20", true),
+            ("a b.png 41x19", true),
+            ("a b.png 42x20", false),
+            ("a b.png 40x18", false),
+            ("b.png 40x20", false),
+            ("a b.png: not found", false),
+        ] {
+            assert_eq!(is_shown("a b.png 40x20", shown), is, "{shown}");
+        }
+        assert!(is_shown("the end", "the end"));
+        assert!(!is_shown("the end", "the endless"));
+    }
 
     #[test]
     fn a_written_file_takes_escaped_bytes() {

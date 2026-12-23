@@ -4,15 +4,21 @@
 //! The panel is a view of its own that GPUI caches, so typing does not draw
 //! it again. It never calls the plugin: the editor does, from its actions.
 
+mod pictures;
+
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Entity, Pixels, SharedString, Size, StyleRefinement, Window,
-    canvas, div, prelude::*, px, relative, rgb,
+    AnyElement, Bounds, Context, Corners, Div, Entity, Pixels, SharedString, Size, StyleRefinement,
+    Window, canvas, div, prelude::*, px, relative, rgb,
 };
+use pictures::{Folders, Pictures, Shown};
+use pleat_images::Space;
 use pleat_plugins::{
-    Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
+    ImageFolder, Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
 };
 
 use super::{Editor, ShowPanel};
@@ -24,8 +30,22 @@ const SAMPLE_COMMAND: &str = "example.lines.open";
 /// The panel's width in logical pixels.
 const WIDTH: u16 = 280;
 
+/// The width of the line on its left, in logical pixels.
+const BORDER: u16 = 1;
+
+/// The space around what it shows, in logical pixels.
+const MARGIN: u16 = 8;
+
 /// The most of the window's width that it takes, so the text stays visible.
 const MOST_OF_WINDOW: f32 = 0.5;
+
+/// The most of a row that its parts without text take together when others
+/// have text, so the text stays readable.
+const MOST_OF_ROW: f32 = 0.75;
+
+/// How much more of the missing room in a row the parts with text give: they
+/// can wrap, and an icon beside a long label keeps its size.
+const TEXT_GIVES: f32 = 1000.;
 
 /// What the window draws of a tree. A plugin may send much more, but GPUI
 /// lays out a tree with one call inside another, and every node of it: a deep
@@ -50,14 +70,24 @@ const NOT_OPENED: &str = "The panel did not open";
 /// What it shows without a tree, as after another document opened.
 const EMPTY: &str = "Nothing to show";
 
-/// The texts that the last frame with the panel painted, and where.
+/// The texts that the last frame with the panel painted, and where. An image
+/// has its path and its size.
 type Painted = Rc<RefCell<Vec<(SharedString, Bounds<Pixels>)>>>;
+
+/// Notes a text about what a frame painted at `bounds`, if it is visible.
+fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &Window) {
+    let shown = bounds.intersect(&window.content_mask().bounds);
+    if shown.size.width > px(0.) && shown.size.height > px(0.) {
+        painted.borrow_mut().push((text, bounds));
+    }
+}
 
 /// The view of one panel.
 pub struct Panel {
     id: String,
     title: SharedString,
     tree: Option<Tree>,
+    pictures: Pictures,
     /// Whether the text has changed since the tree was built (R-036).
     outdated: bool,
     painted: Painted,
@@ -68,25 +98,35 @@ impl Panel {
         Self {
             id: surface.id.clone(),
             title: one_line(&surface.title).into(),
-            tree: surface.tree.clone(),
+            tree: None,
+            pictures: Pictures::default(),
             outdated: false,
             painted: Painted::default(),
         }
     }
 
+    /// Shows this tree, whose images are in `folders`, on a display with
+    /// `scale` pixels for a logical one.
+    fn show(&mut self, tree: Option<Tree>, folders: &Folders, scale: f32, cx: &mut Context<Self>) {
+        let space = Space {
+            width: f32::from(WIDTH - BORDER - 2 * MARGIN),
+            scale,
+        };
+        let nodes = tree.as_ref().map(|tree| &tree.nodes[..]);
+        let nodes = nodes.filter(|nodes| is_drawable(nodes));
+        self.pictures = Pictures::of(nodes.unwrap_or_default(), folders, space, cx);
+        self.tree = tree;
+        cx.notify();
+    }
+
     /// A text that notes where a frame painted it.
     fn text(&self, text: SharedString) -> Div {
+        let noted = text.clone();
         let painted = Rc::clone(&self.painted);
-        let note = text.clone();
-        div().relative().child(text).child(
+        div().child(text).relative().child(
             canvas(
                 |_, _, _| (),
-                move |bounds, (), window, _| {
-                    let shown = bounds.intersect(&window.content_mask().bounds);
-                    if shown.size.width > px(0.) && shown.size.height > px(0.) {
-                        painted.borrow_mut().push((note, bounds));
-                    }
-                },
+                move |bounds, (), window, _| note(&painted, noted, bounds, window),
             )
             .absolute()
             .top_0()
@@ -95,16 +135,67 @@ impl Panel {
         )
     }
 
+    /// The image, with its proportions also where it has less room, or a text
+    /// in its place.
+    fn picture(&self, folder: ImageFolder, path: &str) -> Div {
+        match self.pictures.get(folder, path) {
+            Some(Shown::Picture(image, width, height)) => {
+                let path = one_line(path);
+                let place = div().w(px(*width)).max_w_full().flex_none();
+                // Inside the place, as the layout keeps the height of what it
+                // makes narrower itself.
+                let mut inside = div().w_full();
+                inside.style().aspect_ratio = Some(width / height);
+                let image = Arc::clone(image);
+                let painted = Rc::clone(&self.painted);
+                // Not GPUI's `img`, which brings a decoder for each format
+                // that it knows into the binary.
+                let picture = canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let corners = Corners::default();
+                        match window.paint_image(bounds, bounds, corners, image, 0, false) {
+                            Ok(()) => {
+                                let width = whole(bounds.size.width.round());
+                                let height = whole(bounds.size.height.round());
+                                let text = format!("{path} {width}x{height}");
+                                note(&painted, text.into(), bounds, window);
+                            }
+                            Err(error) => eprintln!("pleat: cannot paint an image: {error:#}"),
+                        }
+                    },
+                )
+                .size_full();
+                place.child(inside.child(picture))
+            }
+            Some(Shown::Text(text)) => self.text(text.clone()).min_w_0(),
+            // The tree is not drawn.
+            None => div(),
+        }
+    }
+
     /// The element of a tree within the limits.
     fn draw(&self, nodes: &[Node]) -> AnyElement {
         // A node comes after its parent, so from the last to the first, each
         // one has all its children, the last child first.
         let mut children: Vec<Vec<AnyElement>> = Vec::new();
         children.resize_with(nodes.len(), Vec::new);
+        let has_text = have_text(nodes);
+        let most = most_of_rows(nodes, &has_text);
         for (index, node) in nodes.iter().enumerate().rev() {
             let mut inside = std::mem::take(&mut children[index]);
             inside.reverse();
             let element = self.node(nodes, node, inside);
+            let parent = node.parent.and_then(|parent| nodes.get(parent));
+            let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
+                let gives = if has_text[index] { TEXT_GIVES } else { 1. };
+                let mut element = element.min_w_0();
+                element.style().flex_shrink = Some(gives);
+                element.when_some(most[index], |element, most| element.max_w(relative(most)))
+            } else {
+                element
+            };
+            let element = element.into_any_element();
             match node.parent {
                 Some(parent) => children[parent].push(element),
                 None => return element,
@@ -114,7 +205,7 @@ impl Panel {
         div().into_any_element()
     }
 
-    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>) -> AnyElement {
+    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>) -> Div {
         let column = || div().flex().flex_col().min_w_0();
         let element = match node.kind {
             NodeKind::Column | NodeKind::Table(_) => column(),
@@ -133,10 +224,9 @@ impl Panel {
                 border
             }
             NodeKind::TableCell => column().flex_none().w(relative(cell_width(nodes, node))),
-            // Images come with plan increment 11c3.
-            NodeKind::Image(_) => div(),
+            NodeKind::Image(folder) => self.picture(folder, &node.text),
         };
-        element.children(inside).into_any_element()
+        element.children(inside)
     }
 }
 
@@ -164,6 +254,37 @@ fn cell_width(nodes: &[Node], cell: &Node) -> f32 {
     };
     // At most 64, as the host has checked.
     1. / f32::from(u8::try_from(columns).unwrap_or(u8::MAX)).max(1.)
+}
+
+/// Whether each node is a text or has one inside it.
+fn have_text(nodes: &[Node]) -> Vec<bool> {
+    let mut have: Vec<bool> = nodes
+        .iter()
+        .map(|node| node.kind == NodeKind::Text)
+        .collect();
+    // A node comes after its parent.
+    for (index, node) in nodes.iter().enumerate().rev() {
+        if let (true, Some(parent)) = (have[index], node.parent) {
+            have[parent] = true;
+        }
+    }
+    have
+}
+
+/// The most of its row that each node takes: only one without text beside one
+/// with text has a limit. `has_text` says which have one.
+fn most_of_rows(nodes: &[Node], has_text: &[bool]) -> Vec<Option<f32>> {
+    let row = |index: usize| {
+        let parent = nodes[index].parent?;
+        let is_shared = nodes[parent].kind == NodeKind::Row && has_text[parent];
+        (is_shared && !has_text[index]).then_some(parent)
+    };
+    let mut sharing = vec![0.; nodes.len()];
+    for parent in (0..nodes.len()).filter_map(row) {
+        sharing[parent] += 1.;
+    }
+    let most = |index| row(index).map(|parent| MOST_OF_ROW / sharing[parent]);
+    (0..nodes.len()).map(most).collect()
 }
 
 /// Whether the window can draw these nodes.
@@ -208,7 +329,7 @@ impl Render for Panel {
             .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
+            .border_l(px(f32::from(BORDER)))
             .border_color(rgb(0x00d0_d0d0))
             .bg(rgb(0x00f7_f7f7))
             .text_size(px(13.))
@@ -218,7 +339,7 @@ impl Render for Panel {
                     .id("panel")
                     .flex_1()
                     .min_h_0()
-                    .p(px(8.))
+                    .p(px(f32::from(MARGIN)))
                     .overflow_y_scroll()
                     .child(content),
             )
@@ -268,7 +389,7 @@ impl Editor {
         let said = result.as_ref().err().map_or("", String::as_str);
         let failure = self.after_plugins(known, revision, said, window, cx);
         match result {
-            Ok(id) if self.open_panel(&id, cx) => {
+            Ok(id) if self.open_panel(&id, window, cx) => {
                 // An event after the call may have failed.
                 if !failure.is_empty() {
                     self.report(format!("A plugin failed{failure}"), cx);
@@ -281,14 +402,18 @@ impl Editor {
 
     /// Opens the panel `id`, unless an event after its render has stopped the
     /// plugin. Returns whether it did.
-    fn open_panel(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+    fn open_panel(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) -> bool {
         let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
         let mut surfaces = surfaces.into_iter().flatten();
         let Some(surface) = surfaces.find(|surface| surface.id == id) else {
             return false;
         };
-        let panel = Panel::of(surface);
-        self.panel = Some(cx.new(|_| panel));
+        let (mut panel, tree) = (Panel::of(surface), surface.tree.clone());
+        let (folders, scale) = (self.folders(id), window.scale_factor());
+        self.panel = Some(cx.new(|cx| {
+            panel.show(tree, &folders, scale, cx);
+            panel
+        }));
         // Only its own message: F8 answers one that has to stay.
         if self.status.starts_with(NOT_OPENED) {
             self.status = SharedString::default();
@@ -302,7 +427,7 @@ impl Editor {
 
     /// Shows what the plugins say now: call it after each call of the host. A
     /// panel whose plugin stopped goes.
-    pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(panel) = &self.panel else {
             return;
         };
@@ -312,15 +437,24 @@ impl Editor {
         if let Some(surface) = surfaces.find(|surface| surface.id == *id) {
             if panel.read(cx).tree != surface.tree {
                 let tree = surface.tree.clone();
-                panel.update(cx, |panel, cx| {
-                    panel.tree = tree;
-                    cx.notify();
-                });
+                let (folders, scale) = (self.folders(id), window.scale_factor());
+                panel.update(cx, |panel, cx| panel.show(tree, &folders, scale, cx));
             }
             self.mark_panel(cx);
         } else {
             self.panel = None;
             cx.notify();
+        }
+    }
+
+    /// Where the images of the surface `id` are.
+    fn folders(&self, id: &str) -> Folders {
+        let host = self.plugins.as_ref();
+        let plugin = host.and_then(|host| host.folder_of(id));
+        let document = self.target.path().and_then(Path::parent);
+        Folders {
+            plugin: plugin.map(Path::to_path_buf),
+            document: document.map(Path::to_path_buf),
         }
     }
 
@@ -381,11 +515,11 @@ fn whole(length: Pixels) -> u32 {
 #[cfg(test)]
 mod tests {
     use gpui::{px, size};
-    use pleat_plugins::{Node, NodeKind};
+    use pleat_plugins::{ImageFolder, Node, NodeKind};
 
     use super::{
-        MOST_LEVELS, MOST_NODES, MOST_TEXT, MOST_TITLE, cell_width, is_drawable, one_line,
-        panel_size,
+        MOST_LEVELS, MOST_NODES, MOST_OF_ROW, MOST_TEXT, MOST_TITLE, cell_width, have_text,
+        is_drawable, most_of_rows, one_line, panel_size,
     };
 
     fn node(kind: NodeKind, parent: Option<usize>, text: &str) -> Node {
@@ -402,6 +536,41 @@ mod tests {
         (0..levels)
             .map(|index| node(NodeKind::Column, index.checked_sub(1), ""))
             .collect()
+    }
+
+    #[test]
+    fn a_node_with_a_text_inside_has_text() {
+        let image = NodeKind::Image(ImageFolder::Plugin);
+        let nodes = [
+            node(NodeKind::Row, None, ""),
+            node(NodeKind::Column, Some(0), ""),
+            node(image, Some(1), "icon.png"),
+            node(NodeKind::Column, Some(0), ""),
+            node(NodeKind::Border(1), Some(3), ""),
+            node(NodeKind::Text, Some(4), "label"),
+        ];
+        let expected = [true, false, false, true, true, true];
+        assert_eq!(have_text(&nodes), expected);
+    }
+
+    #[test]
+    fn images_leave_room_for_the_text_beside_them() {
+        let image = NodeKind::Image(ImageFolder::Plugin);
+        let mut nodes = vec![
+            node(NodeKind::Column, None, ""),
+            node(NodeKind::Row, Some(0), ""),
+            node(image, Some(1), "a.png"),
+            node(NodeKind::Column, Some(1), ""),
+            node(image, Some(3), "b.png"),
+            node(NodeKind::Row, Some(0), ""),
+            node(image, Some(5), "c.png"),
+        ];
+        let most = |nodes: &[Node]| most_of_rows(nodes, &have_text(nodes));
+        assert_eq!(most(&nodes), [None; 7]);
+        nodes.push(node(NodeKind::Text, Some(1), "label"));
+        let half = Some(MOST_OF_ROW / 2.);
+        let expected = [None, None, half, half, None, None, None, None];
+        assert_eq!(most(&nodes), expected);
     }
 
     #[test]

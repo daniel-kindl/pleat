@@ -1,0 +1,10 @@
+{
+  "id": "example.pictures",
+  "name": "Pictures",
+  "version": "0.1.0",
+  "api": "0.1",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["document.read", "ui.render"],
+  "activation": ["on_command:example.lines.open"]
+}

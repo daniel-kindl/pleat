@@ -223,7 +223,7 @@ pub enum NodeKind {
 }
 
 /// Where the path of an image begins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageFolder {
     /// At the plugin's folder.
     Plugin,

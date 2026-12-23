@@ -1,6 +1,8 @@
 //! Panels and surfaces: what plugins show, described as trees that the host
 //! draws (R-016, R-017; `docs/abi/v1.md`, sections 7.8 and 11.8).
 
+use std::path::Path;
+
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{NodeKind, invoke};
 
@@ -150,6 +152,18 @@ impl PluginHost {
     pub fn surfaces(&self) -> Vec<&Surface> {
         let active = self.plugins.iter().filter_map(Plugin::active);
         active.flat_map(|active| &active.surfaces).collect()
+    }
+
+    /// The folder of the plugin whose panel or surface is `id`, where its
+    /// images are.
+    #[must_use]
+    pub fn folder_of(&self, id: &str) -> Option<&Path> {
+        let mut plugins = self.plugins.iter();
+        let plugin = plugins.find(|plugin| {
+            let surfaces = plugin.active().map(|active| &active.surfaces);
+            surfaces.is_some_and(|surfaces| surfaces.iter().any(|surface| surface.id == id))
+        })?;
+        plugin.path.parent()
     }
 
     /// Asks a plugin for a new tree of its panel or surface `id`, which is

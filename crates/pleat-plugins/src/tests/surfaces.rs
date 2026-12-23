@@ -1,5 +1,7 @@
 //! R-016, R-017: a plugin describes panels and surfaces.
 
+use std::path::Path;
+
 use std::fmt::Write as _;
 
 use pleat_kernel::Buffer;
@@ -383,8 +385,19 @@ fn a_surface_belongs_to_its_plugin() {
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
     assert_eq!(tree(&host, PANEL), Some(&shown(None, "mine")));
     assert_eq!(tree(&host, "example.aaaaa.panel"), None);
+    // Its images are beside its file.
+    for (index, folder) in ["one", "two"].iter().enumerate() {
+        host.plugins[index].path = Path::new(folder).join("a.wasm");
+    }
+    assert_eq!(host.folder_of(PANEL), Some(Path::new("one")));
+    assert_eq!(
+        host.folder_of("example.aaaaa.aview"),
+        Some(Path::new("two"))
+    );
+    assert_eq!(host.folder_of("example.aaaaa.none"), None);
     // And it goes with it.
     host.disable(UPPER, &mut abc());
+    assert_eq!(host.folder_of(PANEL), None);
     let left: Vec<_> = host.surfaces().iter().map(|s| s.id.as_str()).collect();
     assert_eq!(left, ["example.aaaaa.panel", "example.aaaaa.aview"]);
 }
