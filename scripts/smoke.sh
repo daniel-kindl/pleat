@@ -5,7 +5,8 @@
 # (PLEAT_SMOKE_SCRIPT) on the real platform window, and checks the saved
 # bytes and a clean exit. It replaces the contents of the system clipboard.
 # Usage: scripts/smoke.sh <pleat binary>
-# The compiled sample plugin uppercase.wasm must be next to the binary:
+# The compiled sample plugins uppercase.wasm and lines.wasm must be next to the
+# binary, each compiled with its own file name:
 # cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
 # and so must the native one, uppercase.so or uppercase.dll:
 # cargo run -p pleat-plugins --example sample-native -- target/release/uppercase.so
@@ -17,10 +18,12 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ ! -f $(dirname "$binary")/uppercase.wasm ]]; then
-  echo "smoke: FAIL: no uppercase.wasm next to $binary (see the usage above)" >&2
-  exit 1
-fi
+for sample in uppercase.wasm lines.wasm; do
+  if [[ ! -f $(dirname "$binary")/$sample ]]; then
+    echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
+    exit 1
+  fi
+done
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) native=uppercase.dll ;;
   *) native=uppercase.so ;;
@@ -707,6 +710,38 @@ printf 'abc\n' >"$work/plugin-ungranted.txt"
 cp "$work/plugin-ungranted.txt" "$work/plugin-ungranted-expected.txt"
 grants=document.read,commands.register run_case plugin-ungranted "$work/plugin-ungranted.txt" "$work/plugin-ungranted-expected.txt" "$here/../tests/smoke/plugin-ungranted.script"
 
+# The panel of a plugin (plan increment 11c2, R-017).
+printf 'a\nb\n' >"$work/plugin-panel.txt"
+printf '\na\nb\n' >"$work/plugin-panel-expected.txt"
+printf 'other' >"$work/plugin-panel-other.txt"
+awk 'BEGIN { for (i = 0; i < 62; i++) print "a" }' >"$work/plugin-panel-deep.txt"
+cp "$work/plugin-panel-deep.txt" "$work/plugin-panel-deep-expected.txt"
+awk 'BEGIN { for (i = 0; i < 12000; i++) print "a" }' >"$work/plugin-panel-large.txt"
+{
+  printf 'X'
+  cat "$work/plugin-panel-large.txt"
+} >"$work/plugin-panel-large-expected.txt"
+awk 'BEGIN { for (i = 0; i < 250000; i++) print "abcdefg" }' >"$work/plugin-panel-limit.txt"
+{
+  printf 'X'
+  cat "$work/plugin-panel-limit.txt"
+} >"$work/plugin-panel-limit-expected.txt"
+cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined.txt"
+cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined-expected.txt"
+awk 'BEGIN { for (i = 0; i < 300; i++) printf "a"; print "" }' >"$work/plugin-panel-narrow.txt"
+cp "$work/plugin-panel-narrow.txt" "$work/plugin-panel-narrow-expected.txt"
+for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-limit plugin-panel-narrow plugin-panel-quarantined; do
+  plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+done
+for name in plugin-panel-none plugin-panel-ungranted; do
+  printf 'a\n' >"$work/$name.txt"
+  cp "$work/$name.txt" "$work/$name-expected.txt"
+done
+cp "$fixtures/shift_jis-lf.txt" "$work/plugin-panel-utf8.txt"
+plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-utf8 "$work/plugin-panel-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/plugin-panel-utf8.script"
+run_case plugin-panel-none "$work/plugin-panel-none.txt" "$work/plugin-panel-none-expected.txt" "$here/../tests/smoke/plugin-panel-none.script"
+plugin=lines.wasm grants=document.read run_case plugin-panel-ungranted "$work/plugin-panel-ungranted.txt" "$work/plugin-panel-ungranted-expected.txt" "$here/../tests/smoke/plugin-panel-ungranted.script"
+
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).
 awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-limit.txt"
@@ -751,6 +786,11 @@ crash_start "$work/startup-accepted"
 printf 'abc\n' >"$work/safe-mode-accepted.txt"
 printf 'xabc\n' >"$work/safe-mode-accepted-expected.txt"
 startup=$work/startup-accepted run_case safe-mode-accepted "$work/safe-mode-accepted.txt" "$work/safe-mode-accepted-expected.txt" "$here/../tests/smoke/safe-mode-accepted.script"
+crash_start "$work/startup-panel"
+crash_start "$work/startup-panel"
+printf 'abc\n' >"$work/plugin-panel-offer.txt"
+cp "$work/plugin-panel-offer.txt" "$work/plugin-panel-offer-expected.txt"
+startup=$work/startup-panel plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-offer "$work/plugin-panel-offer.txt" "$work/plugin-panel-offer-expected.txt" "$here/../tests/smoke/plugin-panel-offer.script"
 crash_start "$work/startup-once"
 printf 'abc\n' >"$work/safe-mode-not-offered.txt"
 printf 'ABC\n' >"$work/safe-mode-not-offered-expected.txt"

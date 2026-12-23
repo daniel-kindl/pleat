@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use super::lifecycle::dependent;
 use super::{ACTIVATE, RUN, abc, module, module_text, named, named_files, trusted, wasm};
 use crate::{
-    DependencyProblem, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, Unavailable,
+    DependencyProblem, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, Trigger,
+    Unavailable,
 };
 
 const TRAP: &str = "(drop (call $edit (local.get $call))) unreachable";
@@ -64,6 +65,8 @@ fn the_third_trap_disables_the_plugin_and_no_other() {
         assert!(matches!(failure(&mut host, RUN), PluginError::Trap(_)));
     }
     assert_eq!(problems(&host), [("example.upper", &Problem::Quarantined)]);
+    assert!(host.is_quarantined(Trigger::Command(RUN)));
+    assert!(!host.is_quarantined(Trigger::Command(LOWER)));
     // Its code does not run again.
     assert_eq!(failure(&mut host, RUN), PluginError::Quarantined);
     assert!(host.commands().iter().all(|command| command.id != RUN));

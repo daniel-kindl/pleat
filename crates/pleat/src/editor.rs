@@ -8,6 +8,7 @@
 
 mod autosave;
 mod external;
+mod panel;
 mod quarantine;
 mod recovery;
 mod safe_mode;
@@ -37,6 +38,7 @@ use crate::caret::{LineGeometry, shaping_text};
 use crate::save_target::{SaveError, SaveTarget};
 use autosave::AutosaveState;
 use external::External;
+use panel::Panel;
 pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
 pub use windows::window_showing;
@@ -85,6 +87,7 @@ actions!(
         Cut,
         Paste,
         RunPlugin,
+        ShowPanel,
         KeepPluginsOff,
         TurnPluginsOn,
         Close,
@@ -135,6 +138,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", Copy, None),
         KeyBinding::new("ctrl-x", Cut, None),
         KeyBinding::new("ctrl-v", Paste, None),
+        KeyBinding::new("f4", ShowPanel, None),
         KeyBinding::new("f5", RunPlugin, None),
         KeyBinding::new("f7", KeepPluginsOff, None),
         KeyBinding::new("shift-f7", TurnPluginsOn, None),
@@ -277,6 +281,8 @@ pub struct Editor {
     /// The host with the sample plugin, read by the first run of its command,
     /// which also starts it: the Wasmi engine is created only then (R-013).
     plugins: Option<PluginHost>,
+    /// The panel of a plugin beside the text, while it is open.
+    panel: Option<Entity<Panel>>,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
@@ -381,6 +387,7 @@ impl Editor {
             mouse_downs: 0,
             mouse_ups: 0,
             plugins: None,
+            panel: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
@@ -940,6 +947,7 @@ impl Editor {
         if let Some(host) = &mut self.plugins {
             host.close_document();
         }
+        self.sync_panel(cx);
         self.read_only = read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
@@ -1089,42 +1097,77 @@ impl Editor {
             self.report("Select text to run the plugin".to_owned(), cx);
             return;
         }
-        if Plugins::now(cx) != Plugins::On {
-            self.report("The plugin did not run: plugins are off".to_owned(), cx);
+        let Some(mut host) = self.plugin_host("The plugin did not run", cx) else {
             return;
-        }
-        let mut host = match self.plugins.take() {
-            Some(host) => host,
-            None => match quarantine::shared(cx).and_then(|q| read_sample_plugin(&q)) {
-                Ok(host) => host,
-                Err(message) => {
-                    self.report(message, cx);
-                    return;
-                }
-            },
         };
         let known = host.diagnostics().len();
+        let revision = self.buffer.revision();
         let result = host.run_command(SAMPLE_COMMAND, &mut self.buffer);
-        let mut new = host.diagnostics()[known..].iter();
-        // An error that says so itself needs no more words.
-        let disabled = result != Err(PluginError::Quarantined)
-            && new.any(|diagnostic| diagnostic.problem == Problem::Quarantined);
         self.plugins = Some(host);
-        let saved = quarantine::save(cx);
+        let said = result == Err(PluginError::Quarantined);
+        let failure = self.after_plugins(known, revision, said, window, cx);
         match result {
             Ok(()) => {
                 self.text_changed(window, cx);
                 self.status = "Ran the sample plugin".into();
             }
             Err(error) => {
-                let disabled = if disabled { ". It is now disabled" } else { "" };
-                let unsaved = saved.err().map_or_else(String::new, |error| {
-                    format!(". Pleat cannot keep it disabled after a restart: {error}")
-                });
-                let message = format!("The sample plugin failed: {error}{disabled}{unsaved}");
+                let message = format!("The sample plugin failed: {error}{failure}");
                 self.report(message, cx);
             }
         }
+    }
+
+    /// Takes the host with the sample plugin, which the first use reads. The
+    /// caller puts it back. Without one, the status line says why, after
+    /// `failure`.
+    fn plugin_host(&mut self, failure: &str, cx: &mut Context<Self>) -> Option<PluginHost> {
+        if Plugins::now(cx) != Plugins::On {
+            self.report(format!("{failure}: plugins are off"), cx);
+            return None;
+        }
+        if let Some(host) = self.plugins.take() {
+            return Some(host);
+        }
+        let host = quarantine::shared(cx).and_then(|q| read_sample_plugin(&q));
+        host.map_err(|message| self.report(message, cx)).ok()
+    }
+
+    /// Follows a call of the host, which had `known` diagnostics before it,
+    /// when the text had `revision`: the text and the panel are up to date,
+    /// and a newly disabled plugin is kept so. Returns what a message about
+    /// a failure adds, unless it has `said` that the plugin is disabled.
+    fn after_plugins(
+        &mut self,
+        known: usize,
+        revision: u64,
+        said: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let new = self
+            .plugins
+            .as_ref()
+            .map_or(&[][..], |host| &host.diagnostics()[known..]);
+        let disabled = new
+            .iter()
+            .any(|diagnostic| diagnostic.problem == Problem::Quarantined);
+        // Also after a call that failed: an event may have edited the text.
+        if self.buffer.revision() != revision {
+            self.text_changed(window, cx);
+        }
+        self.sync_panel(cx);
+        let disabled = if disabled && !said {
+            ". It is now disabled"
+        } else {
+            ""
+        };
+        let unsaved = quarantine::save(cx)
+            .err()
+            .map_or_else(String::new, |error| {
+                format!(". Pleat cannot keep it disabled after a restart: {error}")
+            });
+        format!("{disabled}{unsaved}")
     }
 
     fn on_mouse_down(
@@ -1434,46 +1477,10 @@ impl Render for Editor {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .px(px(8.))
-                    .key_context("Editor")
-                    .track_focus(&self.focus_handle)
-                    .cursor(CursorStyle::IBeam)
-                    .map(|element| Self::with_movements(element, cx))
-                    .on_action(cx.listener(Self::backspace))
-                    .on_action(cx.listener(Self::delete))
-                    .on_action(cx.listener(Self::left))
-                    .on_action(cx.listener(Self::right))
-                    .on_action(cx.listener(Self::select_left))
-                    .on_action(cx.listener(Self::select_right))
-                    .on_action(cx.listener(Self::select_all))
-                    .on_action(cx.listener(Self::newline))
-                    .on_action(cx.listener(Self::undo))
-                    .on_action(cx.listener(Self::redo))
-                    .on_action(cx.listener(Self::save))
-                    .on_action(cx.listener(Self::save_as))
-                    .on_action(cx.listener(Self::save_as_utf8))
-                    .on_action(cx.listener(Self::reopen_with_next_encoding))
-                    .on_action(cx.listener(Self::dismiss))
-                    .on_action(cx.listener(Self::recover))
-                    .on_action(cx.listener(Self::discard_recovery))
-                    .on_action(cx.listener(Self::reload_from_disk))
-                    .on_action(cx.listener(Self::overwrite))
-                    .on_action(cx.listener(Self::compare_with_disk))
-                    .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
-                    .on_action(cx.listener(Self::copy))
-                    .on_action(cx.listener(Self::cut))
-                    .on_action(cx.listener(Self::paste))
-                    .on_action(cx.listener(Self::run_plugin))
-                    .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
-                    .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
-                    .on_action(|_: &Close, window, _| window.remove_window())
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                    .on_mouse_move(cx.listener(Self::on_mouse_move))
-                    .on_scroll(cx.listener(Self::on_scroll))
-                    .child(TextElement {
-                        editor: cx.entity(),
-                    }),
+                    .flex()
+                    .flex_row()
+                    .child(self.text_area(cx))
+                    .children(self.panel_element()),
             )
             .child(
                 div()
@@ -1486,6 +1493,55 @@ impl Render for Editor {
 }
 
 impl Editor {
+    /// The text with its keys and its mouse.
+    fn text_area(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(8.))
+            .key_context("Editor")
+            .track_focus(&self.focus_handle)
+            .cursor(CursorStyle::IBeam)
+            .map(|element| Self::with_movements(element, cx))
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::left))
+            .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::save_as))
+            .on_action(cx.listener(Self::save_as_utf8))
+            .on_action(cx.listener(Self::reopen_with_next_encoding))
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::recover))
+            .on_action(cx.listener(Self::discard_recovery))
+            .on_action(cx.listener(Self::reload_from_disk))
+            .on_action(cx.listener(Self::overwrite))
+            .on_action(cx.listener(Self::compare_with_disk))
+            .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::run_plugin))
+            .on_action(cx.listener(Self::show_panel))
+            .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
+            .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
+            .on_action(|_: &Close, window, _| window.remove_window())
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .child(TextElement {
+                editor: cx.entity(),
+            })
+    }
+
     fn status_line(&self, cx: &App) -> SharedString {
         let selection = self.buffer.selection();
         let line = self.buffer.line_of(selection.head()).unwrap_or(0) + 1;

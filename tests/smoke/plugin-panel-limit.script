@@ -1,0 +1,11 @@
+# A panel that its plugin cannot fill does not open (plan increment 11c2):
+# counting in this text takes too much fuel.
+
+key f4
+expect-status The panel did not open
+expect-status fuel
+expect-no-panel
+type X
+key ctrl-s
+expect-status Saved
+close

@@ -1,0 +1,6 @@
+# A plugin without a panel opens none (plan increment 11c2).
+
+key f4
+expect-status The panel did not open: the plugin has none
+expect-no-panel
+close

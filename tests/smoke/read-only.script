@@ -19,6 +19,9 @@ key ctrl-x
 expect-unmodified
 key f5
 expect-unmodified
+key f4
+expect-status Read-only
+expect-no-panel
 key ctrl-s
 expect-status Read-only
 close

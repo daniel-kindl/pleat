@@ -284,11 +284,46 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
         }
+        Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
         Step::Close => close_all(window, cx)?,
         // With the windows open, as when a Windows session ends.
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+/// Checks what the last frame painted of a plugin's panel: one text of it, or
+/// several that follow each other, with ` | ` between them; or that it is gone. The
+/// panel is in the right half of the window, and the text beside it.
+fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
+    let editor = run.editor.read(cx);
+    let text = editor.text_bounds().ok_or("the text is not laid out yet")?;
+    let width = window.viewport_size().width;
+    match (step, editor.painted_panel(cx)) {
+        (Step::ExpectPanel(expected), Some(painted)) => {
+            let expected: Vec<_> = expected.split(" | ").collect();
+            let mut parts = painted.windows(expected.len());
+            let part = parts.find(|part| part.iter().map(|(text, _)| text).eq(&expected));
+            let Some(part) = part else {
+                let texts: Vec<_> = painted.iter().map(|(text, _)| text).collect();
+                return Err(format!("the panel shows {texts:?}"));
+            };
+            for (shown, bounds) in part {
+                if bounds.left() < text.right() || bounds.right() > width {
+                    return Err(format!("{shown:?} is at {bounds:?}, the text at {text:?}"));
+                }
+                if bounds.left() < width * 0.5 {
+                    return Err(format!("{shown:?} is at {bounds:?} of {width:?}"));
+                }
+            }
+            Ok(())
+        }
+        (Step::ExpectPanel(_), None) => Err("there is no panel".to_owned()),
+        (_, Some(_)) => Err("there is a panel".to_owned()),
+        // The text has the whole width but its margins.
+        (_, None) if text.right() + px(8.) >= width => Ok(()),
+        (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+    }
 }
 
 /// The steps of the recovery checkpoints (plan increment 8d).
