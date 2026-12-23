@@ -182,8 +182,8 @@ impl PluginHost {
         (width, height): (u32, u32),
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
-        // Another window's host may have put its plugin in quarantine.
-        self.stop_quarantined();
+        self.begin();
+        self.settle();
         let handles = &mut self.next_handle;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, rendering, active)) = plugins.find_map(|(index, plugin)| {

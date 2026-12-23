@@ -371,7 +371,7 @@ pub enum Problem {
     /// It did not start. The next trigger tries again.
     Start(PluginError),
     /// The host stopped it in a call, and it did not start again. The next
-    /// trigger tries again.
+    /// action of the user tries again.
     Restart(PluginError),
     /// It failed when it was told to stop. It is stopped all the same.
     Stop(PluginError),
@@ -457,9 +457,30 @@ struct Plugin {
     grants: Arc<Grants>,
     state: State,
     /// Whether the host stopped it in a call and it has not started anew yet.
-    starts_anew: bool,
+    restart: Restart,
+    /// The services of the instance that the host stopped, for a caller that
+    /// looks for them before the plugin has started anew.
+    stopped_services: Vec<Service>,
+    /// Whether it has started once. What it requires mattered then (R-019):
+    /// it runs on without it, so it also starts anew without it.
+    ran: bool,
+    /// How often it was to start, and why the last time failed.
+    tries: u64,
+    failure: Option<PluginError>,
     /// The deprecated requests it has made since it started, each once.
     deprecated: Vec<&'static Deprecation>,
+}
+
+/// When a plugin that the host stopped in a call starts anew.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    /// The host did not stop it.
+    No,
+    /// When the action is over, or when a service call needs it.
+    Now,
+    /// It did not start. The next action tries again: a plugin may have no
+    /// trigger. Each time counts towards quarantine, so this ends.
+    NextAction,
 }
 
 enum State {
@@ -655,7 +676,11 @@ impl PluginHost {
                 path: file.path,
                 state: State::Ready(Source::File(file.bytes)),
                 deprecated: Vec::new(),
-                starts_anew: false,
+                restart: Restart::No,
+                stopped_services: Vec::new(),
+                ran: false,
+                tries: 0,
+                failure: None,
             });
         }
         let manifests = plugins.iter().map(|plugin| &*plugin.manifest);
@@ -745,14 +770,13 @@ impl PluginHost {
     /// started, and the ones they require. One that fails gives a diagnostic
     /// and starts anew on its next trigger.
     pub fn trigger(&mut self, trigger: Trigger<'_>, buffer: &mut Buffer) {
-        self.start_where(|plugin| plugin.answers(trigger));
+        self.start_for(trigger);
         self.deliver_events(buffer);
     }
 
     /// Starts the chosen plugins that are ready, each after the ones it
-    /// requires. Returns the ones that failed. What a plugin requires matters
-    /// when it starts for the first time (R-019): one that starts anew ran
-    /// on without it, so it neither starts it nor waits for it.
+    /// requires, but for one that has to start anew. Returns the ones that
+    /// failed.
     fn start_where(&mut self, chosen: impl Fn(&Plugin) -> bool) -> Vec<(usize, PluginError)> {
         // Another window's host may have put one in quarantine.
         self.stop_quarantined();
@@ -763,7 +787,7 @@ impl PluginHost {
             let plugin = &self.plugins[index];
             if starting[index] || (plugin.is_waiting() && chosen(plugin)) {
                 starting[index] = true;
-                if plugin.starts_anew {
+                if plugin.ran && plugin.is_waiting() {
                     continue;
                 }
                 for &required in &self.requires[index] {
@@ -771,15 +795,26 @@ impl PluginHost {
                 }
             }
         }
+        let tries: Vec<u64> = self.plugins.iter().map(|plugin| plugin.tries).collect();
         let mut failed: Vec<(usize, PluginError)> = Vec::new();
         for index in self.order.clone() {
             if !starting[index] {
                 continue;
             }
-            // Whatever comes of it: one try.
-            let anew = std::mem::take(&mut self.plugins[index].starts_anew);
+            let plugin = &mut self.plugins[index];
+            // One that started before it may have called its service, which
+            // was the try.
+            if plugin.tries != tries[index] {
+                failed.extend(plugin.failure.clone().map(|error| (index, error)));
+                continue;
+            }
+            let anew = plugin.restart != Restart::No;
+            if anew {
+                plugin.restart = Restart::NextAction;
+            }
+            let ran = plugin.ran && plugin.is_waiting();
             let requires = &self.requires[index];
-            let mut blocking = failed.iter().filter(|_| !anew);
+            let mut blocking = failed.iter().filter(|_| !ran);
             let blocked = blocking.find(|(other, _)| requires.contains(other));
             // Inside a call, one in quarantine has not been stopped yet, and
             // neither have the ones that require it.
@@ -815,8 +850,12 @@ impl PluginHost {
     fn start_one(&mut self, index: usize) -> Result<(), PluginError> {
         // Native code that failed is not tried again: the same failure.
         let tries = !matches!(self.plugins[index].state, State::Failed(_));
+        if matches!(self.plugins[index].state, State::Ready(_)) {
+            self.plugins[index].tries += 1;
+        }
         let result = self.activate(index);
         let plugin = &mut self.plugins[index];
+        plugin.failure = result.clone().err();
         if let Err(error) = &result {
             if plugin.manifest.kind == Kind::Native {
                 plugin.state = State::Failed(error.clone());
@@ -852,11 +891,30 @@ impl PluginHost {
         self.stop_quarantined();
         // One that starts may stop another one. This ends: each time counts
         // towards quarantine.
-        while self.plugins.iter().any(|plugin| plugin.starts_anew) {
+        let restarts = |plugin: &Plugin| plugin.restart == Restart::Now;
+        while self.plugins.iter().any(restarts) {
             // It may need a service, and does not pay for the action before.
             self.provider_fuel = 0;
-            self.start_where(|plugin| plugin.starts_anew);
+            self.start_where(restarts);
         }
+    }
+
+    /// Begins an action of the user: a plugin that did not start anew after
+    /// an earlier one gets another try, by the next [`settle`](Self::settle)
+    /// or [`start_for`](Self::start_for).
+    fn begin(&mut self) {
+        for plugin in &mut self.plugins {
+            if plugin.restart == Restart::NextAction {
+                plugin.restart = Restart::Now;
+            }
+        }
+    }
+
+    /// Begins an action with `trigger`. Returns the plugins that did not
+    /// start. One that has to start anew and answers it gets one try.
+    fn start_for(&mut self, trigger: Trigger<'_>) -> Vec<(usize, PluginError)> {
+        self.begin();
+        self.start_where(|plugin| plugin.restart == Restart::Now || plugin.answers(trigger))
     }
 
     /// Drops the instance of a WASM plugin that the host stopped in a call,
@@ -870,8 +928,9 @@ impl PluginHost {
             let Some(code) = active.code.take() else {
                 unreachable!("only a WASM plugin is stopped in a call");
             };
+            plugin.stopped_services = std::mem::take(&mut active.services);
             plugin.state = State::Ready(Source::Code(code));
-            plugin.starts_anew = true;
+            plugin.restart = Restart::Now;
         }
         self.drop_service_handles(index);
         transaction.disown(index);
@@ -914,6 +973,8 @@ impl PluginHost {
             self.service_handles.retain(|h| h.holder != index);
             return Err(error);
         }
+        self.plugins[index].ran = true;
+        self.plugins[index].restart = Restart::No;
         self.plugins[index].state = State::Active(Active {
             program: Some(program),
             code: match source {
@@ -1248,7 +1309,7 @@ impl PluginHost {
 
     /// [`run_command`](Self::run_command) without the events that follow.
     fn run_only_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
-        let failed = self.start_where(|plugin| plugin.answers(Trigger::Command(command)));
+        let failed = self.start_for(Trigger::Command(command));
         let handles = &mut self.next_handle;
         let mut active = self.plugins.iter_mut().enumerate();
         let Some((index, active)) = active.find_map(|(index, plugin)| {
@@ -1318,8 +1379,8 @@ impl PluginHost {
 
     /// [`run_transform`](Self::run_transform) without the events that follow.
     fn run_only_transform(&mut self, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
-        // Another window's host may have put its plugin in quarantine.
-        self.stop_quarantined();
+        self.begin();
+        self.settle();
         let handles = &mut self.next_handle;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, limit, active)) = plugins.find_map(|(index, plugin)| {
@@ -1387,8 +1448,8 @@ impl PluginHost {
         range: Range<usize>,
         buffer: &mut Buffer,
     ) -> Result<Highlights, PluginError> {
-        // Another window's host may have put its plugin in quarantine.
-        self.stop_quarantined();
+        self.begin();
+        self.settle();
         let handles = &mut self.next_handle;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, styles, active)) = plugins.find_map(|(index, plugin)| {
@@ -1514,7 +1575,7 @@ impl PluginHost {
             None
         };
         self.plugins[index].state = State::Off;
-        self.plugins[index].starts_anew = false;
+        self.plugins[index].restart = Restart::No;
         // Also if it never started: others may have found its services.
         self.drop_service_handles(index);
         let Some((transaction, result)) = ran else {
