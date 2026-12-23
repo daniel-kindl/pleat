@@ -160,8 +160,9 @@ pub trait Plugin: Send + Sized + 'static {
     ///
     /// # Errors
     ///
-    /// The caller gets the status and at most 4,096 bytes of the message, and
-    /// none of the call's effects happen.
+    /// The caller gets [`Status::PluginFailed`] and at most 4,096 bytes of the
+    /// message, and none of the call's effects happen. Pleat's diagnostic has
+    /// the status.
     fn service(&mut self, host: &Host, call: &ServiceCall) -> Result<String, Error> {
         let _ = (host, call);
         Err(missing("services"))

@@ -261,8 +261,8 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// The service fails, with the status and the message of its plugin. Or
-    /// one of the host: [`Status::StaleHandle`] if the plugin stopped or
+    /// [`Status::PluginFailed`] with the message of the service's plugin if
+    /// the service fails; [`Status::StaleHandle`] if that plugin stopped or
     /// started anew, so find it again; [`Status::Reentrant`] if it is this
     /// one, or waits for it; [`Status::Denied`] without the capability.
     pub fn call_service(&self, service: u64, method: &str, params: &str) -> Result<String, Error> {
@@ -376,10 +376,11 @@ impl Host {
     }
 }
 
-/// What the host takes of a message (section 3.2): its first 4,096 bytes, as
+/// What the host takes of a message (section 3.3): its first 4,096 bytes, as
 /// whole characters, without a byte order mark and U+0000.
 fn message(text: &str) -> String {
-    let text = text.trim_start_matches('\u{feff}').replace('\0', "");
+    let text = text.replace('\0', "");
+    let text = text.trim_start_matches('\u{feff}');
     let end = text.floor_char_boundary(MAX_ERROR_LENGTH);
     text[..end].to_owned()
 }
@@ -410,7 +411,7 @@ mod tests {
     fn a_message_is_what_the_host_takes() {
         assert_eq!(
             message("\u{feff}\0\u{feff}no such \u{e9}\0"),
-            "\u{feff}no such \u{e9}"
+            "no such \u{e9}"
         );
         let longest = "a".repeat(MAX_ERROR_LENGTH);
         assert_eq!(message(&longest), longest);
