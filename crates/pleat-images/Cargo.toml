@@ -11,7 +11,7 @@ publish.workspace = true
 # GPUI has both already, in these versions.
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-resvg = { version = "0.49.0", default-features = false, features = ["system-fonts", "memmap-fonts", "text"] }
+resvg = { version = "0.51.0", default-features = false, features = ["system-fonts", "memmap-fonts", "text"] }
 
 [target.'cfg(unix)'.dependencies]
 pleat-os = { path = "../pleat-os", version = "0.0.0" }
