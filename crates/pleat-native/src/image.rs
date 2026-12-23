@@ -24,8 +24,8 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// beside the file, where the libraries that it needs are too. Nothing
 /// unloads a library, so a copy stays until a later process removes it.
 ///
-/// The open file of a new copy comes with it. On Windows nobody can change or
-/// remove the copy before the caller, who opens it too, drops that.
+/// The open file of a new copy comes with it. On Windows nobody can remove or
+/// write to the copy before the caller drops that.
 ///
 /// # Errors
 ///
@@ -208,7 +208,7 @@ mod tests {
     /// As another process would, whose first load comes at the same time.
     #[cfg(windows)]
     #[test]
-    fn nobody_removes_or_changes_a_copy_before_it_loads() {
+    fn nobody_removes_a_copy_before_it_loads() {
         let folder = folder("held");
         let file = folder.join("a.dll");
         own(&file);
