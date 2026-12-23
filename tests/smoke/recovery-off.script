@@ -5,7 +5,7 @@
 expect-status Recovery is off
 type X
 key f9
-expect-status F9 recovers edits after a crash: there are none
+expect-status F9 recovers edits of an earlier session: there are none
 expect-status Recovery is off
 key ctrl-s
 expect-status Saved

@@ -39,7 +39,7 @@ use crate::save_target::{SaveError, SaveTarget};
 use autosave::AutosaveState;
 use external::External;
 use panel::Panel;
-pub use recovery::{Recovery, close_at_quit};
+pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
 pub use windows::window_showing;
 
@@ -424,8 +424,8 @@ impl Editor {
     }
 
     /// Hooks the recovery checkpoints to `window`: a checkpoint when the
-    /// text or the window loses the focus, and a clean end of the session
-    /// when the app quits.
+    /// text or the window loses the focus, and the end of the session when
+    /// the window closes or the app quits.
     pub fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let blur = cx.on_blur(&self.focus_handle, window, |editor, _, cx| {
             editor.checkpoint_on_focus_loss(cx);

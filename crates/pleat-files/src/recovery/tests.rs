@@ -238,6 +238,19 @@ fn a_saved_document_is_not_offered_and_older_checkpoints_are_stale() -> io::Resu
     fs::remove_dir_all(root)
 }
 
+#[test]
+fn forgetting_the_earlier_documents_keeps_the_later_ones() -> io::Result<()> {
+    let root = folder("forget-before")?;
+    let mut store = Store::open(&root, super::DEFAULT_CAP)?;
+    for (document, content) in [(1, "one"), (2, "two"), (3, "three"), (4, "four")] {
+        written(store.checkpoint(DocumentId(document), 7, text("/a.txt", content)))?;
+    }
+    store.forget_before(DocumentId(3))?;
+    assert_eq!(stored(&root)?, ["four", "three"]);
+    drop(store);
+    fs::remove_dir_all(root)
+}
+
 /// Every checkpoint text in the store, sorted.
 fn stored(root: &Path) -> io::Result<Vec<String>> {
     let mut texts = Vec::new();
