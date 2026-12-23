@@ -380,14 +380,15 @@ crash_run() {
   fi
 }
 
-# Runs a script that ends with quit. Usage: quit_run <script> <store> <file>
+# Runs a script that ends with quit. With killed=yes, something else may end
+# pleat, with any status. Usage: [killed=yes] quit_run <script> <store> <file>
 quit_run() {
   local status=0
   PLEAT_STARTUP_FILE=$(native_path "$work/startup-quit") \
     PLEAT_RECOVERY_DIR=$(native_path "$2") PLEAT_SMOKE_SCRIPT=$1 \
     timeout 180 "$binary" "$3" >"$1.log" 2>&1 || status=$?
   cat "$1.log"
-  if ((status != 0)); then
+  if [[ $status != 0 && ${killed:-} != yes ]]; then
     echo "smoke: FAIL ($(basename "$1" .script)): pleat exited with status $status" >&2
     exit 1
   fi
@@ -439,7 +440,7 @@ if [[ $compositor == Windows ]]; then
       -File "$(cygpath -w "$here/end-session.ps1")" "$(cygpath -w "$binary")"
   } &
   sender=$!
-  quit_run "$work/sign-out.script" "$work/recovery-sign-out" "$work/sign-out.txt"
+  killed=yes quit_run "$work/sign-out.script" "$work/recovery-sign-out" "$work/sign-out.txt"
   if ! wait "$sender"; then
     echo "smoke: FAIL (sign-out): the messages were not sent" >&2
     exit 1
