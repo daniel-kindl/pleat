@@ -12,6 +12,7 @@ use crate::{
 
 #[path = "../../samples/compile.rs"]
 mod compile;
+mod points;
 
 /// Next to the test program, so `cargo clean` removes it.
 fn folder() -> PathBuf {

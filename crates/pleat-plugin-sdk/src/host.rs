@@ -1,14 +1,14 @@
 //! The host functions as a plugin uses them (`docs/abi/v1.md`, sections 8.4
 //! and 8.5).
 
-use std::fmt::Write;
 use std::marker::PhantomData;
 
 use pleat_plugin_api::{
     Edit, EditResult, MAX_ERROR_LENGTH, Range, Record, Refusal as Error, Status, TextChunk, request,
 };
 
-use crate::binding;
+use crate::json::{Fields, string, strings};
+use crate::{Node, binding};
 
 /// Pleat during one call into the plugin. Only the thread of the call can use
 /// it.
@@ -42,6 +42,43 @@ impl Text {
     }
 }
 
+/// What a panel or a surface is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View<'a> {
+    /// Its title.
+    pub title: &'a str,
+    /// The names of theme tokens that its nodes use by their index, 1 to 256.
+    /// Without any, Pleat refuses each tree.
+    pub styles: &'a [&'a str],
+    /// Whether it shows the open document, so that Pleat asks for a new tree
+    /// when the document has a new revision.
+    pub document_bound: bool,
+}
+
+/// A service of another plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Service {
+    /// Its handle, for [`Host::call_service`].
+    pub handle: u64,
+    /// The identifier of the plugin that provides it.
+    pub provider: String,
+    /// Its version.
+    pub version: String,
+}
+
+/// How important a log message is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Something failed.
+    Error = 1,
+    /// Something may be wrong.
+    Warn = 2,
+    /// What happens.
+    Info = 3,
+    /// Details for the author of the plugin.
+    Debug = 4,
+}
+
 impl Host {
     pub(crate) const fn new(call: u64) -> Self {
         Self {
@@ -58,12 +95,90 @@ impl Host {
     /// The host refuses it, for example because the user did not grant the
     /// capability.
     pub fn register_command(&self, id: &str, title: &str) -> Result<(), Error> {
-        let input = format!(
-            r#"{{"point":"command","id":{},"title":{}}}"#,
-            json_string(id),
-            json_string(title)
+        self.register("command", id, &format!(r#""title":{}"#, string(title)))
+            .map(drop)
+    }
+
+    /// Adds a command as [`register_command`](Self::register_command) does,
+    /// with a proposal for its shortcut, such as `ctrl+shift+u`. Pleat does
+    /// not use it yet.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_command_with_shortcut(
+        &self,
+        id: &str,
+        title: &str,
+        shortcut: &str,
+    ) -> Result<(), Error> {
+        let (title, shortcut) = (string(title), string(shortcut));
+        let fields = format!(r#""title":{title},"shortcut":{shortcut}"#);
+        self.register("command", id, &fields).map(drop)
+    }
+
+    /// Adds a highlighter for these languages. A [`HighlightSpan`] names one
+    /// of `styles`, at most 256 names of theme tokens, by its index. Needs the
+    /// capability `document.read`.
+    ///
+    /// [`HighlightSpan`]: crate::HighlightSpan
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_highlighter(
+        &self,
+        id: &str,
+        languages: &[&str],
+        styles: &[&str],
+    ) -> Result<(), Error> {
+        let more = format!(
+            r#""languages":{},"styles":{}"#,
+            strings(languages),
+            strings(styles)
         );
-        self.request(request::REGISTER, input.as_bytes()).map(drop)
+        self.register("highlighter", id, &more).map(drop)
+    }
+
+    /// Adds a text transform. Needs the capabilities `document.read` and
+    /// `document.edit`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_transform(&self, id: &str, title: &str) -> Result<(), Error> {
+        self.register("transform", id, &format!(r#""title":{}"#, string(title)))
+            .map(drop)
+    }
+
+    /// Adds a panel and returns its handle. Needs the capability `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_panel(&self, id: &str, view: &View) -> Result<u64, Error> {
+        self.register_view("panel", id, view)
+    }
+
+    /// Adds a surface and returns its handle. Needs the capability
+    /// `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_surface(&self, id: &str, view: &View) -> Result<u64, Error> {
+        self.register_view("surface", id, view)
+    }
+
+    /// Adds a service that other plugins can call, in this version. Needs the
+    /// capability `services.provide`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_service(&self, id: &str, version: &str) -> Result<(), Error> {
+        let more = format!(r#""version":{}"#, string(version));
+        self.register("service", id, &more).map(drop)
     }
 
     /// Reads text of a document. Needs the capability `document.read`.
@@ -101,6 +216,127 @@ impl Host {
         EditResult::read(&self.request(request::EDIT, &edit.write())?)
     }
 
+    /// Replaces what a panel or a surface shows. `document` is the handle and
+    /// the revision of the document that `root` was built from, if any. Needs
+    /// the capability `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// The host refuses it, for example because the document has another
+    /// revision.
+    pub fn update_surface(
+        &self,
+        surface: u64,
+        document: Option<(u64, u64)>,
+        root: &Node,
+    ) -> Result<(), Error> {
+        let tree = root.write(surface, document);
+        self.request(request::SURFACE_UPDATE, &tree).map(drop)
+    }
+
+    /// Finds a service of another plugin. `version` is a requirement as Cargo
+    /// has it, such as `^1.2`. Needs the capability `services.call`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NotFound`] if no plugin provides it, and
+    /// [`Status::Incompatible`] if none does in such a version.
+    pub fn find_service(&self, service: &str, version: &str) -> Result<Service, Error> {
+        let input = format!(
+            r#"{{"service":{},"version":{}}}"#,
+            string(service),
+            string(version)
+        );
+        let found = self.request(request::SERVICE_FIND, input.as_bytes())?;
+        let fields = Fields::read(&found)?;
+        Ok(Service {
+            handle: fields.handle("handle")?,
+            provider: fields.string("provider")?,
+            version: fields.string("version")?,
+        })
+    }
+
+    /// Calls a method of a service and returns the JSON object it answers
+    /// with. `params` is a JSON object. Needs the capability `services.call`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::PluginFailed`] with the message of the service's plugin if
+    /// the service fails; [`Status::StaleHandle`] if that plugin stopped or
+    /// started anew, so find it again; [`Status::Reentrant`] if it is this
+    /// one, or waits for it; [`Status::Denied`] without the capability.
+    pub fn call_service(&self, service: u64, method: &str, params: &str) -> Result<String, Error> {
+        let input = format!(
+            r#"{{"handle":"{service:016x}","method":{},"params":{params}}}"#,
+            string(method)
+        );
+        let output = self.request(request::SERVICE_CALL, input.as_bytes())?;
+        String::from_utf8(output).map_err(|_| broken("the answer is not UTF-8"))
+    }
+
+    /// Asks for the events of this name, which
+    /// [`Plugin::event`](crate::Plugin::event) then receives. Needs the
+    /// capability `events.subscribe`.
+    ///
+    /// # Errors
+    ///
+    /// The host refuses it.
+    pub fn subscribe(&self, event: &str) -> Result<(), Error> {
+        let input = format!(r#"{{"event":{}}}"#, string(event));
+        self.request(request::EVENT_SUBSCRIBE, input.as_bytes())
+            .map(drop)
+    }
+
+    /// Sends an event to the plugins that asked for it, after this call
+    /// succeeded. Its name starts with the plugin's and a dot, and `payload`
+    /// is a JSON object. Needs the capability `events.publish`.
+    ///
+    /// # Errors
+    ///
+    /// The host refuses it.
+    pub fn publish(&self, event: &str, payload: &str) -> Result<(), Error> {
+        let input = format!(r#"{{"event":{},"payload":{payload}}}"#, string(event));
+        self.request(request::EVENT_PUBLISH, input.as_bytes())
+            .map(drop)
+    }
+
+    /// Writes to Pleat's local log. A message longer than 4,096 bytes is cut.
+    ///
+    /// # Errors
+    ///
+    /// The message has a U+0000 or starts with a byte order mark.
+    pub fn log(&self, level: Level, message: &str) -> Result<(), Error> {
+        binding::log(self.call, level as u32, message.as_bytes()).map_err(|code| {
+            Error::new(
+                Status::from_code(code).unwrap_or(Status::Internal),
+                "the host did not take the log message".to_owned(),
+            )
+        })
+    }
+
+    /// Whether Pleat no longer needs the result of this call. A long one
+    /// should ask now and then, and end with [`Status::Cancelled`].
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        binding::is_cancelled(self.call) == 1
+    }
+
+    /// Adds a contribution and returns the host's answer.
+    fn register(&self, point: &str, id: &str, more: &str) -> Result<Vec<u8>, Error> {
+        let input = format!(r#"{{"point":"{point}","id":{},{more}}}"#, string(id));
+        self.request(request::REGISTER, input.as_bytes())
+    }
+
+    fn register_view(&self, point: &str, id: &str, view: &View) -> Result<u64, Error> {
+        let more = format!(
+            r#""title":{},"styles":{},"document_bound":{}"#,
+            string(view.title),
+            strings(view.styles),
+            view.document_bound
+        );
+        Fields::read(&self.register(point, id, &more)?)?.handle("handle")
+    }
+
     /// Runs a request and returns its result.
     fn request(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, Error> {
         let length = binding::request(self.call, kind, input).map_err(|code| self.error(code))?;
@@ -123,11 +359,30 @@ impl Host {
         read_all(length, |buffer| binding::input_read(self.call, buffer))
     }
 
+    /// Gives the host the output of the invocation.
+    pub(crate) fn output(&self, output: &[u8]) -> Result<(), Error> {
+        binding::output_write(self.call, output).map_err(|code| {
+            Error::new(
+                Status::from_code(code).unwrap_or(Status::Internal),
+                "the host did not take the output".to_owned(),
+            )
+        })
+    }
+
     /// Sets the message of the error that the call returns.
     pub(crate) fn fail(&self, error: &Error) {
         // Without the message, the status still says what happened.
-        let _ = binding::error_set(self.call, error.to_string().as_bytes());
+        let _ = binding::error_set(self.call, message(&error.to_string()).as_bytes());
     }
+}
+
+/// What the host takes of a message (section 3.3): its first 4,096 bytes, as
+/// whole characters, without a byte order mark and U+0000.
+fn message(text: &str) -> String {
+    let text = text.replace('\0', "");
+    let text = text.trim_start_matches('\u{feff}');
+    let end = text.floor_char_boundary(MAX_ERROR_LENGTH);
+    text[..end].to_owned()
 }
 
 /// Reads all of `length` bytes with `read`, which returns how many it copied.
@@ -148,32 +403,20 @@ fn broken(reason: &str) -> Error {
     Error::new(Status::Internal, reason.to_owned())
 }
 
-/// `text` as a JSON string.
-fn json_string(text: &str) -> String {
-    let mut json = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' | '\\' => json.extend(['\\', character]),
-            '\0'..='\x1f' => {
-                // Writing to a string cannot fail.
-                let _ = write!(json, "\\u{:04x}", u32::from(character));
-            }
-            _ => json.push(character),
-        }
-    }
-    json.push('"');
-    json
-}
-
 #[cfg(test)]
 mod tests {
-    use super::json_string;
+    use super::{MAX_ERROR_LENGTH, message};
 
     #[test]
-    fn a_title_is_escaped() {
+    fn a_message_is_what_the_host_takes() {
         assert_eq!(
-            json_string("a \"b\" \\ \n\u{1f}\u{e9}"),
-            r#""a \"b\" \\ \u000a\u001fé""#
+            message("\u{feff}\0\u{feff}no such \u{e9}\0"),
+            "no such \u{e9}"
         );
+        let longest = "a".repeat(MAX_ERROR_LENGTH);
+        assert_eq!(message(&longest), longest);
+        // The last character has two bytes, and one of them fits.
+        let longer = "a".repeat(MAX_ERROR_LENGTH - 1) + "\u{e9}";
+        assert_eq!(message(&longer), longest[1..]);
     }
 }

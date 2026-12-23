@@ -10,7 +10,7 @@ wasm=wasm32-unknown-unknown
 target=$PWD/target/check-sdk
 
 cargo clippy --package pleat-plugin-sdk --target "$wasm" --locked -- -D warnings
-for plugin in examples/rust-plugin crates/pleat-plugin-sdk/tests/fixture; do
+for plugin in examples/rust-plugin crates/pleat-plugin-sdk/tests/*/; do
   (
     cd "$plugin"
     cargo fmt --check

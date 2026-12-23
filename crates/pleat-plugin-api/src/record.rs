@@ -513,6 +513,64 @@ impl Record<'_> for Highlight {
     }
 }
 
+impl Highlight {
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(Self::MAGIC);
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.word(self.spans.len());
+        writer.word(0);
+        for span in &self.spans {
+            writer.long(span.start);
+            writer.long(span.end);
+            writer.int(span.style);
+            writer.word(0);
+        }
+        writer.finish()
+    }
+}
+
+impl RenderTree<'_> {
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(Self::MAGIC);
+        writer.long(self.surface);
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.word(self.nodes.len());
+        writer.word(0);
+        let mut data = RENDER_TREE_SIZE + self.nodes.len() * RENDER_NODE_SIZE;
+        for node in &self.nodes {
+            // The flags are the upper half, and there are none.
+            let (kind, value) = match node.kind {
+                NodeKind::Column => (1, 0),
+                NodeKind::Row => (2, 0),
+                NodeKind::Text => (3, 0),
+                NodeKind::Border(width) => (4, width),
+                NodeKind::Table(columns) => (5, columns),
+                NodeKind::TableRow => (6, 0),
+                NodeKind::TableCell => (7, 0),
+                NodeKind::Image(ImageFolder::Plugin) => (8, 0),
+                NodeKind::Image(ImageFolder::Document) => (8, 1),
+            };
+            writer.int(kind);
+            // No parent is all ones, as is one that no tree can have.
+            writer.word(node.parent.unwrap_or(usize::MAX));
+            writer.int(node.style);
+            writer.int(value);
+            writer.span(data, node.text);
+            data += node.text.len();
+        }
+        for node in &self.nodes {
+            writer.bytes.extend(node.text.as_bytes());
+        }
+        writer.finish()
+    }
+}
+
 impl<'a> RenderTree<'a> {
     /// The bytes of each node's text, not read yet: steps 1 to 7 of section
     /// 3.4.
@@ -767,15 +825,9 @@ impl<'a> Record<'a> for Command<'a> {
             command: view.utf8(command)?,
             arguments: view.utf8(arguments)?,
         };
-        for text in [command.command, command.arguments] {
-            // Protocol strings (section 3.3).
-            if text.starts_with('\u{feff}') || text.contains('\0') {
-                return Err(view.invalid("holds text with a byte order mark or a U+0000"));
-            }
-        }
-        if command.command.is_empty() {
-            return Err(view.invalid("has no identifier"));
-        }
+        view.protocol(command.command)?;
+        view.protocol(command.arguments)?;
+        view.identifier(command.command)?;
         if (command.document == 0) != (command.revision == 0) {
             return Err(view.invalid("names a document or a revision without the other"));
         }
@@ -803,6 +855,30 @@ impl Command<'_> {
     }
 }
 
+impl<'a> Record<'a> for Transform<'a> {
+    const MAGIC: [u8; 4] = *b"PTRF";
+
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, TRANSFORM_SIZE, "the transform")?;
+        let transform = view.span(48, TRANSFORM_SIZE)?;
+        let text = view.span(56, TRANSFORM_SIZE)?;
+        let (transform, text) = (view.utf8(transform)?, view.utf8(text)?);
+        view.protocol(transform)?;
+        view.identifier(transform)?;
+        let (revision, start, end) = view.place()?;
+        if end - start != text.len() as u64 {
+            return Err(view.invalid("does not end where its text does"));
+        }
+        Ok(Self {
+            document: view.long(16),
+            revision,
+            start,
+            transform,
+            text,
+        })
+    }
+}
+
 impl Transform<'_> {
     /// The size of a record without its texts.
     pub const EMPTY_SIZE: usize = TRANSFORM_SIZE;
@@ -810,7 +886,7 @@ impl Transform<'_> {
     /// The record's bytes.
     #[must_use]
     pub fn write(&self) -> Vec<u8> {
-        let mut writer = Writer::new(*b"PTRF");
+        let mut writer = Writer::new(Self::MAGIC);
         writer.long(self.document);
         writer.long(self.revision);
         writer.long(self.start);
@@ -823,11 +899,36 @@ impl Transform<'_> {
     }
 }
 
+impl<'a> Record<'a> for HighlightRequest<'a> {
+    const MAGIC: [u8; 4] = *b"PHRQ";
+
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
+        let what = "the highlight request";
+        let view = View::new(bytes, Self::MAGIC, HIGHLIGHT_REQUEST_SIZE, what)?;
+        let highlighter = view.span(48, HIGHLIGHT_REQUEST_SIZE)?;
+        let language = view.span(56, HIGHLIGHT_REQUEST_SIZE)?;
+        let (highlighter, language) = (view.utf8(highlighter)?, view.utf8(language)?);
+        for text in [highlighter, language] {
+            view.protocol(text)?;
+            view.identifier(text)?;
+        }
+        let (revision, start, end) = view.place()?;
+        Ok(Self {
+            document: view.long(16),
+            revision,
+            start,
+            end,
+            highlighter,
+            language,
+        })
+    }
+}
+
 impl HighlightRequest<'_> {
     /// The record's bytes.
     #[must_use]
     pub fn write(&self) -> Vec<u8> {
-        let mut writer = Writer::new(*b"PHRQ");
+        let mut writer = Writer::new(Self::MAGIC);
         writer.long(self.document);
         writer.long(self.revision);
         writer.long(self.start);
@@ -928,6 +1029,35 @@ impl<'a> View<'a> {
         bytes.ok_or_else(|| self.refuse(Status::BadLength, "names text outside its data"))
     }
 
+    /// The rules of section 3.3 for a protocol string.
+    fn protocol(&self, text: &str) -> Result<(), Refusal> {
+        if text.starts_with('\u{feff}') || text.contains('\0') {
+            return Err(self.invalid("holds text with a byte order mark or a U+0000"));
+        }
+        Ok(())
+    }
+
+    /// Refuses a field without the identifier it must have.
+    fn identifier(&self, text: &str) -> Result<(), Refusal> {
+        if text.is_empty() {
+            return Err(self.invalid("has no identifier"));
+        }
+        Ok(())
+    }
+
+    /// The revision and the range that the input of a highlighter or a
+    /// transform has at the same places.
+    fn place(&self) -> Result<(u64, u64, u64), Refusal> {
+        let (revision, start, end) = (self.long(24), self.long(32), self.long(40));
+        if revision == 0 {
+            return Err(self.invalid("has revision 0"));
+        }
+        if start > end {
+            return Err(self.invalid("starts after it ends"));
+        }
+        Ok((revision, start, end))
+    }
+
     /// Step 8.
     fn utf8(&self, text: &'a [u8]) -> Result<&'a str, Refusal> {
         std::str::from_utf8(text)
@@ -951,8 +1081,11 @@ impl Writer {
     }
 
     fn word(&mut self, value: usize) {
-        self.bytes
-            .extend(u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes());
+        self.int(u32::try_from(value).unwrap_or(u32::MAX));
+    }
+
+    fn int(&mut self, value: u32) {
+        self.bytes.extend(value.to_le_bytes());
     }
 
     fn long(&mut self, value: u64) {

@@ -4,9 +4,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-use pleat_plugin_api::{Command, Record, invoke};
+use pleat_plugin_api::{
+    Command, Edit, Highlight, HighlightRequest, Record, Replacement, Transform, invoke, read_items,
+    write_batch,
+};
 
-use crate::{Error, Host, Plugin, Status};
+use crate::{Error, Event, Host, Plugin, Render, ServiceCall, Status};
 
 /// Exports a plugin: its type, which implements [`Plugin`], and the JSON of
 /// its manifest as a constant string. The manifest names the kind that the
@@ -91,10 +94,20 @@ impl<P: Plugin> Slot<P> {
     pub fn invoke(&self, call: u64, kind: u32, length: u32) -> i32 {
         self.run(call, |slot, host| {
             let plugin = active(slot.as_mut())?;
+            let input = host.input(length)?;
             match kind {
-                invoke::COMMAND => {
-                    let input = host.input(length)?;
-                    plugin.command(host, &Command::read(&input)?)
+                invoke::COMMAND => plugin.command(host, &Command::read(&input)?),
+                invoke::EVENT => plugin.event(host, &Event::read(&input)?),
+                invoke::SERVICE => {
+                    let answer = plugin.service(host, &ServiceCall::read(&input)?)?;
+                    host.output(answer.as_bytes())
+                }
+                invoke::HIGHLIGHT => host.output(&highlight(plugin, host, &input)?),
+                invoke::TRANSFORM => host.output(&transform(plugin, host, &input)?),
+                invoke::RENDER => {
+                    let render = Render::read(&input)?;
+                    let root = plugin.render(host, &render)?;
+                    host.output(&root.write(render.surface, render.document))
                 }
                 _ => Err(Error::new(
                     Status::Unsupported,
@@ -146,6 +159,53 @@ impl<P: Plugin> Default for Slot<P> {
     }
 }
 
+/// The answer to one request to highlight, or to a batch of them.
+fn highlight<P: Plugin>(plugin: &mut P, host: &Host, input: &[u8]) -> Result<Vec<u8>, Error> {
+    let requests = read_items::<HighlightRequest>(input)?;
+    let mut answers = Vec::with_capacity(requests.items.len());
+    for request in &requests.items {
+        let highlight = Highlight {
+            document: request.document,
+            revision: request.revision,
+            spans: plugin.highlight(host, request)?,
+        };
+        answers.push(highlight.write());
+    }
+    Ok(if requests.batch {
+        write_batch(Highlight::MAGIC, &answers)
+    } else {
+        answers.concat()
+    })
+}
+
+/// The edit that a transform answers with.
+fn transform<P: Plugin>(plugin: &mut P, host: &Host, input: &[u8]) -> Result<Vec<u8>, Error> {
+    let input = Transform::read(input)?;
+    let changes = plugin.transform(host, &input)?;
+    let mut replacements: Vec<Replacement> = changes
+        .iter()
+        .map(|change| Replacement {
+            start: change.start,
+            end: change.end,
+            text: &change.text,
+        })
+        .collect();
+    if replacements.is_empty() {
+        // An edit has at least one, and one of nothing changes nothing.
+        replacements.push(Replacement {
+            start: input.start,
+            end: input.start,
+            text: "",
+        });
+    }
+    let edit = Edit {
+        document: input.document,
+        base_revision: input.revision,
+        replacements,
+    };
+    Ok(edit.write())
+}
+
 fn active<T>(plugin: Option<T>) -> Result<T, Error> {
     plugin.ok_or_else(|| failed("the plugin is not active"))
 }
@@ -194,7 +254,10 @@ pub const fn blob<const N: usize>(json: &str) -> [u8; N] {
 
 #[cfg(test)]
 mod tests {
+    use pleat_plugin_api::HighlightSpan;
+
     use super::*;
+    use crate::Reason;
 
     /// Panics when it is dropped.
     struct Bomb;
@@ -221,6 +284,132 @@ mod tests {
         let slot = Slot::<Bomb>::new();
         for _ in 0..2 {
             assert_eq!(slot.activate(0), Status::PluginFailed.code());
+        }
+    }
+
+    /// Has the one span that it was asked for.
+    struct Whole;
+
+    impl Plugin for Whole {
+        fn activate(_: &Host) -> Result<Self, Error> {
+            Ok(Self)
+        }
+
+        fn highlight(
+            &mut self,
+            _: &Host,
+            request: &HighlightRequest,
+        ) -> Result<Vec<HighlightSpan>, Error> {
+            Ok(vec![HighlightSpan {
+                start: request.start,
+                end: request.end,
+                style: 0,
+            }])
+        }
+    }
+
+    fn request(document: u64) -> HighlightRequest<'static> {
+        HighlightRequest {
+            document,
+            revision: document + 1,
+            start: document + 2,
+            end: document + 5,
+            highlighter: "example.whole.all",
+            language: "c",
+        }
+    }
+
+    /// Pleat asks for one part at a time, so only this sends a batch.
+    #[test]
+    fn a_batch_of_requests_to_highlight_gets_a_batch_of_answers() {
+        for (batch, documents) in [(true, vec![7, 3]), (true, vec![7]), (false, vec![7])] {
+            let requests: Vec<_> = documents.iter().map(|&d| request(d).write()).collect();
+            let input = if batch {
+                write_batch(HighlightRequest::MAGIC, &requests)
+            } else {
+                requests.concat()
+            };
+            let output = highlight(&mut Whole, &Host::new(0), &input);
+            let output = output.unwrap_or_else(|error| panic!("{error}"));
+            let answers =
+                read_items::<Highlight>(&output).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(answers.batch, batch);
+            let answers: Vec<_> = answers
+                .items
+                .iter()
+                .map(|answer| {
+                    (
+                        answer.document,
+                        answer.revision,
+                        answer.spans[0].start,
+                        answer.spans[0].end,
+                    )
+                })
+                .collect();
+            let expected: Vec<_> = documents
+                .iter()
+                .map(|d| (*d, d + 1, d + 2, d + 5))
+                .collect();
+            assert_eq!(answers, expected);
+        }
+    }
+
+    /// Has only what it must have.
+    struct Bare;
+
+    impl Plugin for Bare {
+        fn activate(_: &Host) -> Result<Self, Error> {
+            Ok(Self)
+        }
+    }
+
+    #[test]
+    fn what_a_plugin_does_not_answer_is_unsupported() {
+        let (host, some) = (&Host::new(0), String::new);
+        let command = Command {
+            document: 1,
+            revision: 1,
+            anchor: 0,
+            head: 0,
+            command: "example.bare.run",
+            arguments: "",
+        };
+        let text = Transform {
+            document: 1,
+            revision: 1,
+            start: 0,
+            transform: "example.bare.none",
+            text: "a",
+        };
+        let render = Render {
+            surface: 1,
+            reason: Reason::Open,
+            width: 1,
+            height: 1,
+            document: None,
+        };
+        let call = ServiceCall {
+            service: some(),
+            method: some(),
+            params: some(),
+            caller: some(),
+        };
+        let event = Event {
+            name: some(),
+            payload: some(),
+            source: some(),
+        };
+        let answers = [
+            ("commands", Bare.command(host, &command)),
+            ("highlighters", Bare.highlight(host, &request(1)).map(drop)),
+            ("transforms", Bare.transform(host, &text).map(drop)),
+            ("panels", Bare.render(host, &render).map(drop)),
+            ("services", Bare.service(host, &call).map(drop)),
+            ("events", Bare.event(host, &event)),
+        ];
+        for (what, answer) in answers {
+            let message = format!("the plugin has no {what}");
+            assert_eq!(answer, Err(Error::new(Status::Unsupported, message)));
         }
     }
 }

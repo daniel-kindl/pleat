@@ -49,6 +49,18 @@
 //!
 //! The complete example is in `examples/rust-plugin`.
 //!
+//! # Extension points
+//!
+//! Plugin API 0.1 has commands with an optional shortcut, highlighters, text
+//! transforms, panels, surfaces, services and events. Each has a method of
+//! [`Host`], and what the plugin has to answer is a method of [`Plugin`].
+//!
+//! Not available yet: jobs, settings, themes, source, preview and split
+//! renderers, file types and workspace providers. Not planned for the first
+//! release: rendered editing inside the text.
+//!
+//! # Panics
+//!
 //! A panic ends the call in which it happens, and none of its effects happen.
 //! It can leave the plugin half changed. Pleat starts a WASM plugin anew then,
 //! also after it used up a limit: `activate` runs again, in a new instance
@@ -59,11 +71,28 @@
 mod binding;
 mod export;
 mod host;
+mod json;
+mod message;
+mod tree;
 
-pub use host::{Host, Text};
+pub use host::{Host, Level, Service, Text, View};
+pub use message::{Event, Reason, Render, ServiceCall};
 pub use pleat_plugin_api::{
-    Command, Edit, EditResult, Range, Refusal as Error, Replacement, Status,
+    Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,
+    Refusal as Error, Replacement, Status, Transform,
 };
+pub use tree::Node;
+
+/// A replacement in the text that a [`Transform`] has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The first byte to replace, as an offset in the document.
+    pub start: u64,
+    /// The byte after the last one.
+    pub end: u64,
+    /// The new text.
+    pub text: String,
+}
 
 /// A plugin. [`plugin!`] exports it.
 ///
@@ -85,10 +114,68 @@ pub trait Plugin: Send + Sized + 'static {
     /// The command fails, and none of its effects happen.
     fn command(&mut self, host: &Host, command: &Command) -> Result<(), Error> {
         let _ = (host, command);
-        Err(Error::new(
-            Status::Unsupported,
-            "the plugin has no commands".to_owned(),
-        ))
+        Err(missing("commands"))
+    }
+
+    /// Finds the styles of a part of a document for a highlighter that the
+    /// plugin registered. The spans are sorted, not empty and do not
+    /// overlap; one may reach outside the part that was asked for.
+    ///
+    /// # Errors
+    ///
+    /// The part keeps the styles it has.
+    fn highlight(
+        &mut self,
+        host: &Host,
+        request: &HighlightRequest,
+    ) -> Result<Vec<HighlightSpan>, Error> {
+        let _ = (host, request);
+        Err(missing("highlighters"))
+    }
+
+    /// Runs a text transform that the plugin registered on the selected text.
+    /// The changes are sorted and do not overlap, and there are at most 4,096.
+    /// Without any, the text stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// The text stays as it is.
+    fn transform(&mut self, host: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {
+        let _ = (host, transform);
+        Err(missing("transforms"))
+    }
+
+    /// Draws a panel or a surface that the plugin registered.
+    ///
+    /// # Errors
+    ///
+    /// It shows what it did before.
+    fn render(&mut self, host: &Host, render: &Render) -> Result<Node, Error> {
+        let _ = (host, render);
+        Err(missing("panels"))
+    }
+
+    /// Answers a call of a service that the plugin registered, with a JSON
+    /// object.
+    ///
+    /// # Errors
+    ///
+    /// The caller gets [`Status::PluginFailed`] and at most 4,096 bytes of the
+    /// message, and none of the call's effects happen. Pleat's diagnostic has
+    /// the status.
+    fn service(&mut self, host: &Host, call: &ServiceCall) -> Result<String, Error> {
+        let _ = (host, call);
+        Err(missing("services"))
+    }
+
+    /// Receives an event that the plugin subscribed to.
+    ///
+    /// # Errors
+    ///
+    /// Pleat reports it, and none of the call's effects happen.
+    fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {
+        let _ = (host, event);
+        Err(missing("events"))
     }
 
     /// Ends the plugin.
@@ -100,6 +187,11 @@ pub trait Plugin: Send + Sized + 'static {
         let _ = host;
         Ok(())
     }
+}
+
+/// The error of a plugin that registered what it does not answer.
+fn missing(what: &str) -> Error {
+    Error::new(Status::Unsupported, format!("the plugin has no {what}"))
 }
 
 /// What the expansion of [`plugin!`] uses. Not a part of the SDK.

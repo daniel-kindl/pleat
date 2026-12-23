@@ -20,7 +20,7 @@ const SUBSCRIBE: u32 = 0x0205;
 const PUBLISH: u32 = 0x0206;
 const EDIT: &str = "(drop (call $edit (local.get $call)))";
 /// Returns its input as its error message.
-const ECHO: &str = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
+pub const ECHO: &str = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
       (i32.const 4000) (i32.const 1000)))
     (drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
     (return (i32.const 1))";
