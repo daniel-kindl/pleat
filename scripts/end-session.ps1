@@ -23,8 +23,9 @@ public static class Session {
     const uint QueryEndSession = 0x0011;
     const uint EndSession = 0x0016;
 
-    // Returns how many windows got the messages.
-    public static int End(uint process) {
+    // Returns how many windows got the messages. PowerShell cannot call a
+    // method with the name End.
+    public static int SignOut(uint process) {
         var windows = new List<IntPtr>();
         EnumWindows((window, _) => {
             uint owner;
@@ -48,7 +49,7 @@ $path = (Resolve-Path -LiteralPath $Program).Path
 $found = 0
 foreach ($process in Get-Process) {
     if ($process.Path -eq $path) {
-        $found += [Session]::End($process.Id)
+        $found += [Session]::SignOut($process.Id)
         # Usually it is gone already.
         Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
     }
