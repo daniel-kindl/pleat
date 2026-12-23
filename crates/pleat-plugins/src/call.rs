@@ -15,6 +15,7 @@ use pleat_plugin_api::{
     Status, TextChunk, edit_text_size, read_items, request, write_batch,
 };
 
+use crate::PluginHost;
 use crate::grants::Grants;
 use crate::json;
 use crate::limits::Limit;
@@ -227,6 +228,8 @@ pub struct Call {
     subscribed: Vec<String>,
     input: Vec<u8>,
     transaction: Transaction,
+    /// The host, which is here while the plugin runs.
+    host: Option<PluginHost>,
     /// The result of the last request, if it succeeded.
     result: Option<Vec<u8>>,
     /// Why the last request failed.
@@ -278,6 +281,7 @@ impl Call {
                 subscriptions: Vec::new(),
                 events: Vec::new(),
             },
+            host: None,
             result: None,
             failure: None,
             message: None,
@@ -313,6 +317,17 @@ impl Call {
     pub fn with_grants(mut self, grants: Arc<Grants>) -> Self {
         self.grants = Some(grants);
         self
+    }
+
+    /// The same call with the host that makes it.
+    pub fn with_host(mut self, host: PluginHost) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// Gives the host back.
+    pub const fn take_host(&mut self) -> Option<PluginHost> {
+        self.host.take()
     }
 
     /// The same call with messages of at most `bytes`.

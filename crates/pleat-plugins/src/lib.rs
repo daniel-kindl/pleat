@@ -171,7 +171,7 @@ trait Runtime {
 trait Program {
     /// Calls a function of the plugin. Gives the call back, and the status
     /// the function returned, or why it did not return.
-    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, Stop>);
+    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>);
 }
 
 /// Why a plugin function did not return.
@@ -364,6 +364,8 @@ struct Plugin {
     limits: Limits,
     grants: Arc<Grants>,
     state: State,
+    /// The deprecated requests it has made since it started, each once.
+    deprecated: Vec<&'static Deprecation>,
 }
 
 enum State {
@@ -371,6 +373,8 @@ enum State {
     Off,
     /// It may start: its file.
     Ready(Vec<u8>),
+    /// Its `activate` runs.
+    Starting,
     /// A native plugin that did not start, and why. Its library stays loaded
     /// until Pleat ends (R-027), so it gets no second try.
     Failed(PluginError),
@@ -380,31 +384,27 @@ enum State {
 
 /// A plugin that has started.
 struct Active {
-    manifest: Arc<Manifest>,
-    limits: Limits,
-    grants: Arc<Grants>,
-    program: Box<dyn Program>,
+    /// `None` while it runs.
+    program: Option<Box<dyn Program>>,
     commands: Vec<Command>,
     /// The events it subscribed to.
     subscriptions: Vec<String>,
     /// Its handle of the open document, once it received one.
     document: Option<u64>,
-    /// The deprecated requests it has made, each once.
-    deprecated: Vec<&'static Deprecation>,
 }
 
 impl Plugin {
     const fn active(&self) -> Option<&Active> {
         match &self.state {
             State::Active(active) => Some(active),
-            State::Off | State::Ready(_) | State::Failed(_) => None,
+            State::Off | State::Ready(_) | State::Starting | State::Failed(_) => None,
         }
     }
 
     const fn active_mut(&mut self) -> Option<&mut Active> {
         match &mut self.state {
             State::Active(active) => Some(active),
-            State::Off | State::Ready(_) | State::Failed(_) => None,
+            State::Off | State::Ready(_) | State::Starting | State::Failed(_) => None,
         }
     }
 
@@ -529,6 +529,7 @@ impl PluginHost {
                 manifest: Arc::new(manifest),
                 path: file.path,
                 state: State::Ready(file.bytes),
+                deprecated: Vec::new(),
             });
         }
         let manifests = plugins.iter().map(|plugin| &*plugin.manifest);
@@ -555,6 +556,22 @@ impl PluginHost {
             requires,
             diagnostics,
             quarantine: quarantine.clone(),
+            events: VecDeque::new(),
+            next_handle: 1,
+        }
+    }
+
+    /// A host without plugins. It takes the place of one that moved into a
+    /// running call.
+    fn vacant() -> Self {
+        Self {
+            api: &API,
+            wasm: Box::new(WasmiRuntime::default()),
+            plugins: Vec::new(),
+            order: Vec::new(),
+            requires: Vec::new(),
+            diagnostics: Vec::new(),
+            quarantine: Quarantine::default(),
             events: VecDeque::new(),
             next_handle: 1,
         }
@@ -669,43 +686,82 @@ impl PluginHost {
 
     /// Loads and activates a plugin that has not started.
     fn activate(&mut self, index: usize) -> Result<(), PluginError> {
-        let plugin = &self.plugins[index];
+        let plugin = &mut self.plugins[index];
         let file = match &plugin.state {
-            State::Off | State::Active(_) => return Ok(()),
+            State::Off | State::Starting | State::Active(_) => return Ok(()),
             State::Failed(error) => return Err(error.clone()),
             State::Ready(file) => file,
         };
-        let manifest = Arc::clone(&plugin.manifest);
-        let limits = plugin.limits;
-        let grants = Arc::clone(&plugin.grants);
-        let mut active = Active {
-            manifest: Arc::clone(&manifest),
-            limits,
-            grants,
-            program: match manifest.kind {
-                Kind::Wasm => self.wasm.load(file, limits)?,
-                Kind::Native => native::load(&plugin.path, file)?,
-            },
-            commands: Vec::new(),
-            subscriptions: Vec::new(),
-            document: None,
-            deprecated: Vec::new(),
+        let mut program = match plugin.manifest.kind {
+            Kind::Wasm => self.wasm.load(file, plugin.limits)?,
+            Kind::Native => native::load(&plugin.path, file)?,
         };
-        let call = Call::new(
-            next(&mut self.next_handle),
-            manifest,
-            self.registered(),
-            Vec::new(),
-            None,
-        );
-        let result = active.run(Function::Activate, call.with_api(self.api));
-        self.report_deprecated(index, &active.deprecated);
-        let transaction = result?;
-        active.commands = transaction.commands;
-        active.subscriptions = transaction.subscriptions;
-        self.plugins[index].state = State::Active(active);
-        self.queue(index, transaction.events);
-        Ok(())
+        plugin.deprecated.clear();
+        let ready = std::mem::replace(&mut plugin.state, State::Starting);
+        let call = self.call(index, Vec::new(), None);
+        match self.run(index, &mut *program, Function::Activate, call) {
+            Ok(transaction) => {
+                self.plugins[index].state = State::Active(Active {
+                    program: Some(program),
+                    commands: transaction.commands,
+                    subscriptions: transaction.subscriptions,
+                    document: None,
+                });
+                self.queue(index, transaction.events);
+                Ok(())
+            }
+            Err(error) => {
+                self.plugins[index].state = ready;
+                Err(error)
+            }
+        }
+    }
+
+    /// A call of a plugin, which sees what the plugins have registered.
+    fn call(&mut self, index: usize, input: Vec<u8>, document: Option<Document>) -> Call {
+        let handle = next(&mut self.next_handle);
+        let plugin = &self.plugins[index];
+        let manifest = Arc::clone(&plugin.manifest);
+        let call = Call::new(handle, manifest, self.registered(), input, document)
+            .with_api(self.api)
+            .with_message_limit(plugin.limits.message)
+            .with_grants(Arc::clone(&plugin.grants));
+        match plugin.active() {
+            Some(active) => call.with_own(&active.commands, &active.subscriptions),
+            None => call,
+        }
+    }
+
+    /// Runs one call and returns its staged effects if it succeeded.
+    fn run(
+        &mut self,
+        index: usize,
+        program: &mut dyn Program,
+        function: Function,
+        call: Call,
+    ) -> Result<Transaction, PluginError> {
+        let host = std::mem::replace(self, Self::vacant());
+        let (mut call, result) = program.call(function, call.with_host(host));
+        if let Some(host) = call.take_host() {
+            *self = host;
+        }
+        self.report_deprecated(index, call.deprecated());
+        let status = result.map_err(|stop| match stop {
+            Stop::Trap(reason) => PluginError::Trap(reason),
+            Stop::Limit(limit) => PluginError::Limit(limit),
+        })?;
+        // A native plugin cannot be stopped, so its call fails now.
+        if let Some(limit) = call.exhausted() {
+            return Err(PluginError::Limit(limit));
+        }
+        let (transaction, message) = call.finish();
+        if status != 0 {
+            return Err(PluginError::Failed {
+                status,
+                message: message.unwrap_or_default(),
+            });
+        }
+        Ok(transaction)
     }
 
     fn queue(&mut self, publisher: usize, events: Vec<Event>) {
@@ -726,7 +782,7 @@ impl PluginHost {
                 if index == publisher || !active.subscriptions.contains(&event.name) {
                     continue;
                 }
-                if event.payload.len() > wrapped_room(active.limits.message) {
+                if event.payload.len() > wrapped_room(self.plugins[index].limits.message) {
                     self.report(index, Problem::EventTooLong(event.name.clone()));
                     continue;
                 }
@@ -757,34 +813,28 @@ impl PluginHost {
         document: Option<Document>,
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
-        let registered = self.registered();
-        let Some(active) = self.plugins[index].active_mut() else {
+        let call = self.call(index, input, document);
+        let active = self.plugins[index].active_mut();
+        let Some(mut program) = active.and_then(|active| active.program.take()) else {
             return Ok(());
         };
-        let call = Call::new(
-            next(&mut self.next_handle),
-            Arc::clone(&active.manifest),
-            registered,
-            input,
-            document,
-        );
-        let known = active.deprecated.len();
-        let result = active.run(Function::Invoke(kind), call.with_api(self.api));
-        let deprecated = active.deprecated[known..].to_vec();
+        let result = self.run(index, &mut *program, Function::Invoke(kind), call);
         if result.as_ref().is_err_and(PluginError::stopped_plugin) {
-            self.quarantine.failed(&active.manifest.id);
+            self.quarantine.failed(&self.plugins[index].manifest.id);
         }
-        let result = result.and_then(|transaction| {
-            // First, as it is the only effect that can fail.
-            if let Some(document) = transaction.document {
-                document.commit(buffer).map_err(PluginError::Commit)?;
-            }
-            active.commands.extend(transaction.commands);
-            active.subscriptions.extend(transaction.subscriptions);
-            Ok(transaction.events)
-        });
-        self.report_deprecated(index, &deprecated);
-        self.queue(index, result?);
+        // Nothing stops a plugin while it runs.
+        let Some(active) = self.plugins[index].active_mut() else {
+            return result.map(drop);
+        };
+        active.program = Some(program);
+        let transaction = result?;
+        // First, as it is the only effect that can fail.
+        if let Some(document) = transaction.document {
+            document.commit(buffer).map_err(PluginError::Commit)?;
+        }
+        active.commands.extend(transaction.commands);
+        active.subscriptions.extend(transaction.subscriptions);
+        self.queue(index, transaction.events);
         Ok(())
     }
 
@@ -795,8 +845,15 @@ impl PluginHost {
         });
     }
 
-    fn report_deprecated(&mut self, index: usize, deprecated: &[&Deprecation]) {
-        for deprecation in deprecated {
+    /// Reports the deprecated requests of a call that the plugin has not made
+    /// before.
+    fn report_deprecated(&mut self, index: usize, deprecated: &[&'static Deprecation]) {
+        for &deprecation in deprecated {
+            let known = &mut self.plugins[index].deprecated;
+            if known.iter().any(|d| d.request == deprecation.request) {
+                continue;
+            }
+            known.push(deprecation);
             self.report(
                 index,
                 Problem::Deprecated {
@@ -823,7 +880,7 @@ impl PluginHost {
         let mut commands = Vec::new();
         for plugin in &self.plugins {
             match &plugin.state {
-                State::Off => {}
+                State::Off | State::Starting => {}
                 State::Ready(_) | State::Failed(_) => {
                     let listed = plugin.manifest.commands.iter();
                     commands.extend(listed.filter(|c| plugin.answers(Trigger::Command(&c.id))));
@@ -965,20 +1022,15 @@ impl PluginHost {
     /// it registered, also if that fails.
     fn stop_one(&mut self, index: usize) {
         let state = std::mem::replace(&mut self.plugins[index].state, State::Off);
-        let State::Active(mut active) = state else {
+        let State::Active(Active {
+            program: Some(mut program),
+            ..
+        }) = state
+        else {
             return;
         };
-        let call = Call::new(
-            next(&mut self.next_handle),
-            Arc::clone(&active.manifest),
-            Vec::new(),
-            Vec::new(),
-            None,
-        );
-        let known = active.deprecated.len();
-        let call = call.with_api(self.api).deactivating();
-        let result = active.run(Function::Deactivate, call);
-        self.report_deprecated(index, &active.deprecated[known..]);
+        let call = self.call(index, Vec::new(), None).deactivating();
+        let result = self.run(index, &mut *program, Function::Deactivate, call);
         match result {
             Ok(transaction) => self.queue(index, transaction.events),
             Err(error) => {
@@ -989,45 +1041,6 @@ impl PluginHost {
                 }
             }
         }
-    }
-}
-
-impl Active {
-    /// Runs one call and returns its staged effects if it succeeded.
-    fn run(&mut self, function: Function, call: Call) -> Result<Transaction, PluginError> {
-        let call = call
-            .with_message_limit(self.limits.message)
-            .with_own(&self.commands, &self.subscriptions)
-            .with_grants(Arc::clone(&self.grants));
-        let (call, result) = self.program.call(function, call);
-        for &deprecation in call.iter().flat_map(Call::deprecated) {
-            if !self
-                .deprecated
-                .iter()
-                .any(|d| d.request == deprecation.request)
-            {
-                self.deprecated.push(deprecation);
-            }
-        }
-        let status = result.map_err(|stop| match stop {
-            Stop::Trap(reason) => PluginError::Trap(reason),
-            Stop::Limit(limit) => PluginError::Limit(limit),
-        })?;
-        let Some(call) = call else {
-            return Err(PluginError::Trap("the call was lost".to_owned()));
-        };
-        // A native plugin cannot be stopped, so its call fails now.
-        if let Some(limit) = call.exhausted() {
-            return Err(PluginError::Limit(limit));
-        }
-        let (transaction, message) = call.finish();
-        if status != 0 {
-            return Err(PluginError::Failed {
-                status,
-                message: message.unwrap_or_default(),
-            });
-        }
-        Ok(transaction)
     }
 }
 

@@ -229,24 +229,26 @@ struct Loaded {
 }
 
 impl Program for Loaded {
-    fn call(&mut self, function: Function, call: Call) -> (Option<Call>, Result<i32, Stop>) {
+    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>) {
         let handle = call.handle();
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);
-        self.store.data_mut().call = Some(call);
         self.store.data_mut().usage.exhausted = None;
         let fuel = self.store.data().usage.limits.fuel;
         if let Err(error) = self.store.set_fuel(fuel) {
-            return (None, Err(Stop::Trap(error.to_string())));
+            return (call, Err(Stop::Trap(error.to_string())));
         }
+        self.store.data_mut().call = Some(call);
         let result = match function {
             Function::Activate => self.activate.call(&mut self.store, handle),
             Function::Deactivate => self.deactivate.call(&mut self.store, handle),
             Function::Invoke(kind) => self.invoke.call(&mut self.store, (handle, kind, length)),
         };
         let state = self.store.data_mut();
-        let call = state.call.take();
-        let exhausted = call.as_ref().and_then(Call::exhausted);
+        let Some(call) = state.call.take() else {
+            unreachable!("only this function takes the call");
+        };
+        let exhausted = call.exhausted();
         let result = result.map_err(|error| {
             let limit = match error.as_trap_code() {
                 Some(TrapCode::OutOfFuel) => Some(Limit::Fuel(fuel)),
