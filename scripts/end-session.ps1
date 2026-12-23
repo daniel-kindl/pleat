@@ -1,7 +1,7 @@
 # Sends the messages of a Windows sign-out to every top-level window of the
 # programs with the path <Program>, hidden ones included, for the smoke suite,
-# and then kills them: Windows may end a program as soon as its windows have
-# answered. Fails if there is no window. Usage: end-session.ps1 <Program>
+# and fails if there is no window or if a program does not end by itself. The
+# caller checks its exit status. Usage: end-session.ps1 <Program>
 param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = 'Stop'
 
@@ -50,8 +50,10 @@ $found = 0
 foreach ($process in Get-Process) {
     if ($process.Path -eq $path) {
         $found += [Session]::SignOut($process.Id)
-        # Usually it is gone already.
-        Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+        if (-not $process.WaitForExit(10000)) {
+            Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+            throw "$path goes on after the end of the session"
+        }
     }
 }
 if ($found -eq 0) { throw "no window of $path" }

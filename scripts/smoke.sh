@@ -380,15 +380,15 @@ crash_run() {
   fi
 }
 
-# Runs a script that ends with quit. With killed=yes, something else may end
-# pleat, with any status. Usage: [killed=yes] quit_run <script> <store> <file>
+# Runs a script during which the app quits. Usage: quit_run <script> <store>
+# [file]
 quit_run() {
   local status=0
   PLEAT_STARTUP_FILE=$(native_path "$work/startup-quit") \
     PLEAT_RECOVERY_DIR=$(native_path "$2") PLEAT_SMOKE_SCRIPT=$1 \
-    timeout 180 "$binary" "$3" >"$1.log" 2>&1 || status=$?
+    timeout 180 "$binary" ${3:+"$3"} >"$1.log" 2>&1 || status=$?
   cat "$1.log"
-  if [[ $status != 0 && ${killed:-} != yes ]]; then
+  if [[ $status != 0 ]]; then
     echo "smoke: FAIL ($(basename "$1" .script)): pleat exited with status $status" >&2
     exit 1
   fi
@@ -428,8 +428,14 @@ store=$work/recovery-quit run_case quit-recover "$work/quit.txt" "$work/quit-exp
 printf 'compositor %s\nquit\n' "$compositor" >"$work/quit-clean.script"
 quit_run "$work/quit-clean.script" "$work/recovery-quit-clean" "$work/quit.txt"
 check_closed "$work/recovery-quit-clean" quit-clean
+# Neither does an untitled document whose text is gone again.
+printf 'compositor %s\ntype a\nkey backspace\nquit\n' "$compositor" >"$work/quit-empty.script"
+quit_run "$work/quit-empty.script" "$work/recovery-quit-empty"
+check_closed "$work/recovery-quit-empty" quit-empty
 
 # The same through the messages that Windows sends when the user signs out.
+# Pleat has to quit by itself, or the edits would only be there because of an
+# earlier checkpoint.
 if [[ $compositor == Windows ]]; then
   cp "$work/quit.txt" "$work/sign-out.txt"
   printf 'compositor Windows\ntype edited \nsignal ready\nwait 60000\nclose\n' >"$work/sign-out.script"
@@ -440,7 +446,7 @@ if [[ $compositor == Windows ]]; then
       -File "$(cygpath -w "$here/end-session.ps1")" "$(cygpath -w "$binary")"
   } &
   sender=$!
-  killed=yes quit_run "$work/sign-out.script" "$work/recovery-sign-out" "$work/sign-out.txt"
+  quit_run "$work/sign-out.script" "$work/recovery-sign-out" "$work/sign-out.txt"
   if ! wait "$sender"; then
     echo "smoke: FAIL (sign-out): the messages were not sent" >&2
     exit 1

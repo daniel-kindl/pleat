@@ -55,6 +55,7 @@ impl Sessions {
     /// Returns whether all have ended.
     fn end(self, mut kept: Vec<Kept>, limit: Duration) -> bool {
         let (ending, ended) = mpsc::channel::<()>();
+        let mut started_all = true;
         for store in self.0 {
             let ending = ending.clone();
             let last = kept
@@ -74,11 +75,13 @@ impl Sessions {
                 });
             if let Err(error) = started {
                 eprintln!("pleat: cannot close the recovery session: {error}");
+                started_all = false;
             }
         }
         drop(ending);
         // Nothing is sent: the channel ends with the last thread.
-        ended.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected)
+        let ended = ended.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected);
+        started_all && ended
     }
 }
 
@@ -129,8 +132,8 @@ pub fn end_at_quit(cx: &App) {
         }
         if !std::mem::take(cx.default_global::<Sessions>()).end(kept, CLOSE_LIMIT) {
             eprintln!(
-                "pleat: the recovery session did not close within {} s: \
-                 the next launch may offer its edits",
+                "pleat: a recovery session did not end within {} s: the next \
+                 launch may offer discarded edits, or an older state of kept ones",
                 CLOSE_LIMIT.as_secs()
             );
         }
@@ -482,7 +485,9 @@ impl Editor {
     /// The unsaved edits as the app quits, if there are any and a session can
     /// keep them. The session then stays open when the window goes.
     fn keep_edits(&mut self) -> Option<Kept> {
-        if !self.is_modified() {
+        // An untitled document without text has nothing to offer.
+        let empty = self.target.path().is_none() && self.buffer.text().is_empty();
+        if !self.is_modified() || empty {
             return None;
         }
         let store = self.recovery.store.take()?;
@@ -747,6 +752,12 @@ mod tests {
         Ok((Arc::new(Mutex::new(Some(store))), root))
     }
 
+    /// Whether the session is closed now. Waiting for its lock would hide a
+    /// close that still runs.
+    fn is_closed(store: &Shared) -> bool {
+        store.try_lock().is_ok_and(|store| store.is_none())
+    }
+
     #[test]
     fn quitting_waits_for_a_slow_session_and_closes_every_one() -> io::Result<()> {
         let (slow, slow_root) = session("slow")?;
@@ -763,8 +774,8 @@ mod tests {
         });
         held.recv().map_err(io::Error::other)?;
         assert!(sessions.end(Vec::new(), Duration::from_secs(60)));
-        assert!(lock(&slow).is_none());
-        assert!(lock(&other).is_none());
+        assert!(is_closed(&slow));
+        assert!(is_closed(&other));
         assert!(holder.join().is_ok());
         std::fs::remove_dir_all(slow_root)?;
         std::fs::remove_dir_all(other_root)
@@ -780,7 +791,7 @@ mod tests {
         let held = lock(&stuck);
         assert!(!sessions.end(Vec::new(), Duration::from_millis(500)));
         assert!(held.is_some());
-        assert!(lock(&other).is_none());
+        assert!(is_closed(&other));
         drop(held);
         // The thread that waited closes it now; a second close waits for it.
         close(&stuck);
