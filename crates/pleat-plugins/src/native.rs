@@ -9,8 +9,9 @@ use std::rc::Rc;
 use pleat_native::{ENTRY_SYMBOL, Host, LoadError, Output, Plugin};
 use pleat_plugin_api::{Refusal, Status};
 
+use crate::PluginError;
 use crate::call::{Answer, Call, stale_call};
-use crate::{Function, PluginError, Program, Stop};
+use crate::runtime::{Function, Program, Stop};
 
 /// Loads the library `file`, which held the trusted bytes `checked`.
 pub fn load(file: &Path, checked: &[u8]) -> Result<Box<dyn Program>, PluginError> {
