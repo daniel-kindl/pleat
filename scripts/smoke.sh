@@ -677,7 +677,9 @@ awk 'BEGIN { for (i = 0; i < 250000; i++) print "abcdefg" }' >"$work/plugin-pane
 } >"$work/plugin-panel-limit-expected.txt"
 cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined.txt"
 cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined-expected.txt"
-for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-limit plugin-panel-quarantined; do
+awk 'BEGIN { for (i = 0; i < 300; i++) printf "a"; print "" }' >"$work/plugin-panel-narrow.txt"
+cp "$work/plugin-panel-narrow.txt" "$work/plugin-panel-narrow-expected.txt"
+for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-limit plugin-panel-narrow plugin-panel-quarantined; do
   plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 for name in plugin-panel-none plugin-panel-ungranted; do

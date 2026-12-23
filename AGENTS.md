@@ -66,7 +66,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   the plugin's SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST`
   to it and `PLEAT_PLUGIN_GRANTS` to
   `document.read,document.edit,commands.register`, and for the native one also `PLEAT_PLUGIN_FILE` to its file name and
-  `PLEAT_PLUGIN_NATIVE_TRUSTED` to `on`. After three failures in ten
+  `PLEAT_PLUGIN_NATIVE_TRUSTED` to `on`. For F4, set the file to `lines.wasm`,
+  the digest to its own and the grants to `document.read,ui.render`. After three failures in ten
   minutes, Pleat disables the plugin: close Pleat and remove it from
   `data/quarantine.toml` next to the binary. The
   suite replaces the system clipboard; on a desktop
