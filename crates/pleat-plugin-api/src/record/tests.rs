@@ -248,6 +248,20 @@ fn a_record_of_the_host_that_breaks_a_rule_is_refused() {
         arguments: "",
     };
     assert_eq!(Command::read(&nothing.write()), Ok(nothing));
+    for text in ["\u{feff}a", "a\0"] {
+        let command = Command {
+            command: text,
+            ..nothing
+        };
+        let arguments = Command {
+            arguments: text,
+            ..nothing
+        };
+        for command in [command, arguments] {
+            let read = status(Command::read(&command.write()));
+            assert_eq!(read, Some(Status::InvalidArgument), "{text:?}");
+        }
+    }
 }
 
 #[test]
