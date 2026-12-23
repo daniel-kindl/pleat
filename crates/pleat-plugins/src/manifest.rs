@@ -75,6 +75,28 @@ impl Transform {
     }
 }
 
+/// A highlighter that the plugin registers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlighter {
+    /// Its identifier.
+    pub id: String,
+    /// The languages it knows.
+    pub languages: Vec<String>,
+    /// The theme tokens of its styles; a span has the index of one.
+    pub styles: Vec<String>,
+}
+
+impl Highlighter {
+    /// The bytes of its texts and of the lists, whose texts may be short.
+    pub(crate) fn size(&self) -> usize {
+        let lists = self.languages.iter().chain(&self.styles);
+        self.id.len()
+            + lists
+                .map(|text| size_of::<String>() + text.len())
+                .sum::<usize>()
+    }
+}
+
 /// A service that the plugin provides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -393,7 +415,7 @@ fn array(key: &str, value: Value) -> Result<Vec<Value>, Refusal> {
     }
 }
 
-fn strings(key: &str, value: Value) -> Result<Vec<String>, Refusal> {
+pub fn strings(key: &str, value: Value) -> Result<Vec<String>, Refusal> {
     array(key, value)?
         .into_iter()
         .map(|value| match value {

@@ -325,7 +325,8 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         (point("panel"), Status::Denied),
         // It takes no shortcut.
         (point("transform"), Status::BadJson),
-        (point("highlighter"), Status::Unsupported),
+        // It has no title.
+        (point("highlighter"), Status::BadJson),
         (point("theme"), Status::Unsupported),
         (point("nothing"), Status::Unsupported),
     ] {

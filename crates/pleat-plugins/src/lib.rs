@@ -32,9 +32,10 @@
 //! the host moves into each running call, so a call can run another plugin.
 //!
 //! A plugin may also register text transforms, which get the selected text and
-//! answer with an edit (R-016).
+//! answer with an edit, and highlighters, which answer with styled spans
+//! (R-016).
 //!
-//! Not here yet: highlighters, panels and surfaces (plan increment 11);
+//! Not here yet: panels and surfaces (plan increment 11);
 //! cancellation, jobs and settings (12).
 
 mod call;
@@ -53,11 +54,14 @@ mod wasm;
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use pleat_kernel::{Buffer, TextStorage};
-use pleat_plugin_api::{Command as CommandInput, Transform as TransformInput, invoke};
+use pleat_plugin_api::{
+    Command as CommandInput, HighlightRequest, Transform as TransformInput, invoke,
+};
 
 use call::{Call, Document, Event, Transaction, wrapped_room};
 use graph::Graph;
@@ -69,7 +73,7 @@ use wasm::WasmiRuntime;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
-pub use manifest::{Command, Dependency, Kind, Manifest, Service, Transform};
+pub use manifest::{Command, Dependency, Highlighter, Kind, Manifest, Service, Transform};
 pub use pleat_plugin_api::{Refusal, Status};
 pub use quarantine::Quarantine;
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
@@ -78,6 +82,28 @@ pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 /// so without this two plugins that answer each other's events would never
 /// end. Together they get as much as one background job.
 const MAX_EVENT_CALLS: usize = 100;
+
+/// What a highlighter says about the document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlights {
+    /// The revision of the buffer that the ranges are for. The buffer has a
+    /// newer one if an event that followed made a plugin edit it: the ranges
+    /// are of no use then (R-036).
+    pub revision: u64,
+    /// The styled ranges, sorted. None is empty and no two overlap, and each
+    /// begins and ends on a character boundary. The text between them has no
+    /// style.
+    pub spans: Vec<StyledRange>,
+}
+
+/// A range of the document with a style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StyledRange {
+    /// The bytes.
+    pub range: Range<usize>,
+    /// The index of the style in [`Highlighter::styles`].
+    pub style: usize,
+}
 
 /// Why a plugin could not load or run. Its call changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +136,13 @@ pub enum PluginError {
     UnknownCommand(String),
     /// No plugin has registered this text transform.
     UnknownTransform(String),
+    /// No plugin has registered this highlighter for this language.
+    UnknownHighlighter {
+        /// The highlighter.
+        id: String,
+        /// The language.
+        language: String,
+    },
     /// The selection is longer than the plugin can receive in one message of
     /// at most this many bytes.
     SelectionTooLong(usize),
@@ -118,7 +151,7 @@ pub enum PluginError {
     /// The plugin's edits could not be made.
     Commit(Refusal),
     /// The output is not what the ABI allows: the JSON object of a service,
-    /// or the edit of a transform.
+    /// the edit of a transform, or the spans of a highlighter.
     Output(Refusal),
 }
 
@@ -158,6 +191,10 @@ impl fmt::Display for PluginError {
             Self::UnknownTransform(id) => {
                 write!(formatter, "no plugin has registered the transform {id:?}")
             }
+            Self::UnknownHighlighter { id, language } => write!(
+                formatter,
+                "no plugin has registered the highlighter {id:?} for {language:?}"
+            ),
             Self::SelectionTooLong(limit) => write!(
                 formatter,
                 "the selection does not fit in the plugin's message limit of {limit} bytes"
@@ -422,6 +459,8 @@ struct Active {
     commands: Vec<Command>,
     /// The text transforms it registered.
     transforms: Vec<Transform>,
+    /// The highlighters it registered.
+    highlighters: Vec<Highlighter>,
     /// The services it registered.
     services: Vec<Service>,
     /// The events it subscribed to.
@@ -779,6 +818,7 @@ impl PluginHost {
             program: Some(program),
             commands: Vec::new(),
             transforms: Vec::new(),
+            highlighters: Vec::new(),
             services: Vec::new(),
             subscriptions: Vec::new(),
             document: None,
@@ -797,6 +837,11 @@ impl PluginHost {
         for (index, transform) in transaction.transforms {
             if let Some(active) = self.plugins[index].active_mut() {
                 active.transforms.push(transform);
+            }
+        }
+        for (index, highlighter) in transaction.highlighters {
+            if let Some(active) = self.plugins[index].active_mut() {
+                active.highlighters.push(highlighter);
             }
         }
         for (index, service) in transaction.services {
@@ -827,11 +872,12 @@ impl PluginHost {
                 let Active {
                     commands,
                     transforms,
+                    highlighters,
                     services,
                     subscriptions,
                     ..
                 } = active;
-                call.with_own(commands, transforms, services, subscriptions)
+                call.with_own(commands, transforms, highlighters, services, subscriptions)
             }
             None => call,
         }
@@ -846,7 +892,6 @@ impl PluginHost {
         function: Function,
         call: Call,
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
-        let transforms = matches!(function, Function::Invoke(invoke::TRANSFORM));
         self.running += 1;
         let host = std::mem::replace(self, Self::vacant());
         let (mut call, result, fuel) = program.call(function, call.with_host(host));
@@ -859,14 +904,14 @@ impl PluginHost {
         }
         self.report_deprecated(index, call.deprecated());
         let mut output = Ok(call.take_output());
-        if transforms && matches!(result, Ok(0)) {
+        if let (Function::Invoke(kind), Ok(0)) = (function, &result) {
             let limits = self.plugins[index].limits;
-            // The host's work on the edit costs what is left, as in a request.
+            // The host's work on it costs what is left, as in a request.
             if self.plugins[index].manifest.kind == Kind::Wasm {
                 call.set_fuel(limits.fuel.saturating_sub(fuel));
             }
-            output = output.and_then(|edit| match call.edit_output(&edit) {
-                Ok(()) => Ok(Vec::new()),
+            output = output.and_then(|output| match call.stage_output(kind, output) {
+                Ok(left) => Ok(left),
                 Err(_) if call.is_out_of_fuel() => {
                     Err(PluginError::Limit(Limit::Fuel(limits.fuel)))
                 }
@@ -916,7 +961,7 @@ impl PluginHost {
                     return;
                 }
                 calls += 1;
-                let document = Document::new(active.document, buffer);
+                let document = Transaction::on(Document::new(active.document, buffer));
                 let input = event.input(&source.id);
                 if let Err(error) = self.invoke(index, invoke::EVENT, input, document, buffer) {
                     self.report(index, Problem::Event(event.name.clone(), error));
@@ -927,24 +972,24 @@ impl PluginHost {
     }
 
     /// Runs one invocation of a plugin that has started, and commits its
-    /// effects if it succeeded.
+    /// effects if it succeeded. Returns the spans of a highlighter.
     fn invoke(
         &mut self,
         index: usize,
         kind: u32,
         input: Vec<u8>,
-        document: Document,
+        transaction: Transaction,
         buffer: &mut Buffer,
-    ) -> Result<(), PluginError> {
-        let transaction = Transaction::on(document);
+    ) -> Result<Vec<StyledRange>, PluginError> {
         let (mut transaction, result) = self.enter(index, kind, input, transaction);
         result?;
         // First, as it is the only effect that can fail.
         if let Some(document) = transaction.document.take() {
             document.commit(buffer).map_err(PluginError::Commit)?;
         }
+        let spans = std::mem::take(&mut transaction.spans);
         self.commit(transaction);
-        Ok(())
+        Ok(spans)
     }
 
     /// Runs one invocation of a plugin that has started and does not run. It
@@ -961,7 +1006,7 @@ impl PluginHost {
             unreachable!("the caller checked that the plugin can run");
         };
         let mut call = self.call(index, input, transaction);
-        if kind == invoke::SERVICE || kind == invoke::TRANSFORM {
+        if [invoke::SERVICE, invoke::HIGHLIGHT, invoke::TRANSFORM].contains(&kind) {
             call = call.with_output();
         }
         let (transaction, result) = self.run(index, &mut *program, Function::Invoke(kind), call);
@@ -1002,14 +1047,16 @@ impl PluginHost {
         }
     }
 
-    /// The identifiers of the commands and transforms that the plugins have
-    /// registered.
+    /// The identifiers of the commands, transforms and highlighters that the
+    /// plugins have registered.
     fn registered(&self) -> Vec<String> {
         let active = self.plugins.iter().filter_map(Plugin::active);
         active
             .flat_map(|active| {
                 let commands = active.commands.iter().map(|command| &command.id);
-                commands.chain(active.transforms.iter().map(|transform| &transform.id))
+                let transforms = active.transforms.iter().map(|transform| &transform.id);
+                let highlighters = active.highlighters.iter().map(|h| &h.id);
+                commands.chain(transforms).chain(highlighters)
             })
             .cloned()
             .collect()
@@ -1094,9 +1141,10 @@ impl PluginHost {
             arguments: "",
         };
         let input = input.write();
-        let result = self.invoke(index, invoke::COMMAND, input, document, buffer);
+        let transaction = Transaction::on(document);
+        let result = self.invoke(index, invoke::COMMAND, input, transaction, buffer);
         self.stop_quarantined();
-        result
+        result.map(drop)
     }
 
     /// The text transforms that can run. Only a plugin that has started has
@@ -1148,9 +1196,90 @@ impl PluginHost {
             text: &buffer.storage().slice(selected),
         };
         let input = input.write();
-        let result = self.invoke(index, invoke::TRANSFORM, input, document, buffer);
+        let transaction = Transaction::on(document);
+        let result = self.invoke(index, invoke::TRANSFORM, input, transaction, buffer);
         self.stop_quarantined();
+        result.map(drop)
+    }
+
+    /// The highlighters that can run. Only a plugin that has started has any;
+    /// [`Trigger::Language`] starts the ones for a language.
+    #[must_use]
+    pub fn highlighters(&self) -> Vec<&Highlighter> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active.flat_map(|active| &active.highlighters).collect()
+    }
+
+    /// Asks a highlighter for the styles of `range` of the open document
+    /// `buffer`, which is in `language`. An end of the range that is not in
+    /// the text, or inside a character, moves back to the nearest place. A
+    /// styled range may begin before `range` and end after it.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`].
+    pub fn highlight(
+        &mut self,
+        id: &str,
+        language: &str,
+        range: Range<usize>,
+        buffer: &mut Buffer,
+    ) -> Result<Highlights, PluginError> {
+        let result = self.only_highlight(id, language, range, buffer);
+        self.deliver_events(buffer);
         result
+    }
+
+    /// [`highlight`](Self::highlight) without the events that follow.
+    fn only_highlight(
+        &mut self,
+        id: &str,
+        language: &str,
+        range: Range<usize>,
+        buffer: &mut Buffer,
+    ) -> Result<Highlights, PluginError> {
+        // Another window's host may have put its plugin in quarantine.
+        self.stop_quarantined();
+        let handles = &mut self.next_handle;
+        let mut plugins = self.plugins.iter_mut().enumerate();
+        let Some((index, styles, active)) = plugins.find_map(|(index, plugin)| {
+            let active = plugin.active_mut()?;
+            let mut highlighters = active.highlighters.iter();
+            let highlighter = highlighters.find(|h| h.id == id)?;
+            let knows = highlighter.languages.iter().any(|known| known == language);
+            let styles = highlighter.styles.len();
+            knows.then_some((index, styles, active))
+        }) else {
+            return Err(PluginError::UnknownHighlighter {
+                id: id.to_owned(),
+                language: language.to_owned(),
+            });
+        };
+        let text = buffer.storage();
+        let place = |offset: usize| {
+            let mut offset = offset.min(text.len());
+            while !text.is_char_boundary(offset) {
+                offset -= 1;
+            }
+            offset
+        };
+        let start = place(range.start);
+        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let document = Document::new(handle, buffer);
+        let input = HighlightRequest {
+            document: handle,
+            revision: document.revision(),
+            start: start as u64,
+            end: place(range.end).max(start) as u64,
+            highlighter: id,
+            language,
+        };
+        let input = input.write();
+        let revision = buffer.revision();
+        let transaction = Transaction::on(document).with_styles(styles);
+        let result = self.invoke(index, invoke::HIGHLIGHT, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(|spans| Highlights { revision, spans })
     }
 
     /// Tells the host that the open document closed or that another one took

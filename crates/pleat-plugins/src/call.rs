@@ -11,24 +11,26 @@ use std::sync::Arc;
 
 use pleat_kernel::{Buffer, EditError, RopeStorage, TextStorage};
 use pleat_plugin_api::{
-    Edit, EditResult, Items, MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Range, Record,
-    Refusal, Status, TextChunk, edit_text_size, read_items, request, write_batch,
+    Edit, EditResult, Highlight, HighlightSpan, Items, MAX_ERROR_LENGTH, MAX_LOG_LENGTH,
+    MAX_STYLES, MESSAGE_LIMIT, Range, Record, Refusal, Status, TextChunk, edit_text_size, invoke,
+    read_items, request, write_batch,
 };
 
 use crate::grants::Grants;
 use crate::json;
 use crate::limits::Limit;
 use crate::manifest::{
-    Command, Fields, Manifest, Transform, bad, identifier, own_identifier, version,
-    version_requirement,
+    Command, Fields, Highlighter, Manifest, Transform, bad, identifier, own_identifier, strings,
+    version, version_requirement,
 };
 use crate::versions::{API, Api, Deprecation};
-use crate::{PluginHost, Service};
+use crate::{PluginHost, Service, StyledRange};
 
 /// How many bytes that the host reads or writes cost one unit of fuel: as
 /// many as one WASM instruction moves.
 const BYTES_PER_FUEL: u64 = 8;
-/// The fuel that each range read and each replacement of an edit costs.
+/// The fuel that each range read, each replacement of an edit and each span
+/// of a highlight costs.
 const FUEL_PER_ITEM: u64 = 20;
 
 /// The fuel for `bytes` that the host reads or writes.
@@ -63,6 +65,8 @@ pub struct Transaction {
     pub commands: Vec<(usize, Command)>,
     /// The text transforms it registered.
     pub transforms: Vec<(usize, Transform)>,
+    /// The highlighters it registered.
+    pub highlighters: Vec<(usize, Highlighter)>,
     /// The services it registered.
     pub services: Vec<(usize, Service)>,
     /// The events it subscribed to.
@@ -71,6 +75,10 @@ pub struct Transaction {
     pub events: Vec<(usize, Event)>,
     /// The bytes of those events.
     events_size: usize,
+    /// How many styles the highlighter that runs has.
+    styles: usize,
+    /// The spans it answered with.
+    pub spans: Vec<StyledRange>,
 }
 
 /// What a [`Transaction`] held at one time. Effects are only added, so their
@@ -80,6 +88,7 @@ pub struct Savepoint {
     replacements: usize,
     commands: usize,
     transforms: usize,
+    highlighters: usize,
     services: usize,
     subscriptions: usize,
     events: usize,
@@ -95,6 +104,12 @@ impl Transaction {
         }
     }
 
+    /// The same for a highlighter with this many styles.
+    pub const fn with_styles(mut self, styles: usize) -> Self {
+        self.styles = styles;
+        self
+    }
+
     pub fn save(&self) -> Savepoint {
         let document = self.document.as_ref();
         Savepoint {
@@ -102,6 +117,7 @@ impl Transaction {
             replacements: document.map_or(0, |document| document.staged.len()),
             commands: self.commands.len(),
             transforms: self.transforms.len(),
+            highlighters: self.highlighters.len(),
             services: self.services.len(),
             subscriptions: self.subscriptions.len(),
             events: self.events.len(),
@@ -117,6 +133,7 @@ impl Transaction {
         }
         self.commands.truncate(savepoint.commands);
         self.transforms.truncate(savepoint.transforms);
+        self.highlighters.truncate(savepoint.highlighters);
         self.services.truncate(savepoint.services);
         self.subscriptions.truncate(savepoint.subscriptions);
         self.events.truncate(savepoint.events);
@@ -314,8 +331,8 @@ pub struct Call {
     /// What configuration grants the plugin; nothing until
     /// [`with_grants`](Self::with_grants).
     grants: Option<Arc<Grants>>,
-    /// The identifiers of the commands and transforms that all plugins
-    /// registered before this call.
+    /// The identifiers of the commands, transforms and highlighters that all
+    /// plugins registered before this call.
     registered: Vec<String>,
     /// The services and the subscriptions that the plugin had before this
     /// call.
@@ -376,10 +393,13 @@ impl Call {
                 document,
                 commands: Vec::new(),
                 transforms: Vec::new(),
+                highlighters: Vec::new(),
                 services: Vec::new(),
                 subscriptions: Vec::new(),
                 events: Vec::new(),
                 events_size: 0,
+                styles: 0,
+                spans: Vec::new(),
             },
             host: None,
             result: None,
@@ -411,30 +431,37 @@ impl Call {
     }
 
     /// The same call of a plugin that has registered these commands,
-    /// transforms and services and subscribed to these events. All of them together, with
-    /// the ones staged, take no more room than one message.
+    /// transforms, highlighters and services and subscribed to these events.
+    /// All of them together, with the ones staged, take no more room than one
+    /// message.
     pub fn with_own(
         mut self,
         commands: &[Command],
         transforms: &[Transform],
+        highlighters: &[Highlighter],
         services: &[Service],
         subscriptions: &[String],
     ) -> Self {
         let Transaction {
             commands: new_commands,
             transforms: new_transforms,
+            highlighters: new_highlighters,
             services: new_services,
             subscriptions: new_subscriptions,
             ..
         } = &self.transaction;
         let commands = commands.iter().chain(own(self.plugin, new_commands));
         let transforms = transforms.iter().chain(own(self.plugin, new_transforms));
+        let highlighters = highlighters
+            .iter()
+            .chain(own(self.plugin, new_highlighters));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
             .iter()
             .chain(own(self.plugin, new_subscriptions));
         self.own_size = commands.map(Command::size).sum::<usize>()
             + transforms.map(Transform::size).sum::<usize>()
+            + highlighters.map(Highlighter::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();
         self.services = services.cloned().collect();
@@ -538,9 +565,56 @@ impl Call {
         self.output.take().unwrap_or_default()
     }
 
+    /// Checks and stages the output of an invocation of `kind`. Returns what
+    /// is left for the caller: the output that only a service has.
+    pub fn stage_output(&mut self, kind: u32, output: Vec<u8>) -> Answer<Vec<u8>> {
+        match kind {
+            invoke::TRANSFORM => self.edit_output(&output)?,
+            invoke::HIGHLIGHT => self.highlight_output(&output)?,
+            _ => return Ok(output),
+        }
+        Ok(Vec::new())
+    }
+
+    /// Stages the spans that a highlighter wrote, for the text that it
+    /// received.
+    fn highlight_output(&mut self, output: &[u8]) -> Answer<()> {
+        let highlight = Highlight::read(output)?;
+        self.charge(highlight.spans.len() as u64 * FUEL_PER_ITEM)?;
+        let styles = self.transaction.styles;
+        let mut known = Vec::new();
+        for (index, &HighlightSpan { style, .. }) in highlight.spans.iter().enumerate() {
+            let style = usize::try_from(style).unwrap_or(usize::MAX);
+            if style >= styles {
+                return Err(Refusal::new(
+                    Status::InvalidArgument,
+                    format!("span {index} has style {style}, but the highlighter has {styles}"),
+                ));
+            }
+            known.push(style);
+        }
+        let document = self.transaction.document.as_ref();
+        let document = document.ok_or_else(stale_document)?;
+        document.check(highlight.document, highlight.revision)?;
+        if !document.staged.is_empty() {
+            return Err(Refusal::new(
+                Status::StaleRevision,
+                "the highlighter changed the text".to_owned(),
+            ));
+        }
+        let spans = highlight.spans.iter().zip(known).map(|(span, style)| {
+            Ok(StyledRange {
+                range: document.boundary(span.start)?..document.boundary(span.end)?,
+                style,
+            })
+        });
+        self.transaction.spans = spans.collect::<Answer<_>>()?;
+        Ok(())
+    }
+
     /// Stages `output`, the edit that a transform wrote, like the input of an
     /// `edit` request (section 8.6).
-    pub fn edit_output(&mut self, output: &[u8]) -> Answer<()> {
+    fn edit_output(&mut self, output: &[u8]) -> Answer<()> {
         // Not a batch, which a request may be.
         if !output.starts_with(&Edit::MAGIC) {
             return Edit::read(output).map(drop);
@@ -837,7 +911,7 @@ impl Call {
             self.grant(capability)?;
         }
         // The other extension points come with plan increment 11.
-        if !["command", "transform", "service"].contains(&point.as_str()) {
+        if !["command", "transform", "highlighter", "service"].contains(&point.as_str()) {
             return Err(Refusal::new(
                 Status::Unsupported,
                 format!("this Pleat has no extension point {point:?}"),
@@ -848,6 +922,16 @@ impl Call {
             let version = version(&fields.string("version")?)?;
             fields.end()?;
             return self.register_service(Service { id, version });
+        }
+        if point == "highlighter" {
+            let languages = strings("languages", fields.required("languages")?)?;
+            let styles = strings("styles", fields.required("styles")?)?;
+            fields.end()?;
+            return self.register_highlighter(Highlighter {
+                id,
+                languages,
+                styles,
+            });
         }
         let title = fields.string("title")?;
         if point == "transform" {
@@ -871,6 +955,22 @@ impl Call {
         Ok(b"{}".to_vec())
     }
 
+    fn register_highlighter(&mut self, mut highlighter: Highlighter) -> Answer<Vec<u8>> {
+        let languages = highlighter.languages.into_iter().map(identifier);
+        highlighter.languages = languages.collect::<Answer<_>>()?;
+        if highlighter.styles.len() > MAX_STYLES {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("the highlighter has more than {MAX_STYLES} styles"),
+            ));
+        }
+        self.check_new(&highlighter.id)?;
+        self.own_size = self.kept(highlighter.size())?;
+        let staged = &mut self.transaction.highlighters;
+        staged.push((self.plugin, highlighter));
+        Ok(b"{}".to_vec())
+    }
+
     fn register_service(&mut self, service: Service) -> Answer<Vec<u8>> {
         self.check_new(&service.id)?;
         self.own_size = self.kept(service.id.len())?;
@@ -884,11 +984,13 @@ impl Call {
             + self.services.len()
             + self.transaction.commands.len()
             + self.transaction.transforms.len()
+            + self.transaction.highlighters.len()
             + self.transaction.services.len();
         self.charge(count as u64)?;
         let Transaction {
             commands,
             transforms,
+            highlighters,
             services,
             ..
         } = &self.transaction;
@@ -896,6 +998,7 @@ impl Call {
         let mut known = known
             .chain(commands.iter().map(|(_, command)| &command.id))
             .chain(transforms.iter().map(|(_, transform)| &transform.id))
+            .chain(highlighters.iter().map(|(_, highlighter)| &highlighter.id))
             .chain(self.services.iter().map(|service| &service.id))
             .chain(services.iter().map(|(_, service)| &service.id));
         if known.any(|known| known == id) {

@@ -381,7 +381,13 @@ Verification: `cargo test -p pleat-plugin-api -p pleat-plugins`; every smoke cas
 Needs OK: none.
 
 #### 11b. A plugin highlights text (R-016)
-Highlighter registration, the request and the spans, for the document's revision only; showing them needs theme tokens (12).
+Depends on: 11a
+Tests first: a highlighter receives its name, the language, and the place and revision of the text, reads the text, and its answer comes back as spans with the revision they are for; no spans is an answer too. No output, a part of one, a batch, spans that are empty, unsorted or overlap, a style it did not register, another document, another revision, a place outside the text or inside a character: each is an error with the status of the ABI document. A highlighter that edits the text makes its own answer stale, and nothing is changed. An error status or a trap gives no spans; a trap counts for quarantine. Registering needs `document.read`; more than 256 styles are refused; a name is taken once across commands, transforms, highlighters and services; what a stopped plugin or a failed service registered is gone.
+Work: `register` with the point `highlighter`; the records `pleat_highlight_request` and `pleat_highlight`; the invocation `highlight`, whose output the host checks for the fuel that the call has left; `PluginHost::highlighters` and `highlight`.
+Limits: one range each call. A span may reach outside the range, as a long comment does, but not outside the text. The names of styles are checked against theme tokens when there are themes (12).
+Not in 11b: colors in the window, which need theme tokens; highlighting on the worker pool, with cancellation (both 12). So there is no new smoke case.
+Verification: `cargo test -p pleat-plugin-api -p pleat-plugins`; every smoke case; the size gate; the Windows gate on the notebook.
+Needs OK: none.
 
 #### 11c. A plugin describes panels and surfaces (R-016, R-017)
 Render trees checked by the rules of 7.8, `surface_update`, the `render` invocation; one host panel in the window.

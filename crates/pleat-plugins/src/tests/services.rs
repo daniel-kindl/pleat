@@ -406,6 +406,10 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
                 PROVIDE,
                 r#"{"point":"transform","id":"example.aaaaa.mark","title":"Mark"}"#,
             )
+            + &second.request(
+                PROVIDE,
+                r#"{"point":"highlighter","id":"example.aaaaa.syntax","languages":[],"styles":[]}"#,
+            )
             + &end;
         second.event = "unreachable".to_owned();
         // It calls without a check, keeps the status and shows the message.
@@ -433,6 +437,7 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
         assert_eq!(host.run_command(RUN, &mut buffer), Ok(()), "{end}");
         assert_eq!(buffer.text(), "zbc", "{end}");
         assert_eq!(host.transforms().len(), 0);
+        assert_eq!(host.highlighters().len(), 0);
         // One diagnostic: no event reached anybody.
         let problems = problems(&host);
         let [(A, Problem::Service(service, got))] = problems[..] else {

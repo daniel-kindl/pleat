@@ -13,6 +13,9 @@ const EDIT_ENTRY_SIZE: usize = 24;
 const EDIT_RESULT_SIZE: usize = 32;
 const COMMAND_SIZE: usize = 64;
 const TRANSFORM_SIZE: usize = 64;
+const HIGHLIGHT_SIZE: usize = 40;
+const HIGHLIGHT_SPAN_SIZE: usize = 24;
+const HIGHLIGHT_REQUEST_SIZE: usize = 64;
 
 /// A record that a plugin sends to the host.
 pub trait Record<'a>: Sized {
@@ -128,6 +131,45 @@ pub struct Transform<'a> {
     pub transform: &'a str,
     /// The text to transform.
     pub text: &'a str,
+}
+
+/// The input of a highlighter (section 7.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HighlightRequest<'a> {
+    /// The document's handle.
+    pub document: u64,
+    /// The revision the offsets are for.
+    pub revision: u64,
+    /// The first byte to highlight.
+    pub start: u64,
+    /// The byte after the last one.
+    pub end: u64,
+    /// The highlighter's identifier.
+    pub highlighter: &'a str,
+    /// The document's language.
+    pub language: &'a str,
+}
+
+/// The output of a highlighter (section 7.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    /// The document's handle.
+    pub document: u64,
+    /// The revision the offsets are for.
+    pub revision: u64,
+    /// The spans, sorted. None is empty and no two overlap.
+    pub spans: Vec<HighlightSpan>,
+}
+
+/// One span of a [`Highlight`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HighlightSpan {
+    /// The first byte.
+    pub start: u64,
+    /// The byte after the last one.
+    pub end: u64,
+    /// The index of its style in the list that the highlighter registered.
+    pub style: u32,
 }
 
 /// Reads one record, or a batch of them (section 7.3).
@@ -316,6 +358,52 @@ impl<'a> Record<'a> for Edit<'a> {
     }
 }
 
+impl Record<'_> for Highlight {
+    const MAGIC: [u8; 4] = *b"PHLT";
+
+    fn read(bytes: &[u8]) -> Result<Self, Refusal> {
+        let view = View::new(bytes, Self::MAGIC, HIGHLIGHT_SIZE, "the highlight")?;
+        let (spans, rest) = bytes[HIGHLIGHT_SIZE..].as_chunks::<HIGHLIGHT_SPAN_SIZE>();
+        // Its limit is the message's, which the bytes are within.
+        if !rest.is_empty() || word(bytes, 32) != Some(spans.len()) {
+            return Err(view.refuse(Status::BadLength, "does not hold as many spans as it says"));
+        }
+        if word(bytes, 36) != Some(0) {
+            return Err(view.invalid("has a reserved field that is not 0"));
+        }
+        let highlight = Self {
+            document: view.long(16),
+            revision: view.long(24),
+            spans: (HIGHLIGHT_SIZE..bytes.len())
+                .step_by(HIGHLIGHT_SPAN_SIZE)
+                .map(|span| HighlightSpan {
+                    start: view.long(span),
+                    end: view.long(span + 8),
+                    style: view.int(span + 16),
+                })
+                .collect(),
+        };
+        if highlight.revision == 0 {
+            return Err(view.invalid("has revision 0"));
+        }
+        let mut before = 0;
+        for (index, span) in highlight.spans.iter().enumerate() {
+            let problem = if word(&spans[index], 20) != Some(0) {
+                "has a reserved field that is not 0"
+            } else if span.start >= span.end {
+                "is empty or starts after it ends"
+            } else if span.start < before {
+                "starts before the previous one ends"
+            } else {
+                before = span.end;
+                continue;
+            };
+            return Err(view.invalid(&format!("has span {index} that {problem}")));
+        }
+        Ok(highlight)
+    }
+}
+
 impl TextChunk<'_> {
     /// The magic number of its header.
     pub const MAGIC: [u8; 4] = *b"PTXT";
@@ -389,6 +477,24 @@ impl Transform<'_> {
     }
 }
 
+impl HighlightRequest<'_> {
+    /// The record's bytes.
+    #[must_use]
+    pub fn write(&self) -> Vec<u8> {
+        let mut writer = Writer::new(*b"PHRQ");
+        writer.long(self.document);
+        writer.long(self.revision);
+        writer.long(self.start);
+        writer.long(self.end);
+        let language = HIGHLIGHT_REQUEST_SIZE + self.highlighter.len();
+        writer.span(HIGHLIGHT_REQUEST_SIZE, self.highlighter);
+        writer.span(language, self.language);
+        writer.bytes.extend(self.highlighter.as_bytes());
+        writer.bytes.extend(self.language.as_bytes());
+        writer.finish()
+    }
+}
+
 /// The little-endian `u32` at `at`.
 fn word(bytes: &[u8], at: usize) -> Option<usize> {
     let bytes = bytes.get(at..at.checked_add(4)?)?;
@@ -454,6 +560,13 @@ impl<'a> View<'a> {
         let mut long = [0; 8];
         long.copy_from_slice(&self.bytes[at..at + 8]);
         u64::from_le_bytes(long)
+    }
+
+    /// The same for a `u32`.
+    fn int(&self, at: usize) -> u32 {
+        let mut int = [0; 4];
+        int.copy_from_slice(&self.bytes[at..at + 4]);
+        u32::from_le_bytes(int)
     }
 
     /// Step 7: the bytes that the span at `at` names, which start at `data`

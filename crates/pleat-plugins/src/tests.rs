@@ -594,6 +594,7 @@ fn an_unknown_command_is_rejected() {
 
 mod capabilities;
 pub mod events;
+mod highlighters;
 pub mod lifecycle;
 mod limits;
 mod quarantine;
