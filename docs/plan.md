@@ -409,7 +409,15 @@ Verification: the tests; every smoke case; the size gate; the Windows gate on th
 Needs OK: none.
 
 #### 11c3. The panel of a plugin shows local images (R-017)
-PNG and SVG files from the folder of the plugin or of the document. Its own slice because it reads files that a plugin names: no path or link out of the folder, no file that an SVG refers to, and a limit on the decoded size.
+Depends on: 11c2, 11d2
+Its own slice because it reads files that a plugin names.
+Tests first: a path or a link that leaves the folder, a pipe and a file over 16 MiB are refused. A PNG has its pixels, also when it is made smaller; an SVG is drawn in the pixels of the display. A picture over 8,192 pixels in one direction or over 8 Mi pixels, a damaged file and another format give a reason. An SVG that names a file that exists, in each way it can, draws nothing of it. An SVG whose masks or whose noise would take years ends with a reason. Two smoke cases: a panel shows images from both folders in their size, narrower in a narrow window, and the reason in the place of one that is missing or no image; typing goes on while one keeps its decoder busy.
+Work: the crate `pleat-images` with the rules for the path, the decoder and its process; in the window, the image nodes of a panel; the smoke step `wait-for-panel`; the test plugin `crates/pleat-plugin-sdk/tests/pictures`, whose panel shows the images that the document names.
+Decoder process: `pleat --decode-image` decodes one image from its standard input and ends. A small SVG can keep the parser of `usvg` busy for ever or take gigabytes, and a panic ends the process in a release build, so none of this may happen in Pleat's own process. It ends itself after 5 s, and on Linux over 512 MiB. It takes no part in R-047: it opens no window, claims no endpoint, and reads or writes no file of the installation.
+Limits: one image at a time is decoded, at most 64 different ones in a panel, with 64 MiB of pixels together. An SVG shows no image inside it, and no compressed SVG is read. Pleat reads the images again only with a new tree. On Windows only the time limits the memory of the decoder. The decoder has the rights of the user: it is no sandbox.
+Not in 11c3: images of a custom surface, which is not in the window yet (12).
+Verification: the tests; every smoke case; the size gate; the Windows gate on the notebook.
+Needs OK: none. `image` and `resvg` become direct dependencies; both are in the binary already, through GPUI.
 
 #### 11d. A plugin written in Rust uses an SDK (R-023, R-045)
 Depends on: 11c2

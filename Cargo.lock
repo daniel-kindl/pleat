@@ -3842,6 +3842,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "pleat-files",
+ "pleat-images",
  "pleat-instance",
  "pleat-instrument",
  "pleat-kernel",
@@ -3877,6 +3878,14 @@ name = "pleat-fixtures"
 version = "0.0.0"
 dependencies = [
  "sha2",
+]
+
+[[package]]
+name = "pleat-images"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "resvg",
 ]
 
 [[package]]

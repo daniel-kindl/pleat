@@ -1,0 +1,11 @@
+# An image that keeps its decoder busy for ever ends with a reason, the next
+# one is there, and typing goes on meanwhile (plan increment 11c3).
+
+key f4
+expect-panel Loading endless.svg | Loading drawn.svg
+type X
+expect-start Xdocument
+key ctrl-s
+wait-for-panel endless.svg: takes too long to draw | drawn.svg 200x50
+expect-panel Pictures | (out of date)
+close

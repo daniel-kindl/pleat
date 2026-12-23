@@ -27,6 +27,10 @@ pub use script::Step;
 /// How long a smoke run may take before the watchdog ends the process.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long a `wait-for-panel` step waits: longer than the decoder of an
+/// image may take.
+const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The result of a smoke run: the checked compositor on success.
 pub type Outcome = Rc<RefCell<Option<Result<String, String>>>>;
 
@@ -75,7 +79,7 @@ struct Run {
     /// The editor's mouse press and release counts when a `wait-for-click`
     /// step started.
     clicks_before: RefCell<Option<(u64, u64)>>,
-    /// When a `wait` step ends, or the checkpoint count when a
+    /// When a `wait` or `wait-for-panel` step ends, or the checkpoint count when a
     /// `wait-for-checkpoint` step started.
     waiting: RefCell<Option<Waiting>>,
 }
@@ -285,6 +289,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             return perform_window_step(run, step, window, cx);
         }
         Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
+        Step::WaitForPanel(text) => return wait_for_panel(run, text, window, cx),
         Step::Close => close_all(window, cx)?,
         // With the windows open, as when a Windows session ends.
         Step::Quit => cx.quit(),
@@ -323,6 +328,23 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         // The text has the whole width but its margins.
         (_, None) if text.right() + px(8.) >= width => Ok(()),
         (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+    }
+}
+
+/// The images of a panel come later than the panel (plan increment 11c3).
+fn wait_for_panel(run: &Run, text: &str, window: &Window, cx: &App) -> Result<Flow, String> {
+    let expected = Step::ExpectPanel(text.to_owned());
+    let result = expect_panel(run, &expected, window, cx);
+    let mut waiting = run.waiting.borrow_mut();
+    let end = Waiting::Until(Instant::now() + PANEL_TIMEOUT);
+    match (result, *waiting.get_or_insert(end)) {
+        (Ok(()), _) => {
+            *waiting = None;
+            Ok(Flow::Next)
+        }
+        // It says what the panel shows, which the watchdog cannot.
+        (Err(message), Waiting::Until(end)) if Instant::now() >= end => Err(message),
+        (Err(_), _) => Ok(Flow::Again),
     }
 }
 

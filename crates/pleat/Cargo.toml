@@ -16,6 +16,7 @@ async-channel = "2.5.0"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
 pleat-files = { path = "../pleat-files", version = "0.0.0" }
+pleat-images = { path = "../pleat-images", version = "0.0.0" }
 pleat-instance = { path = "../pleat-instance", version = "0.0.0" }
 pleat-instrument = { path = "../pleat-instrument", version = "0.0.0" }
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }

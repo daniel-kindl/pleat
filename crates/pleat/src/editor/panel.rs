@@ -4,15 +4,21 @@
 //! The panel is a view of its own that GPUI caches, so typing does not draw
 //! it again. It never calls the plugin: the editor does, from its actions.
 
+mod pictures;
+
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, Context, Div, Entity, Pixels, SharedString, Size, StyleRefinement, Window,
-    canvas, div, prelude::*, px, relative, rgb,
+    canvas, div, img, prelude::*, px, relative, rgb,
 };
+use pictures::{Folders, Pictures, Shown};
+use pleat_images::Space;
 use pleat_plugins::{
-    Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
+    ImageFolder, Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
 };
 
 use super::{Editor, ShowPanel};
@@ -23,6 +29,12 @@ const SAMPLE_COMMAND: &str = "example.lines.open";
 
 /// The panel's width in logical pixels.
 const WIDTH: u16 = 280;
+
+/// The width of the line on its left, in logical pixels.
+const BORDER: u16 = 1;
+
+/// The space around what it shows, in logical pixels.
+const MARGIN: u16 = 8;
 
 /// The most of the window's width that it takes, so the text stays visible.
 const MOST_OF_WINDOW: f32 = 0.5;
@@ -50,7 +62,8 @@ const NOT_OPENED: &str = "The panel did not open";
 /// What it shows without a tree, as after another document opened.
 const EMPTY: &str = "Nothing to show";
 
-/// The texts that the last frame with the panel painted, and where.
+/// The texts that the last frame with the panel painted, and where. An image
+/// has its path and its size.
 type Painted = Rc<RefCell<Vec<(SharedString, Bounds<Pixels>)>>>;
 
 /// The view of one panel.
@@ -58,6 +71,7 @@ pub struct Panel {
     id: String,
     title: SharedString,
     tree: Option<Tree>,
+    pictures: Pictures,
     /// Whether the text has changed since the tree was built (R-036).
     outdated: bool,
     painted: Painted,
@@ -68,23 +82,47 @@ impl Panel {
         Self {
             id: surface.id.clone(),
             title: one_line(&surface.title).into(),
-            tree: surface.tree.clone(),
+            tree: None,
+            pictures: Pictures::default(),
             outdated: false,
             painted: Painted::default(),
         }
     }
 
+    /// Shows this tree, whose images are in `folders`, on a display with
+    /// `scale` pixels for a logical one.
+    fn show(&mut self, tree: Option<Tree>, folders: &Folders, scale: f32, cx: &mut Context<Self>) {
+        let space = Space {
+            width: f32::from(WIDTH - BORDER - 2 * MARGIN),
+            scale,
+        };
+        let nodes = tree.as_ref().map(|tree| &tree.nodes[..]);
+        let nodes = nodes.filter(|nodes| is_drawable(nodes));
+        self.pictures = Pictures::of(nodes.unwrap_or_default(), folders, space, cx);
+        self.tree = tree;
+        cx.notify();
+    }
+
     /// A text that notes where a frame painted it.
     fn text(&self, text: SharedString) -> Div {
-        let painted = Rc::clone(&self.painted);
         let note = text.clone();
-        div().relative().child(text).child(
+        self.noted(div().child(text), move |_| note)
+    }
+
+    /// An element that notes where a frame painted it, with a text about it.
+    fn noted(
+        &self,
+        element: Div,
+        note: impl FnOnce(Size<Pixels>) -> SharedString + 'static,
+    ) -> Div {
+        let painted = Rc::clone(&self.painted);
+        element.relative().child(
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
                     let shown = bounds.intersect(&window.content_mask().bounds);
                     if shown.size.width > px(0.) && shown.size.height > px(0.) {
-                        painted.borrow_mut().push((note, bounds));
+                        painted.borrow_mut().push((note(bounds.size), bounds));
                     }
                 },
             )
@@ -93,6 +131,26 @@ impl Panel {
             .left_0()
             .size_full(),
         )
+    }
+
+    /// The image, with its proportions also where it has less room, or a text
+    /// in its place.
+    fn picture(&self, folder: ImageFolder, path: &str) -> Div {
+        match self.pictures.get(folder, path) {
+            Some(Shown::Picture(image, width, height)) => {
+                let path = one_line(path);
+                let mut place = div().flex_none().w(px(*width)).max_w_full();
+                place.style().aspect_ratio = Some(width / height);
+                let picture = img(Arc::clone(image)).size_full();
+                self.noted(place.child(picture), move |size| {
+                    let (width, height) = (whole(size.width.round()), whole(size.height.round()));
+                    format!("{path} {width}x{height}").into()
+                })
+            }
+            Some(Shown::Text(text)) => self.text(text.clone()).min_w_0(),
+            // The tree is not drawn.
+            None => div(),
+        }
     }
 
     /// The element of a tree within the limits.
@@ -133,8 +191,7 @@ impl Panel {
                 border
             }
             NodeKind::TableCell => column().flex_none().w(relative(cell_width(nodes, node))),
-            // Images come with plan increment 11c3.
-            NodeKind::Image(_) => div(),
+            NodeKind::Image(folder) => self.picture(folder, &node.text),
         };
         element.children(inside).into_any_element()
     }
@@ -208,7 +265,7 @@ impl Render for Panel {
             .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
+            .border_l(px(f32::from(BORDER)))
             .border_color(rgb(0x00d0_d0d0))
             .bg(rgb(0x00f7_f7f7))
             .text_size(px(13.))
@@ -218,7 +275,7 @@ impl Render for Panel {
                     .id("panel")
                     .flex_1()
                     .min_h_0()
-                    .p(px(8.))
+                    .p(px(f32::from(MARGIN)))
                     .overflow_y_scroll()
                     .child(content),
             )
@@ -268,7 +325,7 @@ impl Editor {
         let said = result.as_ref().err().map_or("", String::as_str);
         let failure = self.after_plugins(known, revision, said, window, cx);
         match result {
-            Ok(id) if self.open_panel(&id, cx) => {
+            Ok(id) if self.open_panel(&id, window, cx) => {
                 // An event after the call may have failed.
                 if !failure.is_empty() {
                     self.report(format!("A plugin failed{failure}"), cx);
@@ -281,14 +338,18 @@ impl Editor {
 
     /// Opens the panel `id`, unless an event after its render has stopped the
     /// plugin. Returns whether it did.
-    fn open_panel(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+    fn open_panel(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) -> bool {
         let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
         let mut surfaces = surfaces.into_iter().flatten();
         let Some(surface) = surfaces.find(|surface| surface.id == id) else {
             return false;
         };
-        let panel = Panel::of(surface);
-        self.panel = Some(cx.new(|_| panel));
+        let (mut panel, tree) = (Panel::of(surface), surface.tree.clone());
+        let (folders, scale) = (self.folders(id), window.scale_factor());
+        self.panel = Some(cx.new(|cx| {
+            panel.show(tree, &folders, scale, cx);
+            panel
+        }));
         // Only its own message: F8 answers one that has to stay.
         if self.status.starts_with(NOT_OPENED) {
             self.status = SharedString::default();
@@ -302,7 +363,7 @@ impl Editor {
 
     /// Shows what the plugins say now: call it after each call of the host. A
     /// panel whose plugin stopped goes.
-    pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(panel) = &self.panel else {
             return;
         };
@@ -312,15 +373,24 @@ impl Editor {
         if let Some(surface) = surfaces.find(|surface| surface.id == *id) {
             if panel.read(cx).tree != surface.tree {
                 let tree = surface.tree.clone();
-                panel.update(cx, |panel, cx| {
-                    panel.tree = tree;
-                    cx.notify();
-                });
+                let (folders, scale) = (self.folders(id), window.scale_factor());
+                panel.update(cx, |panel, cx| panel.show(tree, &folders, scale, cx));
             }
             self.mark_panel(cx);
         } else {
             self.panel = None;
             cx.notify();
+        }
+    }
+
+    /// Where the images of the surface `id` are.
+    fn folders(&self, id: &str) -> Folders {
+        let host = self.plugins.as_ref();
+        let plugin = host.and_then(|host| host.folder_of(id));
+        let document = self.target.path().and_then(Path::parent);
+        Folders {
+            plugin: plugin.map(Path::to_path_buf),
+            document: document.map(Path::to_path_buf),
         }
     }
 

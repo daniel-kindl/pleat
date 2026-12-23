@@ -1,0 +1,15 @@
+# The panel shows the images that the document names, from the folder of the
+# plugin and of the document (plan increment 11c3). Each is as large as it
+# wants, but not wider than the panel. One that it cannot show has the reason
+# in its place.
+
+key f4
+expect-panel Pictures | Loading icons/small.png
+expect-panel the end
+wait-for-panel words.svg: neither a PNG nor an SVG file
+expect-panel icons/small.png 40x20 | drawn.svg 200x50 | wide.png 263x50 | icons/small.png: not found
+# In a narrow window they keep their proportions.
+resize 400 600
+wait-for-panel drawn.svg 183x46
+expect-panel icons/small.png 40x20
+close
