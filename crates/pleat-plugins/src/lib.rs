@@ -31,8 +31,11 @@
 //! also call each other's services, inside the caller's call and transaction:
 //! the host moves into each running call, so a call can run another plugin.
 //!
-//! Not here yet: cancellation, jobs, settings and the extension
-//! points other than commands (plan increments 10 to 12).
+//! A plugin may also register text transforms, which get the selected text and
+//! answer with an edit (R-016).
+//!
+//! Not here yet: highlighters, panels and surfaces (plan increment 11);
+//! cancellation, jobs and settings (12).
 
 mod call;
 mod grants;
@@ -53,8 +56,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pleat_kernel::Buffer;
-use pleat_plugin_api::{Command as CommandInput, invoke};
+use pleat_kernel::{Buffer, TextStorage};
+use pleat_plugin_api::{Command as CommandInput, Transform as TransformInput, invoke};
 
 use call::{Call, Document, Event, Transaction, wrapped_room};
 use graph::Graph;
@@ -66,7 +69,7 @@ use wasm::WasmiRuntime;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
-pub use manifest::{Command, Dependency, Kind, Manifest, Service};
+pub use manifest::{Command, Dependency, Kind, Manifest, Service, Transform};
 pub use pleat_plugin_api::{Refusal, Status};
 pub use quarantine::Quarantine;
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
@@ -105,11 +108,17 @@ pub enum PluginError {
     },
     /// No plugin has registered this command.
     UnknownCommand(String),
+    /// No plugin has registered this text transform.
+    UnknownTransform(String),
+    /// The selection is longer than the plugin can receive in one message of
+    /// at most this many bytes.
+    SelectionTooLong(usize),
     /// The plugin of the command is disabled because it failed too often.
     Quarantined,
     /// The plugin's edits could not be made.
     Commit(Refusal),
-    /// The output of a service is not a JSON object as the ABI allows it.
+    /// The output is not what the ABI allows: the JSON object of a service,
+    /// or the edit of a transform.
     Output(Refusal),
 }
 
@@ -146,6 +155,13 @@ impl fmt::Display for PluginError {
             Self::UnknownCommand(id) => {
                 write!(formatter, "no plugin has registered the command {id:?}")
             }
+            Self::UnknownTransform(id) => {
+                write!(formatter, "no plugin has registered the transform {id:?}")
+            }
+            Self::SelectionTooLong(limit) => write!(
+                formatter,
+                "the selection does not fit in the plugin's message limit of {limit} bytes"
+            ),
             Self::Quarantined => formatter.write_str(QUARANTINED),
             Self::Output(refusal) => write!(formatter, "the plugin's output is wrong: {refusal}"),
             Self::Commit(refusal) => {
@@ -404,6 +420,8 @@ struct Active {
     /// `None` while it runs.
     program: Option<Box<dyn Program>>,
     commands: Vec<Command>,
+    /// The text transforms it registered.
+    transforms: Vec<Transform>,
     /// The services it registered.
     services: Vec<Service>,
     /// The events it subscribed to.
@@ -760,6 +778,7 @@ impl PluginHost {
         self.plugins[index].state = State::Active(Active {
             program: Some(program),
             commands: Vec::new(),
+            transforms: Vec::new(),
             services: Vec::new(),
             subscriptions: Vec::new(),
             document: None,
@@ -773,6 +792,11 @@ impl PluginHost {
         for (index, command) in transaction.commands {
             if let Some(active) = self.plugins[index].active_mut() {
                 active.commands.push(command);
+            }
+        }
+        for (index, transform) in transaction.transforms {
+            if let Some(active) = self.plugins[index].active_mut() {
+                active.transforms.push(transform);
             }
         }
         for (index, service) in transaction.services {
@@ -800,7 +824,14 @@ impl PluginHost {
             .with_grants(Arc::clone(&plugin.grants));
         match plugin.active() {
             Some(active) => {
-                call.with_own(&active.commands, &active.services, &active.subscriptions)
+                let Active {
+                    commands,
+                    transforms,
+                    services,
+                    subscriptions,
+                    ..
+                } = active;
+                call.with_own(commands, transforms, services, subscriptions)
             }
             None => call,
         }
@@ -815,6 +846,7 @@ impl PluginHost {
         function: Function,
         call: Call,
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
+        let transforms = matches!(function, Function::Invoke(invoke::TRANSFORM));
         self.running += 1;
         let host = std::mem::replace(self, Self::vacant());
         let (mut call, result, fuel) = program.call(function, call.with_host(host));
@@ -826,14 +858,28 @@ impl PluginHost {
             self.provider_fuel += fuel;
         }
         self.report_deprecated(index, call.deprecated());
-        let output = call.take_output();
+        let mut output = Ok(call.take_output());
+        if transforms && matches!(result, Ok(0)) {
+            let limits = self.plugins[index].limits;
+            // The host's work on the edit costs what is left, as in a request.
+            if self.plugins[index].manifest.kind == Kind::Wasm {
+                call.set_fuel(limits.fuel.saturating_sub(fuel));
+            }
+            output = output.and_then(|edit| match call.edit_output(&edit) {
+                Ok(()) => Ok(Vec::new()),
+                Err(_) if call.is_out_of_fuel() => {
+                    Err(PluginError::Limit(Limit::Fuel(limits.fuel)))
+                }
+                Err(refusal) => Err(PluginError::Output(refusal)),
+            });
+        }
         // A native plugin cannot be stopped, so its call fails now.
         let exhausted = call.exhausted();
         let (transaction, message) = call.finish();
         let result = match (result, exhausted) {
             (Err(Stop::Trap(reason)), _) => Err(PluginError::Trap(reason)),
             (Err(Stop::Limit(limit)), _) | (Ok(_), Some(limit)) => Err(PluginError::Limit(limit)),
-            (Ok(0), None) => Ok(output),
+            (Ok(0), None) => output,
             (Ok(status), None) => Err(PluginError::Failed {
                 status,
                 message: message.unwrap_or_default(),
@@ -915,7 +961,7 @@ impl PluginHost {
             unreachable!("the caller checked that the plugin can run");
         };
         let mut call = self.call(index, input, transaction);
-        if kind == invoke::SERVICE {
+        if kind == invoke::SERVICE || kind == invoke::TRANSFORM {
             call = call.with_output();
         }
         let (transaction, result) = self.run(index, &mut *program, Function::Invoke(kind), call);
@@ -956,11 +1002,16 @@ impl PluginHost {
         }
     }
 
-    /// The commands that the plugins have registered.
-    fn registered(&self) -> Vec<Command> {
+    /// The identifiers of the commands and transforms that the plugins have
+    /// registered.
+    fn registered(&self) -> Vec<String> {
         let active = self.plugins.iter().filter_map(Plugin::active);
         active
-            .flat_map(|active| active.commands.iter().cloned())
+            .flat_map(|active| {
+                let commands = active.commands.iter().map(|command| &command.id);
+                commands.chain(active.transforms.iter().map(|transform| &transform.id))
+            })
+            .cloned()
             .collect()
     }
 
@@ -1044,6 +1095,60 @@ impl PluginHost {
         };
         let input = input.write();
         let result = self.invoke(index, invoke::COMMAND, input, document, buffer);
+        self.stop_quarantined();
+        result
+    }
+
+    /// The text transforms that can run. Only a plugin that has started has
+    /// any: no trigger names one.
+    #[must_use]
+    pub fn transforms(&self) -> Vec<&Transform> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active.flat_map(|active| &active.transforms).collect()
+    }
+
+    /// Runs a text transform on the selection of the open document `buffer`.
+    /// Its edits are one undo step.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`]; the document is as it was.
+    pub fn run_transform(&mut self, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        let result = self.run_only_transform(id, buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`run_transform`](Self::run_transform) without the events that follow.
+    fn run_only_transform(&mut self, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        // Another window's host may have put its plugin in quarantine.
+        self.stop_quarantined();
+        let handles = &mut self.next_handle;
+        let mut plugins = self.plugins.iter_mut().enumerate();
+        let Some((index, limit, active)) = plugins.find_map(|(index, plugin)| {
+            let limit = plugin.limits.message;
+            let active = plugin.active_mut()?;
+            let registered = active.transforms.iter().any(|t| t.id == id);
+            registered.then_some((index, limit, active))
+        }) else {
+            return Err(PluginError::UnknownTransform(id.to_owned()));
+        };
+        let selected = buffer.selection().range();
+        // Before the text is copied.
+        if TransformInput::EMPTY_SIZE + id.len() + selected.len() > limit {
+            return Err(PluginError::SelectionTooLong(limit));
+        }
+        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let document = Document::new(handle, buffer);
+        let input = TransformInput {
+            document: handle,
+            revision: document.revision(),
+            start: selected.start as u64,
+            transform: id,
+            text: &buffer.storage().slice(selected),
+        };
+        let input = input.write();
+        let result = self.invoke(index, invoke::TRANSFORM, input, document, buffer);
         self.stop_quarantined();
         result
     }

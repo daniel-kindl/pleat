@@ -1,4 +1,4 @@
-use super::{Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk};
+use super::{Command, Edit, EditResult, Items, Range, Record, Replacement, TextChunk, Transform};
 use super::{edit_text_size, read_items, write_batch};
 use crate::Status;
 
@@ -102,6 +102,14 @@ fn the_written_records_are_the_golden_ones() {
         arguments: r#"{"mode":"upper"}"#,
     };
     assert_eq!(command.write(), golden!("command"));
+    let transform = Transform {
+        document: DOCUMENT,
+        revision: 7,
+        start: 4,
+        transform: "example.case.upper",
+        text: "héllo",
+    };
+    assert_eq!(transform.write(), golden!("transform"));
     // An empty span is (0, 0).
     let bare = Command {
         arguments: "",

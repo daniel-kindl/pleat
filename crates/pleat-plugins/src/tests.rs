@@ -273,7 +273,7 @@ fn a_plugin_whose_activation_fails_has_not_started() {
                 (other, _) => panic!("{other:?}"),
             }
             assert_eq!(host.stores_created(), stores);
-            assert_eq!(host.registered(), []);
+            assert_eq!(host.registered(), Vec::<String>::new());
             assert_eq!(host.diagnostics().len(), stores);
         }
     }
@@ -598,3 +598,4 @@ pub mod lifecycle;
 mod limits;
 mod quarantine;
 pub mod services;
+mod transforms;

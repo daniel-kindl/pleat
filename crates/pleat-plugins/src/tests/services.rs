@@ -402,6 +402,10 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
             + &edit(2, 'z')
             + &second.publish("example.aaaaa.said", "{}")
             + &second.subscribe("example.upper.said")
+            + &second.request(
+                PROVIDE,
+                r#"{"point":"transform","id":"example.aaaaa.mark","title":"Mark"}"#,
+            )
             + &end;
         second.event = "unreachable".to_owned();
         // It calls without a check, keeps the status and shows the message.
@@ -418,15 +422,17 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
             edit(1, 'x'),
             Status::PluginFailed.code()
         );
-        // Its next edit is on its own text, not on the provider's.
-        first.command += &edit(2, 'y');
+        // Its next edit is on its own text, not on the provider's, which begins
+        // with "z" already: there it would stage nothing.
+        first.command += &edit(2, 'z');
         let publish = first.publish("example.upper.said", "{}");
         first.command += &publish;
         let mut host = started(&[first.build(UPPER), second.build(A)]);
         let mut buffer = abc();
         assert_eq!(host.run_command("example.aaaaa.run", &mut buffer), Ok(()));
         assert_eq!(host.run_command(RUN, &mut buffer), Ok(()), "{end}");
-        assert_eq!(buffer.text(), "ybc", "{end}");
+        assert_eq!(buffer.text(), "zbc", "{end}");
+        assert_eq!(host.transforms().len(), 0);
         // One diagnostic: no event reached anybody.
         let problems = problems(&host);
         let [(A, Problem::Service(service, got))] = problems[..] else {
