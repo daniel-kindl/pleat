@@ -414,10 +414,18 @@ PNG and SVG files from the folder of the plugin or of the document. Its own slic
 Depends on: 11c2
 Tests first: the example `examples/rust-plugin`, a crate outside the workspace that forbids `unsafe`, builds as a WASM module and as a native library, and both do exactly what the samples in WAT and C do (AC-012). A test plugin keeps its state, reports its own errors and those of the host, and panics: nothing of that call happens, Pleat goes on, and later calls fail with the reason. The golden records read back, and `bad-span`, `bad-utf8` and `bad-empty-span` are refused, which 9b left to the SDK.
 Work: the crate `pleat-plugin-sdk` with the trait `Plugin`, the macro `plugin!`, and `Host` with `register_command`, `read_text` and `edit`; in `pleat-plugin-api` the readers of a plugin (command, text chunk, edit result) and its writers (range, edit). It replaces the hand-written `samples/uppercase.rs`. `scripts/check-api-deps.sh` checks that the SDK depends on `pleat-plugin-api` alone, `scripts/check-sdk.sh` lints the plugin crates outside the workspace.
-Limits: a plugin that panics, traps or uses up a limit in the middle of a call stays unusable until Pleat starts again, because its memory may be half changed. A host that starts such a plugin anew is a change of its own.
+Limits: a plugin that panics, traps or uses up a limit in the middle of a call does nothing more in that instance, because its memory may be half changed. 11d1 starts a WASM plugin anew.
 Not in 11d: the other extension points (11d2); templates and the build guide (11e), so AC-023 and AC-045 stay open.
 Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; the two scripts; every smoke case; the Windows gate on the notebook.
 Needs OK: a third exception for `unsafe`, for the imports, the exports and the entry table; the Rust target `wasm32-unknown-unknown` on the build machines (both given by the owner 2026-12-23).
+
+#### 11d1. A plugin that stopped starts anew (R-022)
+Depends on: 11d
+Tests first: a WASM plugin that traps or uses up a limit in a transform, a highlighter, a render, an event or a service answers its next call from a new instance, with everything registered once. An error that it returns keeps its instance. The third failure in ten minutes disables it and starts none. One that fails as it starts anew counts again and waits for its next trigger. Its service handles are stale, and `service_find` works again, also inside the same call. What it staged in its caller's call is gone, and the rest of that call holds. A plugin that requires it runs on.
+Work: the host drops the instance without `deactivate`, keeps the checked file of a WASM plugin that runs, and starts the plugin again when the user's action is over, or earlier if a service call needs it. The state that the plugin kept in memory is lost, and its panels are empty until the next render.
+Not in 11d1: native plugins. Pleat cannot load a library a second time (R-027), and the SDK's error is all that it sees of a panic there.
+Verification: `cargo test -p pleat-plugins`; the smoke case `plugin-restart` with the example of the SDK; the size gate; the Windows gate on the notebook.
+Needs OK: given by the owner 2026-12-23.
 
 #### 11d2. The SDK covers every extension point of API 0.1 (R-016, R-023)
 Highlighters, transforms, panels and surfaces, services, events, jobs, settings, `log` and `is_cancelled`, each with a conformance fixture (AC-016).

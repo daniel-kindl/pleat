@@ -10,6 +10,8 @@
 # cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
 # and so must the native one, uppercase.so or uppercase.dll:
 # cargo run -p pleat-plugins --example sample-native -- target/release/uppercase.so
+# and the example of the SDK, examples/rust-plugin, compiled to sdk.wasm:
+# scripts/build-example.sh target/release/sdk.wasm
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
 # target/release/pleat. The driver checks that GPUI uses the expected backend:
@@ -18,7 +20,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -693,6 +695,11 @@ awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-l
   tail -n +2 "$work/plugin-limit.txt"
 } >"$work/plugin-limit-expected.txt"
 run_case plugin-limit "$work/plugin-limit.txt" "$work/plugin-limit-expected.txt" "$here/../tests/smoke/plugin-limit.script"
+
+# A plugin that ran out of fuel starts anew (R-022): one of the SDK does
+# nothing more in its old instance, so without that the second command fails.
+awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-restart.txt"
+plugin=sdk.wasm run_case plugin-restart "$work/plugin-restart.txt" "$work/plugin-limit-expected.txt" "$here/../tests/smoke/plugin-limit.script"
 
 # A plugin that traps three times is disabled, the edits before and after it
 # stay, and it is still disabled after a restart, until it is no longer in the

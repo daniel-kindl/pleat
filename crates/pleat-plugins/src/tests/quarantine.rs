@@ -6,10 +6,13 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use pleat_kernel::Selection;
+
 use super::lifecycle::dependent;
 use super::{ACTIVATE, RUN, abc, module, module_text, named, named_files, trusted, wasm};
 use crate::{
-    DependencyProblem, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, Unavailable,
+    DependencyProblem, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, Trigger,
+    Unavailable,
 };
 
 const TRAP: &str = "(drop (call $edit (local.get $call))) unreachable";
@@ -125,14 +128,20 @@ fn only_failures_within_ten_minutes_count() {
 
 #[test]
 fn a_success_in_between_does_not_help() {
-    // Traps on every other call; its memory keeps the count.
-    let invoke = "(i32.store (i32.const 5000) (i32.add (i32.load (i32.const 5000)) (i32.const 1)))
-        (if (i32.and (i32.load (i32.const 5000)) (i32.const 1)) (then unreachable))
+    // Traps unless the selection is a backward one, whose anchor is not 0.
+    let invoke = "(drop (call $input_read (local.get $call) (i32.const 32)
+          (i32.const 5000) (i32.const 8) (i32.const 1000)))
+        (if (i64.eqz (i64.load (i32.const 5000))) (then unreachable))
         (i32.const 0)";
+    let mut backward = abc();
+    let selection = Selection::new(3, 0);
+    backward
+        .set_selection(selection)
+        .unwrap_or_else(|error| panic!("{error}"));
     let mut host = host(&[module(ACTIVATE, invoke)], &Quarantine::default());
     for _ in 0..2 {
         assert!(matches!(failure(&mut host, RUN), PluginError::Trap(_)));
-        assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+        assert_eq!(host.run_command(RUN, &mut backward), Ok(()));
     }
     assert!(matches!(failure(&mut host, RUN), PluginError::Trap(_)));
     assert_eq!(failure(&mut host, RUN), PluginError::Quarantined);
@@ -210,13 +219,17 @@ fn a_trap_as_the_plugin_stops_counts() {
         host.stop();
         assert_eq!(quarantine.unsaved().is_some(), closed == 3);
     }
-    // Stopping what quarantine disabled does not count again.
+    // Stopping what quarantine disabled does not count again. The instance
+    // that trapped is gone, but the one of another window has to stop.
     let both = [wasm(&module_text(ACTIVATE, "unreachable", TRAP))];
     let quarantine = Quarantine::default();
-    let mut host = host(&both, &quarantine);
+    let (mut one, mut host) = (host(&both, &quarantine), host(&both, &quarantine));
+    host.trigger(Trigger::Command(RUN), &mut abc());
     for _ in 0..3 {
-        failure(&mut host, RUN);
+        failure(&mut one, RUN);
     }
+    assert_eq!(problems(&one), [("example.upper", &Problem::Quarantined)]);
+    assert_eq!(failure(&mut host, RUN), PluginError::Quarantined);
     let found = problems(&host);
     assert_eq!(found.len(), 2, "{found:?}");
     assert_eq!(found[0].1, &Problem::Quarantined);

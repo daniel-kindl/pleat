@@ -460,6 +460,37 @@ fn the_edit_of_a_provider_makes_a_tree_old() {
     assert_eq!((buffer.text().as_str(), tree(&host, VIEW)), ("abc", None));
 }
 
+/// A provider shows the text and then traps, so its tree is gone and cannot
+/// make its caller's edit fail.
+#[test]
+fn the_tree_of_an_instance_that_stopped_does_not_count() {
+    let length = word("view").len();
+    let mut provider = Code::default();
+    let view = input(
+        "surface",
+        "example.aaaaa.aview",
+        r#","document_bound":true"#,
+    );
+    provider.activate = provider.provide(SERVICE, "1.0.0") + &provider.surface(VIEW_HANDLE, &view);
+    provider.bytes(TREE, &word("view"));
+    provider.command = bind(TREE) + &aim(TREE, VIEW_HANDLE);
+    provider.service = format!(
+        "(if (i64.ne (i64.load (i32.const 7000)) (i64.const 0)) (then unreachable))
+         (i64.store (i32.const 7000) (i64.const 1)) {} {OK}",
+        update(TREE, length)
+    );
+    let mut code = Code::default();
+    let call = code.use_service(SERVICE);
+    code.command = KNOW.to_owned() + &call + &ignore(&code.use_service(SERVICE)) + &edit(1, 'x');
+    let mut host = started(&[code.build(UPPER), provider.build(A)]);
+    let mut buffer = abc();
+    assert_eq!(host.run_command("example.aaaaa.run", &mut buffer), Ok(()));
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert_eq!(buffer.text(), "xbc");
+    assert_eq!(tree(&host, "example.aaaaa.aview"), None);
+    assert_eq!(host.stores_created(), 3);
+}
+
 /// A provider shows "one", then fails after it showed "two".
 #[test]
 fn a_provider_that_fails_leaves_the_tree_before_it() {
@@ -502,6 +533,7 @@ fn a_call_that_fails_leaves_the_tree_before_it() {
         let mut buffer = abc();
         assert!(host.run_command(RUN, &mut buffer).is_err());
         assert!(open(&mut host, PANEL, &mut buffer).is_err());
+        // After a trap, the plugin starts anew and shows "old" again.
         assert_eq!(tree(&host, PANEL), Some(&shown(None, "old")));
         // Traps of a render count too.
         assert!(open(&mut host, PANEL, &mut buffer).is_err());

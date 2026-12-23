@@ -53,7 +53,9 @@ impl PluginHost {
             }
             let services = match &plugin.state {
                 State::Active(active) => &active.services,
-                State::Ready(_) | State::Failed(_) if plugin.answers(Trigger::Service(id)) => {
+                State::Ready(_) | State::Failed(_)
+                    if plugin.starts_anew || plugin.answers(Trigger::Service(id)) =>
+                {
                     &plugin.manifest.services
                 }
                 _ => continue,

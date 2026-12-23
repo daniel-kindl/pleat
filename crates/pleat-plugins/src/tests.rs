@@ -604,6 +604,7 @@ pub mod lifecycle;
 mod limits;
 mod lines;
 mod quarantine;
+mod restart;
 pub mod services;
 mod surfaces;
 mod transforms;

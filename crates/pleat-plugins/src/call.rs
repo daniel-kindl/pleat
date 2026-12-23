@@ -91,6 +91,9 @@ pub struct Transaction {
     rendering: Option<Rendering>,
 }
 
+/// The owner of an effect whose plugin's instance is gone: no index of one.
+const NOBODY: usize = usize::MAX;
+
 /// What a [`Transaction`] held at one time. Effects are only added, so their
 /// number is enough.
 pub struct Savepoint {
@@ -133,7 +136,8 @@ impl Transaction {
     pub fn check_trees(&self) -> Result<(), Refusal> {
         let revision = self.document.as_ref().map_or(0, Document::revision);
         let mut last = HashSet::new();
-        for (_, tree) in self.trees.iter().rev() {
+        let shown = self.trees.iter().filter(|(owner, _)| *owner != NOBODY);
+        for (_, tree) in shown.rev() {
             let old = tree.revision != 0 && tree.revision != revision;
             if last.insert(tree.surface) && old {
                 return Err(Refusal::new(
@@ -177,6 +181,28 @@ impl Transaction {
         self.subscriptions.truncate(savepoint.subscriptions);
         self.events.truncate(savepoint.events);
         self.events_size = savepoint.events_size;
+    }
+
+    /// Takes what the plugin `index` registered and showed from it, as its
+    /// instance is gone. The number of effects stays, for the savepoints.
+    pub fn disown(&mut self, index: usize) {
+        let commands = self.commands.iter_mut().map(|(owner, _)| owner);
+        let transforms = self.transforms.iter_mut().map(|(owner, _)| owner);
+        let highlighters = self.highlighters.iter_mut().map(|(owner, _)| owner);
+        let surfaces = self.surfaces.iter_mut().map(|(owner, _)| owner);
+        let trees = self.trees.iter_mut().map(|(owner, _)| owner);
+        let services = self.services.iter_mut().map(|(owner, _)| owner);
+        let subscriptions = self.subscriptions.iter_mut().map(|(owner, _)| owner);
+        let owners = commands
+            .chain(transforms)
+            .chain(highlighters)
+            .chain(surfaces)
+            .chain(trees)
+            .chain(services)
+            .chain(subscriptions);
+        for owner in owners.filter(|owner| **owner == index) {
+            *owner = NOBODY;
+        }
     }
 
     /// Gives the document the handle that another plugin has of it, if any,
@@ -1227,12 +1253,12 @@ impl Call {
         } = &self.transaction;
         let known = self.registered.iter();
         let mut known = known
-            .chain(commands.iter().map(|(_, command)| &command.id))
-            .chain(transforms.iter().map(|(_, transform)| &transform.id))
-            .chain(highlighters.iter().map(|(_, highlighter)| &highlighter.id))
-            .chain(surfaces.iter().map(|(_, surface)| &surface.id))
+            .chain(owned(commands).map(|command| &command.id))
+            .chain(owned(transforms).map(|transform| &transform.id))
+            .chain(owned(highlighters).map(|highlighter| &highlighter.id))
+            .chain(owned(surfaces).map(|surface| &surface.id))
             .chain(self.services.iter().map(|service| &service.id))
-            .chain(services.iter().map(|(_, service)| &service.id));
+            .chain(owned(services).map(|service| &service.id));
         if known.any(|known| known == id) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
@@ -1379,6 +1405,12 @@ fn check_styles(styles: &[String]) -> Answer<()> {
         Status::LimitExceeded,
         format!("there are more than {MAX_STYLES} styles"),
     ))
+}
+
+/// The effects whose plugin's instance is still there.
+fn owned<T>(staged: &[(usize, T)]) -> impl Iterator<Item = &T> {
+    let staged = staged.iter().filter(|(owner, _)| *owner != NOBODY);
+    staged.map(|(_, effect)| effect)
 }
 
 /// What of `staged` belongs to `plugin`.

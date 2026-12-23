@@ -346,8 +346,12 @@ fn a_plugin_of_the_sdk_keeps_state_and_reports_errors() {
             assert_eq!(error, failed(Status::PluginFailed, message));
         } else {
             assert!(matches!(error, Err(PluginError::Trap(_))), "{error:?}");
+            // A new instance took its place, which counts from the start.
+            assert_eq!(run("run"), (Ok(()), "121abc".to_owned()));
+            continue;
         }
-        // It may be half changed, so it does nothing more.
+        // It may be half changed, and Pleat cannot load a library anew (R-027),
+        // so it does nothing more.
         let message =
             "the plugin stopped in the middle of an earlier call: restart Pleat to use it";
         let error = failed(Status::PluginFailed, message);
