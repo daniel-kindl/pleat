@@ -397,7 +397,9 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
     ] {
         let mut second = providing(A);
         second.command = KNOW.to_owned();
-        second.service = edit(2, 'y')
+        // It inserts, so the caller's next edit does not hide its text.
+        second.service = "(i64.store (i32.const 176) (i64.const 0))".to_owned()
+            + &edit(2, 'z')
             + &second.publish("example.aaaaa.said", "{}")
             + &second.subscribe("example.upper.said")
             + &end;
@@ -691,6 +693,15 @@ fn a_plugin_that_stops_is_not_called_again() {
     assert_eq!(problems(&host), [(A, &inner), (B, &stop)]);
 }
 
+/// The plugins that a diagnostic says did not start.
+fn failed_starts(host: &PluginHost) -> Vec<&str> {
+    let problems = problems(host).into_iter();
+    problems
+        .filter(|(_, problem)| matches!(problem, Problem::Start(_)))
+        .map(|(plugin, _)| plugin)
+        .collect()
+}
+
 /// The caller tries four times in one call, so nothing stops in between.
 #[test]
 fn a_plugin_in_quarantine_does_not_start_inside_a_call() {
@@ -708,6 +719,8 @@ fn a_plugin_in_quarantine_does_not_start_inside_a_call() {
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
     // The caller, and three times the one that traps.
     assert_eq!(host.stores_created(), 4);
+    // The fourth time, only the one that requires it failed to start.
+    assert_eq!(failed_starts(&host), [A, B, A, B, A, B, B]);
 
     // It runs already, traps in its service, and then something needs it.
     let mut code = Code::default();
@@ -730,11 +743,8 @@ fn a_plugin_in_quarantine_does_not_start_inside_a_call() {
     let error = Err(failed(Status::PluginFailed, ""));
     assert_eq!(host.run_command(RUN, &mut abc()), error);
     assert_eq!(host.stores_created(), 3);
-    let quarantined = problems(&host);
-    let quarantined = quarantined
-        .iter()
-        .filter(|(_, p)| **p == Problem::Quarantined);
-    assert_eq!(quarantined.count(), 1);
+    // The ones that ran did not fail to start.
+    assert_eq!(failed_starts(&host), ["example.ccccc"]);
 }
 
 #[test]
