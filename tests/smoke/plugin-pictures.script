@@ -10,6 +10,8 @@ wait-for-panel words.svg: neither a PNG nor an SVG file
 expect-panel icons/small.png 40x20 | drawn.svg 200x50 | wide.png 263x50 | icons/small.png: not found
 # The ones in a row share its width.
 expect-panel drawn.svg 110x27 | wide.png 145x27
+# A label wraps, and the icon beside it keeps its size.
+expect-panel wide.png 145x27 | icons/small.png 40x20 | a label that is longer than the panel is wide, so that it has to wrap beside the icon
 # In a narrow window they keep their proportions.
 resize 400 600
 wait-for-panel drawn.svg 183x46

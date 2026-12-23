@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use gpui::{Context, RenderImage, SharedString, Task};
@@ -21,7 +21,44 @@ const MOST_BYTES: usize = 64 * 1024 * 1024;
 
 /// One image at a time is loaded, whatever the number of windows: a decoder
 /// takes a lot of memory. The panels take turns.
-static LOADING: Mutex<()> = Mutex::new(());
+static LOADING: Queue = Queue::new();
+
+/// Gives the turns in the order in which they were asked for. A mutex alone
+/// may give the next turn to the thread that just had one, again and again.
+struct Queue {
+    /// The number of the next turn to give out, and of the one that runs.
+    turns: Mutex<(u64, u64)>,
+    ended: Condvar,
+}
+
+impl Queue {
+    const fn new() -> Self {
+        Self {
+            turns: Mutex::new((0, 0)),
+            ended: Condvar::new(),
+        }
+    }
+
+    /// Waits for all the turns before this one. It ends when it is dropped.
+    fn turn(&self) -> Turn<'_> {
+        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        let mine = turns.0;
+        turns.0 += 1;
+        let waiting = self.ended.wait_while(turns, |turns| turns.1 != mine);
+        drop(waiting.unwrap_or_else(PoisonError::into_inner));
+        Turn(self)
+    }
+}
+
+struct Turn<'a>(&'a Queue);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let turns = self.0.turns.lock();
+        turns.unwrap_or_else(PoisonError::into_inner).1 += 1;
+        self.0.ended.notify_all();
+    }
+}
 
 /// The folder that the path of an image begins at, and the path.
 type Name = (ImageFolder, String);
@@ -125,9 +162,9 @@ fn load_all(
     sender: &async_channel::Sender<(Name, Shown)>,
 ) {
     let program = std::env::current_exe();
-    let mut bytes = 0;
+    let mut room = Room(MOST_BYTES);
     for (name, folder) in wanted {
-        let _one = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = LOADING.turn();
         if sender.is_closed() {
             return;
         }
@@ -136,10 +173,7 @@ fn load_all(
             Err(error) => Err(format!("cannot find the program: {error}")),
         };
         let shown = match picture {
-            Ok(picture) => {
-                bytes += picture.frame.buffer().as_raw().len();
-                picture_or_text(picture, &name.1, bytes)
-            }
+            Ok(picture) => room.take(picture, &name.1),
             Err(reason) => Shown::Text(failure(&name.1, &reason)),
         };
         if sender.send_blocking((name, shown)).is_err() {
@@ -148,17 +182,23 @@ fn load_all(
     }
 }
 
-/// The picture, unless it is one too much: `bytes` have the pixels up to it.
-fn picture_or_text(picture: Picture, path: &str, bytes: usize) -> Shown {
-    if bytes > MOST_BYTES {
-        return Shown::Text(failure(path, "too large with the other images"));
+/// The bytes that the pixels of a panel's next images may have.
+struct Room(usize);
+
+impl Room {
+    /// The picture, or why it is not shown, when there is no room for it.
+    fn take(&mut self, picture: Picture, path: &str) -> Shown {
+        let Picture {
+            frame,
+            width,
+            height,
+        } = picture;
+        let Some(rest) = self.0.checked_sub(frame.buffer().as_raw().len()) else {
+            return Shown::Text(failure(path, "too large with the other images"));
+        };
+        self.0 = rest;
+        Shown::Picture(Arc::new(RenderImage::new(vec![frame])), width, height)
     }
-    let Picture {
-        frame,
-        width,
-        height,
-    } = picture;
-    Shown::Picture(Arc::new(RenderImage::new(vec![frame])), width, height)
 }
 
 /// What to show in the place of the image. Both parts may have a text of the
@@ -169,12 +209,13 @@ fn failure(path: &str, reason: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, PoisonError};
+    use std::thread;
+
     use pleat_images::{Frame, Picture, RgbaImage};
     use pleat_plugins::{ImageFolder, Node, NodeKind};
 
-    use super::{
-        Folders, MOST_BYTES, MOST_PICTURES, Shown, begin, failure, names, picture_or_text,
-    };
+    use super::{Folders, MOST_BYTES, MOST_PICTURES, Queue, Room, Shown, begin, failure, names};
 
     #[test]
     fn each_image_is_loaded_once() {
@@ -234,15 +275,54 @@ mod tests {
 
     #[test]
     fn the_images_of_a_panel_have_limited_pixels() {
-        for (bytes, fits) in [(MOST_BYTES, true), (MOST_BYTES + 1, false)] {
+        let mut room = Room(MOST_BYTES);
+        // 4 bytes for a pixel. The first two leave 4 bytes, and what is too
+        // large takes nothing of them.
+        let sizes = [
+            (4096, 4095, true),
+            (4095, 1, true),
+            (2, 1, false),
+            (1, 1, true),
+            (1, 1, false),
+        ];
+        for (index, (width, height, fits)) in sizes.into_iter().enumerate() {
             let picture = Picture {
-                frame: Frame::new(RgbaImage::new(1, 1)),
+                frame: Frame::new(RgbaImage::new(width, height)),
                 width: 1.,
                 height: 1.,
             };
-            let shown = picture_or_text(picture, "a.png", bytes);
-            assert_eq!(matches!(shown, Shown::Picture(..)), fits, "{bytes}");
+            let shown = room.take(picture, "a.png");
+            assert_eq!(matches!(shown, Shown::Picture(..)), fits, "{index}");
         }
+    }
+
+    #[test]
+    fn panels_take_turns() {
+        let queue = Queue::new();
+        let order = Mutex::new(Vec::new());
+        let note = |who| {
+            let mut order = order.lock().unwrap_or_else(PoisonError::into_inner);
+            order.push(who);
+        };
+        let asked = || {
+            let turns = queue.turns.lock();
+            turns.unwrap_or_else(PoisonError::into_inner).0
+        };
+        thread::scope(|scope| {
+            let first = queue.turn();
+            scope.spawn(|| {
+                let _turn = queue.turn();
+                note("another panel");
+            });
+            while asked() < 2 {
+                thread::yield_now();
+            }
+            drop(first);
+            let _turn = queue.turn();
+            note("the same panel");
+        });
+        let order = order.into_inner().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(order, ["another panel", "the same panel"]);
     }
 
     #[test]

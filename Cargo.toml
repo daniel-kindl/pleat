@@ -39,6 +39,8 @@ strip = true
 
 # Only the decoder of images uses these, one image at a time in a process of
 # its own (plan increment 11c3), so their size counts more than their speed.
+# GPUI also uses some of them, for paths and SVG files that it draws itself.
+# Pleat has it draw neither. Look at this again when that changes.
 # GPUI has the formats on that Pleat never reads: JPEG, WebP and GIF.
 [profile.release.package.resvg]
 opt-level = "z"
