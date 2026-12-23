@@ -131,6 +131,9 @@ fn a_highlighter_answers_with_the_spans_of_a_revision() {
         let first = if revision == 0 { "H" } else { "h" };
         assert_eq!(buffer.replace(0..1, first), Ok(()));
     }
+    // They may reach outside the range, as a long comment does.
+    let part = host.highlight(SYNTAX, "rust", 4..5, &mut buffer);
+    assert_eq!(part.map(|h| h.spans), Ok(expected));
     // No spans is an answer too.
     let mut host = started(&[highlights(&answer(&[])).build(UPPER)]);
     let none = Highlights {
@@ -382,6 +385,21 @@ fn a_highlighter_is_registered_once_and_goes_with_its_plugin() {
         code.command = register(&mut code, id);
         let mut host = started(&[code.build(UPPER)]);
         assert_eq!(host.run_command(RUN, &mut abc()), Err(failed(status)));
+        assert_eq!(host.highlighters().len(), 1);
+    }
+    // The name of its transform, and of its service.
+    for rest in [
+        r#""point":"transform","title":"T""#,
+        r#""point":"service","version":"1.0.0""#,
+    ] {
+        let mut code = highlights("");
+        let first = format!(r#"{{"id":"example.upper.new",{rest}}}"#);
+        let first = code.request(REGISTER, &first);
+        code.activate += &first;
+        code.command = register(&mut code, "example.upper.new");
+        let mut host = started(&[code.build(UPPER)]);
+        let taken = Err(failed(Status::InvalidArgument));
+        assert_eq!(host.run_command(RUN, &mut abc()), taken, "{rest}");
         assert_eq!(host.highlighters().len(), 1);
     }
     // Twice in one call: neither stays.
