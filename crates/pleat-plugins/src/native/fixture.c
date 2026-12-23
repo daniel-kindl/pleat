@@ -129,6 +129,51 @@ static pleat_status publish(pleat_handle call) {
                        sizeof(input) - 1, &length);
 }
 
+/* Modes 44 and 45 are the ends of a chain of service calls. */
+static pleat_status provide(pleat_handle call) {
+  static const uint8_t input[] =
+      "{\"point\":\"service\",\"id\":\"example.upper.echo\","
+      "\"version\":\"1.0.0\"}";
+  uint32_t length;
+  return host->request(call, PLEAT_REQUEST_REGISTER, input, sizeof(input) - 1,
+                       &length);
+}
+
+/* Answers with the input of the call. */
+static pleat_status reflect(pleat_handle call) {
+  uint8_t input[256];
+  uint32_t length = 0;
+  host->input_read(call, 0, input, sizeof(input), &length);
+  return host->output_write(call, input, length);
+}
+
+/* Finds and calls a service, and returns the result as an error message. */
+static pleat_status ask_service(pleat_handle call) {
+  static const uint8_t find[] =
+      "{\"service\":\"example.aaaaa.echo\",\"version\":\"^1\"}";
+  uint8_t ask[] = "{\"handle\":\"0000000000000000\","
+                  "\"method\":\"ask\",\"params\":{\"n\":1.50}}";
+  uint8_t result[256];
+  uint32_t length = 0;
+  pleat_status status = host->request(call, PLEAT_REQUEST_SERVICE_FIND, find,
+                                      sizeof(find) - 1, &length);
+  if (status != PLEAT_OK) {
+    return status;
+  }
+  host->result_read(call, 0, result, sizeof(result), &length);
+  for (int i = 11; i < 27; i++) {
+    ask[i] = result[i];
+  }
+  status = host->request(call, PLEAT_REQUEST_SERVICE_CALL, ask,
+                         sizeof(ask) - 1, &length);
+  if (status != PLEAT_OK) {
+    return status;
+  }
+  host->result_read(call, 0, result, sizeof(result), &length);
+  host->error_set(call, result, length);
+  return 1;
+}
+
 /* Returns the input of the call as its error message. */
 static pleat_status echo(pleat_handle call) {
   uint8_t input[256];
@@ -147,6 +192,12 @@ static pleat_status fixture_activate(pleat_handle call) {
   }
   if (mode() == 43) {
     pleat_status status = subscribe(call);
+    if (status != PLEAT_OK) {
+      return status;
+    }
+  }
+  if (mode() == 44) {
+    pleat_status status = provide(call);
     if (status != PLEAT_OK) {
       return status;
     }
@@ -227,6 +278,10 @@ static pleat_status fixture_invoke(pleat_handle call, uint32_t kind,
     return publish(call);
   case 43:
     return kind == PLEAT_INVOKE_EVENT ? echo(call) : 1;
+  case 44:
+    return kind == PLEAT_INVOKE_SERVICE ? reflect(call) : 1;
+  case 45:
+    return ask_service(call);
   default:
     return invoke(call, kind, input_length);
   }

@@ -229,14 +229,14 @@ struct Loaded {
 }
 
 impl Program for Loaded {
-    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>) {
+    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>, u64) {
         let handle = call.handle();
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);
         self.store.data_mut().usage.exhausted = None;
         let fuel = self.store.data().usage.limits.fuel;
         if let Err(error) = self.store.set_fuel(fuel) {
-            return (call, Err(Stop::Trap(error.to_string())));
+            return (call, Err(Stop::Trap(error.to_string())), 0);
         }
         self.store.data_mut().call = Some(call);
         let result = match function {
@@ -256,7 +256,8 @@ impl Program for Loaded {
             };
             limit.map_or_else(|| Stop::Trap(error.to_string()), Stop::Limit)
         });
-        (call, result)
+        let used = fuel - self.store.get_fuel().unwrap_or(0).min(fuel);
+        (call, result, used)
     }
 }
 
@@ -279,25 +280,19 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
                 },
             ),
         ),
-        (
-            "output_write",
-            Func::wrap(
-                &mut *store,
-                |mut caller: Caller<'_, State>, call: u64, at: u32, length: u32| {
-                    with_bytes(&mut caller, at, length, |running, _| {
-                        running.output_write(call)
-                    })
-                },
-            ),
-        ),
+        ("output_write", Func::wrap(&mut *store, output_write)),
         (
             "error_set",
             Func::wrap(
                 &mut *store,
                 |mut caller: Caller<'_, State>, call: u64, at: u32, length: u32| {
-                    with_bytes(&mut caller, at, length, |running, message| {
-                        running.error_set(call, message)
-                    })
+                    with_bytes(
+                        &mut caller,
+                        at,
+                        length,
+                        MAX_ERROR_LENGTH,
+                        |running, message| running.error_set(call, message),
+                    )
                 },
             ),
         ),
@@ -337,9 +332,13 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
             Func::wrap(
                 &mut *store,
                 |mut caller: Caller<'_, State>, call: u64, level: u32, at: u32, length: u32| {
-                    with_bytes(&mut caller, at, length, |running, message| {
-                        running.log(call, level, message)
-                    })
+                    with_bytes(
+                        &mut caller,
+                        at,
+                        length,
+                        MAX_LOG_LENGTH,
+                        |running, message| running.log(call, level, message),
+                    )
                 },
             ),
         ),
@@ -361,6 +360,19 @@ fn host_functions(store: &mut Store<State>) -> [(&'static str, Func); 8] {
             ),
         ),
     ]
+}
+
+/// `output_write`.
+fn output_write(
+    mut caller: Caller<'_, State>,
+    call: u64,
+    at: u32,
+    length: u32,
+) -> Result<i32, Error> {
+    let most = caller.data().usage.limits.message;
+    with_bytes(&mut caller, at, length, most, |running, data| {
+        running.output_write(call, data)
+    })
 }
 
 /// `request`. An exhausted limit traps the plugin (section 8.8).
@@ -437,20 +449,26 @@ fn copy(bytes: &[u8], buffer: &mut [u8]) -> usize {
     length
 }
 
-/// Runs `take` on bytes of the plugin's memory.
+/// Runs `take` on bytes of the plugin's memory, of which it reads at most
+/// `most`. An exhausted limit traps the plugin (section 8.8).
 fn with_bytes(
     caller: &mut Caller<'_, State>,
     at: u32,
     length: u32,
+    most: usize,
     take: impl FnOnce(&mut Call, &[u8]) -> Answer<()>,
 ) -> Result<i32, Error> {
-    // The host reads no more of an error or a log message.
-    let read = MAX_ERROR_LENGTH.max(MAX_LOG_LENGTH).min(length as usize);
+    let read = most.min(length as usize);
     charge(caller, FUEL_PER_CALL + fuel_for(read as u64))?;
     let (memory, state) = split(caller);
-    Ok(code(running(&mut state.call).and_then(|running| {
-        take(running, &memory[region(memory, at, length)?])
-    })))
+    let answer = running(&mut state.call)
+        .and_then(|running| take(running, &memory[region(memory, at, length)?]));
+    match (&state.call, answer) {
+        (Some(call), Err(refusal)) if call.exhausted().is_some() => {
+            Err(Error::new(refusal.to_string()))
+        }
+        (_, answer) => Ok(code(answer)),
+    }
 }
 
 /// Takes `cost` from the plugin's fuel, or traps it if it has too little

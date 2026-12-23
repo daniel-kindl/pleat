@@ -27,9 +27,11 @@
 //! user enables it again ([`Quarantine`], R-022).
 //!
 //! Plugins that do not know each other exchange events (R-018). What a call
-//! publishes is delivered after it succeeded, before the host returns.
+//! publishes is delivered after it succeeded, before the host returns. They
+//! also call each other's services, inside the caller's call and transaction:
+//! the host moves into each running call, so a call can run another plugin.
 //!
-//! Not here yet: cancellation, services, jobs, settings and the extension
+//! Not here yet: cancellation, jobs, settings and the extension
 //! points other than commands (plan increments 10 to 12).
 
 mod call;
@@ -41,6 +43,7 @@ mod manifest;
 mod native;
 mod quarantine;
 mod section;
+mod services;
 mod trust;
 mod versions;
 mod wasm;
@@ -56,6 +59,7 @@ use pleat_plugin_api::{Command as CommandInput, invoke};
 use call::{Call, Document, Event, Transaction, wrapped_room};
 use graph::Graph;
 use section::Target;
+use services::ServiceHandle;
 use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
@@ -105,6 +109,8 @@ pub enum PluginError {
     Quarantined,
     /// The plugin's edits could not be made.
     Commit(Refusal),
+    /// The output of a service is not a JSON object as the ABI allows it.
+    Output(Refusal),
 }
 
 impl PluginError {
@@ -141,6 +147,7 @@ impl fmt::Display for PluginError {
                 write!(formatter, "no plugin has registered the command {id:?}")
             }
             Self::Quarantined => formatter.write_str(QUARANTINED),
+            Self::Output(refusal) => write!(formatter, "the plugin's output is wrong: {refusal}"),
             Self::Commit(refusal) => {
                 write!(formatter, "the plugin's edits could not be made: {refusal}")
             }
@@ -170,8 +177,8 @@ trait Runtime {
 /// The loaded code of one plugin.
 trait Program {
     /// Calls a function of the plugin. Gives the call back, and the status
-    /// the function returned, or why it did not return.
-    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>);
+    /// the function returned, or why it did not return, and the fuel it used.
+    fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>, u64);
 }
 
 /// Why a plugin function did not return.
@@ -302,6 +309,8 @@ pub enum Problem {
     /// It did not get the event with this name, whose payload is longer than
     /// its message limit allows.
     EventTooLong(String),
+    /// It failed when another plugin called the service with this name.
+    Service(String, PluginError),
     /// It published this event, but too many followed from one action, so
     /// Pleat dropped this one and the ones after it.
     TooManyEvents(String),
@@ -332,6 +341,12 @@ impl fmt::Display for Problem {
                 write!(
                     formatter,
                     "the plugin failed on the event {name:?}: {error}"
+                )
+            }
+            Self::Service(name, error) => {
+                write!(
+                    formatter,
+                    "the plugin failed as the service {name:?}: {error}"
                 )
             }
             Self::EventTooLong(name) => write!(
@@ -387,6 +402,8 @@ struct Active {
     /// `None` while it runs.
     program: Option<Box<dyn Program>>,
     commands: Vec<Command>,
+    /// The services it registered.
+    services: Vec<Service>,
     /// The events it subscribed to.
     subscriptions: Vec<String>,
     /// Its handle of the open document, once it received one.
@@ -435,6 +452,13 @@ pub struct PluginHost {
     /// The published events that have not been delivered, each with the index
     /// of its publisher.
     events: VecDeque<(usize, Event)>,
+    service_handles: Vec<ServiceHandle>,
+    /// How many calls of plugins run inside each other, and how many of those
+    /// are of services.
+    running: usize,
+    service_calls: usize,
+    /// The fuel that calls inside other ones used since the last action.
+    provider_fuel: u64,
     /// The next handle. Each is used once, so a stale one never comes back
     /// and no plugin gets another one's.
     next_handle: u64,
@@ -557,6 +581,10 @@ impl PluginHost {
             diagnostics,
             quarantine: quarantine.clone(),
             events: VecDeque::new(),
+            service_handles: Vec::new(),
+            running: 0,
+            service_calls: 0,
+            provider_fuel: 0,
             next_handle: 1,
         }
     }
@@ -573,6 +601,10 @@ impl PluginHost {
             diagnostics: Vec::new(),
             quarantine: Quarantine::default(),
             events: VecDeque::new(),
+            service_handles: Vec::new(),
+            running: 0,
+            service_calls: 0,
+            provider_fuel: 0,
             next_handle: 1,
         }
     }
@@ -673,7 +705,11 @@ impl PluginHost {
     }
 
     /// Stops the plugins that are in quarantine and have not been stopped.
+    /// Not while a plugin runs: it may be the one to stop, or require it.
     fn stop_quarantined(&mut self) {
+        if self.running > 0 {
+            return;
+        }
         for index in self.order.clone() {
             let plugin = &self.plugins[index];
             let stopped = matches!(plugin.state, State::Off);
@@ -698,80 +734,106 @@ impl PluginHost {
         };
         plugin.deprecated.clear();
         let ready = std::mem::replace(&mut plugin.state, State::Starting);
-        let call = self.call(index, Vec::new(), None);
-        match self.run(index, &mut *program, Function::Activate, call) {
-            Ok(transaction) => {
-                self.plugins[index].state = State::Active(Active {
-                    program: Some(program),
-                    commands: transaction.commands,
-                    subscriptions: transaction.subscriptions,
-                    document: None,
-                });
-                self.queue(index, transaction.events);
-                Ok(())
-            }
-            Err(error) => {
-                self.plugins[index].state = ready;
-                Err(error)
+        let call = self.call(index, Vec::new(), Transaction::default());
+        let (transaction, result) = self.run(index, &mut *program, Function::Activate, call);
+        if let Err(error) = result {
+            self.plugins[index].state = ready;
+            self.service_handles.retain(|h| h.holder != index);
+            return Err(error);
+        }
+        self.plugins[index].state = State::Active(Active {
+            program: Some(program),
+            commands: Vec::new(),
+            services: Vec::new(),
+            subscriptions: Vec::new(),
+            document: None,
+        });
+        self.commit(transaction);
+        Ok(())
+    }
+
+    /// Gives each plugin what it staged, but for the document's edits.
+    fn commit(&mut self, transaction: Transaction) {
+        for (index, command) in transaction.commands {
+            if let Some(active) = self.plugins[index].active_mut() {
+                active.commands.push(command);
             }
         }
+        for (index, service) in transaction.services {
+            if let Some(active) = self.plugins[index].active_mut() {
+                active.services.push(service);
+            }
+        }
+        for (index, event) in transaction.subscriptions {
+            if let Some(active) = self.plugins[index].active_mut() {
+                active.subscriptions.push(event);
+            }
+        }
+        self.events.extend(transaction.events);
     }
 
     /// A call of a plugin, which sees what the plugins have registered.
-    fn call(&mut self, index: usize, input: Vec<u8>, document: Option<Document>) -> Call {
+    fn call(&mut self, index: usize, input: Vec<u8>, transaction: Transaction) -> Call {
         let handle = next(&mut self.next_handle);
         let plugin = &self.plugins[index];
         let manifest = Arc::clone(&plugin.manifest);
-        let call = Call::new(handle, manifest, self.registered(), input, document)
+        let call = Call::new(handle, manifest, self.registered(), input, None)
+            .continuing(index, transaction)
             .with_api(self.api)
             .with_message_limit(plugin.limits.message)
             .with_grants(Arc::clone(&plugin.grants));
         match plugin.active() {
-            Some(active) => call.with_own(&active.commands, &active.subscriptions),
+            Some(active) => {
+                call.with_own(&active.commands, &active.services, &active.subscriptions)
+            }
             None => call,
         }
     }
 
-    /// Runs one call and returns its staged effects if it succeeded.
+    /// Runs one call and returns its staged effects, which count only if it
+    /// succeeded, and its output.
     fn run(
         &mut self,
         index: usize,
         program: &mut dyn Program,
         function: Function,
         call: Call,
-    ) -> Result<Transaction, PluginError> {
+    ) -> (Transaction, Result<Vec<u8>, PluginError>) {
+        self.running += 1;
         let host = std::mem::replace(self, Self::vacant());
-        let (mut call, result) = program.call(function, call.with_host(host));
+        let (mut call, result, fuel) = program.call(function, call.with_host(host));
         if let Some(host) = call.take_host() {
             *self = host;
         }
-        self.report_deprecated(index, call.deprecated());
-        let status = result.map_err(|stop| match stop {
-            Stop::Trap(reason) => PluginError::Trap(reason),
-            Stop::Limit(limit) => PluginError::Limit(limit),
-        })?;
-        // A native plugin cannot be stopped, so its call fails now.
-        if let Some(limit) = call.exhausted() {
-            return Err(PluginError::Limit(limit));
+        self.running -= 1;
+        if self.running > 0 {
+            self.provider_fuel += fuel;
         }
+        self.report_deprecated(index, call.deprecated());
+        let output = call.take_output();
+        // A native plugin cannot be stopped, so its call fails now.
+        let exhausted = call.exhausted();
         let (transaction, message) = call.finish();
-        if status != 0 {
-            return Err(PluginError::Failed {
+        let result = match (result, exhausted) {
+            (Err(Stop::Trap(reason)), _) => Err(PluginError::Trap(reason)),
+            (Err(Stop::Limit(limit)), _) | (Ok(_), Some(limit)) => Err(PluginError::Limit(limit)),
+            (Ok(0), None) => Ok(output),
+            (Ok(status), None) => Err(PluginError::Failed {
                 status,
                 message: message.unwrap_or_default(),
-            });
-        }
-        Ok(transaction)
-    }
-
-    fn queue(&mut self, publisher: usize, events: Vec<Event>) {
-        let events = events.into_iter().map(|event| (publisher, event));
-        self.events.extend(events);
+            }),
+        };
+        (transaction, result)
     }
 
     /// Delivers the published events, and the ones that follow from them, in
     /// order. Each goes to the plugins that have subscribed to it by then.
     fn deliver_events(&mut self, buffer: &mut Buffer) {
+        self.deliver_all_events(buffer);
+        self.provider_fuel = 0;
+    }
+
+    fn deliver_all_events(&mut self, buffer: &mut Buffer) {
         let mut calls = 0;
         while let Some((publisher, event)) = self.events.pop_front() {
             let source = Arc::clone(&self.plugins[publisher].manifest);
@@ -792,8 +854,7 @@ impl PluginHost {
                     return;
                 }
                 calls += 1;
-                // Only a plugin that knows the document can use it.
-                let document = active.document.map(|handle| Document::new(handle, buffer));
+                let document = Document::new(active.document, buffer);
                 let input = event.input(&source.id);
                 if let Err(error) = self.invoke(index, invoke::EVENT, input, document, buffer) {
                     self.report(index, Problem::Event(event.name.clone(), error));
@@ -810,32 +871,46 @@ impl PluginHost {
         index: usize,
         kind: u32,
         input: Vec<u8>,
-        document: Option<Document>,
+        document: Document,
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
-        let call = self.call(index, input, document);
+        let transaction = Transaction::on(document);
+        let (mut transaction, result) = self.enter(index, kind, input, transaction);
+        result?;
+        // First, as it is the only effect that can fail.
+        if let Some(document) = transaction.document.take() {
+            document.commit(buffer).map_err(PluginError::Commit)?;
+        }
+        self.commit(transaction);
+        Ok(())
+    }
+
+    /// Runs one invocation of a plugin that has started and does not run. It
+    /// continues `transaction`.
+    fn enter(
+        &mut self,
+        index: usize,
+        kind: u32,
+        input: Vec<u8>,
+        transaction: Transaction,
+    ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         let active = self.plugins[index].active_mut();
         let Some(mut program) = active.and_then(|active| active.program.take()) else {
-            return Ok(());
+            unreachable!("the caller checked that the plugin can run");
         };
-        let result = self.run(index, &mut *program, Function::Invoke(kind), call);
+        let mut call = self.call(index, input, transaction);
+        if kind == invoke::SERVICE {
+            call = call.with_output();
+        }
+        let (transaction, result) = self.run(index, &mut *program, Function::Invoke(kind), call);
         if result.as_ref().is_err_and(PluginError::stopped_plugin) {
             self.quarantine.failed(&self.plugins[index].manifest.id);
         }
         // Nothing stops a plugin while it runs.
-        let Some(active) = self.plugins[index].active_mut() else {
-            return result.map(drop);
-        };
-        active.program = Some(program);
-        let transaction = result?;
-        // First, as it is the only effect that can fail.
-        if let Some(document) = transaction.document {
-            document.commit(buffer).map_err(PluginError::Commit)?;
+        if let Some(active) = self.plugins[index].active_mut() {
+            active.program = Some(program);
         }
-        active.commands.extend(transaction.commands);
-        active.subscriptions.extend(transaction.subscriptions);
-        self.queue(index, transaction.events);
-        Ok(())
+        (transaction, result)
     }
 
     fn report(&mut self, index: usize, problem: Problem) {
@@ -952,7 +1027,7 @@ impl PluginHost {
             arguments: "",
         };
         let input = input.write();
-        let result = self.invoke(index, invoke::COMMAND, input, Some(document), buffer);
+        let result = self.invoke(index, invoke::COMMAND, input, document, buffer);
         self.stop_quarantined();
         result
     }
@@ -1029,10 +1104,14 @@ impl PluginHost {
         else {
             return;
         };
-        let call = self.call(index, Vec::new(), None).deactivating();
-        let result = self.run(index, &mut *program, Function::Deactivate, call);
+        let call = self.call(index, Vec::new(), Transaction::default());
+        let call = call.deactivating();
+        let (transaction, result) = self.run(index, &mut *program, Function::Deactivate, call);
+        let mut handles = std::mem::take(&mut self.service_handles);
+        handles.retain(|h| h.holder != index && h.provider != index);
+        self.service_handles = handles;
         match result {
-            Ok(transaction) => self.queue(index, transaction.events),
+            Ok(_) => self.commit(transaction),
             Err(error) => {
                 let counts = error.stopped_plugin();
                 self.report(index, Problem::Stop(error));

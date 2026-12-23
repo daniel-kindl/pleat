@@ -309,8 +309,13 @@ pub fn own_identifier(plugin: &str, id: String) -> Result<String, Refusal> {
     }
 }
 
-fn version(text: &str) -> Result<Version, Refusal> {
+pub fn version(text: &str) -> Result<Version, Refusal> {
     Version::parse(text).map_err(|error| bad(format!("{text:?} is not a version: {error}")))
+}
+
+pub fn version_requirement(text: &str) -> Result<VersionReq, Refusal> {
+    VersionReq::parse(text)
+        .map_err(|error| bad(format!("{text:?} is not a version requirement: {error}")))
 }
 
 /// Checks a trigger of R-015.
@@ -327,9 +332,7 @@ fn trigger(text: &str) -> Result<(), Refusal> {
 fn dependency(object: Object) -> Result<Dependency, Refusal> {
     let mut fields = Fields::new("a dependency", object);
     let id = identifier(fields.string("id")?)?;
-    let version = fields.string("version")?;
-    let version = VersionReq::parse(&version)
-        .map_err(|error| bad(format!("{version:?} is not a version requirement: {error}")))?;
+    let version = version_requirement(&fields.string("version")?)?;
     let Value::Bool(optional) = fields.required("optional")? else {
         return Err(bad("`optional` of a dependency is not a boolean".to_owned()));
     };

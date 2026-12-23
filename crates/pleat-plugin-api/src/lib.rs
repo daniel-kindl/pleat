@@ -65,4 +65,6 @@ pub mod invoke {
     pub const COMMAND: u32 = 1;
     /// Delivers an event.
     pub const EVENT: u32 = 2;
+    /// Calls a service.
+    pub const SERVICE: u32 = 3;
 }
