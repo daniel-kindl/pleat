@@ -1,0 +1,13 @@
+{
+  "id": "example.upper",
+  "name": "Upper case",
+  "version": "0.1.0",
+  "api": "0.1",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["document.read", "document.edit", "commands.register"],
+  "activation": ["on_command:example.upper.run"],
+  "contributes": {
+    "commands": [{ "id": "example.upper.run", "title": "Upper case selection" }]
+  }
+}

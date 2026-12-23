@@ -91,30 +91,50 @@ fn memory_file() -> std::io::Result<std::fs::File> {
     Err(std::io::Error::last_os_error())
 }
 
-/// Loads `file` while an open handle keeps everybody from writing, renaming
-/// or deleting it, after another look at its content. A second load of the
-/// same path gives the library that is there already.
+/// Opens `file` to read while nobody can write, rename or delete it. `new` is
+/// the handle that wrote it, if it is new. One of the handles is open all the
+/// time, so nobody can delete the file. Somebody could write to it before the
+/// last one opens: the caller compares the content after that.
+#[cfg(windows)]
+pub fn hold(file: &Path, new: Option<std::fs::File>) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const SHARE_READ: u32 = 1;
+    const SHARE_WRITE: u32 = 2;
+
+    let open = |share| {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).share_mode(share).open(file)
+    };
+    let Some(new) = new else {
+        return open(SHARE_READ);
+    };
+    // It has to allow the handle that wrote the file.
+    let between = open(SHARE_READ | SHARE_WRITE)?;
+    drop(new);
+    let held = open(SHARE_READ);
+    drop(between);
+    held
+}
+
+/// Loads `file`, or a copy if this process loaded it before, so each load
+/// has its own state. An open handle keeps everybody from writing, renaming
+/// or deleting the loaded file, after another look at its content.
 #[cfg(windows)]
 pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     use std::io::Read;
     use std::mem::ManuallyDrop;
-    use std::os::windows::fs::OpenOptionsExt;
 
     use libloading::os::windows::{
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library as WindowsLibrary,
     };
 
-    /// `FILE_SHARE_READ`: no writer, and no new name for the file.
-    const SHARE_READ: u32 = 1;
-
     let read_failed = |error: std::io::Error| failed("cannot read the library", &error);
     // Without links, so none can lead elsewhere later.
     let file = file.canonicalize().map_err(read_failed)?;
-    let mut held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(SHARE_READ)
-        .open(&file)
-        .map_err(read_failed)?;
+    let (file, new) = crate::image::own_file(&file, checked)
+        .map_err(|error| failed("cannot copy the library for another window", &error))?;
+    let mut held = hold(&file, new).map_err(read_failed)?;
     let mut content = Vec::new();
     held.read_to_end(&mut content).map_err(read_failed)?;
     if content != checked {

@@ -1,0 +1,29 @@
+[package]
+name = "pleat-plugin-sdk"
+description = "SDK for Pleat plugins in Rust: one plugin type becomes a WASM module or a native library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pleat-plugin-api = { path = "../pleat-plugin-api", version = "0.0.0" }
+
+# Project exception (AGENTS.md): the workspace lints, except that unsafe code
+# is denied instead of forbidden, so the bindings can allow it one item at a
+# time. Keep this list in step with `[workspace.lints]`.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"

@@ -2,3 +2,5 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy", "llvm-tools"]
+# The tests build plugins in Rust for it (plan increment 11d).
+targets = ["wasm32-unknown-unknown"]

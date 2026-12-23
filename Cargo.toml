@@ -47,6 +47,15 @@ debug = true
 [profile.dev.package.sha2]
 opt-level = 3
 
+# The tests run millions of instructions in WASM plugins, which takes a minute
+# in an unoptimized interpreter.
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
 # Pleat's GPUI fork (plan increment 4d, owner decision 2026-12-15): GPUI
 # 0.3.0 at v0.3.0 plus small patches, pinned to one commit. Every gpui crate
 # comes from the fork, so no crate mixes the fork and crates.io.

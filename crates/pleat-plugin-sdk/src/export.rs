@@ -1,0 +1,226 @@
+//! The functions of a plugin that the host calls, and the manifest in its
+//! file (`docs/abi/v1.md`, sections 7.12, 8.4 and 12).
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
+
+use pleat_plugin_api::{Command, Record, invoke};
+
+use crate::{Error, Host, Plugin, Status};
+
+/// Exports a plugin: its type, which implements [`Plugin`], and the JSON of
+/// its manifest as a constant string. The manifest names the kind that the
+/// crate is built as, `wasm` or `native`. Use it once in a crate.
+#[macro_export]
+macro_rules! plugin {
+    ($plugin:ty, $manifest:expr $(,)?) => {
+        const _: () = {
+            // Not a name that `$manifest` may use: an item is not hygienic.
+            const __PLEAT_MANIFEST: &str = $manifest;
+
+            #[used]
+            #[cfg_attr(target_family = "wasm", unsafe(link_section = "pleat.manifest.v1"))]
+            #[cfg_attr(not(target_family = "wasm"), unsafe(link_section = ".pleatmd"))]
+            static BLOB: [u8; $crate::private::blob_size(__PLEAT_MANIFEST)] =
+                $crate::private::blob(__PLEAT_MANIFEST);
+
+            static PLUGIN: $crate::private::Slot<$plugin> = $crate::private::Slot::new();
+
+            #[cfg_attr(target_family = "wasm", unsafe(export_name = "pleat_activate"))]
+            extern "C" fn activate(call: u64) -> i32 {
+                PLUGIN.activate(call)
+            }
+
+            #[cfg_attr(target_family = "wasm", unsafe(export_name = "pleat_deactivate"))]
+            extern "C" fn deactivate(call: u64) -> i32 {
+                PLUGIN.deactivate(call)
+            }
+
+            #[cfg_attr(target_family = "wasm", unsafe(export_name = "pleat_invoke"))]
+            extern "C" fn invoke(call: u64, kind: u32, length: u32) -> i32 {
+                PLUGIN.invoke(call, kind, length)
+            }
+
+            #[cfg(not(target_family = "wasm"))]
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn pleat_plugin_v1_entry(
+                host: *const $crate::private::HostTable,
+                plugin: *mut *const $crate::private::PluginTable,
+            ) -> i32 {
+                static TABLE: $crate::private::PluginTable =
+                    $crate::private::PluginTable::new(activate, deactivate, invoke);
+                // SAFETY: the host calls this with its table and a place for
+                // the plugin's.
+                unsafe { $crate::private::enter(host, plugin, &TABLE) }
+            }
+        };
+    };
+}
+
+/// Why the calls after a panic or a trap fail.
+const ENDED: &str = "the plugin stopped in the middle of an earlier call: restart Pleat to use it";
+
+/// The plugin while it is active.
+pub struct Slot<P>(Mutex<Option<P>>);
+
+impl<P: Plugin> Slot<P> {
+    /// Nothing is active yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// The function `activate`.
+    pub fn activate(&self, call: u64) -> i32 {
+        // The host may start a library again whose last run failed.
+        self.0.clear_poison();
+        self.run(call, |slot, host| {
+            // The last run may have left its plugin here.
+            drop(slot.take());
+            *slot = Some(P::activate(host)?);
+            Ok(())
+        })
+    }
+
+    /// The function `deactivate`.
+    pub fn deactivate(&self, call: u64) -> i32 {
+        self.run(call, |slot, host| active(slot.take())?.deactivate(host))
+    }
+
+    /// The function `invoke`.
+    pub fn invoke(&self, call: u64, kind: u32, length: u32) -> i32 {
+        self.run(call, |slot, host| {
+            let plugin = active(slot.as_mut())?;
+            match kind {
+                invoke::COMMAND => {
+                    let input = host.input(length)?;
+                    plugin.command(host, &Command::read(&input)?)
+                }
+                _ => Err(Error::new(
+                    Status::Unsupported,
+                    format!("the SDK does not know the invocation {kind}"),
+                )),
+            }
+        })
+    }
+
+    /// Runs `body` for the host's call and returns its status. A panic stays
+    /// here. It fails this call and the next ones, because it may have left
+    /// the plugin half changed.
+    fn run(&self, call: u64, body: impl FnOnce(&mut Option<P>, &Host) -> Result<(), Error>) -> i32 {
+        let host = Host::new(call);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            // A panic leaves the lock poisoned. A trap of a WASM module
+            // leaves it locked, since nothing ran after it.
+            let mut slot = self.0.try_lock().map_err(|_| failed(ENDED))?;
+            body(&mut slot, &host)
+        }));
+        let result = result.unwrap_or_else(|panic| {
+            let message = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+            let error = failed(&format!(
+                "the plugin panicked: {}",
+                message.unwrap_or("no message")
+            ));
+            // Dropping it runs code of the plugin too, which may panic again.
+            if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(panic))) {
+                std::mem::forget(again);
+            }
+            Err(error)
+        });
+        match result {
+            Ok(()) => 0,
+            Err(error) => {
+                host.fail(&error);
+                error.status().code()
+            }
+        }
+    }
+}
+
+impl<P: Plugin> Default for Slot<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn active<T>(plugin: Option<T>) -> Result<T, Error> {
+    plugin.ok_or_else(|| failed("the plugin is not active"))
+}
+
+fn failed(reason: &str) -> Error {
+    Error::new(Status::PluginFailed, reason.to_owned())
+}
+
+/// The bytes before the JSON of a manifest blob.
+const BLOB_HEADER_SIZE: usize = 24;
+
+/// The size of the manifest blob that holds `json`.
+#[must_use]
+pub const fn blob_size(json: &str) -> usize {
+    BLOB_HEADER_SIZE + json.len()
+}
+
+/// The manifest blob that holds `json`.
+///
+/// # Panics
+///
+/// If `N` is not its size, or more than the host takes. This fails the build
+/// of the plugin.
+#[must_use]
+pub const fn blob<const N: usize>(json: &str) -> [u8; N] {
+    assert!(N == blob_size(json));
+    assert!(N <= 65_536, "the manifest is too large");
+    let json = json.as_bytes();
+    let mut blob = [0; N];
+    // A blob has at most 65,536 bytes.
+    #[allow(clippy::cast_possible_truncation)]
+    let [size, length] = [(N as u32).to_le_bytes(), (json.len() as u32).to_le_bytes()];
+    // The header of a record, and the span of the JSON.
+    let words = [*b"PLMD", [1, 0, 0, 0], size, [0; 4], [24, 0, 0, 0], length];
+    let mut at = 0;
+    while at < N {
+        blob[at] = if at < BLOB_HEADER_SIZE {
+            words[at / 4][at % 4]
+        } else {
+            json[at - BLOB_HEADER_SIZE]
+        };
+        at += 1;
+    }
+    blob
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Panics when it is dropped.
+    struct Bomb;
+
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            panic!("dropped");
+        }
+    }
+
+    impl Plugin for Bomb {
+        fn activate(_: &Host) -> Result<Self, Error> {
+            std::panic::panic_any(Bomb)
+        }
+
+        fn command(&mut self, _: &Host, _: &Command) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// Past `run` is the C boundary, where a panic would end Pleat.
+    #[test]
+    fn a_panic_whose_value_panics_when_dropped_stays_inside() {
+        let slot = Slot::<Bomb>::new();
+        for _ in 0..2 {
+            assert_eq!(slot.activate(0), Status::PluginFailed.code());
+        }
+    }
+}

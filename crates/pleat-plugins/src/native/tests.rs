@@ -50,26 +50,63 @@ fn c_sample() -> Vec<u8> {
     })
 }
 
+/// The WASM target of the Rust plugins.
+const WASM_TARGET: &str = "wasm32-unknown-unknown";
+/// The example of the SDK, outside the workspace: its folder and its name.
+const SDK_EXAMPLE: (&str, &str) = ("../../examples/rust-plugin", "uppercase");
+/// Its test plugin, whose commands go wrong.
+const SDK_FIXTURE: (&str, &str) = ("../pleat-plugin-sdk/tests/fixture", "fixture");
+
+/// Builds a plugin crate in release mode, for `target` or as a native
+/// library, and copies its file to `out`.
+fn cargo_plugin(
+    (folder, name): (&str, &str),
+    target: Option<&str>,
+    out: &Path,
+) -> Result<(), String> {
+    // One folder for each, so no two builds wait for each other.
+    let target_folder = out.with_extension("build");
+    let mut cargo = Process::new(env!("CARGO"));
+    cargo
+        .current_dir(source(folder))
+        .args(["build", "--release", "--locked", "--offline", "--quiet"])
+        .arg("--target-dir")
+        .arg(&target_folder);
+    if let Some(target) = target {
+        cargo.args(["--target", target]);
+    }
+    let output = cargo.output().map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let file = match target {
+        Some(target) => target_folder
+            .join(target)
+            .join(format!("release/{name}.wasm")),
+        None => target_folder.join("release").join(format!(
+            "{}{name}{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        )),
+    };
+    std::fs::copy(&file, out)
+        .map(drop)
+        .map_err(|error| format!("{}: {error}", file.display()))
+}
+
+/// The example of the SDK as a native library.
 fn rust_sample() -> Vec<u8> {
     static LIBRARY: OnceLock<Vec<u8>> = OnceLock::new();
     built(&LIBRARY, "uppercase-rust", |out| {
-        let output = Process::new("rustc")
-            .args([
-                "--edition=2024",
-                "--crate-type=cdylib",
-                "--crate-name=uppercase",
-            ])
-            .args(["-Cpanic=abort", "-Copt-level=2", "-Cstrip=symbols"])
-            .arg(source("samples/uppercase.rs"))
-            .arg("-o")
-            .arg(out)
-            .output()
-            .map_err(|error| error.to_string())?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&output.stderr).into_owned())
-        }
+        cargo_plugin(SDK_EXAMPLE, None, out)
+    })
+}
+
+/// The same plugin as a WASM module.
+fn rust_wasm_sample() -> Vec<u8> {
+    static MODULE: OnceLock<Vec<u8>> = OnceLock::new();
+    built(&MODULE, "uppercase-rust-wasm", |out| {
+        cargo_plugin(SDK_EXAMPLE, Some(WASM_TARGET), out)
     })
 }
 
@@ -172,6 +209,8 @@ fn the_samples_differ_only_in_their_kind() {
     assert!(native.is_ok());
     assert_eq!(Manifest::from_file(&c_sample()), native);
     assert_eq!(Manifest::from_file(&rust_sample()), native);
+    let wasm = Manifest::from_file(&sample());
+    assert_eq!(Manifest::from_file(&rust_wasm_sample()), wasm);
 }
 
 /// All that a user can see of a run of the sample.
@@ -199,19 +238,25 @@ fn see(file: PluginFile, text: &str, selection: Selection) -> [Seen; 2] {
     })
 }
 
-/// AC-012: the same command, with identical observable results.
+/// AC-012: the same command, with identical observable results. The Rust
+/// ones use the SDK.
 #[test]
 fn the_samples_in_wasm_c_and_rust_do_the_same() {
     let long = "añb".repeat(600_000);
     let end = long.len();
     // A plugin that may not edit fails with the host's own message.
-    let denied = |file: Vec<u8>| {
-        let old = "\"document.read\", ";
-        let parts = file
-            .windows(old.len())
-            .filter(|part| *part == old.as_bytes());
-        assert_eq!(parts.count(), 1);
-        marked(file, old, b"\"services.call\"")
+    let denied = |mut file: Vec<u8>| {
+        let (old, new) = (b"\"document.edit\", ", b"\"services.call\", ");
+        // A WASM module of `rustc` also has the manifest in its data.
+        let mut found = 0;
+        for at in 0..file.len() - old.len() {
+            if file[at..].starts_with(old) {
+                file[at..at + new.len()].copy_from_slice(new);
+                found += 1;
+            }
+        }
+        assert_ne!(found, 0);
+        file
     };
     let cases = [
         ("long", long.as_str(), Selection::new(0, end), false),
@@ -219,29 +264,124 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
         ("nothing", "abc", Selection::new(1, 1), false),
         ("denied", "abc", Selection::new(0, 3), true),
     ];
-    for (name, text, selection, deny) in cases {
-        let [wasm, c, rust] = [
-            ("wasm", sample()),
-            ("c", c_sample()),
-            ("rust", rust_sample()),
-        ]
-        .map(|(language, file)| {
-            let file = if deny { denied(file) } else { file };
-            see(
-                written(&format!("same-{name}-{language}"), file),
-                text,
-                selection,
-            )
-        });
+    let samples = [
+        ("wasm", sample()),
+        ("c", c_sample()),
+        ("rust", rust_sample()),
+        ("rust-wasm", rust_wasm_sample()),
+    ];
+    // At the same time: the long case takes seconds in an unoptimized Wasmi.
+    let seen: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = samples
+            .iter()
+            .map(|(language, file)| {
+                scope.spawn(move || {
+                    cases.map(|(name, text, selection, deny)| {
+                        let file = if deny {
+                            denied(file.clone())
+                        } else {
+                            file.clone()
+                        };
+                        let file = written(&format!("same-{name}-{language}"), file);
+                        see(file, text, selection)
+                    })
+                })
+            })
+            .collect();
+        let seen = threads.into_iter().map(std::thread::ScopedJoinHandle::join);
+        seen.map(|seen| seen.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    });
+    for (index, (name, text, _, deny)) in cases.into_iter().enumerate() {
+        let wasm = &seen[0][index];
         assert_eq!(wasm[0].1.is_err(), deny, "{name}");
+        if deny {
+            let error = format!("{:?}", wasm[0].1);
+            assert!(error.contains("document.edit"), "{error}");
+        }
         assert_eq!(
             wasm[0].2 != text,
             matches!(name, "long" | "backwards"),
             "{name}"
         );
-        assert!(wasm == c, "{name}: C differs");
-        assert!(wasm == rust, "{name}: Rust differs");
+        for ((language, _), seen) in samples.iter().zip(&seen) {
+            assert!(*wasm == seen[index], "{name}: {language} differs");
+        }
     }
+}
+
+/// The SDK in both kinds: what a plugin keeps, its errors, those of the
+/// host, and a panic, which must not end Pleat.
+#[test]
+fn a_plugin_of_the_sdk_keeps_state_and_reports_errors() {
+    for (kind, target) in [("native", None), ("wasm", Some(WASM_TARGET))] {
+        let name = format!("sdk-fixture-{kind}");
+        let path = library_path(&name);
+        cargo_plugin(SDK_FIXTURE, target, &path).unwrap_or_else(|error| panic!("{error}"));
+        let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+        let mut host = host(written(&name, bytes));
+        let mut buffer = abc();
+        let mut run = |command: &str| {
+            let result = host.run_command(&format!("example.upper.{command}"), &mut buffer);
+            (result, buffer.text())
+        };
+        let failed = |status: Status, message: &str| {
+            Err(PluginError::Failed {
+                status: status.code(),
+                message: message.to_owned(),
+            })
+        };
+        // It counts its runs, and only the good ones have an effect.
+        assert_eq!(run("run"), (Ok(()), "1abc".to_owned()), "{kind}");
+        let error = failed(Status::NotFound, "no \u{e9} here");
+        assert_eq!(run("fail"), (error, "1abc".to_owned()), "{kind}");
+        let (error, text) = run("pass");
+        assert_eq!(text, "1abc", "{kind}");
+        let Err(PluginError::Failed { status, message }) = error else {
+            panic!("{kind}: {error:?}");
+        };
+        assert_eq!(status, Status::StaleRevision.code(), "{kind}");
+        assert!(message.contains("revision"), "{kind}: {message}");
+        assert_eq!(run("run"), (Ok(()), "21abc".to_owned()), "{kind}");
+        let (error, text) = run("panic");
+        assert_eq!(text, "21abc", "{kind}");
+        if target.is_none() {
+            let message = "the plugin panicked: on purpose 2";
+            assert_eq!(error, failed(Status::PluginFailed, message));
+        } else {
+            assert!(matches!(error, Err(PluginError::Trap(_))), "{error:?}");
+        }
+        // It may be half changed, so it does nothing more.
+        let message =
+            "the plugin stopped in the middle of an earlier call: restart Pleat to use it";
+        let error = failed(Status::PluginFailed, message);
+        assert_eq!(run("run"), (error, "21abc".to_owned()), "{kind}");
+    }
+}
+
+/// Each window has a host of its own, and each host its own plugin: the
+/// state of one, a panic in it and its end do not reach the others.
+#[test]
+fn the_windows_of_pleat_do_not_share_a_plugin_of_the_sdk() {
+    let path = library_path("sdk-windows-build");
+    cargo_plugin(SDK_FIXTURE, None, &path).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+    let file = written("sdk-windows", bytes);
+    let (mut one, mut two) = (host(file.clone()), host(file));
+    let run = |host: &mut PluginHost, command: &str| {
+        let mut buffer = abc();
+        let result = host.run_command(&format!("example.upper.{command}"), &mut buffer);
+        result.map(|()| buffer.text())
+    };
+    let count = |runs: &str| Ok(format!("{runs}abc"));
+    assert_eq!(run(&mut one, "run"), count("1"));
+    assert_eq!(run(&mut one, "run"), count("2"));
+    assert_eq!(run(&mut two, "run"), count("1"));
+    assert_eq!(run(&mut one, "run"), count("3"));
+    assert!(run(&mut one, "panic").is_err());
+    assert_eq!(run(&mut two, "run"), count("2"));
+    one.stop();
+    assert_eq!(run(&mut two, "run"), count("3"));
 }
 
 /// R-013: a native plugin needs no WASM engine.

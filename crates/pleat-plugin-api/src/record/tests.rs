@@ -157,6 +157,124 @@ fn the_written_records_are_the_golden_ones() {
     assert_eq!(bare.write()[56..64], [0; 8]);
 }
 
+/// What the host reads is what a plugin writes, and the other way around.
+#[test]
+fn both_sides_read_what_the_other_writes() {
+    let range = golden!("range");
+    assert_eq!(Range::read(&range).map(|range| range.write()), Ok(range));
+    let edit = golden!("edit");
+    assert_eq!(Edit::read(&edit).map(|edit| edit.write()), Ok(edit));
+    let deletion = Edit {
+        document: DOCUMENT,
+        base_revision: 7,
+        replacements: vec![Replacement {
+            start: 1,
+            end: 2,
+            text: "",
+        }],
+    };
+    assert_eq!(Edit::read(&deletion.write()), Ok(deletion));
+    let chunk = golden!("text-chunk");
+    assert_eq!(
+        TextChunk::read(&chunk).map(|chunk| chunk.write()),
+        Ok(chunk)
+    );
+    let result = golden!("edit-result");
+    assert_eq!(
+        EditResult::read(&result).map(|result| result.write()),
+        Ok(result)
+    );
+    let command = golden!("command");
+    let read = Command::read(&command).map(|command| command.write());
+    assert_eq!(read, Ok(command));
+    let chunks = golden!("batch-text-chunks");
+    let texts = read_items::<TextChunk>(&chunks)
+        .map(|chunks| chunks.items.iter().map(|chunk| chunk.text).collect());
+    assert_eq!(texts, Ok(vec!["h\u{e9}llo", "say"]));
+}
+
+#[test]
+fn a_record_of_the_host_that_breaks_a_rule_is_refused() {
+    let chunk = golden!("text-chunk");
+    for (bytes, expected) in [
+        (golden!("bad-span"), Status::BadLength),
+        (golden!("bad-utf8"), Status::InvalidUtf8),
+        (golden!("edit"), Status::BadMagic),
+        (with(&chunk[..63], 8, &[63]), Status::BadSize),
+        // Revision 0, an end that does not fit the text, and a document that
+        // ends before the text does.
+        (with(&chunk, 24, &[0]), Status::InvalidArgument),
+        (with(&chunk, 40, &[9]), Status::InvalidArgument),
+        (with(&chunk, 32, &[0xff; 8]), Status::InvalidArgument),
+        (with(&chunk, 48, &[9]), Status::InvalidArgument),
+    ] {
+        assert_eq!(status(TextChunk::read(&bytes)), Some(expected), "{bytes:?}");
+    }
+    let result = golden!("edit-result");
+    let longer = [&with(&result, 8, &[40])[..], &[0; 8]].concat();
+    for (bytes, expected) in [
+        (golden!("range"), Status::BadMagic),
+        (with(&result[..31], 8, &[31]), Status::BadSize),
+        (longer, Status::BadSize),
+        (with(&result, 24, &[0]), Status::InvalidArgument),
+    ] {
+        assert_eq!(status(EditResult::read(&bytes)), Some(expected));
+    }
+    let command = golden!("command");
+    for (bytes, expected) in [
+        (golden!("bad-empty-span"), Status::BadLength),
+        (golden!("range"), Status::BadMagic),
+        // The spans come before the texts.
+        (
+            with(&with(&command, 64, &[0xff]), 60, &[0xff]),
+            Status::BadLength,
+        ),
+        (with(&command, 64, &[0xff]), Status::InvalidUtf8),
+        // No identifier, a document without a revision, and a revision or a
+        // selection without a document.
+        (with(&command, 48, &[0; 8]), Status::InvalidArgument),
+        (with(&command, 24, &[0]), Status::InvalidArgument),
+        (with(&command, 16, &[0; 8]), Status::InvalidArgument),
+        (with(&command, 16, &[0; 16]), Status::InvalidArgument),
+    ] {
+        assert_eq!(status(Command::read(&bytes)), Some(expected), "{bytes:?}");
+    }
+    let nothing = Command {
+        document: 0,
+        revision: 0,
+        anchor: 0,
+        head: 0,
+        command: "example.upper.run",
+        arguments: "",
+    };
+    assert_eq!(Command::read(&nothing.write()), Ok(nothing));
+    for text in ["\u{feff}a", "a\0"] {
+        let command = Command {
+            command: text,
+            ..nothing
+        };
+        let arguments = Command {
+            arguments: text,
+            ..nothing
+        };
+        for command in [command, arguments] {
+            let read = status(Command::read(&command.write()));
+            assert_eq!(read, Some(Status::InvalidArgument), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn each_error_status_has_one_code() {
+    let known: Vec<i32> = (-50..50)
+        .filter(|&code| Status::from_code(code).is_some())
+        .collect();
+    assert_eq!(known, (-19..=-1).collect::<Vec<i32>>());
+    for code in known {
+        assert_eq!(Status::from_code(code).map(Status::code), Some(code));
+    }
+}
+
 #[test]
 fn the_malformed_golden_records_are_refused() {
     let range = |bytes: &[u8]| status(read_items::<Range>(bytes));
@@ -512,12 +630,20 @@ fn damaged_records_never_panic() {
     let edits = write_batch(Edit::MAGIC, &[edit.clone(), edit.clone()]);
     let highlight = golden!("highlight");
     let tree = golden!("render-tree");
-    for bytes in [range, edit, ranges, edits, highlight, tree] {
+    let chunk = golden!("text-chunk");
+    let result = golden!("edit-result");
+    let command = golden!("command");
+    for bytes in [
+        range, edit, ranges, edits, highlight, tree, chunk, result, command,
+    ] {
         for length in 0..=bytes.len() {
             damage::<Range>(&bytes[..length]);
             damage::<Edit>(&bytes[..length]);
             damage::<Highlight>(&bytes[..length]);
             damage::<RenderTree>(&bytes[..length]);
+            damage::<TextChunk>(&bytes[..length]);
+            damage::<EditResult>(&bytes[..length]);
+            damage::<Command>(&bytes[..length]);
             // With a size that fits, so the checks after it run too.
             if let Ok(size) = u32::try_from(length)
                 && length >= 12
@@ -527,6 +653,9 @@ fn damaged_records_never_panic() {
                 damage::<Edit>(&cut);
                 damage::<Highlight>(&cut);
                 damage::<RenderTree>(&cut);
+                damage::<TextChunk>(&cut);
+                damage::<EditResult>(&cut);
+                damage::<Command>(&cut);
             }
         }
         for at in 0..bytes.len() {
@@ -536,6 +665,9 @@ fn damaged_records_never_panic() {
                 damage::<Edit>(&damaged);
                 damage::<Highlight>(&damaged);
                 damage::<RenderTree>(&damaged);
+                damage::<TextChunk>(&damaged);
+                damage::<EditResult>(&damaged);
+                damage::<Command>(&damaged);
             }
         }
     }

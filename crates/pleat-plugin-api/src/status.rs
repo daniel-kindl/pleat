@@ -53,6 +53,34 @@ impl Status {
     pub const fn code(self) -> i32 {
         self as i32
     }
+
+    /// The status with that value; `None` for 0 and for one that this
+    /// version of the ABI does not know.
+    #[must_use]
+    pub const fn from_code(code: i32) -> Option<Self> {
+        Some(match code {
+            -1 => Self::InvalidArgument,
+            -2 => Self::BadMagic,
+            -3 => Self::BadVersion,
+            -4 => Self::BadSize,
+            -5 => Self::BadLength,
+            -6 => Self::InvalidUtf8,
+            -7 => Self::StaleHandle,
+            -8 => Self::Denied,
+            -9 => Self::NotFound,
+            -10 => Self::Incompatible,
+            -11 => Self::BufferTooSmall,
+            -12 => Self::Cancelled,
+            -13 => Self::StaleRevision,
+            -14 => Self::LimitExceeded,
+            -15 => Self::Reentrant,
+            -16 => Self::Unsupported,
+            -17 => Self::BadJson,
+            -18 => Self::PluginFailed,
+            -19 => Self::Internal,
+            _ => return None,
+        })
+    }
 }
 
 /// Why a plugin's file, record or message is refused: a status for the
