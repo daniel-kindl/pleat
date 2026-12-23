@@ -25,7 +25,7 @@ impl Editor {
     /// Whether the text differs from the file as last opened or saved. A
     /// revision equal to the saved one means no; otherwise, since undo also
     /// counts as a revision, the file is read again and compared.
-    pub(super) fn has_unsaved_edits(&self, path: &Path) -> bool {
+    fn has_unsaved_edits(&self, path: &Path) -> bool {
         self.buffer.revision() != self.saved_revision
             && !read_file_as(path, Some(self.target.format().encoding))
                 .is_ok_and(|file| file.buffer.text() == self.buffer.text())

@@ -10,12 +10,12 @@ use pleat_kernel::Buffer;
 /// A file's text with the format it was read in.
 #[derive(Default)]
 pub struct Document {
-    pub buffer: Buffer,
-    pub format: FileFormat,
+    pub(super) buffer: Buffer,
+    pub(super) format: FileFormat,
     /// Set when the file must not be saved over (spec R-008).
-    pub read_only: Option<ReadOnlyReason>,
+    pub(super) read_only: Option<ReadOnlyReason>,
     /// What was known of the file when it was read.
-    pub known: Known,
+    pub(super) known: Known,
 }
 
 /// Reads the file named at startup. A missing file gives an empty UTF-8
