@@ -100,7 +100,10 @@ case $mode in
     else
       backend=(--backend=x11-backend.so --use-pixman)
     fi
-    weston --no-config "${backend[@]}" --socket=wayland-99 \
+    # Without --idle-time=0, Weston blanks its output after 300 s without
+    # input and sends no window a frame any more, so a smoke case that starts
+    # later hangs. The suite takes longer than that on a slow runner.
+    weston --no-config "${backend[@]}" --idle-time=0 --socket=wayland-99 \
       --width=1280 --height=800 >"$runtime/server.log" 2>&1 &
     server_pid=$!
     wait_ready test -S "$runtime/wayland-99"
