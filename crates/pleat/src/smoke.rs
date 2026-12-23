@@ -308,7 +308,10 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         (Step::ExpectPanel(expected), Some(painted)) => {
             let expected: Vec<_> = expected.split(" | ").collect();
             let mut parts = painted.windows(expected.len());
-            let part = parts.find(|part| part.iter().map(|(text, _)| text).eq(&expected));
+            let part = parts.find(|part| {
+                let mut both = part.iter().zip(&expected);
+                both.all(|((text, _), expected)| is_shown(expected, text))
+            });
             let Some(part) = part else {
                 let texts: Vec<_> = painted.iter().map(|(text, _)| text).collect();
                 return Err(format!("the panel shows {texts:?}"));
@@ -329,6 +332,24 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         (_, None) if text.right() + px(8.) >= width => Ok(()),
         (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
     }
+}
+
+/// Whether a panel's text is the expected one. The size of an image, as in
+/// `a.png 40x20`, may differ by one each way: the window moves the edges to
+/// whole pixels of the display, which are less than one here.
+fn is_shown(expected: &str, shown: &str) -> bool {
+    fn image(text: &str) -> Option<(&str, u32, u32)> {
+        let (path, size) = text.rsplit_once(' ')?;
+        let (width, height) = size.split_once('x')?;
+        Some((path, width.parse().ok()?, height.parse().ok()?))
+    }
+    if expected == shown {
+        return true;
+    }
+    let (Some(expected), Some(shown)) = (image(expected), image(shown)) else {
+        return false;
+    };
+    expected.0 == shown.0 && expected.1.abs_diff(shown.1) <= 1 && expected.2.abs_diff(shown.2) <= 1
 }
 
 /// The images of a panel come later than the panel (plan increment 11c3).
@@ -762,7 +783,23 @@ fn file_bytes(text: &str) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_bytes;
+    use super::{file_bytes, is_shown};
+
+    #[test]
+    fn the_size_of_an_image_may_differ_by_a_pixel() {
+        for (shown, is) in [
+            ("a b.png 40x20", true),
+            ("a b.png 41x19", true),
+            ("a b.png 42x20", false),
+            ("a b.png 40x18", false),
+            ("b.png 40x20", false),
+            ("a b.png: not found", false),
+        ] {
+            assert_eq!(is_shown("a b.png 40x20", shown), is, "{shown}");
+        }
+        assert!(is_shown("the end", "the end"));
+        assert!(!is_shown("the end", "the endless"));
+    }
 
     #[test]
     fn a_written_file_takes_escaped_bytes() {

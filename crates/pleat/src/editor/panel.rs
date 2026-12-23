@@ -39,8 +39,8 @@ const MARGIN: u16 = 8;
 /// The most of the window's width that it takes, so the text stays visible.
 const MOST_OF_WINDOW: f32 = 0.5;
 
-/// The most of a row that a part without text takes, so what is beside it
-/// stays readable.
+/// The most of a row that its parts without text take together when others
+/// have text, so the text stays readable.
 const MOST_OF_ROW: f32 = 0.75;
 
 /// How much more of the missing room in a row the parts with text give: they
@@ -181,10 +181,21 @@ impl Panel {
         let mut children: Vec<Vec<AnyElement>> = Vec::new();
         children.resize_with(nodes.len(), Vec::new);
         let has_text = have_text(nodes);
+        let most = most_of_rows(nodes, &has_text);
         for (index, node) in nodes.iter().enumerate().rev() {
             let mut inside = std::mem::take(&mut children[index]);
             inside.reverse();
-            let element = self.node(nodes, node, has_text[index], inside);
+            let element = self.node(nodes, node, inside);
+            let parent = node.parent.and_then(|parent| nodes.get(parent));
+            let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
+                let gives = if has_text[index] { TEXT_GIVES } else { 1. };
+                let mut element = element.min_w_0();
+                element.style().flex_shrink = Some(gives);
+                element.when_some(most[index], |element, most| element.max_w(relative(most)))
+            } else {
+                element
+            };
+            let element = element.into_any_element();
             match node.parent {
                 Some(parent) => children[parent].push(element),
                 None => return element,
@@ -194,15 +205,9 @@ impl Panel {
         div().into_any_element()
     }
 
-    fn node(
-        &self,
-        nodes: &[Node],
-        node: &Node,
-        has_text: bool,
-        inside: Vec<AnyElement>,
-    ) -> AnyElement {
+    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>) -> Div {
         let column = || div().flex().flex_col().min_w_0();
-        let mut element = match node.kind {
+        let element = match node.kind {
             NodeKind::Column | NodeKind::Table(_) => column(),
             NodeKind::Row => div().flex().flex_row().min_w_0().gap(px(8.)),
             NodeKind::TableRow => div().flex().flex_row().min_w_0(),
@@ -221,15 +226,7 @@ impl Panel {
             NodeKind::TableCell => column().flex_none().w(relative(cell_width(nodes, node))),
             NodeKind::Image(folder) => self.picture(folder, &node.text),
         };
-        let parent = node.parent.and_then(|parent| nodes.get(parent));
-        if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
-            element = element.min_w_0();
-            if !has_text {
-                element = element.max_w(relative(MOST_OF_ROW));
-            }
-            element.style().flex_shrink = Some(if has_text { TEXT_GIVES } else { 1. });
-        }
-        element.children(inside).into_any_element()
+        element.children(inside)
     }
 }
 
@@ -272,6 +269,22 @@ fn have_text(nodes: &[Node]) -> Vec<bool> {
         }
     }
     have
+}
+
+/// The most of its row that each node takes: only one without text beside one
+/// with text has a limit. `has_text` says which have one.
+fn most_of_rows(nodes: &[Node], has_text: &[bool]) -> Vec<Option<f32>> {
+    let row = |index: usize| {
+        let parent = nodes[index].parent?;
+        let is_shared = nodes[parent].kind == NodeKind::Row && has_text[parent];
+        (is_shared && !has_text[index]).then_some(parent)
+    };
+    let mut sharing = vec![0.; nodes.len()];
+    for parent in (0..nodes.len()).filter_map(row) {
+        sharing[parent] += 1.;
+    }
+    let most = |index| row(index).map(|parent| MOST_OF_ROW / sharing[parent]);
+    (0..nodes.len()).map(most).collect()
 }
 
 /// Whether the window can draw these nodes.
@@ -505,8 +518,8 @@ mod tests {
     use pleat_plugins::{ImageFolder, Node, NodeKind};
 
     use super::{
-        MOST_LEVELS, MOST_NODES, MOST_TEXT, MOST_TITLE, cell_width, have_text, is_drawable,
-        one_line, panel_size,
+        MOST_LEVELS, MOST_NODES, MOST_OF_ROW, MOST_TEXT, MOST_TITLE, cell_width, have_text,
+        is_drawable, most_of_rows, one_line, panel_size,
     };
 
     fn node(kind: NodeKind, parent: Option<usize>, text: &str) -> Node {
@@ -538,6 +551,26 @@ mod tests {
         ];
         let expected = [true, false, false, true, true, true];
         assert_eq!(have_text(&nodes), expected);
+    }
+
+    #[test]
+    fn images_leave_room_for_the_text_beside_them() {
+        let image = NodeKind::Image(ImageFolder::Plugin);
+        let mut nodes = vec![
+            node(NodeKind::Column, None, ""),
+            node(NodeKind::Row, Some(0), ""),
+            node(image, Some(1), "a.png"),
+            node(NodeKind::Column, Some(1), ""),
+            node(image, Some(3), "b.png"),
+            node(NodeKind::Row, Some(0), ""),
+            node(image, Some(5), "c.png"),
+        ];
+        let most = |nodes: &[Node]| most_of_rows(nodes, &have_text(nodes));
+        assert_eq!(most(&nodes), [None; 7]);
+        nodes.push(node(NodeKind::Text, Some(1), "label"));
+        let half = Some(MOST_OF_ROW / 2.);
+        let expected = [None, None, half, half, None, None, None, None];
+        assert_eq!(most(&nodes), expected);
     }
 
     #[test]

@@ -12,6 +12,8 @@ expect-panel icons/small.png 40x20 | drawn.svg 200x50 | wide.png 263x50 | icons/
 expect-panel drawn.svg 110x27 | wide.png 145x27
 # A label wraps, and the icon beside it keeps its size.
 expect-panel wide.png 145x27 | icons/small.png 40x20 | a label that is longer than the panel is wide, so that it has to wrap beside the icon
+# A wide image leaves a quarter of the row for its label.
+expect-panel wide.png 197x37 | a label that wraps beside a wide image
 # In a narrow window they keep their proportions.
 resize 400 600
 wait-for-panel drawn.svg 183x46

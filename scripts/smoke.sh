@@ -755,7 +755,7 @@ base64 -d >"$work/wide.png" <<<iVBORw0KGgoAAAANSUhEUgAAAhAAAABkCAIAAABYTp4gAAABM
 printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><rect width="99" height="50"/></svg>' >"$work/drawn.svg"
 printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><filter id="f"><feTurbulence numOctaves="999999999" baseFrequency="0.1"/></filter><rect width="99" height="99" filter="url(#f)"/></svg>' >"$work/endless.svg"
 printf '\377\n' >"$work/words.svg"
-printf 'plugin icons/small.png\ndocument drawn.svg\ndocument wide.png\ndocument icons/small.png\ndocument words.svg\ndocument drawn.svg | document wide.png\nplugin icons/small.png | a label that is longer than the panel is wide, so that it has to wrap beside the icon\nthe end\n' >"$work/plugin-pictures.txt"
+printf 'plugin icons/small.png\ndocument drawn.svg\ndocument wide.png\ndocument icons/small.png\ndocument words.svg\ndocument drawn.svg | document wide.png\nplugin icons/small.png | a label that is longer than the panel is wide, so that it has to wrap beside the icon\ndocument wide.png | a label that wraps beside a wide image\nthe end\n' >"$work/plugin-pictures.txt"
 printf 'document endless.svg\ndocument drawn.svg\n' >"$work/plugin-pictures-endless.txt"
 cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
 {
