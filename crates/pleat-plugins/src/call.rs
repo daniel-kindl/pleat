@@ -183,8 +183,10 @@ impl Transaction {
         self.events_size = savepoint.events_size;
     }
 
-    /// Takes what the plugin `index` registered and showed from it, as its
-    /// instance is gone. The number of effects stays, for the savepoints.
+    /// Takes what the plugin `index` registered, subscribed to and showed
+    /// from it, as its instance is gone. The edits and events of its earlier
+    /// calls that succeeded stay: they are not the instance's. The number of
+    /// effects stays too, for the savepoints.
     pub fn disown(&mut self, index: usize) {
         let commands = self.commands.iter_mut().map(|(owner, _)| owner);
         let transforms = self.transforms.iter_mut().map(|(owner, _)| owner);

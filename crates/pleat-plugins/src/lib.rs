@@ -58,6 +58,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use pleat_kernel::{Buffer, TextStorage};
@@ -223,17 +224,22 @@ impl std::error::Error for PluginError {}
 const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
      To enable it, close Pleat and remove it from data/quarantine.toml";
 
-/// Loads the code of plugins of one kind.
+/// Compiles the code of plugins of one kind.
 trait Runtime {
-    /// Loads a plugin whose manifest was accepted, to run within `limits`.
-    /// Runs none of its code.
-    fn load(&mut self, file: &[u8], limits: Limits) -> Result<Box<dyn Program>, PluginError>;
+    /// Compiles a plugin whose manifest was accepted. Runs none of its code.
+    fn compile(&mut self, file: &[u8]) -> Result<Rc<dyn Code>, PluginError>;
 
     /// How many engines it has created.
     fn engines_created(&self) -> usize;
 
     /// How many stores it has created: one for each plugin it tried to load.
     fn stores_created(&self) -> usize;
+}
+
+/// The compiled code of one plugin, which every instance of it shares.
+trait Code {
+    /// Creates an instance to run within `limits`. Runs none of its code.
+    fn load(&self, limits: Limits) -> Result<Box<dyn Program>, PluginError>;
 }
 
 /// The loaded code of one plugin.
@@ -364,6 +370,9 @@ pub enum Problem {
     Dependency(DependencyProblem),
     /// It did not start. The next trigger tries again.
     Start(PluginError),
+    /// The host stopped it in a call, and it did not start again. The next
+    /// trigger tries again.
+    Restart(PluginError),
     /// It failed when it was told to stop. It is stopped all the same.
     Stop(PluginError),
     /// It failed on the event with this name.
@@ -398,6 +407,12 @@ impl fmt::Display for Problem {
             Self::Quarantined => formatter.write_str(QUARANTINED),
             Self::Dependency(problem) => problem.fmt(formatter),
             Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
+            Self::Restart(error) => {
+                write!(
+                    formatter,
+                    "the plugin stopped and did not start again: {error}"
+                )
+            }
             Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
             Self::Event(name, error) => {
                 write!(
@@ -450,8 +465,8 @@ struct Plugin {
 enum State {
     /// Disabled, not trusted, blocked by its dependencies, or stopped.
     Off,
-    /// It may start: its file.
-    Ready(Vec<u8>),
+    /// It may start.
+    Ready(Source),
     /// Its `activate` runs.
     Starting,
     /// A native plugin that did not start, and why. Its library stays loaded
@@ -463,12 +478,20 @@ enum State {
     Stopping,
 }
 
+/// What an instance of a plugin comes from: the file that the host checked.
+enum Source {
+    File(Vec<u8>),
+    /// Compiled, once a WASM plugin was to start. The runtime keeps all that
+    /// it compiles, so it compiles a file only once.
+    Code(Rc<dyn Code>),
+}
+
 /// A plugin that has started.
 struct Active {
     /// `None` while it runs.
     program: Option<Box<dyn Program>>,
-    /// Its checked file, to start it anew; empty for a native plugin.
-    file: Vec<u8>,
+    /// To start it anew; none for a native plugin.
+    code: Option<Rc<dyn Code>>,
     commands: Vec<Command>,
     /// The text transforms it registered.
     transforms: Vec<Transform>,
@@ -630,7 +653,7 @@ impl PluginHost {
                 grants: Arc::new(grants),
                 manifest: Arc::new(manifest),
                 path: file.path,
-                state: State::Ready(file.bytes),
+                state: State::Ready(Source::File(file.bytes)),
                 deprecated: Vec::new(),
                 starts_anew: false,
             });
@@ -727,7 +750,9 @@ impl PluginHost {
     }
 
     /// Starts the chosen plugins that are ready, each after the ones it
-    /// requires. Returns the ones that failed.
+    /// requires. Returns the ones that failed. What a plugin requires matters
+    /// when it starts for the first time (R-019): one that starts anew ran
+    /// on without it, so it neither starts it nor waits for it.
     fn start_where(&mut self, chosen: impl Fn(&Plugin) -> bool) -> Vec<(usize, PluginError)> {
         // Another window's host may have put one in quarantine.
         self.stop_quarantined();
@@ -738,6 +763,9 @@ impl PluginHost {
             let plugin = &self.plugins[index];
             if starting[index] || (plugin.is_waiting() && chosen(plugin)) {
                 starting[index] = true;
+                if plugin.starts_anew {
+                    continue;
+                }
                 for &required in &self.requires[index] {
                     starting[required] = true;
                 }
@@ -749,9 +777,10 @@ impl PluginHost {
                 continue;
             }
             // Whatever comes of it: one try.
-            self.plugins[index].starts_anew = false;
+            let anew = std::mem::take(&mut self.plugins[index].starts_anew);
             let requires = &self.requires[index];
-            let blocked = failed.iter().find(|(other, _)| requires.contains(other));
+            let mut blocking = failed.iter().filter(|_| !anew);
+            let blocked = blocking.find(|(other, _)| requires.contains(other));
             // Inside a call, one in quarantine has not been stopped yet, and
             // neither have the ones that require it.
             let result = if self.quarantine.contains(&self.plugins[index].manifest.id) {
@@ -767,7 +796,12 @@ impl PluginHost {
             if let Err(error) = result {
                 // `stop_quarantined` reports the others.
                 if error != PluginError::Quarantined && self.plugins[index].is_waiting() {
-                    self.report(index, Problem::Start(error.clone()));
+                    let problem = if anew {
+                        Problem::Restart
+                    } else {
+                        Problem::Start
+                    };
+                    self.report(index, problem(error.clone()));
                 }
                 failed.push((index, error));
             }
@@ -819,6 +853,8 @@ impl PluginHost {
         // One that starts may stop another one. This ends: each time counts
         // towards quarantine.
         while self.plugins.iter().any(|plugin| plugin.starts_anew) {
+            // It may need a service, and does not pay for the action before.
+            self.provider_fuel = 0;
             self.start_where(|plugin| plugin.starts_anew);
         }
     }
@@ -831,8 +867,10 @@ impl PluginHost {
     fn drop_instance(&mut self, index: usize, transaction: &mut Transaction) {
         let plugin = &mut self.plugins[index];
         if let State::Active(active) = &mut plugin.state {
-            let file = std::mem::take(&mut active.file);
-            plugin.state = State::Ready(file);
+            let Some(code) = active.code.take() else {
+                unreachable!("only a WASM plugin is stopped in a call");
+            };
+            plugin.state = State::Ready(Source::Code(code));
             plugin.starts_anew = true;
         }
         self.drop_service_handles(index);
@@ -849,30 +887,39 @@ impl PluginHost {
     /// Loads and activates a plugin that has not started.
     fn activate(&mut self, index: usize) -> Result<(), PluginError> {
         let plugin = &mut self.plugins[index];
-        let file = match &plugin.state {
+        let source = match &mut plugin.state {
             State::Off | State::Starting | State::Active(_) | State::Stopping => return Ok(()),
             State::Failed(error) => return Err(error.clone()),
-            State::Ready(file) => file,
+            State::Ready(source) => source,
         };
-        let mut program = match plugin.manifest.kind {
-            Kind::Wasm => self.wasm.load(file, plugin.limits)?,
-            Kind::Native => native::load(&plugin.path, file)?,
+        let mut program = match source {
+            Source::File(file) if plugin.manifest.kind == Kind::Native => {
+                native::load(&plugin.path, file)?
+            }
+            Source::File(file) => {
+                let code = self.wasm.compile(file)?;
+                *source = Source::Code(Rc::clone(&code));
+                code.load(plugin.limits)?
+            }
+            Source::Code(code) => code.load(plugin.limits)?,
         };
         plugin.deprecated.clear();
-        let native = plugin.manifest.kind == Kind::Native;
-        let State::Ready(file) = std::mem::replace(&mut plugin.state, State::Starting) else {
+        let State::Ready(source) = std::mem::replace(&mut plugin.state, State::Starting) else {
             unreachable!("it was ready above");
         };
         let call = self.call(index, Vec::new(), Transaction::default());
         let (transaction, result) = self.run(index, &mut *program, Function::Activate, call);
         if let Err(error) = result {
-            self.plugins[index].state = State::Ready(file);
+            self.plugins[index].state = State::Ready(source);
             self.service_handles.retain(|h| h.holder != index);
             return Err(error);
         }
         self.plugins[index].state = State::Active(Active {
             program: Some(program),
-            file: if native { Vec::new() } else { file },
+            code: match source {
+                Source::Code(code) => Some(code),
+                Source::File(_) => None,
+            },
             commands: Vec::new(),
             transforms: Vec::new(),
             highlighters: Vec::new(),

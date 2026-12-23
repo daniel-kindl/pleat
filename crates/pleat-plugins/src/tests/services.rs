@@ -916,3 +916,27 @@ fn what_a_provider_registers_is_its_own() {
     host.disable(A, &mut abc());
     assert!(!has_new(&host));
 }
+
+/// Its starts fail inside one call of the caller, which keeps the handle.
+#[test]
+fn the_handle_of_a_provider_in_quarantine_is_stale() {
+    let mut code = Code::default();
+    let find = code.find(ECHO, "*");
+    let call = ignore(&code.call("run", "{}"));
+    let expect = |status: Status| {
+        format!(
+            "(if (i32.ne (global.get $status) (i32.const {})) (then unreachable))",
+            status.code()
+        )
+    };
+    let failed = format!("{call} {}", expect(Status::PluginFailed)).repeat(3);
+    let stale = format!("{call} {}", expect(Status::StaleHandle));
+    code.command = format!("{find} {failed} {stale} (global.set $status (i32.const 0))");
+    let quarantine = Quarantine::default();
+    let files = [code.build(UPPER), waiting(A, "unreachable", "1.2.0")];
+    let mut host = host_with(&files, &quarantine, |_| Limits::default());
+    host.plugins[1].mode = Mode::Lazy;
+    host.start(&mut abc());
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    assert!(quarantine.contains(A));
+}

@@ -1,6 +1,8 @@
 //! A WASM plugin that did not return from a call starts anew: its memory may
 //! be half changed (R-022).
 
+use std::rc::Rc;
+
 use super::events::{Code, host_with, problems, started};
 use super::services::{ECHO, OK, UPPER, failed, ignore, listed, provider, providing};
 use super::{RUN, abc};
@@ -184,7 +186,7 @@ fn a_plugin_that_does_not_start_anew_waits_for_its_next_trigger() {
         "example.bbbbb.echo".to_owned(),
         failed(Status::Internal, ""),
     );
-    let start = Problem::Start(failed(Status::PluginFailed, ""));
+    let start = Problem::Restart(failed(Status::PluginFailed, ""));
     assert_eq!(problems(&host), [(B, &service), (A, &start)]);
     // Nothing calls for it.
     let unknown = PluginError::UnknownTransform("example.aaaaa.mark".to_owned());
@@ -316,4 +318,107 @@ fn a_plugin_that_requires_one_that_starts_anew_stays() {
     assert_eq!(host.run_command(RUN_A, &mut abc()), Ok(()));
     assert_eq!(host.stores_created(), 3);
     assert_eq!(host.diagnostics(), []);
+}
+
+/// Compiled once: the runtime frees no code before Pleat ends.
+#[test]
+fn the_instances_of_a_plugin_share_its_code() {
+    let mut host = started(&[stopping("unreachable").build(A)]);
+    let code = |host: &PluginHost| host.plugins[0].active().and_then(|a| a.code.clone());
+    let before = code(&host);
+    let result = host.run_transform("example.aaaaa.mark", &mut abc());
+    assert!(matches!(result, Err(PluginError::Trap(_))));
+    assert_eq!(host.stores_created(), 2);
+    let (Some(before), Some(after)) = (before, code(&host)) else {
+        panic!("both have code");
+    };
+    assert!(Rc::ptr_eq(&before, &after));
+}
+
+/// It ran on without the one it requires, so it also starts anew without it.
+#[test]
+fn a_plugin_starts_anew_without_the_one_it_requires() {
+    let c = "example.ccccc.echo";
+    // Starts only once.
+    let mut other = listed(B);
+    other.service = "unreachable".to_owned();
+    other.activate = other.use_service(c) + &other.activate;
+    let mut third = listed("example.ccccc");
+    third.service = format!("{CHECK} {MARK} {OK}");
+    let mut needs = Code {
+        transform: "unreachable".to_owned(),
+        service: "unreachable".to_owned(),
+        manifest: format!(
+            r#", "dependencies": [{{"id": "{B}", "version": "^0.1", "optional": false}}]"#
+        ),
+        ..Code::default()
+    };
+    needs.activate = needs.provide(ECHO, "1.2.0")
+        + &needs.request(
+            REGISTER,
+            r#"{"point":"transform","id":"example.aaaaa.mark","title":"Mark"}"#,
+        );
+    for together in [false, true] {
+        let mut code = Code::default();
+        if together {
+            code.command = ignore(&code.use_service(ECHO));
+        }
+        let call = code.use_service("example.bbbbb.echo");
+        code.command += &ignore(&call);
+        let files = [
+            third.build("example.ccccc"),
+            other.build(B),
+            needs.build(A),
+            code.build(UPPER),
+        ];
+        let mut host = started(&files);
+        // The one that is required stops and does not start again.
+        assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+        let restart = Problem::Restart(failed(Status::PluginFailed, ""));
+        assert_eq!(problems(&host).last(), Some(&(B, &restart)));
+        assert_eq!(host.stores_created(), 5 + usize::from(together));
+
+        // Its new try is not for this plugin to make.
+        let known = host.diagnostics().len();
+        let result = host.run_transform("example.aaaaa.mark", &mut abc());
+        assert!(matches!(result, Err(PluginError::Trap(_))), "{result:?}");
+        assert_eq!(host.stores_created(), 6 + usize::from(together));
+        assert_eq!(host.diagnostics().len(), known);
+        assert_eq!(host.run_command(RUN_A, &mut abc()), Ok(()));
+    }
+}
+
+/// The services that the action before used have had their fuel. What a plugin
+/// calls as it starts anew does not pay for it.
+#[test]
+fn a_plugin_that_starts_anew_gets_new_fuel_for_its_services() {
+    let mut other = providing(B);
+    // More than half of a budget.
+    other.service = format!(
+        "(global.set $kept (i64.const 0))
+         (loop $l
+           (global.set $kept (i64.add (global.get $kept) (i64.const 1)))
+           (br_if $l (i64.lt_u (global.get $kept) (i64.const 10000))))
+         {OK}"
+    );
+    let mut code = Code::default();
+    let mark = code.request(
+        REGISTER,
+        r#"{"point":"transform","id":"example.aaaaa.mark","title":"Mark"}"#,
+    );
+    let find = code.find("example.bbbbb.echo", "*");
+    let call = code.call("run", "{}");
+    code.activate = format!("{mark} {find} {call}");
+    code.transform = find + &ignore(&call).repeat(20) + "unreachable";
+    let limits = |_: &str| Limits {
+        fuel: 100_000,
+        ..Limits::default()
+    };
+    let files = [other.build(B), code.build(A)];
+    let mut host = host_with(&files, &Quarantine::default(), limits);
+    host.start(&mut abc());
+    let result = host.run_transform("example.aaaaa.mark", &mut abc());
+    assert!(matches!(result, Err(PluginError::Trap(_))), "{result:?}");
+    assert_eq!(host.diagnostics(), []);
+    assert_eq!(host.run_command(RUN_A, &mut abc()), Ok(()));
 }
