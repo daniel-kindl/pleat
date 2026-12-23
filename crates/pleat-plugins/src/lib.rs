@@ -161,8 +161,9 @@ pub enum PluginError {
 }
 
 impl PluginError {
-    /// Whether the plugin did not return from a call. That counts towards
-    /// quarantine, unlike an error that it returned.
+    /// Whether the host stopped the plugin: it trapped or used up a limit,
+    /// also with its output. That counts towards quarantine and makes a WASM
+    /// plugin start anew, unlike an error that it returned.
     const fn stopped_plugin(&self) -> bool {
         matches!(self, Self::Trap(_) | Self::Limit(_))
     }
@@ -440,7 +441,7 @@ struct Plugin {
     limits: Limits,
     grants: Arc<Grants>,
     state: State,
-    /// Whether it did not return from a call and has not started anew yet.
+    /// Whether the host stopped it in a call and it has not started anew yet.
     starts_anew: bool,
     /// The deprecated requests it has made since it started, each once.
     deprecated: Vec<&'static Deprecation>,
@@ -810,8 +811,8 @@ impl PluginHost {
         }
     }
 
-    /// Stops the plugins in quarantine and starts anew the ones that did not
-    /// return from a call. For when no plugin runs: inside a call, a plugin
+    /// Stops the plugins in quarantine and starts anew the ones that the host
+    /// stopped in a call. For when no plugin runs: inside a call, a plugin
     /// starts only when the call needs it.
     fn settle(&mut self) {
         self.stop_quarantined();
@@ -822,7 +823,7 @@ impl PluginHost {
         }
     }
 
-    /// Drops the instance of a WASM plugin that did not return from a call,
+    /// Drops the instance of a WASM plugin that the host stopped in a call,
     /// with everything it registered: its memory may be half changed, so it
     /// is not deactivated either. Only the plugins that require it stay. A
     /// new instance starts when the plugin is needed or in

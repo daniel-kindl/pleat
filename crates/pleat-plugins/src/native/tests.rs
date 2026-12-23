@@ -466,6 +466,27 @@ fn a_native_call_that_fails_changes_nothing() {
     );
 }
 
+/// A library cannot load anew (R-027), so its instance answers the next call.
+#[test]
+fn a_native_plugin_that_exhausts_a_limit_keeps_its_instance() {
+    let mut host = host(written("keeps", fixture(33)));
+    // What a new instance would not have: one starts without it.
+    let document = |host: &PluginHost| {
+        let active = host.plugins[0].active();
+        active.and_then(|active| active.document)
+    };
+    let limit = Err(PluginError::Limit(Limit::Message(1_000_000)));
+    for _ in 0..2 {
+        assert_eq!(host.run_command(RUN, &mut abc()), limit);
+        assert!(document(&host).is_some());
+        assert_eq!(host.diagnostics(), []);
+    }
+    // The third one counts all the same.
+    assert_eq!(host.run_command(RUN, &mut abc()), limit);
+    let quarantined = host.diagnostics().iter().map(|d| &d.problem);
+    assert_eq!(quarantined.collect::<Vec<_>>(), [&Problem::Quarantined]);
+}
+
 /// Its library stays loaded until Pleat ends, and `activate` runs once. That
 /// is one failure, so it does not go into quarantine.
 #[test]

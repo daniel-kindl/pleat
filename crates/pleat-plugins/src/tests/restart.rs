@@ -164,13 +164,22 @@ fn a_plugin_that_does_not_start_anew_waits_for_its_next_trigger() {
             r#"{"point":"transform","id":"example.aaaaa.mark","title":"Mark"}"#,
         );
     let quarantine = Quarantine::default();
-    let files = [other.build(B), code.build(A)];
+    // It requires the plugin and runs on without it, as R-019 is about what
+    // loads.
+    let needs = Code {
+        manifest: format!(
+            r#", "dependencies": [{{"id": "{A}", "version": "^0.1", "optional": false}}]"#
+        ),
+        ..Code::default()
+    };
+    let files = [other.build(B), code.build(A), needs.build(UPPER)];
     let mut host = host_with(&files, &quarantine, |_| Limits::default());
     host.start(&mut abc());
     assert_eq!(host.diagnostics(), []);
     let run = |host: &mut PluginHost| host.run_transform("example.aaaaa.mark", &mut abc());
     assert!(matches!(run(&mut host), Err(PluginError::Trap(_))));
-    assert_eq!(host.stores_created(), 3);
+    assert_eq!(host.stores_created(), 4);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
     let service = Problem::Service(
         "example.bbbbb.echo".to_owned(),
         failed(Status::Internal, ""),
@@ -180,11 +189,11 @@ fn a_plugin_that_does_not_start_anew_waits_for_its_next_trigger() {
     // Nothing calls for it.
     let unknown = PluginError::UnknownTransform("example.aaaaa.mark".to_owned());
     assert_eq!(run(&mut host), Err(unknown));
-    assert_eq!(host.stores_created(), 3);
+    assert_eq!(host.stores_created(), 4);
     assert!(!quarantine.contains(A));
     // Its command does, and that is the third failure.
     assert!(host.run_command(RUN_A, &mut abc()).is_err());
-    assert_eq!(host.stores_created(), 4);
+    assert_eq!(host.stores_created(), 5);
     assert!(quarantine.contains(A));
 }
 
