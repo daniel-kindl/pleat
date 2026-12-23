@@ -1,0 +1,16 @@
+# A plugin that failed three times to fill its panel is disabled, and F4 goes
+# on saying why (plan increments 10c and 11c2). scripts/smoke.sh opens a text
+# that takes too much fuel to count.
+
+key f4
+expect-status fuel
+expect-status-not It is now disabled
+key f4
+expect-status fuel
+key f4
+expect-status . It is now disabled
+expect-no-panel
+key f4
+expect-status The panel did not open: the plugin is disabled because it failed 3 times in 10 minutes
+expect-no-panel
+close
