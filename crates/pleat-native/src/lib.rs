@@ -9,6 +9,8 @@
 //! (R-025), and every `SAFETY` comment here that names the plugin rests on
 //! that trust and on the ABI document.
 
+#[cfg(any(windows, test))]
+mod image;
 mod library;
 mod table;
 

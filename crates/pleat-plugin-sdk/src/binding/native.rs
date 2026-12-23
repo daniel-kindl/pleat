@@ -206,3 +206,129 @@ pub unsafe fn result_read(
         unsafe { (host.result_read)(call, offset, at, capacity, copied) }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn end(_: u64) -> i32 {
+        0
+    }
+
+    extern "C" fn invoke(_: u64, _: u32, _: u32) -> i32 {
+        0
+    }
+
+    static TABLE: PluginTable = PluginTable::new(end, end, invoke);
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn read(_: u64, _: u32, _: *mut u8, _: u32, _: *mut u32) -> i32 {
+        0
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn set(_: u64, _: *const u8, _: u32) -> i32 {
+        0
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn get(_: u64, _: *mut u8, _: u32, _: *mut u32) -> i32 {
+        0
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn ask(_: u64, _: u32, _: *const u8, _: u32, _: *mut u32) -> i32 {
+        0
+    }
+
+    fn host() -> HostTable {
+        HostTable {
+            header: Header {
+                magic: *b"PHST",
+                version: ABI_VERSION,
+                flags: 0,
+                size: size_of_table::<HostTable>(),
+                reserved: 0,
+            },
+            input_read: Some(read),
+            output_write: std::ptr::null(),
+            error_set: Some(set),
+            error_get: Some(get),
+            is_cancelled: std::ptr::null(),
+            log: std::ptr::null(),
+            request: Some(ask),
+            result_read: Some(read),
+        }
+    }
+
+    /// The status of the entry function, and whether it gave the table.
+    fn entered(host: *const HostTable) -> (i32, bool) {
+        let mut plugin = std::ptr::null();
+        #[allow(unsafe_code)]
+        // SAFETY: `host` is null or a whole table, and `plugin` is a place
+        // for a pointer.
+        let status = unsafe { enter(host, &raw mut plugin, &TABLE) };
+        (status, std::ptr::eq(plugin, &raw const TABLE))
+    }
+
+    #[test]
+    fn the_entry_function_refuses_what_is_no_table_of_a_host() {
+        type Change = fn(&mut HostTable);
+        let cases: [(&str, Change, Status); 11] = [
+            ("magic", |t| t.header.magic = *b"PPLG", Status::BadMagic),
+            ("version", |t| t.header.version += 1, Status::BadVersion),
+            ("flags", |t| t.header.flags = 1, Status::InvalidArgument),
+            (
+                "reserved",
+                |t| t.header.reserved = 1,
+                Status::InvalidArgument,
+            ),
+            ("size", |t| t.header.size -= 1, Status::BadSize),
+            (
+                "input_read",
+                |t| t.input_read = None,
+                Status::InvalidArgument,
+            ),
+            ("error_set", |t| t.error_set = None, Status::InvalidArgument),
+            ("error_get", |t| t.error_get = None, Status::InvalidArgument),
+            ("request", |t| t.request = None, Status::InvalidArgument),
+            (
+                "result_read",
+                |t| t.result_read = None,
+                Status::InvalidArgument,
+            ),
+            // The first rule that a table breaks counts.
+            (
+                "order",
+                |t| {
+                    t.header.version += 1;
+                    t.header.size = 0;
+                },
+                Status::BadVersion,
+            ),
+        ];
+        for (name, change, status) in cases {
+            let mut table = host();
+            change(&mut table);
+            assert_eq!(entered(&raw const table), (status.code(), false), "{name}");
+        }
+        assert_eq!(
+            entered(std::ptr::null()),
+            (Status::InvalidArgument.code(), false)
+        );
+        let table = host();
+        #[allow(unsafe_code)]
+        // SAFETY: `table` is a whole table, and a null place is allowed.
+        let status = unsafe { enter(&raw const table, std::ptr::null_mut(), &TABLE) };
+        assert_eq!(status, Status::InvalidArgument.code());
+    }
+
+    #[test]
+    fn the_entry_function_takes_a_table_and_a_larger_one() {
+        let mut table = host();
+        assert_eq!(entered(&raw const table), (0, true));
+        // Only the size says so: the functions at its end are not read.
+        table.header.size += 8;
+        assert_eq!(entered(&raw const table), (0, true));
+    }
+}

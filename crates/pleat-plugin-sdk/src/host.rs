@@ -70,8 +70,9 @@ impl Host {
     ///
     /// The text can end before `range` does: at the end of the document, or
     /// where a message is full, which is after about 1 MB. Read on from
-    /// [`Text::end`]; it is `range.start` only if there is nothing more. The
-    /// text has the edits that this call made before.
+    /// [`Text::end`]. If that is `range.start`, stop: the document has no more
+    /// text, or `range` ends inside its first character. The text has the
+    /// edits that this call made before.
     ///
     /// # Errors
     ///

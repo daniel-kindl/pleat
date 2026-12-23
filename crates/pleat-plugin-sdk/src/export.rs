@@ -15,13 +15,14 @@ use crate::{Error, Host, Plugin, Status};
 macro_rules! plugin {
     ($plugin:ty, $manifest:expr $(,)?) => {
         const _: () = {
-            const MANIFEST: &str = $manifest;
+            // Not a name that `$manifest` may use: an item is not hygienic.
+            const __PLEAT_MANIFEST: &str = $manifest;
 
             #[used]
             #[cfg_attr(target_family = "wasm", unsafe(link_section = "pleat.manifest.v1"))]
             #[cfg_attr(not(target_family = "wasm"), unsafe(link_section = ".pleatmd"))]
-            static BLOB: [u8; $crate::private::blob_size(MANIFEST)] =
-                $crate::private::blob(MANIFEST);
+            static BLOB: [u8; $crate::private::blob_size(__PLEAT_MANIFEST)] =
+                $crate::private::blob(__PLEAT_MANIFEST);
 
             static PLUGIN: $crate::private::Slot<$plugin> = $crate::private::Slot::new();
 

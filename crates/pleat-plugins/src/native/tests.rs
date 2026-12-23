@@ -246,7 +246,7 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
     let end = long.len();
     // A plugin that may not edit fails with the host's own message.
     let denied = |mut file: Vec<u8>| {
-        let (old, new) = (b"\"document.read\", ", b"\"services.call\", ");
+        let (old, new) = (b"\"document.edit\", ", b"\"services.call\", ");
         // A WASM module of `rustc` also has the manifest in its data.
         let mut found = 0;
         for at in 0..file.len() - old.len() {
@@ -295,6 +295,10 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
     for (index, (name, text, _, deny)) in cases.into_iter().enumerate() {
         let wasm = &seen[0][index];
         assert_eq!(wasm[0].1.is_err(), deny, "{name}");
+        if deny {
+            let error = format!("{:?}", wasm[0].1);
+            assert!(error.contains("document.edit"), "{error}");
+        }
         assert_eq!(
             wasm[0].2 != text,
             matches!(name, "long" | "backwards"),
@@ -357,6 +361,31 @@ fn a_plugin_of_the_sdk_keeps_state_and_reports_errors() {
         let error = failed(Status::PluginFailed, message);
         assert_eq!(run("run"), (error, "21abc".to_owned()), "{kind}");
     }
+}
+
+/// Each window has a host of its own, and each host its own plugin: the
+/// state of one, a panic in it and its end do not reach the others.
+#[test]
+fn the_windows_of_pleat_do_not_share_a_plugin_of_the_sdk() {
+    let path = library_path("sdk-windows-build");
+    cargo_plugin(SDK_FIXTURE, None, &path).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+    let file = written("sdk-windows", bytes);
+    let (mut one, mut two) = (host(file.clone()), host(file));
+    let run = |host: &mut PluginHost, command: &str| {
+        let mut buffer = abc();
+        let result = host.run_command(&format!("example.upper.{command}"), &mut buffer);
+        result.map(|()| buffer.text())
+    };
+    let count = |runs: &str| Ok(format!("{runs}abc"));
+    assert_eq!(run(&mut one, "run"), count("1"));
+    assert_eq!(run(&mut one, "run"), count("2"));
+    assert_eq!(run(&mut two, "run"), count("1"));
+    assert_eq!(run(&mut one, "run"), count("3"));
+    assert!(run(&mut one, "panic").is_err());
+    assert_eq!(run(&mut two, "run"), count("2"));
+    one.stop();
+    assert_eq!(run(&mut two, "run"), count("3"));
 }
 
 /// R-013: a native plugin needs no WASM engine.
