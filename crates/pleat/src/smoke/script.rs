@@ -69,6 +69,8 @@
 //!   as with a second launch.
 //! - `close`: closes the window, and any other window the run opened. It
 //!   must be the last step.
+//! - `quit`: quits the app with its windows open, as the system does when
+//!   the user signs out. It may be the last step in place of `close`.
 //! - `crash`: ends the process at once, as a crash or a kill does, and before
 //!   the window opens if it is the first step: no cleanup runs. It may be
 //!   the last step in place of `close`.
@@ -477,6 +479,7 @@ mod tests {
             ),
             ("", 0, "the script must end with close, quit or crash"),
             ("crash\nclose", 2, "a step after crash"),
+            ("quit\nclose", 2, "a step after quit"),
             (
                 "wait soon\nclose",
                 1,
@@ -493,6 +496,12 @@ mod tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_script_may_end_with_quit() {
+        let steps = vec![Step::Type("a".to_owned()), Step::Quit];
+        assert_eq!(parse("type a\nquit\n"), Ok(steps));
     }
 
     #[test]

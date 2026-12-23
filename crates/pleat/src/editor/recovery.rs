@@ -102,6 +102,13 @@ impl Kept {
         let Some(mut store) = lock(&self.store).take() else {
             return;
         };
+        // The user discarded or saved the documents shown before. A task that
+        // removes their checkpoints may still wait for the store.
+        for earlier in 1..self.document.0 {
+            if let Err(error) = store.forget(DocumentId(earlier), u64::MAX) {
+                eprintln!("pleat: cannot remove a recovery checkpoint: {error}");
+            }
+        }
         match store.checkpoint(self.document, self.revision, self.checkpoint) {
             // Stale: this text has its checkpoint already.
             Ok(Outcome::Written | Outcome::Stale) => {}
@@ -537,7 +544,7 @@ impl Editor {
     pub(super) fn recover(&mut self, _: &Recover, window: &mut Window, cx: &mut Context<Self>) {
         if self.recovery.offers.is_empty() {
             self.report(
-                "F9 recovers edits after a crash: there are none".to_owned(),
+                "F9 recovers edits of an earlier session: there are none".to_owned(),
                 cx,
             );
             return;
@@ -614,7 +621,7 @@ impl Editor {
     ) {
         if self.recovery.offers.is_empty() {
             self.report(
-                "Shift+F9 discards edits after a crash: there are none".to_owned(),
+                "Shift+F9 discards edits of an earlier session: there are none".to_owned(),
                 cx,
             );
             return;
@@ -650,7 +657,7 @@ impl Editor {
     /// The warning and the recovery offer for the status line, if any.
     pub(super) fn recovery_notice(&self) -> Option<String> {
         let offer = self.recovery.offers.first().map(|(_, name)| {
-            format!("Unsaved edits of {name} from a crash: F9 recover, Shift+F9 discard")
+            format!("Unsaved edits of {name} from an earlier session: F9 recover, Shift+F9 discard")
         });
         match (&self.recovery.warning, offer) {
             (Some(warning), Some(offer)) => Some(format!("{warning}  ·  {offer}")),
@@ -803,6 +810,19 @@ mod tests {
         std::fs::remove_dir_all(other_root)
     }
 
+    /// What `store` offers, once that is `count` or after 2 s: a process that
+    /// another test starts holds the locks of all sessions for a moment.
+    fn offers_of(store: &Store, count: usize) -> io::Result<Vec<Orphan>> {
+        for _ in 0..200 {
+            let offers = store.orphans()?;
+            if offers.len() == count {
+                return Ok(offers);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        store.orphans()
+    }
+
     #[test]
     fn quitting_offers_the_kept_edits_and_no_others() -> io::Result<()> {
         let (edited, root) = session("kept")?;
@@ -815,20 +835,21 @@ mod tests {
         for store in [&edited, &clean] {
             let mut store = lock(store);
             let store = store.as_mut().ok_or(io::ErrorKind::NotFound)?;
-            store.checkpoint(DocumentId(1), 1, checkpoint("older"))?;
+            store.checkpoint(DocumentId(1), 1, checkpoint("discarded"))?;
+            store.checkpoint(DocumentId(2), 1, checkpoint("older"))?;
         }
         let mut sessions = Sessions::default();
         sessions.add(Arc::clone(&edited));
         sessions.add(clean);
         let kept = Kept {
             store: edited,
-            document: DocumentId(1),
+            document: DocumentId(2),
             revision: 2,
             checkpoint: checkpoint("latest"),
         };
         assert!(sessions.end(vec![kept], Duration::from_secs(60)));
         let next = Store::open(&root, DEFAULT_CAP)?;
-        let offered: io::Result<Vec<_>> = next.orphans()?.iter().map(Orphan::read).collect();
+        let offered: io::Result<Vec<_>> = offers_of(&next, 1)?.iter().map(Orphan::read).collect();
         let offered: Vec<_> = offered?.into_iter().map(|found| found.text).collect();
         assert_eq!(offered, ["latest"]);
         std::fs::remove_dir_all(root)
@@ -881,15 +902,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let store = Store::open(&root, DEFAULT_CAP)?;
-        let mut offers = Vec::new();
-        for _ in 0..200 {
-            offers = store.orphans()?;
-            if offers.len() == 2 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let mut offers: Vec<_> = offers
+        let mut offers: Vec<_> = offers_of(&store, 2)?
             .into_iter()
             .map(|orphan| (orphan, String::new()))
             .collect();

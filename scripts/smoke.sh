@@ -434,8 +434,8 @@ quit_run "$work/quit-empty.script" "$work/recovery-quit-empty"
 check_closed "$work/recovery-quit-empty" quit-empty
 
 # The same through the messages that Windows sends when the user signs out.
-# Pleat has to quit by itself, or the edits would only be there because of an
-# earlier checkpoint.
+# Pleat has to quit by itself and leave its session open. The checkpoint may be
+# one from before the messages: `quit-recover` checks the last one.
 if [[ $compositor == Windows ]]; then
   cp "$work/quit.txt" "$work/sign-out.txt"
   printf 'compositor Windows\ntype edited \nsignal ready\nwait 60000\nclose\n' >"$work/sign-out.script"
