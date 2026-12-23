@@ -1,0 +1,11 @@
+# The launch after Pleat quit with unsaved edits offers them (R-009).
+# scripts/smoke.sh ends the first launch right after its last edit.
+
+expect-status Unsaved edits of
+expect-unmodified
+expect-start original text
+key f9
+expect-status Recovered the edits of
+expect-start edited original text
+expect-modified
+close
