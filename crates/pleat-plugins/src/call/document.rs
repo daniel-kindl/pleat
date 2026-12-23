@@ -20,12 +20,12 @@ const BATCH_SIZE: usize = 24;
 #[derive(Debug)]
 pub struct Document {
     /// The plugin's handle, if it received one.
-    pub handle: Option<u64>,
+    pub(super) handle: Option<u64>,
     /// The buffer's revision when the call began.
     base: u64,
-    pub text: RopeStorage,
+    pub(super) text: RopeStorage,
     /// The staged replacements, each in the text after the ones before it.
-    pub staged: Vec<(ByteRange<usize>, String)>,
+    pub(super) staged: Vec<(ByteRange<usize>, String)>,
 }
 
 impl Document {
@@ -60,7 +60,7 @@ impl Document {
     }
 
     /// Checks the handle and the revision of a request.
-    pub fn check(&self, handle: u64, revision: u64) -> Result<(), Refusal> {
+    pub(super) fn check(&self, handle: u64, revision: u64) -> Result<(), Refusal> {
         if Some(handle) != self.handle {
             return Err(stale_document());
         }

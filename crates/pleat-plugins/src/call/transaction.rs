@@ -34,13 +34,13 @@ pub struct Transaction {
     /// The events it published, in order.
     pub events: Vec<(usize, Event)>,
     /// The bytes of those events.
-    pub events_size: usize,
+    pub(super) events_size: usize,
     /// How many styles the highlighter that runs has.
-    pub styles: usize,
+    pub(super) styles: usize,
     /// The spans it answered with.
     pub spans: Vec<StyledRange>,
     /// The surface that is rendered, if one is.
-    pub rendering: Option<Rendering>,
+    pub(super) rendering: Option<Rendering>,
 }
 
 /// The owner of an effect whose plugin's instance is gone: no index of one.
