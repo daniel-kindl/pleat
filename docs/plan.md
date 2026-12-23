@@ -425,7 +425,7 @@ Tests first: a WASM plugin that traps or uses up a limit in a transform, a highl
 Work: the host drops the instance without `deactivate`, keeps the checked file of a WASM plugin that runs, and starts the plugin again when the user's action is over, or earlier if a service call needs it. The state that the plugin kept in memory is lost, and its panels are empty until the next render.
 Not in 11d1: native plugins. Pleat cannot load a library a second time (R-027), and the SDK's error is all that it sees of a panic there.
 Verification: `cargo test -p pleat-plugins`; the smoke case `plugin-restart` with the example of the SDK; the size gate; the Windows gate on the notebook.
-Needs OK: given by the owner 2026-12-23.
+Needs OK: the change itself, and a clarification of `docs/abi/v1.md` (8.4, 10) on instances that were stopped; both given by the owner 2026-12-23.
 
 #### 11d2. The SDK covers every extension point of API 0.1 (R-016, R-023)
 Highlighters, transforms, panels and surfaces, services, events, jobs, settings, `log` and `is_cancelled`, each with a conformance fixture (AC-016).
