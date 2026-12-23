@@ -104,7 +104,7 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
             return;
         };
         match perform(&run, step, window, cx) {
-            Ok(Flow::Next) if *step == Step::Close => {
+            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => {
                 let compositor = run
                     .compositor
                     .borrow()
@@ -286,6 +286,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         }
         Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
         Step::Close => close_all(window, cx)?,
+        // With the windows open, as when a Windows session ends.
+        Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
 }
