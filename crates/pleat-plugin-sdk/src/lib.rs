@@ -118,8 +118,8 @@ pub trait Plugin: Send + Sized + 'static {
     }
 
     /// Finds the styles of a part of a document for a highlighter that the
-    /// plugin registered. The spans are sorted and do not overlap; one may
-    /// reach outside the part that was asked for.
+    /// plugin registered. The spans are sorted, not empty and do not
+    /// overlap; one may reach outside the part that was asked for.
     ///
     /// # Errors
     ///
@@ -134,8 +134,8 @@ pub trait Plugin: Send + Sized + 'static {
     }
 
     /// Runs a text transform that the plugin registered on the selected text.
-    /// The changes are sorted and do not overlap. Without any, the text stays
-    /// as it is.
+    /// The changes are sorted and do not overlap, and there are at most 4,096.
+    /// Without any, the text stays as it is.
     ///
     /// # Errors
     ///
@@ -160,7 +160,8 @@ pub trait Plugin: Send + Sized + 'static {
     ///
     /// # Errors
     ///
-    /// The caller gets the message, and none of the call's effects happen.
+    /// The caller gets the status and at most 4,096 bytes of the message, and
+    /// none of the call's effects happen.
     fn service(&mut self, host: &Host, call: &ServiceCall) -> Result<String, Error> {
         let _ = (host, call);
         Err(missing("services"))

@@ -167,13 +167,13 @@ fn renders(host: &mut PluginHost, kind: &str) {
         node(NodeKind::Column, None, 0, ""),
         node(NodeKind::Text, Some(0), 1, "Open 320x200"),
         node(NodeKind::Table(1), Some(0), 0, ""),
+        node(NodeKind::TableRow, Some(2), 0, ""),
+        node(NodeKind::TableCell, Some(3), 0, ""),
+        node(NodeKind::Text, Some(4), 0, "cell"),
         node(NodeKind::Border(1), Some(0), 0, ""),
+        node(NodeKind::Row, Some(6), 0, ""),
         node(image(ImageFolder::Plugin), Some(0), 0, "a/b.png"),
         node(image(ImageFolder::Document), Some(0), 0, "c.svg"),
-        node(NodeKind::TableRow, Some(2), 0, ""),
-        node(NodeKind::Row, Some(3), 0, ""),
-        node(NodeKind::TableCell, Some(6), 0, ""),
-        node(NodeKind::Text, Some(8), 0, "cell"),
     ];
     assert_eq!(
         show(PANEL, RenderReason::Open),

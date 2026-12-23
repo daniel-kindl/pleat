@@ -47,8 +47,8 @@ impl Text {
 pub struct View<'a> {
     /// Its title.
     pub title: &'a str,
-    /// The names of theme tokens that its nodes use by their index, at most
-    /// 256.
+    /// The names of theme tokens that its nodes use by their index, 1 to 256.
+    /// Without any, Pleat refuses each tree.
     pub styles: &'a [&'a str],
     /// Whether it shows the open document, so that Pleat asks for a new tree
     /// when the document has a new revision.
@@ -261,8 +261,10 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// The service fails, or [`Status::StaleHandle`]: its plugin stopped or
-    /// started anew, so find it again.
+    /// The service fails, with the status and the message of its plugin. Or
+    /// one of the host: [`Status::StaleHandle`] if the plugin stopped or
+    /// started anew, so find it again; [`Status::Reentrant`] if it is this
+    /// one, or waits for it; [`Status::Denied`] without the capability.
     pub fn call_service(&self, service: u64, method: &str, params: &str) -> Result<String, Error> {
         let input = format!(
             r#"{{"handle":"{service:016x}","method":{},"params":{params}}}"#,
@@ -370,8 +372,16 @@ impl Host {
     /// Sets the message of the error that the call returns.
     pub(crate) fn fail(&self, error: &Error) {
         // Without the message, the status still says what happened.
-        let _ = binding::error_set(self.call, error.to_string().as_bytes());
+        let _ = binding::error_set(self.call, message(&error.to_string()).as_bytes());
     }
+}
+
+/// What the host takes of a message (section 3.2): its first 4,096 bytes, as
+/// whole characters, without a byte order mark and U+0000.
+fn message(text: &str) -> String {
+    let text = text.trim_start_matches('\u{feff}').replace('\0', "");
+    let end = text.floor_char_boundary(MAX_ERROR_LENGTH);
+    text[..end].to_owned()
 }
 
 /// Reads all of `length` bytes with `read`, which returns how many it copied.
@@ -390,4 +400,22 @@ fn read_all(
 /// The host breaks the ABI.
 fn broken(reason: &str) -> Error {
     Error::new(Status::Internal, reason.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_ERROR_LENGTH, message};
+
+    #[test]
+    fn a_message_is_what_the_host_takes() {
+        assert_eq!(
+            message("\u{feff}\0\u{feff}no such \u{e9}\0"),
+            "\u{feff}no such \u{e9}"
+        );
+        let longest = "a".repeat(MAX_ERROR_LENGTH);
+        assert_eq!(message(&longest), longest);
+        // The last character has two bytes, and one of them fits.
+        let longer = "a".repeat(MAX_ERROR_LENGTH - 1) + "\u{e9}";
+        assert_eq!(message(&longer), longest[1..]);
+    }
 }

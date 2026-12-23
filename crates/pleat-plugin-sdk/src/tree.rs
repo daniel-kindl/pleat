@@ -6,7 +6,8 @@ use pleat_plugin_api::{ImageFolder, NodeKind, RenderNode, RenderTree};
 /// A part of a panel or a surface, with the parts inside it.
 ///
 /// Its style is the index of a name in the list that the panel or surface
-/// registered, 0 unless [`Node::style`] sets another one. Pleat checks the
+/// registered, 0 unless [`Node::style`] sets another one, so the list has at
+/// least one name. Pleat checks the
 /// whole tree and refuses it with the reason, for example when a row is
 /// longer than its table is wide.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +66,8 @@ impl Node {
     }
 
     /// A PNG or SVG file. Its `path` is relative to `folder`, separated by
-    /// `/`, and does not leave it.
+    /// `/`, and does not leave it. Only a tree of a document can have one in
+    /// [`ImageFolder::Document`].
     #[must_use]
     pub fn image(folder: ImageFolder, path: impl Into<String>) -> Self {
         Self::new(NodeKind::Image(folder), path.into(), Vec::new())
@@ -82,12 +84,14 @@ impl Node {
     /// the revision of the document it was built from.
     pub(crate) fn write(&self, surface: u64, document: Option<(u64, u64)>) -> Vec<u8> {
         let (document, revision) = document.unwrap_or_default();
-        // Each parent comes before its children, and those in their order.
-        let mut found = vec![(None, self)];
-        let mut at = 0;
-        while let Some(&(_, node)) = found.get(at) {
-            found.extend(node.children.iter().map(|child| (Some(at), child)));
-            at += 1;
+        // Each node comes before its children, and those before the next node
+        // beside it. Without a call inside another one, however deep it is.
+        let mut found = Vec::new();
+        let mut open = vec![(None, self)];
+        while let Some((parent, node)) = open.pop() {
+            let children = node.children.iter().rev();
+            open.extend(children.map(|child| (Some(found.len()), child)));
+            found.push((parent, node));
         }
         let nodes = found.into_iter().map(|(parent, node)| RenderNode {
             kind: node.kind,
@@ -112,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tree_is_written_with_each_parent_before_its_children() {
+    fn a_tree_is_written_with_each_node_before_what_is_inside() {
         let root = Node::column(vec![
             Node::text("title").style(2),
             Node::table(
@@ -138,21 +142,21 @@ mod tests {
                 (NodeKind::Column, None, 0, ""),
                 (NodeKind::Text, Some(0), 2, "title"),
                 (NodeKind::Table(2), Some(0), 0, ""),
+                (NodeKind::TableRow, Some(2), 0, ""),
+                (NodeKind::TableCell, Some(3), 0, ""),
+                (NodeKind::Text, Some(4), 0, "a"),
+                (NodeKind::TableCell, Some(3), 0, ""),
+                (NodeKind::Text, Some(6), 0, "b"),
+                (NodeKind::TableRow, Some(2), 0, ""),
+                (NodeKind::TableCell, Some(8), 0, ""),
+                (NodeKind::Border(1), Some(9), 0, ""),
+                (NodeKind::Row, Some(10), 0, ""),
                 (
                     NodeKind::Image(ImageFolder::Document),
                     Some(0),
                     0,
                     "a/b.png"
                 ),
-                (NodeKind::TableRow, Some(2), 0, ""),
-                (NodeKind::TableRow, Some(2), 0, ""),
-                (NodeKind::TableCell, Some(4), 0, ""),
-                (NodeKind::TableCell, Some(4), 0, ""),
-                (NodeKind::TableCell, Some(5), 0, ""),
-                (NodeKind::Text, Some(6), 0, "a"),
-                (NodeKind::Text, Some(7), 0, "b"),
-                (NodeKind::Border(1), Some(8), 0, ""),
-                (NodeKind::Row, Some(11), 0, ""),
             ]
         );
         let alone = Node::text("a").write(5, None);

@@ -257,6 +257,7 @@ mod tests {
     use pleat_plugin_api::HighlightSpan;
 
     use super::*;
+    use crate::Reason;
 
     /// Panics when it is dropped.
     struct Bomb;
@@ -353,18 +354,62 @@ mod tests {
         }
     }
 
+    /// Has only what it must have.
+    struct Bare;
+
+    impl Plugin for Bare {
+        fn activate(_: &Host) -> Result<Self, Error> {
+            Ok(Self)
+        }
+    }
+
     #[test]
     fn what_a_plugin_does_not_answer_is_unsupported() {
+        let (host, some) = (&Host::new(0), String::new);
+        let command = Command {
+            document: 1,
+            revision: 1,
+            anchor: 0,
+            head: 0,
+            command: "example.bare.run",
+            arguments: "",
+        };
         let text = Transform {
             document: 1,
             revision: 1,
             start: 0,
-            transform: "example.whole.none",
+            transform: "example.bare.none",
             text: "a",
         };
-        let error = transform(&mut Whole, &Host::new(0), &text.write()).err();
-        let error = error.map(|error| (error.status(), error.to_string()));
-        let message = "the plugin has no transforms".to_owned();
-        assert_eq!(error, Some((Status::Unsupported, message)));
+        let render = Render {
+            surface: 1,
+            reason: Reason::Open,
+            width: 1,
+            height: 1,
+            document: None,
+        };
+        let call = ServiceCall {
+            service: some(),
+            method: some(),
+            params: some(),
+            caller: some(),
+        };
+        let event = Event {
+            name: some(),
+            payload: some(),
+            source: some(),
+        };
+        let answers = [
+            ("commands", Bare.command(host, &command)),
+            ("highlighters", Bare.highlight(host, &request(1)).map(drop)),
+            ("transforms", Bare.transform(host, &text).map(drop)),
+            ("panels", Bare.render(host, &render).map(drop)),
+            ("services", Bare.service(host, &call).map(drop)),
+            ("events", Bare.event(host, &event)),
+        ];
+        for (what, answer) in answers {
+            let message = format!("the plugin has no {what}");
+            assert_eq!(answer, Err(Error::new(Status::Unsupported, message)));
+        }
     }
 }
