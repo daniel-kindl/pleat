@@ -1,0 +1,16 @@
+# The start after two failed ones offers safe mode, with plugins off until
+# the user chooses (plan increment 10d, R-022). Here the user turns them on.
+
+expect-status Pleat failed to start twice, so plugins are off. F7: use safe mode, Shift+F7: turn plugins on
+key shift-end
+key f5
+expect-status The plugin did not run: plugins are off
+expect-start abc
+key shift-f7
+expect-status-not F7
+key f5
+expect-start ABC
+key f7
+expect-status-not Safe mode
+key ctrl-s
+close

@@ -1,0 +1,12 @@
+# `--safe-mode` starts without plugins, and editing works (plan increment
+# 10d, R-022).
+
+expect-status Safe mode: plugins are off
+key shift-end
+key f5
+expect-status The plugin did not run: plugins are off
+expect-start abc
+key left
+type x
+key ctrl-s
+close

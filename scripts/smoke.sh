@@ -108,19 +108,21 @@ plugin_digest() {
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one, and its own quarantine
 # file, unless quarantine= names one; disabled= is what that file must hold
-# after the run. With click=yes, the
+# after the run. The file that counts failed starts is its own too, unless
+# startup= names one, and must be gone after the run. With safe=yes, pleat
+# starts with --safe-mode. With click=yes, the
 # script waits for one real click first; reload= sets PLEAT_RELOAD and
 # autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
 # plugin, by default the right one. plugin= names its file, by default the WASM
 # one, and trusted=on trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. launches= names a function that runs next to
-# it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>]
+# it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
 # [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on] [grants=<names>]
 # [logged=<line>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
-  local recovery=${store:-$work/recovery-$name}
+  local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
   {
     printf 'compositor %s\n' "$compositor"
     if [[ ${click:-} == yes ]]; then
@@ -142,8 +144,9 @@ run_case() {
     PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
     PLEAT_PLUGIN_GRANTS=${grants-document.read,document.edit,commands.register} \
     PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
+    PLEAT_STARTUP_FILE=$(native_path "$starts") \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
-    timeout 180 "$binary" "$input" >"$work/$name.log" 2>&1 || status=$?
+    timeout 180 "$binary" ${safe:+--safe-mode} "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
   fi
@@ -162,6 +165,10 @@ run_case() {
   fi
   if [[ -n ${logged:-} && $(tr -d '\r' <"$work/$name.log" | grep -c -x -F "$logged") != 1 ]]; then
     echo "smoke: FAIL ($name): the log does not say once: $logged" >&2
+    exit 1
+  fi
+  if [[ -e $starts ]]; then
+    echo "smoke: FAIL ($name): the start still counts as a failed one" >&2
     exit 1
   fi
   if [[ -n ${disabled:-} ]] && ! diff "$disabled" "${quarantine:-$work/quarantine-$name.toml}"; then
@@ -196,7 +203,8 @@ wait_for_signal() {
 launch_again() {
   local expected=$1 status=0
   shift
-  PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-again") \
+  PLEAT_STARTUP_FILE=$(native_path "$work/startup-again") \
+    PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-again") \
     timeout 60 "$binary" "$@" >"$work/again.log" 2>&1 || status=$?
   cat "$work/again.log"
   if ((status != expected)); then
@@ -358,11 +366,31 @@ crash_run() {
   local name=$1 store=$2 file=$3 steps=$4 status=0
   # shellcheck disable=SC2059 # The steps are a format: they hold \n.
   printf "compositor %s\n$steps" "$compositor" >"$work/$name.script"
-  PLEAT_RECOVERY_DIR=$(native_path "$store") PLEAT_SMOKE_SCRIPT=$work/$name.script \
+  PLEAT_STARTUP_FILE=$(native_path "$work/startup-$name") \
+    PLEAT_RECOVERY_DIR=$(native_path "$store") PLEAT_SMOKE_SCRIPT=$work/$name.script \
     timeout 180 "$binary" "$file" >"$work/$name.log" 2>&1 || status=$?
   cat "$work/$name.log"
   if ((status == 0)) || ! grep -q -x 'smoke: crashing on purpose' "$work/$name.log"; then
     echo "smoke: FAIL ($name): pleat did not end at the crash step (status $status)" >&2
+    exit 1
+  fi
+  if [[ -e $work/startup-$name ]]; then
+    echo "smoke: FAIL ($name): a crash after the start counts as a failed start" >&2
+    exit 1
+  fi
+}
+
+# Ends pleat as a crash does, before its window opens. The start is counted in
+# the file <startup>. Usage: crash_start <startup>
+crash_start() {
+  local status=0
+  printf 'crash\n' >"$work/crash-start.script"
+  PLEAT_STARTUP_FILE=$(native_path "$1") PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-crash-start") \
+    PLEAT_SMOKE_SCRIPT=$work/crash-start.script \
+    timeout 60 "$binary" >"$work/crash-start.log" 2>&1 || status=$?
+  if ((status == 0)) || ! grep -q '^smoke: crashing on purpose' "$work/crash-start.log"; then
+    cat "$work/crash-start.log"
+    echo "smoke: FAIL (crash-start): pleat did not crash as it started (status $status)" >&2
     exit 1
   fi
 }
@@ -653,6 +681,28 @@ printf 'abc\n' >"$work/plugin-enabled.txt"
 printf 'ABC\n' >"$work/plugin-enabled-expected.txt"
 quarantine=$work/enabled.toml run_case plugin-enabled "$work/plugin-enabled.txt" "$work/plugin-enabled-expected.txt" "$here/../tests/smoke/plugin-enabled.script"
 
+# After two starts that crashed before the window was there, the next one
+# offers safe mode (plan increment 10d, R-022). One does not, and a crash
+# later does not count: crash_run checks that.
+crash_start "$work/startup-twice"
+crash_start "$work/startup-twice"
+printf 'abc\n' >"$work/safe-mode-refused.txt"
+printf 'ABC\n' >"$work/safe-mode-refused-expected.txt"
+startup=$work/startup-twice run_case safe-mode-refused "$work/safe-mode-refused.txt" "$work/safe-mode-refused-expected.txt" "$here/../tests/smoke/safe-mode-refused.script"
+crash_start "$work/startup-accepted"
+crash_start "$work/startup-accepted"
+printf 'abc\n' >"$work/safe-mode-accepted.txt"
+printf 'xabc\n' >"$work/safe-mode-accepted-expected.txt"
+startup=$work/startup-accepted run_case safe-mode-accepted "$work/safe-mode-accepted.txt" "$work/safe-mode-accepted-expected.txt" "$here/../tests/smoke/safe-mode-accepted.script"
+crash_start "$work/startup-once"
+printf 'abc\n' >"$work/safe-mode-not-offered.txt"
+printf 'ABC\n' >"$work/safe-mode-not-offered-expected.txt"
+startup=$work/startup-once run_case safe-mode-not-offered "$work/safe-mode-not-offered.txt" "$work/safe-mode-not-offered-expected.txt" "$here/../tests/smoke/safe-mode-not-offered.script"
+# `--safe-mode` starts without plugins.
+printf 'abc\n' >"$work/safe-mode.txt"
+printf 'xabc\n' >"$work/safe-mode-expected.txt"
+safe=yes run_case safe-mode "$work/safe-mode.txt" "$work/safe-mode-expected.txt" "$here/../tests/smoke/safe-mode.script"
+
 # A closed window stops its plugins (plan increment 10a, R-015): this one
 # returns -1 from `deactivate` in place of 0, and Pleat says so.
 install_copy "$work/installed-stop"
@@ -676,7 +726,8 @@ printf 'two one base\n' >"$work/two-installations-expected.txt"
 save_in_two() {
   local status=0
   printf 'type %s\nkey ctrl-s\nexpect-status Saved\nexpect-windows 1\nclose\n' "$1" >"$work/two.script"
-  PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-two") PLEAT_SMOKE_SCRIPT=$work/two.script \
+  PLEAT_STARTUP_FILE=$(native_path "$work/startup-two") \
+    PLEAT_RECOVERY_DIR=$(native_path "$work/recovery-two") PLEAT_SMOKE_SCRIPT=$work/two.script \
     timeout 180 "$work/installed-two/$program" "$work/two-installations.txt" >"$work/two.log" 2>&1 || status=$?
   cat "$work/two.log"
   if ((status != 0)); then

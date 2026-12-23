@@ -1,0 +1,154 @@
+//! Counts the starts that did not get as far as a drawn window (plan
+//! increment 10d, spec R-022), so that the next one can offer safe mode.
+//!
+//! The file has one byte for each such start. A start adds its own byte
+//! first, and removes the file when the window is there: one that crashes or
+//! is killed before that leaves the byte.
+
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+/// Names the file in place of `data/startup`.
+const FILE_ENV: &str = "PLEAT_STARTUP_FILE";
+
+/// After this many failed starts in a row, the next one offers safe mode.
+const FAILURES: u64 = 2;
+
+/// The start of this process. Dropped before it is ready, as when the file
+/// to open cannot be read, it changes nothing: that is no failed start, and
+/// no good one.
+#[derive(Debug)]
+pub struct Startup {
+    /// None when it could not be written.
+    file: Option<PathBuf>,
+    failed_before: u64,
+}
+
+impl Startup {
+    /// Counts this start. Pleat starts without the count if that fails, as in
+    /// a read-only installation.
+    pub fn begin() -> Self {
+        let begun = crate::data::path(FILE_ENV, "startup").and_then(Self::begin_in);
+        begun.unwrap_or_else(|error| {
+            eprintln!("pleat: cannot count this start: {error}");
+            Self {
+                file: None,
+                failed_before: 0,
+            }
+        })
+    }
+
+    fn begin_in(file: PathBuf) -> io::Result<Self> {
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let mut opened = OpenOptions::new().append(true).create(true).open(&file)?;
+        let failed_before = opened.metadata()?.len();
+        opened.write_all(b".")?;
+        Ok(Self {
+            file: Some(file),
+            failed_before,
+        })
+    }
+
+    /// Whether the starts before this one failed so often that this one
+    /// offers safe mode.
+    pub const fn offers_safe_mode(&self) -> bool {
+        self.failed_before >= FAILURES
+    }
+
+    /// The window is there.
+    pub fn ready(mut self) {
+        if let Some(file) = self.file.take() {
+            report(&file, std::fs::remove_file(&file));
+        }
+    }
+
+    /// The window could not open.
+    pub fn failed(mut self) {
+        self.file = None;
+    }
+}
+
+impl Drop for Startup {
+    fn drop(&mut self) {
+        let Some(file) = self.file.take() else {
+            return;
+        };
+        let restored = if self.failed_before == 0 {
+            std::fs::remove_file(&file)
+        } else {
+            let opened = OpenOptions::new().write(true).open(&file);
+            opened.and_then(|opened| opened.set_len(self.failed_before))
+        };
+        report(&file, restored);
+    }
+}
+
+fn report(file: &Path, result: io::Result<()>) {
+    if let Err(error) = result {
+        eprintln!("pleat: cannot update {}: {error}", file.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::Startup;
+
+    /// A file in a new folder that does not exist yet.
+    fn file(name: &str) -> PathBuf {
+        let folder = format!("pleat-startup-{name}-{}", std::process::id());
+        std::env::temp_dir().join(folder).join("startup")
+    }
+
+    fn begin(file: &Path) -> Startup {
+        Startup::begin_in(file.to_path_buf()).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn remove(file: &Path) {
+        assert!(!file.exists());
+        let folder = file.parent().map(std::fs::remove_dir);
+        assert!(folder.is_some_and(|removed| removed.is_ok()));
+    }
+
+    #[test]
+    fn the_start_after_two_failed_ones_offers_safe_mode() {
+        let file = file("two");
+        for offers in [false, false, true, true] {
+            let start = begin(&file);
+            assert_eq!(start.offers_safe_mode(), offers);
+            // As a crash does.
+            start.failed();
+        }
+        begin(&file).ready();
+        assert!(!file.exists());
+        let start = begin(&file);
+        assert!(!start.offers_safe_mode());
+        start.ready();
+        remove(&file);
+    }
+
+    #[test]
+    fn a_start_that_ends_early_changes_nothing() {
+        let file = file("early");
+        drop(begin(&file));
+        assert!(!file.exists());
+        for _ in 0..2 {
+            begin(&file).failed();
+        }
+        for _ in 0..2 {
+            let start = begin(&file);
+            assert!(start.offers_safe_mode());
+            drop(start);
+        }
+        assert_eq!(
+            std::fs::metadata(&file).map(|found| found.len()).ok(),
+            Some(2)
+        );
+        begin(&file).ready();
+        remove(&file);
+    }
+}

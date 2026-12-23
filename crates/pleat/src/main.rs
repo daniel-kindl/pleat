@@ -1,19 +1,22 @@
 //! Pleat desktop text editor.
 //!
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
-//! text view over the kernel. Usage: `pleat [FILE]`. Under the benchmark
+//! text view over the kernel. Usage: `pleat [--safe-mode] [FILE]`. Under the benchmark
 //! harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks of [`bench`] run. One
 //! process runs per installation: a later launch hands its file to it
 //! ([`launch`]).
 
 mod bench;
 mod caret;
+mod data;
 mod editor;
 mod launch;
 mod save_target;
 mod smoke;
+mod startup;
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -21,25 +24,25 @@ use std::time::Instant;
 
 use gpui::{App, QuitMode};
 
+use editor::Plugins;
+use startup::Startup;
+
 fn main() -> ExitCode {
     let process_start = Instant::now();
-    let mut arguments = std::env::args_os().skip(1);
+    let Some((safe_mode, file)) = arguments(std::env::args_os().skip(1)) else {
+        eprintln!("usage: pleat [--safe-mode] [FILE]");
+        return ExitCode::from(2);
+    };
     // Absolute from the start: a recovery checkpoint of the document must
     // name this file even if a later launch runs in another folder.
-    let mut path = arguments
-        .next()
-        .map(PathBuf::from)
-        .map(|path| std::path::absolute(&path).unwrap_or(path));
-    if arguments.next().is_some() {
-        eprintln!("usage: pleat [FILE]");
-        return ExitCode::from(2);
-    }
+    let mut path = file.map(|path| std::path::absolute(&path).unwrap_or(path));
     // Before anything that reads the document or writes, such as the recovery
     // store: a launch that hands its file over leaves no trace.
     let driven = ["PLEAT_SMOKE_SCRIPT", "PLEAT_BENCH_EVENTS"]
         .iter()
         .any(|name| std::env::var_os(name).is_some());
-    let requests = match launch::claim(path.as_deref(), driven) {
+    // The running process may have plugins, so safe mode needs its own.
+    let requests = match launch::claim(path.as_deref(), driven || safe_mode) {
         Ok(Some(requests)) => requests,
         Ok(None) => return ExitCode::SUCCESS,
         Err(error) => {
@@ -47,6 +50,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let startup = Startup::begin();
+    let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
+    // Kept until the app ends: dropped before the window was there, it takes
+    // this start back.
+    let startup = Rc::new(RefCell::new(Some(startup)));
     let bench = match bench::Bench::from_env(process_start) {
         Ok(bench) => bench,
         Err(error) => {
@@ -75,6 +83,9 @@ fn main() -> ExitCode {
         },
         None => None,
     };
+    if steps.as_ref().and_then(|steps| steps.first()) == Some(&smoke::Step::Crash) {
+        smoke::crash();
+    }
     let smoke_run = steps.is_some();
     if smoke_run {
         smoke::start_watchdog();
@@ -85,12 +96,14 @@ fn main() -> ExitCode {
         steps,
         bench,
         outcome: Rc::clone(&outcome),
+        startup: Rc::clone(&startup),
         requests,
     };
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
+            cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });
 
@@ -105,6 +118,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether the user asks for safe mode, and the file to open. None if there
+/// is more than one file.
+fn arguments(arguments: impl Iterator<Item = OsString>) -> Option<(bool, Option<PathBuf>)> {
+    let (mut safe_mode, mut file) = (false, None);
+    for argument in arguments {
+        if argument == "--safe-mode" {
+            safe_mode = true;
+        } else if file.replace(PathBuf::from(argument)).is_some() {
+            return None;
+        }
+    }
+    Some((safe_mode, file))
 }
 
 /// What pleat reports when the app ends: a message on success, if any, or a
@@ -125,7 +152,19 @@ fn outcome_report(
 
 #[cfg(test)]
 mod tests {
-    use super::outcome_report;
+    use super::{arguments, outcome_report};
+
+    #[test]
+    fn safe_mode_is_asked_for_before_or_after_the_file() {
+        let parse = |given: &[&str]| arguments(given.iter().map(Into::into));
+        assert_eq!(parse(&[]), Some((false, None)));
+        assert_eq!(parse(&["--safe-mode"]), Some((true, None)));
+        let file = || Some("a.txt".into());
+        assert_eq!(parse(&["a.txt"]), Some((false, file())));
+        assert_eq!(parse(&["--safe-mode", "a.txt"]), Some((true, file())));
+        assert_eq!(parse(&["a.txt", "--safe-mode"]), Some((true, file())));
+        assert_eq!(parse(&["a.txt", "b.txt"]), None);
+    }
 
     #[test]
     fn a_window_that_did_not_open_fails_every_run() {
