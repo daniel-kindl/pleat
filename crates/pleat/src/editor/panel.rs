@@ -24,6 +24,9 @@ const SAMPLE_COMMAND: &str = "example.lines.open";
 /// The panel's width in logical pixels.
 const WIDTH: u16 = 280;
 
+/// The most of the window's width that it takes, so the text stays visible.
+const MOST_OF_WINDOW: f32 = 0.5;
+
 /// What the window draws of a tree. A plugin may send much more, but GPUI
 /// lays out a tree with one call inside another, and every node of it: a deep
 /// one would overflow the stack, and a large one would stop the window.
@@ -33,6 +36,10 @@ const MOST_TEXT: usize = 64 * 1024;
 
 /// What the panel shows in place of a tree that is over a limit.
 const TOO_LARGE: &str = "This panel is too large to show";
+
+/// The most characters of a panel's title that the window draws: the text
+/// comes from the plugin and may be as long as a message.
+const MOST_TITLE: usize = 80;
 
 /// What it shows without a tree, as after another document opened.
 const EMPTY: &str = "Nothing to show";
@@ -54,7 +61,7 @@ impl Panel {
     fn of(surface: &Surface) -> Self {
         Self {
             id: surface.id.clone(),
-            title: surface.title.clone().into(),
+            title: one_line(&surface.title).into(),
             tree: surface.tree.clone(),
             outdated: false,
             painted: Painted::default(),
@@ -125,6 +132,19 @@ impl Panel {
         };
         element.children(inside).into_any_element()
     }
+}
+
+/// The beginning of a title, on one line.
+fn one_line(title: &str) -> String {
+    let mut rest = title.chars();
+    let shown = rest.by_ref().take(MOST_TITLE);
+    let mut line: String = shown
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if rest.next().is_some() {
+        line.push('\u{2026}');
+    }
+    line
 }
 
 /// The part of its table's width that a cell takes: the columns are equal.
@@ -218,13 +238,22 @@ impl Editor {
         let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
         let mut said = false;
         let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
-            let size = (u32::from(WIDTH), whole(window.viewport_size().height));
+            let viewport = window.viewport_size();
+            // The panel is as high as the text beside it.
+            let text = self.layout.as_ref();
+            let height = text.map_or(viewport.height, |text| text.bounds.size.height);
+            let width = px(f32::from(WIDTH)).min(viewport.width * MOST_OF_WINDOW);
+            let size = (whole(width), whole(height));
             let result = host.render_surface(&id, RenderReason::Open, size, &mut self.buffer);
             said = result == Err(PluginError::Quarantined);
             result.map(|()| id).map_err(|error| error.to_string())
         } else if let Some(diagnostic) = host.diagnostics()[known..].first() {
             said = diagnostic.problem == Problem::Quarantined;
             Err(diagnostic.problem.to_string())
+        } else if host.is_quarantined(Trigger::Command(SAMPLE_COMMAND)) {
+            // It was before this call, which therefore says nothing new.
+            said = true;
+            Err(PluginError::Quarantined.to_string())
         } else {
             Err("the plugin has none".to_owned())
         };
@@ -243,6 +272,10 @@ impl Editor {
         if let Some(surface) = surfaces.find(|surface| surface.id == id) {
             let panel = Panel::of(surface);
             self.panel = Some(cx.new(|_| panel));
+            // An earlier message may say that it did not open.
+            self.status = SharedString::default();
+            // The text has less room now: the caret stays in it.
+            self.follow_caret_x = true;
             self.mark_panel(cx);
         }
         cx.notify();
@@ -292,6 +325,7 @@ impl Editor {
         let panel: Entity<Panel> = self.panel.clone()?;
         let style = StyleRefinement::default()
             .w(px(f32::from(WIDTH)))
+            .max_w(relative(MOST_OF_WINDOW))
             .h_full()
             .flex_none();
         Some(panel.cached(style).into_any_element())
@@ -320,7 +354,9 @@ fn whole(length: Pixels) -> u32 {
 mod tests {
     use pleat_plugins::{Node, NodeKind};
 
-    use super::{MOST_LEVELS, MOST_NODES, MOST_TEXT, cell_width, is_drawable};
+    use super::{
+        MOST_LEVELS, MOST_NODES, MOST_TEXT, MOST_TITLE, cell_width, is_drawable, one_line,
+    };
 
     fn node(kind: NodeKind, parent: Option<usize>, text: &str) -> Node {
         Node {
@@ -359,6 +395,15 @@ mod tests {
         assert!(is_drawable(&flat(3, &half)));
         let more = "a".repeat(MOST_TEXT / 2 + 1);
         assert!(!is_drawable(&flat(3, &more)));
+    }
+
+    #[test]
+    fn a_title_is_one_short_line() {
+        let longest = "\u{e9}".repeat(MOST_TITLE);
+        assert_eq!(one_line(&longest), longest);
+        assert_eq!(one_line(&(longest.clone() + "a")), longest + "\u{2026}");
+        assert_eq!(one_line("a\nb\tc"), "a b c");
+        assert_eq!(one_line(&"\n".repeat(1_000_000)).chars().count(), 81);
     }
 
     #[test]

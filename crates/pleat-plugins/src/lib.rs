@@ -1092,6 +1092,15 @@ impl PluginHost {
             .collect()
     }
 
+    /// Whether a plugin that `trigger` starts is disabled because it failed
+    /// too often.
+    #[must_use]
+    pub fn is_quarantined(&self, trigger: Trigger<'_>) -> bool {
+        self.plugins
+            .iter()
+            .any(|plugin| plugin.answers(trigger) && self.quarantine.contains(&plugin.manifest.id))
+    }
+
     /// The commands that can run: the registered ones, and those that would
     /// start a plugin that has not started, as its manifest lists them.
     #[must_use]

@@ -52,7 +52,10 @@ impl Sessions {
     /// Closes every session and waits until they are closed, together up to
     /// `limit`. Returns whether they are.
     fn close(self, limit: Duration) -> bool {
+        // Starting the threads takes part of the limit too.
+        let begun = Instant::now();
         let (closing, closed) = mpsc::channel::<()>();
+        let mut started_all = true;
         for store in self.0 {
             let closing = closing.clone();
             // A thread of its own: GPUI's executor may have no free one, and
@@ -65,11 +68,14 @@ impl Sessions {
                 });
             if let Err(error) = started {
                 eprintln!("pleat: cannot close the recovery session: {error}");
+                started_all = false;
             }
         }
         drop(closing);
         // Nothing is sent: the channel ends with the last thread.
-        closed.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected)
+        let ended = closed.recv_timeout(limit.saturating_sub(begun.elapsed()))
+            == Err(RecvTimeoutError::Disconnected);
+        started_all && ended
     }
 }
 
@@ -677,6 +683,12 @@ mod tests {
         Ok((Arc::new(Mutex::new(Some(store))), root))
     }
 
+    /// Whether the session is closed now. Waiting for its lock would hide a
+    /// close that still runs.
+    fn is_closed(store: &Shared) -> bool {
+        store.try_lock().is_ok_and(|store| store.is_none())
+    }
+
     #[test]
     fn quitting_waits_for_a_slow_session_and_closes_every_one() -> io::Result<()> {
         let (slow, slow_root) = session("slow")?;
@@ -693,8 +705,8 @@ mod tests {
         });
         held.recv().map_err(io::Error::other)?;
         assert!(sessions.close(Duration::from_secs(60)));
-        assert!(lock(&slow).is_none());
-        assert!(lock(&other).is_none());
+        assert!(is_closed(&slow));
+        assert!(is_closed(&other));
         assert!(holder.join().is_ok());
         std::fs::remove_dir_all(slow_root)?;
         std::fs::remove_dir_all(other_root)
@@ -710,7 +722,7 @@ mod tests {
         let held = lock(&stuck);
         assert!(!sessions.close(Duration::from_millis(500)));
         assert!(held.is_some());
-        assert!(lock(&other).is_none());
+        assert!(is_closed(&other));
         drop(held);
         // The thread that waited closes it now; a second close waits for it.
         close(&stuck);
