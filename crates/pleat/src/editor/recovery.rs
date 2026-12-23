@@ -52,6 +52,8 @@ impl Sessions {
     /// Closes every session and waits until they are closed, together up to
     /// `limit`. Returns whether they are.
     fn close(self, limit: Duration) -> bool {
+        // Starting the threads takes part of the limit too.
+        let begun = Instant::now();
         let (closing, closed) = mpsc::channel::<()>();
         let mut started_all = true;
         for store in self.0 {
@@ -71,7 +73,8 @@ impl Sessions {
         }
         drop(closing);
         // Nothing is sent: the channel ends with the last thread.
-        let ended = closed.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected);
+        let ended = closed.recv_timeout(limit.saturating_sub(begun.elapsed()))
+            == Err(RecvTimeoutError::Disconnected);
         started_all && ended
     }
 }
