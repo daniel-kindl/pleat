@@ -461,11 +461,7 @@ struct Plugin {
     /// The services of the instance that the host stopped, for a caller that
     /// looks for them before the plugin has started anew.
     stopped_services: Vec<Service>,
-    /// Whether it has started once. What it requires mattered then (R-019):
-    /// it runs on without it, so it also starts anew without it.
-    ran: bool,
-    /// How often it was to start, and why the last time failed.
-    tries: u64,
+    /// Why it did not start the last time.
     failure: Option<PluginError>,
     /// The deprecated requests it has made since it started, each once.
     deprecated: Vec<&'static Deprecation>,
@@ -478,8 +474,9 @@ enum Restart {
     No,
     /// When the action is over, or when a service call needs it.
     Now,
-    /// It did not start. The next action tries again: a plugin may have no
-    /// trigger. Each time counts towards quarantine, so this ends.
+    /// This action tried, and it did not start. The next one tries again: a
+    /// plugin may have no trigger. Each time counts towards quarantine, so
+    /// this ends.
     NextAction,
 }
 
@@ -545,6 +542,11 @@ impl Plugin {
                 None
             }
         }
+    }
+
+    /// Whether the host stopped it in a call and it has not started anew yet.
+    fn starts_anew(&self) -> bool {
+        self.is_waiting() && self.restart != Restart::No
     }
 
     /// Whether a trigger starts it, or says again why it cannot.
@@ -678,8 +680,6 @@ impl PluginHost {
                 deprecated: Vec::new(),
                 restart: Restart::No,
                 stopped_services: Vec::new(),
-                ran: false,
-                tries: 0,
                 failure: None,
             });
         }
@@ -787,7 +787,9 @@ impl PluginHost {
             let plugin = &self.plugins[index];
             if starting[index] || (plugin.is_waiting() && chosen(plugin)) {
                 starting[index] = true;
-                if plugin.ran && plugin.is_waiting() {
+                // What it requires mattered when it started first (R-019). It
+                // ran on without it, so it also starts anew without it.
+                if plugin.starts_anew() {
                     continue;
                 }
                 for &required in &self.requires[index] {
@@ -795,26 +797,24 @@ impl PluginHost {
                 }
             }
         }
-        let tries: Vec<u64> = self.plugins.iter().map(|plugin| plugin.tries).collect();
         let mut failed: Vec<(usize, PluginError)> = Vec::new();
         for index in self.order.clone() {
             if !starting[index] {
                 continue;
             }
             let plugin = &mut self.plugins[index];
-            // One that started before it may have called its service, which
-            // was the try.
-            if plugin.tries != tries[index] {
+            // It had its try in this action. A plugin that started before it
+            // may have called its service, for example.
+            if plugin.restart == Restart::NextAction && plugin.is_waiting() {
                 failed.extend(plugin.failure.clone().map(|error| (index, error)));
                 continue;
             }
-            let anew = plugin.restart != Restart::No;
+            let anew = plugin.starts_anew();
             if anew {
                 plugin.restart = Restart::NextAction;
             }
-            let ran = plugin.ran && plugin.is_waiting();
             let requires = &self.requires[index];
-            let mut blocking = failed.iter().filter(|_| !ran);
+            let mut blocking = failed.iter().filter(|_| !anew);
             let blocked = blocking.find(|(other, _)| requires.contains(other));
             // Inside a call, one in quarantine has not been stopped yet, and
             // neither have the ones that require it.
@@ -850,9 +850,6 @@ impl PluginHost {
     fn start_one(&mut self, index: usize) -> Result<(), PluginError> {
         // Native code that failed is not tried again: the same failure.
         let tries = !matches!(self.plugins[index].state, State::Failed(_));
-        if matches!(self.plugins[index].state, State::Ready(_)) {
-            self.plugins[index].tries += 1;
-        }
         let result = self.activate(index);
         let plugin = &mut self.plugins[index];
         plugin.failure = result.clone().err();
@@ -973,7 +970,6 @@ impl PluginHost {
             self.service_handles.retain(|h| h.holder != index);
             return Err(error);
         }
-        self.plugins[index].ran = true;
         self.plugins[index].restart = Restart::No;
         self.plugins[index].state = State::Active(Active {
             program: Some(program),

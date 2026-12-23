@@ -3,7 +3,7 @@
 # may not go. The warning names the document and stays; checkpoints resume
 # once the user discards those edits.
 
-expect-status storage-full-crashed.txt from a crash: F9 recover, Shift+F9 discard
+expect-status storage-full-crashed.txt from an earlier session: F9 recover, Shift+F9 discard
 type mine 
 wait-for-status Warning: the recovery storage is full (256 MB); the latest edits of
 expect-status storage-full.txt are not protected

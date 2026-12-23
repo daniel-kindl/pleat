@@ -49,47 +49,99 @@ impl Sessions {
         self.0.push(store);
     }
 
-    /// Closes every session and waits until they are closed, together up to
-    /// `limit`. Returns whether they are.
-    fn close(self, limit: Duration) -> bool {
+    /// Ends every session and waits until they have ended, together up to
+    /// `limit`. It closes them, but the ones in `kept` stay as a crash leaves
+    /// them, with their last checkpoint, so the next launch offers it.
+    /// Returns whether all have ended.
+    fn end(self, mut kept: Vec<Kept>, limit: Duration) -> bool {
         // Starting the threads takes part of the limit too.
         let begun = Instant::now();
-        let (closing, closed) = mpsc::channel::<()>();
+        let (ending, ended) = mpsc::channel::<()>();
         let mut started_all = true;
         for store in self.0 {
-            let closing = closing.clone();
+            let ending = ending.clone();
+            let last = kept
+                .iter()
+                .position(|kept| Arc::ptr_eq(&kept.store, &store))
+                .map(|index| kept.swap_remove(index));
             // A thread of its own: GPUI's executor may have no free one, and
             // one that waits for a stuck disk must not hold the others.
             let started = std::thread::Builder::new()
                 .name("recovery-close".to_owned())
                 .spawn(move || {
-                    close(&store);
-                    drop(closing);
+                    match last {
+                        Some(last) => last.keep(),
+                        None => close(&store),
+                    }
+                    drop(ending);
                 });
             if let Err(error) = started {
                 eprintln!("pleat: cannot close the recovery session: {error}");
                 started_all = false;
             }
         }
-        drop(closing);
+        drop(ending);
         // Nothing is sent: the channel ends with the last thread.
-        let ended = closed.recv_timeout(limit.saturating_sub(begun.elapsed()))
+        let ended = ended.recv_timeout(limit.saturating_sub(begun.elapsed()))
             == Err(RecvTimeoutError::Disconnected);
         started_all && ended
     }
 }
 
-/// Closes the recovery sessions when the app quits. It blocks in the hook
+/// A session with edits that nobody chose to discard, and their text.
+struct Kept {
+    store: Shared,
+    document: DocumentId,
+    revision: u64,
+    checkpoint: Checkpoint,
+}
+
+impl Kept {
+    /// Writes the last checkpoint and ends the session without closing it.
+    fn keep(self) {
+        let Some(mut store) = lock(&self.store).take() else {
+            return;
+        };
+        // The user discarded or saved the documents shown before. A task that
+        // removes their checkpoints may still wait for the store.
+        if let Err(error) = store.forget_before(self.document) {
+            eprintln!("pleat: cannot remove a recovery checkpoint: {error}");
+        }
+        match store.checkpoint(self.document, self.revision, self.checkpoint) {
+            // Stale: this text has its checkpoint already.
+            Ok(Outcome::Written | Outcome::Stale) => {}
+            Ok(Outcome::Skipped(_)) => {
+                eprintln!("pleat: cannot keep the latest edits: the recovery storage is full");
+            }
+            Err(error) => eprintln!("pleat: cannot keep the latest edits: {error}"),
+        }
+    }
+}
+
+/// Ends the recovery sessions when the app quits. It blocks in the hook
 /// itself, since GPUI drops what a hook returns after 200 ms, which a slow
 /// disk can exceed. The hook is the app's, so it also runs after the windows
-/// are gone. A close cut short leaves the session looking crashed: its edits
-/// are offered, not lost.
-pub fn close_at_quit(cx: &App) {
+/// are gone.
+///
+/// A window that the user closed has no edits to keep. One that is still open
+/// did not get that choice, as when the user signs out of Windows: its edits
+/// are offered at the next launch. So are those of a close cut short.
+pub fn end_at_quit(cx: &App) {
     cx.on_app_quit(|cx| {
-        if !std::mem::take(cx.default_global::<Sessions>()).close(CLOSE_LIMIT) {
+        let mut kept = Vec::new();
+        for window in cx.windows() {
+            let Some(window) = window.downcast::<Editor>() else {
+                continue;
+            };
+            match window.update(cx, |editor, _, _| editor.keep_edits()) {
+                Ok(edits) => kept.extend(edits),
+                Err(error) => eprintln!("pleat: cannot keep the edits of a window: {error:#}"),
+            }
+        }
+        if !std::mem::take(cx.default_global::<Sessions>()).end(kept, CLOSE_LIMIT) {
             eprintln!(
-                "pleat: the recovery session did not close within {} s: \
-                 the next launch may offer its edits",
+                "pleat: a recovery session did not end within {} s: the next \
+                 launch may offer discarded edits, or an older state of kept ones",
                 CLOSE_LIMIT.as_secs()
             );
         }
@@ -342,11 +394,7 @@ impl Editor {
         };
         let document = self.recovery.document;
         let revision = self.buffer.revision();
-        let checkpoint = Checkpoint {
-            path: self.target.path().map(PathBuf::from),
-            format: self.target.format(),
-            text: self.buffer.text(),
-        };
+        let checkpoint = self.to_checkpoint();
         let write = cx.background_executor().spawn(async move {
             lock(&store).as_mut().map_or(Ok(Outcome::Stale), |store| {
                 store.checkpoint(document, revision, checkpoint)
@@ -442,16 +490,45 @@ impl Editor {
             .detach();
     }
 
-    /// Ends the session cleanly when its window closes or the app quits: its
-    /// checkpoints are not offered at the next launch. The close runs on the
-    /// background executor, after a checkpoint being written; [`Sessions`]
-    /// waits for it when the app quits.
+    /// The unsaved edits as the app quits, if there are any and a session can
+    /// keep them. The session then stays open when the window goes.
+    fn keep_edits(&mut self) -> Option<Kept> {
+        // An untitled document without text has nothing to offer.
+        let empty = self.target.path().is_none() && self.buffer.text().is_empty();
+        if !self.is_modified() || empty {
+            return None;
+        }
+        let store = self.recovery.store.take()?;
+        Some(Kept {
+            store,
+            document: self.recovery.document,
+            revision: self.buffer.revision(),
+            checkpoint: self.to_checkpoint(),
+        })
+    }
+
+    fn to_checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            path: self.target.path().map(PathBuf::from),
+            format: self.target.format(),
+            text: self.buffer.text(),
+        }
+    }
+
+    /// Ends the session cleanly when its window closes: its checkpoints are
+    /// not offered at the next launch. The close runs on the background
+    /// executor, after a checkpoint being written; [`Sessions`] waits for it
+    /// when the app quits.
     pub(super) fn close_recovery_at_the_end(&self, cx: &mut Context<Self>) {
         let Some(store) = self.recovery.store.clone() else {
             return;
         };
         cx.default_global::<Sessions>().add(Arc::clone(&store));
-        cx.on_release(move |_, cx| {
+        cx.on_release(move |editor, cx| {
+            // The app quit with edits in the window.
+            if editor.recovery.store.is_none() {
+                return;
+            }
             cx.background_executor()
                 .spawn(async move { close(&store) })
                 .detach();
@@ -465,7 +542,7 @@ impl Editor {
     pub(super) fn recover(&mut self, _: &Recover, window: &mut Window, cx: &mut Context<Self>) {
         if self.recovery.offers.is_empty() {
             self.report(
-                "F9 recovers edits after a crash: there are none".to_owned(),
+                "F9 recovers edits of an earlier session: there are none".to_owned(),
                 cx,
             );
             return;
@@ -542,7 +619,7 @@ impl Editor {
     ) {
         if self.recovery.offers.is_empty() {
             self.report(
-                "Shift+F9 discards edits after a crash: there are none".to_owned(),
+                "Shift+F9 discards edits of an earlier session: there are none".to_owned(),
                 cx,
             );
             return;
@@ -578,7 +655,7 @@ impl Editor {
     /// The warning and the recovery offer for the status line, if any.
     pub(super) fn recovery_notice(&self) -> Option<String> {
         let offer = self.recovery.offers.first().map(|(_, name)| {
-            format!("Unsaved edits of {name} from a crash: F9 recover, Shift+F9 discard")
+            format!("Unsaved edits of {name} from an earlier session: F9 recover, Shift+F9 discard")
         });
         match (&self.recovery.warning, offer) {
             (Some(warning), Some(offer)) => Some(format!("{warning}  ·  {offer}")),
@@ -616,11 +693,11 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    use pleat_files::recovery::{DEFAULT_CAP, DocumentId, Outcome, Store};
+    use pleat_files::recovery::{Checkpoint, DEFAULT_CAP, DocumentId, Orphan, Outcome, Store};
 
     use super::{
-        Sessions, Shared, Taken, WarningChange, close, deleted_needs_new_document, discard_status,
-        lock, take_offer, warning_after,
+        Kept, Sessions, Shared, Taken, WarningChange, close, deleted_needs_new_document,
+        discard_status, lock, take_offer, warning_after,
     };
 
     #[test]
@@ -704,7 +781,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(400));
         });
         held.recv().map_err(io::Error::other)?;
-        assert!(sessions.close(Duration::from_secs(60)));
+        assert!(sessions.end(Vec::new(), Duration::from_secs(60)));
         assert!(is_closed(&slow));
         assert!(is_closed(&other));
         assert!(holder.join().is_ok());
@@ -720,7 +797,7 @@ mod tests {
         sessions.add(Arc::clone(&stuck));
         sessions.add(Arc::clone(&other));
         let held = lock(&stuck);
-        assert!(!sessions.close(Duration::from_millis(500)));
+        assert!(!sessions.end(Vec::new(), Duration::from_millis(500)));
         assert!(held.is_some());
         assert!(is_closed(&other));
         drop(held);
@@ -729,6 +806,52 @@ mod tests {
         assert!(lock(&stuck).is_none());
         std::fs::remove_dir_all(stuck_root)?;
         std::fs::remove_dir_all(other_root)
+    }
+
+    /// What `store` offers, once that is `count` or after 2 s: a process that
+    /// another test starts holds the locks of all sessions for a moment.
+    fn offers_of(store: &Store, count: usize) -> io::Result<Vec<Orphan>> {
+        for _ in 0..200 {
+            let offers = store.orphans()?;
+            if offers.len() == count {
+                return Ok(offers);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        store.orphans()
+    }
+
+    #[test]
+    fn quitting_offers_the_kept_edits_and_no_others() -> io::Result<()> {
+        let (edited, root) = session("kept")?;
+        let checkpoint = |text: &str| Checkpoint {
+            path: None,
+            format: pleat_files::FileFormat::default(),
+            text: text.to_owned(),
+        };
+        let clean = Arc::new(Mutex::new(Some(Store::open(&root, DEFAULT_CAP)?)));
+        for store in [&edited, &clean] {
+            let mut store = lock(store);
+            let store = store.as_mut().ok_or(io::ErrorKind::NotFound)?;
+            store.checkpoint(DocumentId(1), 1, checkpoint("discarded"))?;
+            store.checkpoint(DocumentId(2), 1, checkpoint("discarded too"))?;
+            store.checkpoint(DocumentId(3), 1, checkpoint("older"))?;
+        }
+        let mut sessions = Sessions::default();
+        sessions.add(Arc::clone(&edited));
+        sessions.add(clean);
+        let kept = Kept {
+            store: edited,
+            document: DocumentId(3),
+            revision: 2,
+            checkpoint: checkpoint("latest"),
+        };
+        assert!(sessions.end(vec![kept], Duration::from_secs(60)));
+        let next = Store::open(&root, DEFAULT_CAP)?;
+        let offered: io::Result<Vec<_>> = offers_of(&next, 1)?.iter().map(Orphan::read).collect();
+        let offered: Vec<_> = offered?.into_iter().map(|found| found.text).collect();
+        assert_eq!(offered, ["latest"]);
+        std::fs::remove_dir_all(root)
     }
 
     #[test]
@@ -745,7 +868,7 @@ mod tests {
         drop(held);
         let left: Vec<_> = sessions.0.iter().map(Arc::as_ptr).collect();
         assert_eq!(left, [Arc::as_ptr(&busy), Arc::as_ptr(&new)]);
-        assert!(sessions.close(Duration::from_secs(60)));
+        assert!(sessions.end(Vec::new(), Duration::from_secs(60)));
         for root in [closed_root, busy_root, new_root] {
             std::fs::remove_dir_all(root)?;
         }
@@ -754,7 +877,6 @@ mod tests {
 
     #[test]
     fn an_offer_another_launch_took_gives_way_to_the_next() -> io::Result<()> {
-        use pleat_files::recovery::Checkpoint;
         let root = std::env::temp_dir().join(format!(
             "pleat-editor-offers-{}-{}",
             std::process::id(),
@@ -779,15 +901,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let store = Store::open(&root, DEFAULT_CAP)?;
-        let mut offers = Vec::new();
-        for _ in 0..200 {
-            offers = store.orphans()?;
-            if offers.len() == 2 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let mut offers: Vec<_> = offers
+        let mut offers: Vec<_> = offers_of(&store, 2)?
             .into_iter()
             .map(|orphan| (orphan, String::new()))
             .collect();
