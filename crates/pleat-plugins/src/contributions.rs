@@ -1,0 +1,267 @@
+//! What the plugins offer to the user: commands, text transforms and
+//! highlighters (R-016). Panels and surfaces are in `surfaces.rs`.
+
+use std::ops::Range;
+
+use pleat_kernel::{Buffer, TextStorage};
+use pleat_plugin_api::{
+    Command as CommandInput, HighlightRequest, Transform as TransformInput, invoke,
+};
+
+use crate::call::{Document, Transaction};
+use crate::{
+    Command, Highlighter, Plugin, PluginError, PluginHost, State, Transform, Trigger, next,
+};
+
+/// What a highlighter says about the document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlights {
+    /// The revision of the buffer that the ranges are for. The buffer has a
+    /// newer one if an event that followed made a plugin edit it: the ranges
+    /// are of no use then (R-036).
+    pub revision: u64,
+    /// The styled ranges, sorted. None is empty and no two overlap, and each
+    /// begins and ends on a character boundary. The text between them has no
+    /// style.
+    pub spans: Vec<StyledRange>,
+}
+
+/// A range of the document with a style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StyledRange {
+    /// The bytes.
+    pub range: Range<usize>,
+    /// The index of the style in [`Highlighter::styles`].
+    pub style: usize,
+}
+
+impl PluginHost {
+    /// Whether a plugin that `trigger` starts is disabled because it failed
+    /// too often.
+    #[must_use]
+    pub fn is_quarantined(&self, trigger: Trigger<'_>) -> bool {
+        self.plugins
+            .iter()
+            .any(|plugin| plugin.answers(trigger) && self.quarantine.contains(&plugin.manifest.id))
+    }
+
+    /// The commands that can run: the registered ones, and those that would
+    /// start a plugin that has not started, as its manifest lists them.
+    #[must_use]
+    pub fn commands(&self) -> Vec<&Command> {
+        let mut commands = Vec::new();
+        for plugin in &self.plugins {
+            match &plugin.state {
+                State::Off | State::Starting | State::Stopping => {}
+                State::Ready(_) | State::Failed(_) => {
+                    let listed = plugin.manifest.commands.iter();
+                    commands.extend(listed.filter(|c| plugin.answers(Trigger::Command(&c.id))));
+                }
+                State::Active(active) => commands.extend(&active.commands),
+            }
+        }
+        commands
+    }
+
+    /// Runs a command on the open document `buffer`, after it started the
+    /// plugins that have the command as a trigger. All the edits of the
+    /// command together are one undo step, and the selection keeps its place
+    /// in the text.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`] if no plugin has the command, or if its plugin does
+    /// not start, traps, exhausts a limit or returns an error. The command has
+    /// then changed nothing, but a plugin that it started may have published
+    /// an event, and one that received it may have edited the buffer.
+    pub fn run_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        let result = self.run_only_command(command, buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`run_command`](Self::run_command) without the events that follow.
+    fn run_only_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        let failed = self.start_for(Trigger::Command(command));
+        let handles = &mut self.next_handle;
+        let mut active = self.plugins.iter_mut().enumerate();
+        let Some((index, active)) = active.find_map(|(index, plugin)| {
+            let active = plugin.active_mut()?;
+            let registered = active.commands.iter().any(|c| c.id == command);
+            registered.then_some((index, active))
+        }) else {
+            // Of the plugins that the command starts, the one whose
+            // identifier the command begins with says why it is not there.
+            let mut failed = failed.into_iter().filter(|(index, _)| {
+                let plugin = &self.plugins[*index];
+                let rest = command.strip_prefix(plugin.manifest.id.as_str());
+                rest.is_some_and(|rest| rest.starts_with('.'))
+                    && plugin.answers(Trigger::Command(command))
+            });
+            let unknown = || {
+                let mut plugins = self.plugins.iter().map(|plugin| &plugin.manifest);
+                let disabled = plugins.any(|manifest| {
+                    manifest.commands.iter().any(|c| c.id == command)
+                        && self.quarantine.contains(&manifest.id)
+                });
+                if disabled {
+                    PluginError::Quarantined
+                } else {
+                    PluginError::UnknownCommand(command.to_owned())
+                }
+            };
+            return Err(failed.next().map_or_else(unknown, |(_, error)| error));
+        };
+        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let document = Document::new(handle, buffer);
+        let selection = buffer.selection();
+        let input = CommandInput {
+            document: handle,
+            revision: document.revision(),
+            anchor: selection.anchor() as u64,
+            head: selection.head() as u64,
+            command,
+            arguments: "",
+        };
+        let input = input.write();
+        let transaction = Transaction::on(document);
+        let result = self.invoke(index, invoke::COMMAND, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(drop)
+    }
+
+    /// The text transforms that can run. Only a plugin that has started has
+    /// any: no trigger names one.
+    #[must_use]
+    pub fn transforms(&self) -> Vec<&Transform> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active.flat_map(|active| &active.transforms).collect()
+    }
+
+    /// Runs a text transform on the selection of the open document `buffer`.
+    /// Its edits are one undo step.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`]; the document is as it was.
+    pub fn run_transform(&mut self, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        let result = self.run_only_transform(id, buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`run_transform`](Self::run_transform) without the events that follow.
+    fn run_only_transform(&mut self, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        self.begin();
+        self.settle();
+        let handles = &mut self.next_handle;
+        let mut plugins = self.plugins.iter_mut().enumerate();
+        let Some((index, limit, active)) = plugins.find_map(|(index, plugin)| {
+            let limit = plugin.limits.message;
+            let active = plugin.active_mut()?;
+            let registered = active.transforms.iter().any(|t| t.id == id);
+            registered.then_some((index, limit, active))
+        }) else {
+            return Err(PluginError::UnknownTransform(id.to_owned()));
+        };
+        let selected = buffer.selection().range();
+        // Before the text is copied.
+        if TransformInput::EMPTY_SIZE + id.len() + selected.len() > limit {
+            return Err(PluginError::SelectionTooLong(limit));
+        }
+        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let document = Document::new(handle, buffer);
+        let input = TransformInput {
+            document: handle,
+            revision: document.revision(),
+            start: selected.start as u64,
+            transform: id,
+            text: &buffer.storage().slice(selected),
+        };
+        let input = input.write();
+        let transaction = Transaction::on(document);
+        let result = self.invoke(index, invoke::TRANSFORM, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(drop)
+    }
+
+    /// The highlighters that can run. Only a plugin that has started has any;
+    /// [`Trigger::Language`] starts the ones for a language.
+    #[must_use]
+    pub fn highlighters(&self) -> Vec<&Highlighter> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active.flat_map(|active| &active.highlighters).collect()
+    }
+
+    /// Asks a highlighter for the styles of `range` of the open document
+    /// `buffer`, which is in `language`. An end of the range that is not in
+    /// the text, or inside a character, moves back to the nearest place. A
+    /// styled range may begin before `range` and end after it.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`].
+    pub fn highlight(
+        &mut self,
+        id: &str,
+        language: &str,
+        range: Range<usize>,
+        buffer: &mut Buffer,
+    ) -> Result<Highlights, PluginError> {
+        let result = self.only_highlight(id, language, range, buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`highlight`](Self::highlight) without the events that follow.
+    fn only_highlight(
+        &mut self,
+        id: &str,
+        language: &str,
+        range: Range<usize>,
+        buffer: &mut Buffer,
+    ) -> Result<Highlights, PluginError> {
+        self.begin();
+        self.settle();
+        let handles = &mut self.next_handle;
+        let mut plugins = self.plugins.iter_mut().enumerate();
+        let Some((index, styles, active)) = plugins.find_map(|(index, plugin)| {
+            let active = plugin.active_mut()?;
+            let mut highlighters = active.highlighters.iter();
+            let highlighter = highlighters.find(|h| h.id == id)?;
+            let knows = highlighter.languages.iter().any(|known| known == language);
+            let styles = highlighter.styles.len();
+            knows.then_some((index, styles, active))
+        }) else {
+            return Err(PluginError::UnknownHighlighter {
+                id: id.to_owned(),
+                language: language.to_owned(),
+            });
+        };
+        let text = buffer.storage();
+        let place = |offset: usize| {
+            let mut offset = offset.min(text.len());
+            while !text.is_char_boundary(offset) {
+                offset -= 1;
+            }
+            offset
+        };
+        let start = place(range.start);
+        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let document = Document::new(handle, buffer);
+        let input = HighlightRequest {
+            document: handle,
+            revision: document.revision(),
+            start: start as u64,
+            end: place(range.end).max(start) as u64,
+            highlighter: id,
+            language,
+        };
+        let input = input.write();
+        let revision = buffer.revision();
+        let transaction = Transaction::on(document).with_styles(styles);
+        let result = self.invoke(index, invoke::HIGHLIGHT, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(|spans| Highlights { revision, spans })
+    }
+}

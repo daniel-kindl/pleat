@@ -1,0 +1,261 @@
+//! Runs a call of a plugin, commits what it staged, and delivers the events
+//! that it published (R-018).
+
+use std::sync::Arc;
+
+use pleat_kernel::Buffer;
+use pleat_plugin_api::invoke;
+
+use crate::call::{Call, Document, Transaction, wrapped_room};
+use crate::runtime::{Function, Program, Stop};
+use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange, next};
+
+/// The most event calls after one action of the user. Each has its own fuel,
+/// so without this two plugins that answer each other's events would never
+/// end. Together they get as much as one background job.
+pub const MAX_EVENT_CALLS: usize = 100;
+
+impl PluginHost {
+    /// A call of a plugin, which sees what the plugins have registered.
+    pub(crate) fn call(&mut self, index: usize, input: Vec<u8>, transaction: Transaction) -> Call {
+        let handle = next(&mut self.next_handle);
+        let plugin = &self.plugins[index];
+        let manifest = Arc::clone(&plugin.manifest);
+        let call = Call::new(handle, manifest, self.registered(), input, None)
+            .continuing(index, transaction)
+            .with_api(self.api)
+            .with_message_limit(plugin.limits.message)
+            .with_grants(Arc::clone(&plugin.grants));
+        match plugin.active() {
+            Some(active) => {
+                let Active {
+                    commands,
+                    transforms,
+                    highlighters,
+                    surfaces,
+                    services,
+                    subscriptions,
+                    ..
+                } = active;
+                call.with_own(
+                    commands,
+                    transforms,
+                    highlighters,
+                    surfaces,
+                    services,
+                    subscriptions,
+                )
+            }
+            None => call,
+        }
+    }
+
+    /// Runs one call and returns its staged effects, which count only if it
+    /// succeeded, and its output.
+    pub(crate) fn run(
+        &mut self,
+        index: usize,
+        program: &mut dyn Program,
+        function: Function,
+        call: Call,
+    ) -> (Transaction, Result<Vec<u8>, PluginError>) {
+        self.running += 1;
+        let host = std::mem::replace(self, Self::vacant());
+        let (mut call, result, fuel) = program.call(function, call.with_host(host));
+        if let Some(host) = call.take_host() {
+            *self = host;
+        }
+        self.running -= 1;
+        if self.running > 0 {
+            self.provider_fuel += fuel;
+        }
+        self.report_deprecated(index, call.deprecated());
+        let mut output = Ok(call.take_output());
+        if let (Function::Invoke(kind), Ok(0)) = (function, &result) {
+            let limits = self.plugins[index].limits;
+            // The host's work on it costs what is left, as in a request.
+            if self.plugins[index].manifest.kind == Kind::Wasm {
+                call.set_fuel(limits.fuel.saturating_sub(fuel));
+            }
+            output = output.and_then(|output| match call.stage_output(kind, output) {
+                Ok(left) => Ok(left),
+                Err(_) if call.is_out_of_fuel() => {
+                    Err(PluginError::Limit(Limit::Fuel(limits.fuel)))
+                }
+                Err(refusal) => Err(PluginError::Output(refusal)),
+            });
+        }
+        // A native plugin cannot be stopped, so its call fails now.
+        let exhausted = call.exhausted();
+        let (transaction, message) = call.finish();
+        let result = match (result, exhausted) {
+            (Err(Stop::Trap(reason)), _) => Err(PluginError::Trap(reason)),
+            (Err(Stop::Limit(limit)), _) | (Ok(_), Some(limit)) => Err(PluginError::Limit(limit)),
+            (Ok(0), None) => output,
+            (Ok(status), None) => Err(PluginError::Failed {
+                status,
+                message: message.unwrap_or_default(),
+            }),
+        };
+        (transaction, result)
+    }
+
+    /// Runs one invocation of a plugin that has started, and commits its
+    /// effects if it succeeded. Returns the spans of a highlighter.
+    pub(crate) fn invoke(
+        &mut self,
+        index: usize,
+        kind: u32,
+        input: Vec<u8>,
+        transaction: Transaction,
+        buffer: &mut Buffer,
+    ) -> Result<Vec<StyledRange>, PluginError> {
+        let (mut transaction, result) = self.enter(index, kind, input, transaction);
+        result?;
+        transaction.check_trees().map_err(PluginError::Commit)?;
+        // First, as it is the only effect that can fail.
+        if let Some(document) = transaction.document.take() {
+            document.commit(buffer).map_err(PluginError::Commit)?;
+        }
+        let spans = std::mem::take(&mut transaction.spans);
+        self.commit(transaction);
+        Ok(spans)
+    }
+
+    /// Runs one invocation of a plugin that has started and does not run. It
+    /// continues `transaction`.
+    pub(crate) fn enter(
+        &mut self,
+        index: usize,
+        kind: u32,
+        input: Vec<u8>,
+        transaction: Transaction,
+    ) -> (Transaction, Result<Vec<u8>, PluginError>) {
+        let active = self.plugins[index].active_mut();
+        let Some(mut program) = active.and_then(|active| active.program.take()) else {
+            unreachable!("the caller checked that the plugin can run");
+        };
+        let mut call = self.call(index, input, transaction);
+        // Every kind but these two has an output (section 8.6).
+        if ![invoke::COMMAND, invoke::EVENT].contains(&kind) {
+            call = call.with_output();
+        }
+        let (mut transaction, result) =
+            self.run(index, &mut *program, Function::Invoke(kind), call);
+        if result.as_ref().is_err_and(PluginError::stopped_plugin) {
+            self.quarantine.failed(&self.plugins[index].manifest.id);
+            // The library of a native plugin stays loaded (R-027), and its
+            // function did return.
+            if self.plugins[index].manifest.kind == Kind::Wasm {
+                drop(program);
+                self.drop_instance(index, &mut transaction);
+                return (transaction, result);
+            }
+        }
+        // Nothing stops a plugin while it runs.
+        if let Some(active) = self.plugins[index].active_mut() {
+            active.program = Some(program);
+        }
+        (transaction, result)
+    }
+
+    /// A plugin that has started; none also for an effect that lost its
+    /// plugin.
+    pub(crate) fn active_mut(&mut self, index: usize) -> Option<&mut Active> {
+        self.plugins.get_mut(index).and_then(Plugin::active_mut)
+    }
+
+    /// Gives each plugin what it staged, but for the document's edits.
+    pub(crate) fn commit(&mut self, transaction: Transaction) {
+        for (index, command) in transaction.commands {
+            if let Some(active) = self.active_mut(index) {
+                active.commands.push(command);
+            }
+        }
+        for (index, transform) in transaction.transforms {
+            if let Some(active) = self.active_mut(index) {
+                active.transforms.push(transform);
+            }
+        }
+        for (index, highlighter) in transaction.highlighters {
+            if let Some(active) = self.active_mut(index) {
+                active.highlighters.push(highlighter);
+            }
+        }
+        for (index, surface) in transaction.surfaces {
+            if let Some(active) = self.active_mut(index) {
+                active.surfaces.push(surface);
+            }
+        }
+        self.show(transaction.trees);
+        for (index, service) in transaction.services {
+            if let Some(active) = self.active_mut(index) {
+                active.services.push(service);
+            }
+        }
+        for (index, event) in transaction.subscriptions {
+            if let Some(active) = self.active_mut(index) {
+                active.subscriptions.push(event);
+            }
+        }
+        self.events.extend(transaction.events);
+    }
+
+    /// Delivers the published events, and the ones that follow from them, in
+    /// order. Each goes to the plugins that have subscribed to it by then.
+    pub(crate) fn deliver_events(&mut self, buffer: &mut Buffer) {
+        self.deliver_all_events(buffer);
+        self.provider_fuel = 0;
+    }
+
+    fn deliver_all_events(&mut self, buffer: &mut Buffer) {
+        self.settle();
+        let mut calls = 0;
+        while let Some((publisher, event)) = self.events.pop_front() {
+            let source = Arc::clone(&self.plugins[publisher].manifest);
+            for index in self.order.clone() {
+                let Some(active) = self.plugins[index].active() else {
+                    continue;
+                };
+                if index == publisher || !active.subscriptions.contains(&event.name) {
+                    continue;
+                }
+                if event.payload.len() > wrapped_room(self.plugins[index].limits.message) {
+                    self.report(index, Problem::EventTooLong(event.name.clone()));
+                    continue;
+                }
+                if calls == MAX_EVENT_CALLS {
+                    self.report(publisher, Problem::TooManyEvents(event.name));
+                    self.events.clear();
+                    return;
+                }
+                calls += 1;
+                let document = Transaction::on(Document::new(active.document, buffer));
+                let input = event.input(&source.id);
+                if let Err(error) = self.invoke(index, invoke::EVENT, input, document, buffer) {
+                    self.report(index, Problem::Event(event.name.clone(), error));
+                }
+                self.settle();
+            }
+        }
+    }
+
+    /// The identifiers that the plugins have registered, but for those of
+    /// services.
+    pub(crate) fn registered(&self) -> Vec<String> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active
+            .flat_map(|active| {
+                let commands = active.commands.iter().map(|command| &command.id);
+                let transforms = active.transforms.iter().map(|transform| &transform.id);
+                let highlighters = active.highlighters.iter().map(|h| &h.id);
+                let surfaces = active.surfaces.iter().map(|surface| &surface.id);
+                commands
+                    .chain(transforms)
+                    .chain(highlighters)
+                    .chain(surfaces)
+            })
+            .cloned()
+            .collect()
+    }
+}

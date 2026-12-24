@@ -1,0 +1,218 @@
+//! What a call may change, staged until the call succeeded (section 8.8).
+
+use std::collections::HashSet;
+
+use pleat_kernel::RopeStorage;
+use pleat_plugin_api::{Refusal, Status};
+
+use super::Document;
+use crate::manifest::{Command, Highlighter, Transform};
+use crate::surfaces::{Rendering, StagedTree, Surface};
+use crate::{Service, StyledRange};
+
+/// What a call may change, and nothing else changed yet. The effects of the
+/// services that it called are here too, so each names its plugin by index.
+#[derive(Debug, Default)]
+pub struct Transaction {
+    /// The active document; none during `activate` and `deactivate`.
+    pub document: Option<Document>,
+    /// The commands it registered.
+    pub commands: Vec<(usize, Command)>,
+    /// The text transforms it registered.
+    pub transforms: Vec<(usize, Transform)>,
+    /// The highlighters it registered.
+    pub highlighters: Vec<(usize, Highlighter)>,
+    /// The panels and surfaces it registered.
+    pub surfaces: Vec<(usize, Surface)>,
+    /// The trees it sent, in order: a later one replaces an earlier one of
+    /// the same surface.
+    pub trees: Vec<(usize, StagedTree)>,
+    /// The services it registered.
+    pub services: Vec<(usize, Service)>,
+    /// The events it subscribed to.
+    pub subscriptions: Vec<(usize, String)>,
+    /// The events it published, in order.
+    pub events: Vec<(usize, Event)>,
+    /// The bytes of those events.
+    pub(super) events_size: usize,
+    /// How many styles the highlighter that runs has.
+    pub(super) styles: usize,
+    /// The spans it answered with.
+    pub spans: Vec<StyledRange>,
+    /// The surface that is rendered, if one is.
+    pub(super) rendering: Option<Rendering>,
+}
+
+/// The owner of an effect whose plugin's instance is gone: no index of one.
+const NOBODY: usize = usize::MAX;
+
+/// What a [`Transaction`] held at one time. Effects are only added, so their
+/// number is enough.
+pub struct Savepoint {
+    text: Option<RopeStorage>,
+    replacements: usize,
+    commands: usize,
+    transforms: usize,
+    highlighters: usize,
+    surfaces: usize,
+    trees: usize,
+    services: usize,
+    subscriptions: usize,
+    events: usize,
+    events_size: usize,
+}
+
+impl Transaction {
+    /// One that may edit `document`.
+    pub fn on(document: Document) -> Self {
+        Self {
+            document: Some(document),
+            ..Self::default()
+        }
+    }
+
+    /// The same for a highlighter with this many styles.
+    pub const fn with_styles(mut self, styles: usize) -> Self {
+        self.styles = styles;
+        self
+    }
+
+    /// The same for the `render` invocation of a surface.
+    pub const fn rendering(mut self, rendering: Rendering) -> Self {
+        self.rendering = Some(rendering);
+        self
+    }
+
+    /// Checks that each surface gets a tree of the text as it is after the
+    /// commit (section 8.8).
+    pub fn check_trees(&self) -> Result<(), Refusal> {
+        let revision = self.document.as_ref().map_or(0, Document::revision);
+        let mut last = HashSet::new();
+        let shown = self.trees.iter().filter(|(owner, _)| *owner != NOBODY);
+        for (_, tree) in shown.rev() {
+            let old = tree.revision != 0 && tree.revision != revision;
+            if last.insert(tree.surface) && old {
+                return Err(Refusal::new(
+                    Status::StaleRevision,
+                    "a tree is not of the text after the last edit".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save(&self) -> Savepoint {
+        let document = self.document.as_ref();
+        Savepoint {
+            text: document.map(|document| document.text.clone()),
+            replacements: document.map_or(0, |document| document.staged.len()),
+            commands: self.commands.len(),
+            transforms: self.transforms.len(),
+            highlighters: self.highlighters.len(),
+            surfaces: self.surfaces.len(),
+            trees: self.trees.len(),
+            services: self.services.len(),
+            subscriptions: self.subscriptions.len(),
+            events: self.events.len(),
+            events_size: self.events_size,
+        }
+    }
+
+    /// Drops every effect since `savepoint`.
+    pub fn restore(&mut self, savepoint: Savepoint) {
+        if let (Some(document), Some(text)) = (&mut self.document, savepoint.text) {
+            document.text = text;
+            document.staged.truncate(savepoint.replacements);
+        }
+        self.commands.truncate(savepoint.commands);
+        self.transforms.truncate(savepoint.transforms);
+        self.highlighters.truncate(savepoint.highlighters);
+        self.surfaces.truncate(savepoint.surfaces);
+        self.trees.truncate(savepoint.trees);
+        self.services.truncate(savepoint.services);
+        self.subscriptions.truncate(savepoint.subscriptions);
+        self.events.truncate(savepoint.events);
+        self.events_size = savepoint.events_size;
+    }
+
+    /// Takes what the plugin `index` registered, subscribed to and showed
+    /// from it, as its instance is gone. The edits and events of its earlier
+    /// calls that succeeded stay: they are not the instance's. The number of
+    /// effects stays too, for the savepoints.
+    pub fn disown(&mut self, index: usize) {
+        let commands = self.commands.iter_mut().map(|(owner, _)| owner);
+        let transforms = self.transforms.iter_mut().map(|(owner, _)| owner);
+        let highlighters = self.highlighters.iter_mut().map(|(owner, _)| owner);
+        let surfaces = self.surfaces.iter_mut().map(|(owner, _)| owner);
+        let trees = self.trees.iter_mut().map(|(owner, _)| owner);
+        let services = self.services.iter_mut().map(|(owner, _)| owner);
+        let subscriptions = self.subscriptions.iter_mut().map(|(owner, _)| owner);
+        let owners = commands
+            .chain(transforms)
+            .chain(highlighters)
+            .chain(surfaces)
+            .chain(trees)
+            .chain(services)
+            .chain(subscriptions);
+        for owner in owners.filter(|owner| **owner == index) {
+            *owner = NOBODY;
+        }
+    }
+
+    /// Gives the document the handle that another plugin has of it, if any,
+    /// and returns the one before.
+    pub const fn change_handle(&mut self, handle: Option<u64>) -> Option<u64> {
+        match &mut self.document {
+            Some(document) => std::mem::replace(&mut document.handle, handle),
+            None => None,
+        }
+    }
+}
+
+/// What a plugin asks of a service.
+pub struct ServiceCall {
+    pub handle: u64,
+    pub method: String,
+    /// A JSON object, as the plugin wrote it.
+    pub params: String,
+}
+
+impl ServiceCall {
+    /// The input of the provider's call. Identifiers need no escapes in JSON.
+    pub fn input(&self, service: &str, caller: &str) -> Vec<u8> {
+        let Self { method, params, .. } = self;
+        format!(
+            r#"{{"service":"{service}","method":"{method}","params":{params},"caller":"{caller}"}}"#
+        )
+        .into_bytes()
+    }
+}
+
+/// An event that a plugin published.
+#[derive(Debug)]
+pub struct Event {
+    pub name: String,
+    /// A JSON object, as the plugin wrote it.
+    pub payload: String,
+}
+
+impl Event {
+    /// The input of the call that delivers it from the plugin `source`.
+    /// Identifiers need no escapes in JSON.
+    pub fn input(&self, source: &str) -> Vec<u8> {
+        let Self { name, payload } = self;
+        format!(r#"{{"event":"{name}","payload":{payload},"source":"{source}"}}"#).into_bytes()
+    }
+}
+
+/// The effects whose plugin's instance is still there.
+pub fn owned<T>(staged: &[(usize, T)]) -> impl Iterator<Item = &T> {
+    let staged = staged.iter().filter(|(owner, _)| *owner != NOBODY);
+    staged.map(|(_, effect)| effect)
+}
+
+/// What of `staged` belongs to `plugin`.
+pub fn own<T>(plugin: usize, staged: &[(usize, T)]) -> impl Iterator<Item = &T> + Clone {
+    let own = staged.iter().filter(move |(index, _)| *index == plugin);
+    own.map(|(_, effect)| effect)
+}

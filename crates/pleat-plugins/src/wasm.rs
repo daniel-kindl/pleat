@@ -13,9 +13,10 @@ use wasmi::{
     errors::{LimiterError, TableError},
 };
 
+use crate::PluginError;
 use crate::call::{Answer, Call, fuel_for, stale_call};
 use crate::limits::{Limit, Limits};
-use crate::{Code, Function, PluginError, Program, Runtime, Stop};
+use crate::runtime::{Code, Function, Program, Runtime, Stop};
 
 /// The only module a plugin may import from.
 const HOST_MODULE: &str = "pleat_v1";
