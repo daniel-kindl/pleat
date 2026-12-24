@@ -122,6 +122,9 @@ fn marked(mut file: Vec<u8>, marker: &str, new: &[u8]) -> Vec<u8> {
     file
 }
 
+/// What stands before the ABI version in a manifest.
+const ABI: &str = r#""abi": "#;
+
 /// The fixture in one of its modes.
 fn fixture(mode: u32) -> Vec<u8> {
     static LIBRARY: OnceLock<Vec<u8>> = OnceLock::new();
@@ -397,6 +400,65 @@ fn a_native_plugin_creates_no_engine() {
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
     assert_eq!(buffer.text(), "ABC");
     assert_eq!((host.engines_created(), host.stores_created()), (0, 0));
+}
+
+/// AC-012: the user sees which file is refused, and why.
+#[test]
+fn a_file_that_is_not_for_this_pleat_is_named_with_the_reason() {
+    let library = c_sample();
+    let (other_system, machine_at) = if cfg!(windows) {
+        let header = [0x3c, 0x3d, 0x3e, 0x3f].map(|at| library[at]);
+        let header = usize::try_from(u32::from_le_bytes(header)).unwrap_or(usize::MAX);
+        ((b"\x7fELF".to_vec(), "Linux"), header + 4)
+    } else {
+        ((b"MZ".to_vec(), "Windows"), 18)
+    };
+    let mut other_processor = library.clone();
+    // No processor has the number 0xffff.
+    other_processor[machine_at..machine_at + 2].fill(0xff);
+    let abi = "it needs plugin ABI 2, but this Pleat has 1".to_owned();
+    let cases = [
+        (
+            "other-system",
+            other_system.0,
+            format!(
+                "the file is a program or library for {}, which is not this system",
+                other_system.1
+            ),
+        ),
+        (
+            "other-processor",
+            other_processor,
+            format!(
+                "the library is not for a 64-bit {} processor",
+                if cfg!(target_arch = "aarch64") {
+                    "ARM64"
+                } else {
+                    "x86-64"
+                }
+            ),
+        ),
+        ("native-abi-2", marked(library, ABI, b"2"), abi.clone()),
+        ("wasm-abi-2", marked(sample(), ABI, b"2"), abi),
+    ];
+    for (name, bytes, reason) in cases {
+        let host = host(written(name, bytes));
+        match host.diagnostics() {
+            [diagnostic] => {
+                assert_eq!(diagnostic.plugin, name);
+                match &diagnostic.problem {
+                    Problem::Refused(refusal) => {
+                        assert_eq!(refusal.status(), Status::Incompatible, "{name}");
+                        assert_eq!(refusal.to_string(), reason, "{name}");
+                    }
+                    other => panic!("{name}: {other:?}"),
+                }
+                let shown = diagnostic.to_string();
+                assert!(shown.contains(name) && shown.contains(&reason), "{shown}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
 }
 
 #[test]
