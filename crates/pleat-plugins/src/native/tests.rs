@@ -419,6 +419,16 @@ fn a_file_that_is_not_for_this_pleat_is_named_with_the_reason() {
     let abi = "it needs plugin ABI 2, but this Pleat has 1".to_owned();
     let cases = [
         (
+            "text",
+            b"no plugin".to_vec(),
+            "the file is neither a WASM core module nor a native library".to_owned(),
+        ),
+        (
+            "wasm-component",
+            b"\0asm\x0d\0\x01\0".to_vec(),
+            "the file is not a WASM core module".to_owned(),
+        ),
+        (
             "other-system",
             other_system.0,
             format!(
