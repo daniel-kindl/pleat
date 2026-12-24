@@ -15,12 +15,6 @@ if (($# != 1)); then
 fi
 base=$1
 
-# Lost dependencies that no re-resolution caused, each with its reason.
-known=(
-  # GPUI's fork leaves the feature `raster-images` of resvg out (plan increment 11c3).
-  "resvg 0.49.0: no longer depends on gif image-webp zune-jpeg"
-)
-
 # One line for each registry package: "name version<TAB>dep,dep,...".
 edges() {
   awk '
@@ -51,8 +45,6 @@ changed=$(join -t $'\t' <(cut -f1,2 <<<"$base_lock") <(cut -f1,2 <<<"$head_lock"
     for (i = 1; i <= m; i++) if (was[i] != "" && !(was[i] in has)) lost = lost " " was[i]
     if (lost != "") print $1 ": no longer depends on" lost
   }')
-
-changed=$(grep -vxF "$(printf '%s\n' "${known[@]}")" <<<"$changed" || true)
 
 if [[ -n "$changed" ]]; then
   echo "error: Cargo.lock re-resolves unchanged registry crates:" >&2
