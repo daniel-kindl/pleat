@@ -27,8 +27,14 @@
     {
       "description": "GPUI has these too. Another version than its own puts a second copy into the binary, so they move with GPUI.",
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["image", "resvg"],
+      "matchPackageNames": ["image", "libloading", "object", "resvg"],
       "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
+      "description": "Held: from 0.3.2 on it accepts SLH-DSA keys, which spec R-025 does not name. See docs/dependencies.md.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["minisign-verify"],
       "enabled": false
     }
   ]
