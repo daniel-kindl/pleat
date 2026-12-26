@@ -197,7 +197,7 @@ pub enum Problem {
     /// Its background job with this name failed.
     Job(String, PluginError),
     /// Its background job with this name did not end when it was cancelled, so
-    /// the plugin starts anew.
+    /// the plugin starts anew, or no thread ran it to its end.
     JobLost(String),
     /// It published this event, but too many followed from one action, so
     /// Pleat dropped this one and the ones after it.
@@ -275,8 +275,8 @@ impl fmt::Display for Problem {
             }
             Self::JobLost(name) => write!(
                 formatter,
-                "the job {name:?} did not end when Pleat cancelled it, so the plugin \
-                 starts anew"
+                "Pleat lost the job {name:?}: it did not end when it was cancelled, or \
+                 no thread ran it to its end"
             ),
             Self::EventTooLong(name) => write!(
                 formatter,

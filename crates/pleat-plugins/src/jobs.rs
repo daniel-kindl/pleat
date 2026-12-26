@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 
-use crate::call::{Call, Document, StagedJob, Transaction, check_wrapped};
+use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
 use crate::runtime::{Function, Program, Stop};
 use crate::{Active, Kind, Plugin, PluginError, PluginHost, Problem, RenderReason};
 
@@ -56,6 +56,8 @@ struct Slot {
     state: Mutex<State>,
     ended: Condvar,
     cancelled: Arc<AtomicBool>,
+    /// What the call cancels, also if it never returns.
+    cancelled_jobs: CancelledJobs,
 }
 
 enum State {
@@ -63,6 +65,8 @@ enum State {
     Waiting(Box<dyn Program>, Box<Call>),
     Running,
     Ended(Box<Ended>),
+    /// No thread will run it.
+    Dropped(Box<dyn Program>),
     /// The host has the program, or has given it up.
     Gone,
 }
@@ -79,8 +83,9 @@ enum TakenBack {
     /// It had not begun.
     Unused(Box<dyn Program>),
     Ended(Box<Ended>),
-    /// It runs on, and nobody waits for it.
-    Lost,
+    /// It has no result: it runs on and nobody waits for it, or no thread ran
+    /// it and here is its program.
+    Lost(Option<Box<dyn Program>>),
 }
 
 impl Slot {
@@ -90,7 +95,7 @@ impl Slot {
 
     /// Whether the call ended without a result.
     fn is_gone(&self) -> bool {
-        matches!(*self.lock(), State::Gone)
+        matches!(*self.lock(), State::Dropped(_) | State::Gone)
     }
 
     /// The result, once there is one.
@@ -128,7 +133,8 @@ impl Slot {
         match std::mem::replace(&mut *state, State::Gone) {
             State::Waiting(program, _) => TakenBack::Unused(program),
             State::Ended(ended) => TakenBack::Ended(ended),
-            State::Running | State::Gone => TakenBack::Lost,
+            State::Dropped(program) => TakenBack::Lost(Some(program)),
+            State::Running | State::Gone => TakenBack::Lost(None),
         }
     }
 }
@@ -140,7 +146,7 @@ impl JobCall {
     /// Runs it, unless the host has taken it back. The host must then be told
     /// with [`PluginHost::finish_jobs`].
     pub fn run(self) {
-        let Self(slot) = self;
+        let slot = &self.0;
         let mut state = slot.lock();
         let (mut program, call) = match std::mem::replace(&mut *state, State::Running) {
             State::Waiting(program, call) => (program, call),
@@ -151,7 +157,7 @@ impl JobCall {
         };
         drop(state);
         // A panic of the host in the call must not leave the window waiting.
-        let _ends = Ends(&slot);
+        let _ends = Ends(slot);
         let (call, result, fuel) = program.call(Function::Invoke(invoke::JOB), *call);
         let mut state = slot.lock();
         // The host may have given it up.
@@ -177,6 +183,17 @@ impl JobCall {
     pub(crate) fn has_begun(&self) -> impl Fn() -> bool + use<> {
         let slot = Arc::clone(&self.0);
         move || !matches!(*slot.lock(), State::Waiting(..))
+    }
+}
+
+impl Drop for JobCall {
+    /// A pool without a thread drops its work.
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        *state = match std::mem::replace(&mut *state, State::Gone) {
+            State::Waiting(program, _) => State::Dropped(program),
+            other => other,
+        };
     }
 }
 
@@ -220,6 +237,16 @@ impl Jobs {
     /// Whether a job of the plugin runs, so nothing else of it can.
     pub fn is_running(&self, plugin: usize) -> bool {
         self.running.iter().any(|running| running.plugin == plugin)
+    }
+
+    /// How many event calls no plugin has got yet.
+    pub fn due(&self) -> usize {
+        self.due.len()
+    }
+
+    /// Gives back what [`next_due`](Self::next_due) took.
+    pub fn put_off(&mut self, plugin: usize, event: String, input: Vec<u8>) {
+        self.due.push_front((plugin, event, input));
     }
 
     /// Takes the next event call that waited for a job, if its plugin is free
@@ -281,10 +308,12 @@ impl PluginHost {
             .call(plugin, input.into_bytes(), Transaction::on(document))
             .with_output()
             .for_job(job.handle, Arc::clone(&cancelled));
+        let cancelled_jobs = call.cancelled_jobs();
         let slot = Arc::new(Slot {
             state: Mutex::new(State::Waiting(program, Box::new(call))),
             ended: Condvar::new(),
             cancelled,
+            cancelled_jobs,
         });
         self.jobs.running.push(Running {
             plugin,
@@ -363,8 +392,14 @@ impl PluginHost {
                 self.jobs.queued.push_front((index, running.job));
             }
             TakenBack::Ended(ended) => self.end_job(running, *ended, None),
-            TakenBack::Lost => {
-                self.drop_instance(index, &mut Transaction::default());
+            TakenBack::Lost(program) => {
+                // What it cancelled stays so.
+                self.cancel_queued(index, &running.slot.cancelled_jobs.take());
+                if let (Some(program), Some(active)) = (program, self.active_mut(index)) {
+                    active.program = Some(program);
+                } else {
+                    self.drop_instance(index, &mut Transaction::default());
+                }
                 let end = End::Failed(Status::Cancelled.code());
                 self.jobs.finished(index, &running.job, &end);
                 self.report(index, Problem::JobLost(running.job.name));

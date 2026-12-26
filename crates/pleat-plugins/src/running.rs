@@ -92,7 +92,7 @@ impl PluginHost {
         }
         // A native plugin cannot be stopped, so its call fails now.
         let exhausted = call.exhausted();
-        self.cancel_queued(index, call.cancelled_jobs());
+        self.cancel_queued(index, &call.cancelled_jobs().take());
         let (transaction, message) = call.finish();
         let result = match (result, exhausted) {
             (Err(Stop::Trap(reason)), _) => Err(PluginError::Trap(reason)),
@@ -258,10 +258,20 @@ impl PluginHost {
     fn deliver_all_events(&mut self, buffer: &mut Buffer) {
         self.settle();
         let mut calls = 0;
+        // What waited for a job does not follow from this action.
+        let mut waited = self.jobs.due();
         loop {
             if let Some((index, name, input)) = self.jobs.next_due() {
+                if waited > 0 {
+                    waited -= 1;
+                    self.deliver(index, &name, input, buffer);
+                    continue;
+                }
                 if calls == MAX_EVENT_CALLS {
-                    self.report(index, Problem::TooManyEvents(name));
+                    self.report(index, Problem::TooManyEvents(name.clone()));
+                    // The plugin hears of each of its jobs, after the next
+                    // action.
+                    self.jobs.put_off(index, name, input);
                     self.events.clear();
                     return;
                 }

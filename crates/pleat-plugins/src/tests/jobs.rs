@@ -7,8 +7,8 @@ use pleat_kernel::Buffer;
 use super::abc;
 use super::events::{Code, ECHO, grants_but, host_with};
 use crate::{
-    JobCall, Limit, Limits, PluginError, PluginHost, Problem, Quarantine, RenderReason, Settings,
-    Status,
+    Diagnostic, JobCall, Limit, Limits, PluginError, PluginHost, Problem, Quarantine, RenderReason,
+    Settings, Status,
 };
 
 const UPPER: &str = "example.upper";
@@ -380,6 +380,93 @@ fn events_wait_for_the_job_of_their_plugin() {
 }
 
 #[test]
+fn a_plugin_hears_of_its_job_after_as_many_events_as_can_wait() {
+    let mut code = plugin(1, "");
+    write(&mut code, "{}");
+    code.activate = code.subscribe("example.other.said");
+    let mut other = Code::default();
+    other.command = other.publish("example.other.said", "{}");
+    let files = [code.build(UPPER), other.build("example.other")];
+    let mut host = host_with(&files, &Quarantine::default(), |_| Limits::default());
+    let mut buffer = abc();
+    host.start(&mut buffer);
+    run(&mut host, &mut buffer);
+    let call = next(&mut host, &buffer);
+    for _ in 0..100 {
+        assert_eq!(host.run_command("example.other.run", &mut buffer), Ok(()));
+    }
+    assert_eq!(host.diagnostics(), []);
+    // One more has no place.
+    assert_eq!(host.run_command("example.other.run", &mut buffer), Ok(()));
+    let too_many = Problem::TooManyEvents("example.other.said".to_owned());
+    assert_eq!(host.diagnostics()[0].problem, too_many);
+    on_a_thread(call);
+    host.finish_jobs(&mut buffer);
+    let finished = |diagnostic: &Diagnostic| matches!(&diagnostic.problem, Problem::Event(name, _) if name == "pleat.job.finished");
+    assert_eq!(host.diagnostics().len(), 102);
+    assert!(host.diagnostics().last().is_some_and(finished));
+}
+
+#[test]
+fn a_plugin_hears_of_jobs_later_that_it_cancels_without_an_end() {
+    // Each event cancels the job that waits and spawns one, so another event
+    // follows.
+    let mut code = plugin(2, "");
+    write(&mut code, "{}");
+    code.command += &keep_it();
+    let spawn = code.request(SPAWN, r#"{"name":"example.upper.work","params":{}}"#);
+    code.event = cancel_kept() + &spawn + &keep_it() + "(return (i32.const 7))";
+    let mut host = host(&code);
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    on_a_thread(next(&mut host, &buffer));
+    host.finish_jobs(&mut buffer);
+    let too_many = Problem::TooManyEvents("pleat.job.finished".to_owned());
+    let stops = |host: &PluginHost| {
+        let all = host.diagnostics().iter();
+        all.filter(|d| d.problem == too_many).count()
+    };
+    let known = host.diagnostics().len();
+    assert_eq!(stops(&host), 1);
+    // The one that was put off comes now.
+    host.finish_jobs(&mut buffer);
+    assert!(host.diagnostics().len() > known);
+}
+
+#[test]
+fn a_job_that_no_thread_takes_ends() {
+    let mut host = host(&plugin(1, ""));
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    drop(next(&mut host, &buffer));
+    host.finish_jobs(&mut buffer);
+    let lost = Problem::JobLost("example.upper.work".to_owned());
+    assert_eq!(heard(&host), (vec![cancelled()], vec![&lost]));
+    // The plugin is free, in the same instance.
+    run(&mut host, &mut buffer);
+    assert_eq!(host.stores_created(), 1);
+}
+
+#[test]
+fn a_lost_job_has_cancelled_what_it_said() {
+    let mut code = plugin(2, "");
+    code.command += &keep_it();
+    code.job = cancel_kept() + FOREVER;
+    let mut host = started(&code, 1_000_000_000);
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    let call = next(&mut host, &buffer);
+    drop(begin(call));
+    // Until it has asked.
+    thread::sleep(std::time::Duration::from_millis(100));
+    let same = without("workspace.read");
+    host.configure(|_| Some(&same), &mut buffer);
+    let lost = Problem::JobLost("example.upper.work".to_owned());
+    assert_eq!(heard(&host), (vec![cancelled(); 2], vec![&lost]));
+    assert!(host.start_job(&buffer).is_none());
+}
+
+#[test]
 fn a_render_that_nobody_asked_for_waits_for_the_job() {
     let mut code = plugin(1, UNTIL_CANCELLED);
     let input = r#"{"point":"panel","id":"example.upper.panel","title":"P","styles":[]}"#;
@@ -403,12 +490,21 @@ fn a_render_that_nobody_asked_for_waits_for_the_job() {
 
 /// Code that cancels the job that the last request spawned.
 fn cancel_it() -> String {
+    keep_it() + &cancel_kept()
+}
+
+/// Keeps the answer to the last request, which names the job that it spawned.
+fn keep_it() -> String {
+    "(drop (call $result_read (local.get $call) (i32.const 0) (i32.const 30000)
+       (i32.const 40) (i32.const 1000)))"
+        .to_owned()
+}
+
+/// Cancels the job of the kept answer, if it waits.
+fn cancel_kept() -> String {
     format!(
-        "(drop (call $result_read (local.get $call) (i32.const 0) (i32.const 30000)
-           (i32.const 40) (i32.const 1000)))
-         (global.set $status (call $request (local.get $call) (i32.const {CANCEL})
-           (i32.const 30000) (i32.const 26) (i32.const 1000)))
-         (if (global.get $status) (then (return (global.get $status))))"
+        "(global.set $status (call $request (local.get $call) (i32.const {CANCEL})
+           (i32.const 30000) (i32.const 26) (i32.const 1000)))"
     )
 }
 

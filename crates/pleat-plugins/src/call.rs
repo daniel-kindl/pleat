@@ -12,8 +12,8 @@ mod settings;
 mod transaction;
 mod trees;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pleat_plugin_api::{
     MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Refusal, Status, invoke, request,
@@ -104,7 +104,7 @@ pub struct Call {
     /// The jobs of the plugin that wait, each with its bytes.
     jobs: Vec<(u64, usize)>,
     /// Those of them that it cancelled.
-    cancelled_jobs: Vec<u64>,
+    cancelled_jobs: CancelledJobs,
     api: &'static Api,
     /// The deprecated requests it made.
     deprecated: Vec<&'static Deprecation>,
@@ -112,6 +112,32 @@ pub struct Call {
 
 /// How a host function ends: a number for the plugin, or a refusal.
 pub type Answer<T> = Result<T, Refusal>;
+
+/// The jobs that a call has cancelled, until the host takes them.
+#[derive(Clone, Debug)]
+pub struct CancelledJobs(Arc<Mutex<Option<Vec<u64>>>>);
+
+impl Default for CancelledJobs {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Some(Vec::new()))))
+    }
+}
+
+impl CancelledJobs {
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<u64>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns whether the host still takes it.
+    fn push(&self, handle: u64) -> bool {
+        let mut jobs = self.lock();
+        jobs.as_mut().map(|jobs| jobs.push(handle)).is_some()
+    }
+
+    pub fn take(&self) -> Vec<u64> {
+        self.lock().take().unwrap_or_default()
+    }
+}
 
 impl Call {
     pub fn new(
@@ -169,7 +195,7 @@ impl Call {
             handles: Handles::default(),
             job: None,
             jobs: Vec::new(),
-            cancelled_jobs: Vec::new(),
+            cancelled_jobs: CancelledJobs::default(),
             api: &API,
             deprecated: Vec::new(),
         }
@@ -297,9 +323,10 @@ impl Call {
         self
     }
 
-    /// The jobs that waited and that the plugin cancelled.
-    pub fn cancelled_jobs(&self) -> &[u64] {
-        &self.cancelled_jobs
+    /// The jobs that waited and that the plugin cancelled. That holds also if
+    /// this call never returns.
+    pub fn cancelled_jobs(&self) -> CancelledJobs {
+        self.cancelled_jobs.clone()
     }
 
     /// The fuel that it may use of `limits`.

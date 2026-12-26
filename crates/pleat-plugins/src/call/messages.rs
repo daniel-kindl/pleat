@@ -185,10 +185,15 @@ impl Call {
             let place = place.ok_or_else(|| {
                 Refusal::new(Status::StaleHandle, "the job does not wait".to_owned())
             })?;
-            self.jobs.remove(place);
             // The host does it after this call, also if it fails: until then
             // no job of this plugin can begin.
-            self.cancelled_jobs.push(handle);
+            if !self.cancelled_jobs.push(handle) {
+                return Err(Refusal::new(
+                    Status::Cancelled,
+                    "the job was cancelled".to_owned(),
+                ));
+            }
+            self.jobs.remove(place);
         }
         Ok(b"{}".to_vec())
     }
