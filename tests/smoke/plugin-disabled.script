@@ -1,0 +1,10 @@
+# A plugin with the mode "disabled" does not run, and Pleat does not warn
+# (plan increment 12b, R-015).
+
+expect-status-not Warning
+key shift-end
+key f5
+expect-status The sample plugin failed: no plugin has registered the command
+expect-start abc
+expect-unmodified
+close

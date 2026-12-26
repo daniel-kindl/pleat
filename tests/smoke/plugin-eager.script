@@ -1,0 +1,6 @@
+# An eager plugin starts with the window (plan increment 12b, R-015). This one
+# fails, as it may not show its panel, so the window says so without a key.
+
+expect-status Warning: example.lines: the plugin did not start:
+expect-status `ui.render`
+close

@@ -1,0 +1,9 @@
+# Under the policy "signed", a plugin without a signature does not load,
+# whatever its SHA-256 (plan increment 12b, R-025).
+
+expect-status example.upper: the plugin does not load: it has no signature
+key shift-end
+key f5
+expect-start abc
+expect-unmodified
+close
