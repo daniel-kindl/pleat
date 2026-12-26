@@ -262,6 +262,7 @@ impl PluginHost {
         let revision = buffer.revision();
         let transaction = Transaction::on(document).with_styles(styles);
         let result = self.invoke(index, invoke::HIGHLIGHT, input, transaction, buffer);
+        let result = result.map(|reply| reply.spans);
         self.stop_quarantined();
         result.map(|spans| Highlights { revision, spans })
     }

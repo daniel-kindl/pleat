@@ -62,6 +62,7 @@ mod trust;
 mod versions;
 mod views;
 mod wasm;
+mod workspaces;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -92,6 +93,7 @@ pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 pub use views::{View, ViewId, ViewMode};
+pub use workspaces::{Workspace, WorkspaceContent, WorkspaceProvider};
 
 /// When a plugin starts (R-015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +239,8 @@ struct Active {
     renderers: Vec<Renderer>,
     /// The themes it registered.
     themes: Vec<Theme>,
+    /// The workspace providers it registered.
+    workspace_providers: Vec<WorkspaceProvider>,
     /// The panels and surfaces it registered.
     surfaces: Vec<Surface>,
     /// The services it registered.

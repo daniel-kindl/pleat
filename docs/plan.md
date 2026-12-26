@@ -2,7 +2,7 @@
 
 Issue: none
 Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
-Repository state: increments 1 to 10 without 9f, 11a to 11f3 with 11c2 and 11c3 are merged. Open: 9f, 11f4 and 12 to 15.
+Repository state: increments 1 to 10 without 9f, 11a to 11f with 11c2 and 11c3 are merged. Open: 9f and 12 to 15.
 Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
@@ -481,6 +481,9 @@ Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-
 
 ##### 11f4. A plugin keeps workspaces
 The point `workspace_provider` and the invocation `workspace`: list, open and save, bad identifiers and paths, and no access through a root. The host gives the shell the roots as text, and a test shows that it touches neither the file system nor the network for them.
+Tests first: a provider is registered as written, and needs both capabilities; it receives each action as the document says; each broken rule of an answer is refused with its status and undoes what the call did; the host refuses its own bad input before the plugin runs; the rules of a path for both systems; roots come back as they were written, whatever is there; a root changes no grant. A plugin of the SDK keeps a workspace, as WASM and as native.
+Work: the point `workspace_provider`; the invocation `workspace`; `PluginHost::{workspace_providers, list_workspaces, open_workspace, save_workspace}`; the SDK.
+Not in 11f4: asking the user about a root and remembering the answer (12); keeping workspaces when Pleat closes, which needs a request for storage (before 13).
 
 ## Phase D: shell and bundled plugins (detail after increment 5)
 

@@ -8,7 +8,8 @@ use pleat_plugin_api::{Refusal, Status};
 use super::Document;
 use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
 use crate::surfaces::{Rendering, StagedTree, Surface};
-use crate::{Service, StyledRange, Theme};
+use crate::workspaces::{Answer, Question};
+use crate::{Service, StyledRange, Theme, WorkspaceProvider};
 
 /// What a call may change, and nothing else changed yet. The effects of the
 /// services that it called are here too, so each names its plugin by index.
@@ -28,6 +29,8 @@ pub struct Transaction {
     pub renderers: Vec<(usize, Renderer)>,
     /// The themes it registered.
     pub themes: Vec<(usize, Theme)>,
+    /// The workspace providers it registered.
+    pub workspace_providers: Vec<(usize, WorkspaceProvider)>,
     /// The panels and surfaces it registered.
     pub surfaces: Vec<(usize, Surface)>,
     /// The trees it sent, in order: a later one replaces an earlier one of
@@ -47,6 +50,10 @@ pub struct Transaction {
     pub spans: Vec<StyledRange>,
     /// The surface that is rendered, if one is.
     pub(super) rendering: Option<Rendering>,
+    /// What a workspace provider is asked, if one is.
+    pub(super) question: Option<Question>,
+    /// What it answered.
+    pub workspaces: Option<Answer>,
 }
 
 /// The owner of an effect whose plugin's instance is gone: no index of one.
@@ -63,6 +70,7 @@ pub struct Savepoint {
     file_types: usize,
     renderers: usize,
     themes: usize,
+    workspace_providers: usize,
     surfaces: usize,
     trees: usize,
     services: usize,
@@ -89,6 +97,12 @@ impl Transaction {
     /// The same for the `render` invocation of a surface.
     pub const fn rendering(mut self, rendering: Rendering) -> Self {
         self.rendering = Some(rendering);
+        self
+    }
+
+    /// The same for the `workspace` invocation of a provider.
+    pub fn asking(mut self, question: Question) -> Self {
+        self.question = Some(question);
         self
     }
 
@@ -121,6 +135,7 @@ impl Transaction {
             file_types: self.file_types.len(),
             renderers: self.renderers.len(),
             themes: self.themes.len(),
+            workspace_providers: self.workspace_providers.len(),
             surfaces: self.surfaces.len(),
             trees: self.trees.len(),
             services: self.services.len(),
@@ -142,6 +157,8 @@ impl Transaction {
         self.file_types.truncate(savepoint.file_types);
         self.renderers.truncate(savepoint.renderers);
         self.themes.truncate(savepoint.themes);
+        self.workspace_providers
+            .truncate(savepoint.workspace_providers);
         self.surfaces.truncate(savepoint.surfaces);
         self.trees.truncate(savepoint.trees);
         self.services.truncate(savepoint.services);
@@ -161,6 +178,8 @@ impl Transaction {
         let file_types = self.file_types.iter_mut().map(|(owner, _)| owner);
         let renderers = self.renderers.iter_mut().map(|(owner, _)| owner);
         let themes = self.themes.iter_mut().map(|(owner, _)| owner);
+        let providers = self.workspace_providers.iter_mut();
+        let providers = providers.map(|(owner, _)| owner);
         let surfaces = self.surfaces.iter_mut().map(|(owner, _)| owner);
         let trees = self.trees.iter_mut().map(|(owner, _)| owner);
         let services = self.services.iter_mut().map(|(owner, _)| owner);
@@ -171,6 +190,7 @@ impl Transaction {
             .chain(file_types)
             .chain(renderers)
             .chain(themes)
+            .chain(providers)
             .chain(surfaces)
             .chain(trees)
             .chain(services)

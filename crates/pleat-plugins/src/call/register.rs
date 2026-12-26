@@ -15,7 +15,7 @@ use crate::manifest::{
     strings, version,
 };
 use crate::surfaces::{OwnSurface, Surface, SurfaceKind};
-use crate::{Appearance, Color, Service, Theme, ViewMode, json, next};
+use crate::{Appearance, Color, Service, Theme, ViewMode, WorkspaceProvider, json, next};
 
 impl Call {
     pub(super) fn register(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -28,12 +28,12 @@ impl Call {
             "renderer" => &["document.read", "ui.render"],
             "panel" | "surface" | "theme" => &["ui.render"],
             "service" => &["services.provide"],
+            "workspace_provider" => &["workspace.read", "workspace.write"],
             _ => &[],
         };
         for capability in capabilities {
             self.grant(capability)?;
         }
-        // The points that this version of the API still reserves, too.
         if capabilities.is_empty() {
             return Err(Refusal::new(
                 Status::Unsupported,
@@ -72,6 +72,15 @@ impl Call {
         }
         if point == "theme" {
             return self.register_theme(id, title, fields);
+        }
+        if point == "workspace_provider" {
+            fields.end()?;
+            self.check_new(&id)?;
+            let provider = WorkspaceProvider { id, title };
+            self.own_size = self.kept(provider.size())?;
+            let staged = &mut self.transaction.workspace_providers;
+            staged.push((self.plugin, provider));
+            return Ok(b"{}".to_vec());
         }
         if point == "transform" {
             fields.end()?;
@@ -268,6 +277,7 @@ impl Call {
             + self.transaction.file_types.len()
             + self.transaction.renderers.len()
             + self.transaction.themes.len()
+            + self.transaction.workspace_providers.len()
             + self.transaction.surfaces.len()
             + self.transaction.services.len();
         self.charge(count as u64)?;
@@ -278,6 +288,7 @@ impl Call {
             file_types,
             renderers,
             themes,
+            workspace_providers,
             surfaces,
             services,
             ..
@@ -290,6 +301,7 @@ impl Call {
             .chain(owned(file_types).map(|file_type| &file_type.id))
             .chain(owned(renderers).map(|renderer| &renderer.id))
             .chain(owned(themes).map(|theme| &theme.id))
+            .chain(owned(workspace_providers).map(|provider| &provider.id))
             .chain(owned(surfaces).map(|surface| &surface.id))
             .chain(self.services.iter().map(|service| &service.id))
             .chain(owned(services).map(|service| &service.id));

@@ -1,9 +1,10 @@
 //! The inputs of the invocations that the host writes as JSON
-//! (`docs/abi/v1.md`, sections 11.5, 11.6 and 11.8).
+//! (`docs/abi/v1.md`, sections 11.5, 11.6, 11.8 and
+//! 11.9), and the outputs that the plugin writes so.
 
 use pleat_plugin_api::{Refusal as Error, Status};
 
-use crate::json::Fields;
+use crate::json::{Fields, string, strings};
 
 /// An event that the plugin subscribed to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,9 +162,136 @@ impl Render {
     }
 }
 
+/// A call of a workspace provider that the plugin registered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceCall {
+    /// The provider's identifier.
+    pub provider: String,
+    /// What Pleat asks of it.
+    pub action: WorkspaceAction,
+}
+
+/// What Pleat asks of a workspace provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorkspaceAction {
+    /// Which workspaces there are; the answer is [`WorkspaceAnswer::List`].
+    List,
+    /// What a workspace has; the answer is [`WorkspaceAnswer::Opened`].
+    Open {
+        /// Its identifier.
+        workspace: String,
+    },
+    /// To keep a workspace; the answer is [`WorkspaceAnswer::Saved`].
+    Save {
+        /// The identifier of the one to change; none for a new one.
+        workspace: Option<String>,
+        /// Its title.
+        title: String,
+        /// The absolute paths of its directories.
+        roots: Vec<String>,
+    },
+}
+
+/// The answer of a workspace provider. Pleat refuses one that does not belong
+/// to the action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceAnswer {
+    /// All workspaces, at most 4,096.
+    List(Vec<Workspace>),
+    /// What a workspace has.
+    Opened {
+        /// Its title.
+        title: String,
+        /// The absolute paths of its directories, at most 256. The user has
+        /// to confirm each one, and none gives the plugin access.
+        roots: Vec<String>,
+    },
+    /// A workspace is kept.
+    Saved {
+        /// Its identifier, the same one if Pleat named one.
+        workspace: String,
+    },
+}
+
+/// A workspace in a [`WorkspaceAnswer::List`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workspace {
+    /// The provider's own name for it, 1 to 128 bytes without U+0000, which no
+    /// other one in the list has.
+    pub id: String,
+    /// What the user sees.
+    pub title: String,
+}
+
+impl WorkspaceCall {
+    pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        let fields = Fields::read(json)?;
+        let action = match fields.string("action")?.as_str() {
+            "list" => WorkspaceAction::List,
+            "open" => WorkspaceAction::Open {
+                workspace: fields.string("workspace")?,
+            },
+            "save" => WorkspaceAction::Save {
+                workspace: match fields.raw("workspace")? {
+                    "null" => None,
+                    _ => Some(fields.string("workspace")?),
+                },
+                title: fields.string("title")?,
+                roots: fields.strings("roots")?,
+            },
+            other => {
+                return Err(Error::new(
+                    Status::Unsupported,
+                    format!("the SDK does not know the action {other:?} of a workspace"),
+                ));
+            }
+        };
+        Ok(Self {
+            provider: fields.string("provider")?,
+            action,
+        })
+    }
+}
+
+impl WorkspaceAnswer {
+    pub(crate) fn write(&self) -> String {
+        match self {
+            Self::List(workspaces) => {
+                let items = workspaces.iter().map(|Workspace { id, title }| {
+                    format!(r#"{{"id":{},"title":{}}}"#, string(id), string(title))
+                });
+                let items: Vec<_> = items.collect();
+                format!(r#"{{"workspaces":[{}]}}"#, items.join(","))
+            }
+            Self::Opened { title, roots } => {
+                let roots: Vec<_> = roots.iter().map(String::as_str).collect();
+                let (title, roots) = (string(title), strings(&roots));
+                format!(r#"{{"title":{title},"roots":{roots}}}"#)
+            }
+            Self::Saved { workspace } => format!(r#"{{"workspace":{}}}"#, string(workspace)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_that_the_sdk_does_not_know_is_unsupported() {
+        let read = |action: &str| {
+            let json = format!(r#"{{"provider":"example.a.b","action":"{action}"}}"#);
+            WorkspaceCall::read(json.as_bytes())
+        };
+        let list = WorkspaceCall {
+            provider: "example.a.b".to_owned(),
+            action: WorkspaceAction::List,
+        };
+        assert_eq!(read("list"), Ok(list));
+        let error = read("remove").err().map(|error| error.status());
+        assert_eq!(error, Some(Status::Unsupported));
+    }
 
     #[test]
     fn a_render_request_names_each_reason() {

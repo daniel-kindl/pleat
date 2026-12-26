@@ -10,6 +10,8 @@
     "document.edit",
     "commands.register",
     "ui.render",
+    "workspace.read",
+    "workspace.write",
     "services.provide",
     "services.call",
     "events.subscribe",

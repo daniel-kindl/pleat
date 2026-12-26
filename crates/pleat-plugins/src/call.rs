@@ -22,7 +22,7 @@ use crate::limits::Limit;
 use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{Active, PluginHost, Service, Theme, View};
+use crate::{Active, PluginHost, Service, Theme, View, WorkspaceProvider};
 
 use transaction::own;
 
@@ -125,6 +125,7 @@ impl Call {
                 file_types: Vec::new(),
                 renderers: Vec::new(),
                 themes: Vec::new(),
+                workspace_providers: Vec::new(),
                 surfaces: Vec::new(),
                 trees: Vec::new(),
                 services: Vec::new(),
@@ -134,6 +135,8 @@ impl Call {
                 styles: 0,
                 spans: Vec::new(),
                 rendering: None,
+                question: None,
+                workspaces: None,
             },
             surfaces: Vec::new(),
             trees_size: 0,
@@ -178,6 +181,7 @@ impl Call {
             file_types,
             renderers,
             themes,
+            workspace_providers,
             surfaces,
             services,
             subscriptions,
@@ -190,6 +194,7 @@ impl Call {
             file_types: new_file_types,
             renderers: new_renderers,
             themes: new_themes,
+            workspace_providers: new_providers,
             surfaces: new_surfaces,
             trees,
             services: new_services,
@@ -204,6 +209,8 @@ impl Call {
         let file_types = file_types.iter().chain(own(self.plugin, new_file_types));
         let renderers = renderers.iter().chain(own(self.plugin, new_renderers));
         let themes = themes.iter().chain(own(self.plugin, new_themes));
+        let providers = workspace_providers.iter();
+        let providers = providers.chain(own(self.plugin, new_providers));
         let surfaces = surfaces.iter().chain(own(self.plugin, new_surfaces));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
@@ -215,6 +222,7 @@ impl Call {
             + file_types.map(FileType::size).sum::<usize>()
             + renderers.map(Renderer::size).sum::<usize>()
             + themes.map(Theme::size).sum::<usize>()
+            + providers.map(WorkspaceProvider::size).sum::<usize>()
             + surfaces.clone().map(Surface::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();
@@ -337,6 +345,7 @@ impl Call {
             invoke::TRANSFORM => self.edit_output(&output)?,
             invoke::HIGHLIGHT => self.highlight_output(&output)?,
             invoke::RENDER => self.render_output(&output)?,
+            invoke::WORKSPACE => self.workspace_output(&output)?,
             _ => return Ok(output),
         }
         Ok(Vec::new())

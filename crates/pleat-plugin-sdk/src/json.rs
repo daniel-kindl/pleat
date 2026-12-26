@@ -80,6 +80,15 @@ impl<'a> Fields<'a> {
         unquoted(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
     }
 
+    /// The strings in the array that `key` has.
+    pub fn strings(&self, key: &str) -> Result<Vec<String>, Error> {
+        let texts = array(self.raw(key)?).and_then(|items| {
+            let texts = items.into_iter().map(unquoted);
+            texts.collect::<Option<Vec<_>>>()
+        });
+        texts.ok_or_else(|| broken(&format!("has no strings as {key:?}")))
+    }
+
     /// The integer that `key` has.
     pub fn integer(&self, key: &str) -> Result<u64, Error> {
         let integer = self.raw(key)?.parse();
@@ -96,6 +105,24 @@ impl<'a> Fields<'a> {
 /// The host breaks the ABI.
 fn broken(reason: &str) -> Error {
     Error::new(Status::Internal, format!("a message of the host {reason}"))
+}
+
+/// The values in a JSON array, each as it is written.
+fn array(json: &str) -> Option<Vec<&str>> {
+    let mut rest = json.strip_prefix('[')?.trim_start();
+    let mut items = Vec::new();
+    if rest.starts_with(']') {
+        return Some(items);
+    }
+    loop {
+        let (item, after) = split_value(rest)?;
+        items.push(item);
+        let after = after.trim_start();
+        if after.starts_with(']') {
+            return Some(items);
+        }
+        rest = after.strip_prefix(',')?.trim_start();
+    }
 }
 
 /// The value at the start of `json`, and what follows it.
@@ -212,6 +239,33 @@ mod tests {
         }
         assert_eq!(Fields::read(b"{}")?.0.len(), 0);
         Ok(())
+    }
+
+    #[test]
+    fn an_array_of_strings_is_read() {
+        let read = |array: &str| {
+            let json = format!(r#"{{"a":{array}}}"#);
+            Fields::read(json.as_bytes()).and_then(|fields| fields.strings("a"))
+        };
+        assert_eq!(read("[ ]"), Ok(Vec::new()));
+        let texts = ["/a", "\"],[", "\\", ""];
+        assert_eq!(
+            read(&strings(&texts)),
+            Ok(texts.map(str::to_owned).to_vec())
+        );
+        let spaced = r#"[ "a" , "b" ]"#;
+        assert_eq!(read(spaced), Ok(vec!["a".to_owned(), "b".to_owned()]));
+        for wrong in [
+            "[1]",
+            "[\"a\",null]",
+            "\"a\"",
+            "{}",
+            "[\"a\" \"b\"]",
+            "[\"a\",]",
+        ] {
+            let status = read(wrong).err().map(|error| error.status());
+            assert_eq!(status, Some(Status::Internal), "{wrong}");
+        }
     }
 
     #[test]

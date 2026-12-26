@@ -25,6 +25,15 @@ pub const fn wrapped_room(message_limit: usize) -> usize {
 }
 
 impl Call {
+    /// Keeps the answer of a workspace provider (section 11.9).
+    pub(super) fn workspace_output(&mut self, output: &[u8]) -> Answer<()> {
+        let output = json::parse(utf8(output)?)?;
+        if let Some(question) = &self.transaction.question {
+            self.transaction.workspaces = Some(question.read(output)?);
+        }
+        Ok(())
+    }
+
     pub(super) fn service_find(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let object = json::parse(utf8(input)?)?;
         let mut fields = Fields::new("the input of `service_find`", object);
