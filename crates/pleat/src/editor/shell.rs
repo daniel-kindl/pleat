@@ -220,6 +220,10 @@ impl Shell {
                 cx.notify();
             }
         }
+        if document == self.editor().entity_id() {
+            // The window draws the status line and the panel for it.
+            cx.notify();
+        }
         self.show_title(window, cx);
     }
 
@@ -548,6 +552,7 @@ impl Render for Shell {
         let bar = self.tab_bar(&folders, window, cx);
         let list = self.has_list(cx);
         let list = list.then(|| self.document_list(&folders, window, cx));
+        let shown = self.editor().read(cx);
         div()
             .size_full()
             .flex()
@@ -568,7 +573,27 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .child(bar)
-                    .child(div().flex_1().min_h_0().child(self.editor().clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_row()
+                            // Also those of the panel.
+                            .bg(color(Token::Background, cx))
+                            .text_color(color(Token::Text, cx))
+                            .text_size(px(15.))
+                            .line_height(px(21.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .child(self.editor().clone()),
+                            )
+                            .children(shown.panel_element(cx)),
+                    )
+                    .child(shown.status_line(cx)),
             )
     }
 }
