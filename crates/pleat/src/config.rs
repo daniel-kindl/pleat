@@ -4,22 +4,14 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use gpui::{App, Global};
 use pleat_config::{Reading, Settings, read};
-use pleat_files::external::FileWatch;
 
 /// Names another file than the one of the installation: see
 /// [`crate::data::installed`].
 const FILE_ENV: &str = "PLEAT_CONFIG_FILE";
 const NAME: &str = "pleat.toml";
-
-/// The file is read once nothing has happened to it for this long: a save is
-/// often several writes, and half a file could disable a plugin.
-const SETTLE: Duration = Duration::from_millis(100);
-/// But not later than this many times [`SETTLE`] after the first change.
-const LONGEST_SETTLE: usize = 5;
 
 /// The same in all windows, which observe it.
 #[derive(Debug, Default)]
@@ -183,42 +175,15 @@ pub fn follow(config: Config, cx: &mut App) {
     let Some(file) = file else {
         return;
     };
-    let (sender, hints) = async_channel::bounded::<()>(1);
-    // The file may have changed since the start of the process read it.
-    sender.try_send(()).ok();
-    let watch = FileWatch::new(&file, move || {
-        // Full: a look is due already.
-        sender.try_send(()).ok();
-    });
-    let watch = match watch {
-        Ok(watch) => watch,
-        Err(error) => {
-            eprintln!("pleat: cannot watch {}: {error}", file.display());
-            return;
+    let watched = [file.clone()];
+    let look = move || read_with_flags(read_file(&file), &flags);
+    let tell = |read, cx: &mut App| {
+        if cx.global::<Config>().is_news(&read) {
+            // This tells the windows.
+            cx.global_mut::<Config>().reload(read);
         }
     };
-    cx.spawn(async move |cx| {
-        let _watch = watch;
-        while hints.recv().await.is_ok() {
-            for _ in 0..LONGEST_SETTLE {
-                cx.background_executor().timer(SETTLE).await;
-                if hints.try_recv().is_err() {
-                    break;
-                }
-            }
-            let (file, flags) = (file.clone(), flags.clone());
-            let read =
-                cx.background_spawn(async move { read_with_flags(read_file(&file), &flags) });
-            let read = read.await;
-            cx.update(|cx| {
-                if cx.global::<Config>().is_news(&read) {
-                    // This tells the windows.
-                    cx.global_mut::<Config>().reload(read);
-                }
-            });
-        }
-    })
-    .detach();
+    crate::follow::follow(&watched, look, tell, cx);
 }
 
 /// Counts the problems after the first one of `count`.

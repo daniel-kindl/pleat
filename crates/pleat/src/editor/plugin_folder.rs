@@ -1,19 +1,93 @@
 //! The installed plugins (plan increment 12b, spec R-024a): the files in
 //! `plugins/` of the installation folder, each run as its table in
-//! `pleat.toml` says.
+//! `pleat.toml` says. Pleat reads them once: a file that is replaced waits for a
+//! restart (plan increment 12c2, R-027).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use gpui::{App, Global};
 use pleat_config::Settings;
 use pleat_plugins::{Mode, PluginFile, PluginHost, Quarantine};
 
 /// Names another folder: see [`crate::data::installed`].
 const FOLDER_ENV: &str = "PLEAT_PLUGIN_FOLDER";
 const NAME: &str = "plugins";
+
+/// The files of the plugins as this process read them, the same for all windows.
+#[derive(Default)]
+pub struct Files {
+    files: Arc<Vec<PluginFile>>,
+    /// What cannot be read.
+    unreadable: Vec<String>,
+    /// The names of the ones that are not as they were.
+    changed: Vec<String>,
+}
+
+impl Global for Files {}
+
+/// Reads the plugins, unless a window did before, and follows their files.
+pub fn read_once(cx: &mut App) {
+    if cx.has_global::<Files>() {
+        return;
+    }
+    let (files, unreadable) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
+        Ok(folder) => read(&folder),
+        Err(error) => (
+            Vec::new(),
+            vec![format!("cannot find the plugins: {error}")],
+        ),
+    };
+    let files = Arc::new(files);
+    cx.set_global(Files {
+        files: Arc::clone(&files),
+        unreadable,
+        changed: Vec::new(),
+    });
+    if files.is_empty() {
+        return;
+    }
+    let paths = files.iter().map(|file| &file.path);
+    let watched: Vec<_> = paths
+        .flat_map(|path| [path.clone(), signature(path)])
+        .collect();
+    let tell = |changed, cx: &mut App| {
+        if cx.global::<Files>().changed != changed {
+            // This tells the windows.
+            cx.global_mut::<Files>().changed = changed;
+        }
+    };
+    crate::follow::follow(&watched, move || changed(&files), tell, cx);
+}
+
+/// What every window shows about files that are not as they were.
+pub fn notice(cx: &App) -> Option<String> {
+    let changed = &cx.try_global::<Files>()?.changed;
+    let names = changed.join(", ");
+    (!changed.is_empty())
+        .then(|| format!("Restart Pleat to use the new files in `{NAME}`: {names}"))
+}
+
+/// The names of the plugins whose file or signature is not as it was read.
+fn changed(files: &[PluginFile]) -> Vec<String> {
+    let is_as_before = |file: &&PluginFile| {
+        fs::read(&file.path).is_ok_and(|bytes| bytes == file.bytes)
+            && fs::read(signature(&file.path)).ok() == file.signature
+    };
+    let changed = files.iter().filter(|file| !is_as_before(file));
+    changed.map(|file| file.name.clone()).collect()
+}
+
+/// The path of the signature of the plugin at `path`.
+fn signature(path: &Path) -> PathBuf {
+    let mut signed = path.to_owned().into_os_string();
+    signed.push(".minisig");
+    PathBuf::from(signed)
+}
 
 /// The installed plugins.
 pub struct Installed {
@@ -26,17 +100,10 @@ pub struct Installed {
     pub missing: Vec<String>,
 }
 
-pub fn installed(settings: &Settings, quarantine: &Quarantine) -> Installed {
-    let (files, unreadable) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
-        Ok(folder) => read(&folder),
-        Err(error) => (
-            Vec::new(),
-            vec![format!("cannot find the plugins: {error}")],
-        ),
-    };
+pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) -> Installed {
     let mut missing = Vec::new();
     let installed = RefCell::new(BTreeSet::new());
-    let host = PluginHost::new(files, &settings.policy(), quarantine, |id| {
+    let host = PluginHost::new(files.files.to_vec(), &settings.policy(), quarantine, |id| {
         installed.borrow_mut().insert(id.to_owned());
         settings.plugins.get(id).cloned()
     });
@@ -50,7 +117,7 @@ pub fn installed(settings: &Settings, quarantine: &Quarantine) -> Installed {
     }
     Installed {
         host,
-        unreadable,
+        unreadable: files.unreadable.clone(),
         missing,
     }
 }
@@ -79,9 +146,7 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
                 continue;
             }
         };
-        let mut signed = path.clone().into_os_string();
-        signed.push(".minisig");
-        let signed = PathBuf::from(signed);
+        let signed = signature(&path);
         let signature = match fs::read(&signed) {
             Ok(signature) => Some(signature),
             Err(error) => {

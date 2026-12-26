@@ -12,6 +12,7 @@ mod caret;
 mod config;
 mod data;
 mod editor;
+mod follow;
 mod launch;
 mod save_target;
 mod smoke;

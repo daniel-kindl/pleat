@@ -251,8 +251,8 @@ pub fn change(known: Known, current: Option<Stamp>) -> Change {
     }
 }
 
-/// Watches one file. Its folder is watched, not the file: a save that
-/// replaces the file, as Pleat's own and most editors' do, would end a
+/// Watches files. Their folders are watched, not the files: a save that
+/// replaces a file, as Pleat's own and most editors' do, would end a
 /// watch on the file itself. Dropping it stops the watch.
 pub struct FileWatch {
     _watcher: RecommendedWatcher,
@@ -267,13 +267,29 @@ impl FileWatch {
     ///
     /// Fails when the folder cannot be watched.
     pub fn new(path: &Path, hint: impl Fn() + Send + 'static) -> io::Result<Self> {
+        Self::of_all(&[path], hint)
+    }
+
+    /// [`new`](Self::new) for several files, which need not exist.
+    ///
+    /// # Errors
+    ///
+    /// Fails when one of their folders cannot be watched.
+    pub fn of_all(
+        paths: &[impl AsRef<Path>],
+        hint: impl Fn() + Send + 'static,
+    ) -> io::Result<Self> {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let mut names: Vec<std::ffi::OsString> = Vec::new();
+        let paths = paths.iter().map(AsRef::as_ref);
         // The file a save replaces: the target of a link, with its name as
         // the file system spells it, which events use. The path itself too:
         // a link can be deleted or pointed elsewhere.
-        let resolved = watched_file(path).unwrap_or_else(|| path.to_path_buf());
-        let mut folders: Vec<PathBuf> = Vec::new();
-        let mut names: Vec<std::ffi::OsString> = Vec::new();
-        for watched in [resolved.as_path(), path] {
+        let paths = paths.flat_map(|path| {
+            let resolved = watched_file(path).unwrap_or_else(|| path.to_path_buf());
+            [resolved, path.to_path_buf()]
+        });
+        for watched in paths {
             let folder = match watched.parent() {
                 Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
                 _ => PathBuf::from("."),
