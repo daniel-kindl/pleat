@@ -455,22 +455,22 @@ Verification: `cargo test -p pleat-plugins`; `scripts/check-abi.sh`; `scripts/ch
 #### 11f. Themes, renderers, file types and workspace providers (R-016)
 Depends on: 11e
 Four slices, each one pull request. Each moves its part of [abi/api-0.2.md](abi/api-0.2.md) into `docs/abi/v1.md`, and gives the point to the host, the SDK, the API documentation and the test plugin `points`, as a WASM module and as a native library (AC-016). They change the same files, so they come one after the other.
-Needs OK: the proposal, with its three decisions. `docs/abi/v1.md` is final for 0.1.
+Needs OK: the proposal, with its four decisions. `docs/abi/v1.md` is final for 0.1.
 Not in 11f: everything that the user sees, which comes with the shell (12): colors, the preview and split modes, the choice of a theme or a renderer, and opening a workspace. So there is no new smoke case. The storage that the `workspace` plugin needs is an addition to the API before 13.
 
 ##### 11f1. A plugin says which language a file has
-Tests first: a name wins over an extension and a longer extension over a shorter one; case, dots and characters that are not allowed; two plugins for one extension give the same answer in either order of loading, and a diagnostic; a plugin without the grant is refused; a plugin for API 0.1 is refused before any of its code loads.
+Tests first: a name wins over an extension and a longer extension over a shorter one; case, dots and characters that are not allowed; a lazy plugin and an eager one give the same language, also for `a.D.TS`; two plugins for one extension give the same answer in either order of loading, and a diagnostic; a plugin without the grant is refused; a plugin for API 0.1 is refused before any of its code loads.
 Work: API version 0.2 in the host, the header, the SDK, the samples, the templates and the compatibility matrix; the point `file_type`; the host answers which language a file name has.
 Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-abi.sh`; `scripts/check-sdk.sh`; the smoke suite, because every sample changes its API version.
 
 ##### 11f2. A plugin renders a preview of a document
-The point `renderer` and its views: several at a time, stale handles, new revisions and a new instance.
+The point `renderer` and its views: several at a time, stale handles, new revisions, a new instance, and a tree without the document of its view, which is refused, also in a batch.
 
 ##### 11f3. A plugin brings a theme
 The point `theme`: colors, missing tokens and tokens that nobody knows.
 
 ##### 11f4. A plugin keeps workspaces
-The point `workspace_provider` and the invocation `workspace`: list, open and save, bad paths, and no access through a root.
+The point `workspace_provider` and the invocation `workspace`: list, open and save, bad identifiers and paths, and no access through a root. The host gives the shell the roots as text, and a test shows that it touches neither the file system nor the network for them.
 
 ## Phase D: shell and bundled plugins (detail after increment 5)
 
