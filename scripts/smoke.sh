@@ -920,6 +920,21 @@ choose-file $(native_path "$work/dialog-named.txt")
 expect-closed
 EOF
 quit_run "$work/dialog-save-as.script" "$work/recovery-dialog-save-as"
+# A second close while the first one waits for the file asks for itself.
+cat >"$work/dialog-again.script" <<EOF
+compositor $compositor
+type x
+close-window
+key enter
+close-window
+$asks
+choose-file $(native_path "$work/dialog-again.txt")
+wait 500
+$asks
+key enter
+expect-closed
+EOF
+quit_run "$work/dialog-again.script" "$work/recovery-dialog-again"
 if [[ $(<"$work/dialog-late.txt") != x || $(<"$work/dialog-named.txt") != x || $(<"$work/dialog-other.txt") != other ]]; then
   echo "smoke: FAIL (dialog-untitled): a Save As from the dialog did not save" >&2
   exit 1

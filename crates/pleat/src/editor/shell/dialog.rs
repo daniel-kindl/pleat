@@ -108,8 +108,8 @@ impl Shell {
         window.focus(&self.question_focus, cx);
     }
 
-    /// Answers question `number`. A key or a click goes to what the last frame
-    /// drew, which may be the question before.
+    /// Answers question `number`. A click goes to what the last frame drew, which
+    /// may be the question before. GPUI draws a frame before a key, if one is due.
     fn answer(
         &mut self,
         number: usize,
