@@ -62,10 +62,10 @@ impl Current {
             self.take_offer();
             return true;
         }
-        self.is_offer = false;
         let (problems, consequence) = match read.result {
             Ok(ThemeReading { theme, warnings }) => {
                 self.theme = theme;
+                self.is_offer = false;
                 (warnings.iter().map(ToString::to_string).collect(), "")
             }
             Err(problems) => (problems, "; the colors before it hold"),
@@ -244,6 +244,14 @@ mod tests {
         assert!(!current.offer(other, offer()));
         assert!(current.take(missing()));
         assert_eq!((&current.theme, &current.notice), (&light, &None));
+
+        // A broken file keeps the colors, which are still those of the plugin.
+        assert!(current.take(read(Ok(b"a = 1".to_vec()))));
+        assert_eq!(current.theme, light);
+        current.offer(one, Vec::new());
+        current.offer(other, Vec::new());
+        assert!(current.take(missing()));
+        assert_eq!(current.theme, Theme::default());
     }
 
     #[test]

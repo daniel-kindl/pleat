@@ -60,7 +60,7 @@ accent = "#8fb8de"
 | What you have to look at | `warning` |
 | Types and strings in source code | `syntax-type`, `syntax-string` |
 
-A plugin can add tokens, whose names start with its identifier, for its panels. Set them in the same table, in quotes: `"example.lines.count" = "#8fb8de"`. Without a color in the theme, text and lines there have the ones of Pleat.
+A plugin can add tokens, whose names start with its identifier, for its panels. Set them in the same table, in quotes: `"example.lines.count" = "#8fb8de"`. If the theme has no color for such a token, text and lines there have the colors `text` and `line` of the theme.
 
 The theme of a plugin holds while the plugin runs, so give the plugin the mode `eager`. Without it the window has the colors of `pleat-dark` and says why. If you have a file with the same name, the file holds.
 
