@@ -1,5 +1,5 @@
 //! Calls of plugins beside the user: background jobs (R-019, R-036;
-//! `docs/abi/v1.md`, section 11.7) and highlighters.
+//! `docs/abi/v1.md`, section 11.7), highlighters and the renders of views.
 //!
 //! The host queues what plugins spawn. [`PluginHost::start_job`] gives the
 //! next call to the caller, which runs it on another thread, and
@@ -19,7 +19,9 @@ use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
 use crate::runtime::{Function, Program, Stop};
-use crate::{Active, Highlights, Kind, Plugin, PluginError, PluginHost, Problem, RenderReason};
+use crate::{
+    Active, Highlights, Kind, Plugin, PluginError, PluginHost, Problem, RenderReason, ViewId,
+};
 
 /// The most jobs of one plugin that wait.
 pub const MAX_JOBS: usize = 100;
@@ -45,6 +47,8 @@ pub struct Jobs {
     closed: u64,
     /// The answers of highlighters that nobody has taken yet.
     highlighted: Vec<Highlighted>,
+    /// The same for the renders of views.
+    rendered: Vec<Rendered>,
 }
 
 struct Running {
@@ -59,6 +63,28 @@ struct Running {
 enum Work {
     Job(StagedJob),
     Highlight(Asked),
+    Render(AskedView),
+}
+
+/// What a renderer was asked.
+struct AskedView {
+    view: ViewId,
+    /// The revision of the buffer.
+    revision: u64,
+    /// The plugin got the handle of the view with it.
+    is_new: bool,
+}
+
+/// How a render of a view that ran beside the user ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    /// Which view.
+    pub view: ViewId,
+    /// The revision of the text that it saw.
+    pub revision: u64,
+    /// Nothing if it was cancelled or the text is another one now. Otherwise
+    /// the view shows its tree, or it failed.
+    pub result: Option<Result<(), PluginError>>,
 }
 
 /// What a highlighter was asked.
@@ -389,6 +415,48 @@ impl PluginHost {
         std::mem::take(&mut self.jobs.highlighted)
     }
 
+    /// Tells the renderer of a view that its tree is of no use any more, if it
+    /// renders one. It does not wait for it.
+    pub fn cancel_render(&self, view: ViewId) {
+        self.cancel_renders(|asked| asked == view);
+    }
+
+    pub(crate) fn cancel_renders(&self, chosen: impl Fn(ViewId) -> bool) {
+        for running in &self.jobs.running {
+            if matches!(&running.work, Work::Render(asked) if chosen(asked.view)) {
+                running.slot.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// How the renders of views ended since the last time.
+    pub fn take_rendered(&mut self) -> Vec<Rendered> {
+        std::mem::take(&mut self.jobs.rendered)
+    }
+
+    /// Makes the render of a view ready for another thread. `is_new` says that
+    /// the plugin gets the handle of the view with it.
+    pub(crate) fn hand_over_view(
+        &mut self,
+        plugin: usize,
+        (view, is_new): (ViewId, bool),
+        revision: u64,
+        input: Vec<u8>,
+        transaction: Transaction,
+    ) -> Result<JobCall, PluginError> {
+        let active = self.plugins[plugin].active_mut();
+        let Some(program) = active.and_then(|active| active.program.take()) else {
+            return Err(PluginError::Busy);
+        };
+        let call = self.call(plugin, input, transaction);
+        let asked = AskedView {
+            view,
+            revision,
+            is_new,
+        };
+        Ok(self.hand_over(plugin, Work::Render(asked), program, call))
+    }
+
     /// Makes a call of a plugin ready for another thread.
     fn hand_over(
         &mut self,
@@ -402,6 +470,7 @@ impl PluginHost {
         let kind = match work {
             Work::Job(_) => invoke::JOB,
             Work::Highlight(_) => invoke::HIGHLIGHT,
+            Work::Render(_) => invoke::RENDER,
         };
         let cancelled_jobs = call.cancelled_jobs();
         let slot = Arc::new(Slot {
@@ -479,7 +548,7 @@ impl PluginHost {
         };
         let running = self.jobs.running.remove(place);
         // Nothing can stop native code, and its library is there only once. The
-        // fuel of a highlighter ends it soon.
+        // fuel of a highlighter or a renderer ends it soon.
         let is_wasm = self.plugins[index].manifest.kind == Kind::Wasm;
         let is_job = matches!(running.work, Work::Job(_));
         let grace = (is_wasm && is_job).then_some(GRACE);
@@ -491,6 +560,7 @@ impl PluginHost {
                 match running.work {
                     Work::Job(job) => self.jobs.queued.push_front((index, job)),
                     Work::Highlight(asked) => self.jobs.highlighted.push(asked.cancelled()),
+                    Work::Render(asked) => self.not_rendered(&asked, None),
                 }
             }
             TakenBack::Ended(ended) => self.end(running, *ended, None),
@@ -514,6 +584,10 @@ impl PluginHost {
                         // To ask again at once would not help.
                         answer.result = was_dropped.then_some(Err(PluginError::Busy));
                         self.jobs.highlighted.push(answer);
+                    }
+                    Work::Render(asked) => {
+                        let result = was_dropped.then_some(Err(PluginError::Busy));
+                        self.not_rendered(&asked, result);
                     }
                 }
                 if !is_wasm && !was_dropped {
@@ -580,7 +654,69 @@ impl PluginHost {
                 let buffer = buffer.filter(|_| !is_cancelled);
                 self.end_highlight(plugin, &asked, transaction, result, is_open, buffer);
             }
+            Work::Render(asked) => {
+                let is_cancelled = slot.cancelled.load(Ordering::Relaxed);
+                let is_current = |buffer: &&mut Buffer| {
+                    is_open && !is_cancelled && buffer.revision() == asked.revision
+                };
+                let buffer = buffer.filter(is_current);
+                self.end_render(plugin, &asked, transaction, result, buffer);
+            }
         }
+    }
+
+    /// A render that no thread ran to its end.
+    fn not_rendered(&mut self, asked: &AskedView, result: Option<Result<(), PluginError>>) {
+        if asked.is_new {
+            self.forget_handle(asked.view);
+        }
+        self.jobs.rendered.push(asked.ended(result));
+    }
+
+    /// Shows the tree of a render, unless nobody wants it: then there is no
+    /// `buffer`.
+    fn end_render(
+        &mut self,
+        plugin: usize,
+        asked: &AskedView,
+        mut transaction: Transaction,
+        result: Result<Vec<u8>, PluginError>,
+        buffer: Option<&mut Buffer>,
+    ) {
+        let is_wanted = buffer.is_some();
+        let result = result.and_then(|_| {
+            let Some(buffer) = buffer else {
+                return Ok(None);
+            };
+            // Each edit would ask for the next render, without an end.
+            let document = transaction.document.as_ref();
+            if document.is_some_and(Document::is_edited) {
+                return Err(PluginError::Commit(Refusal::new(
+                    Status::Unsupported,
+                    "the render of a view cannot edit the document".to_owned(),
+                )));
+            }
+            let committed = transaction.commit_later(true, buffer);
+            committed.map(Some).map_err(PluginError::Commit)
+        });
+        let ended = match result {
+            Ok(None) => None,
+            Ok(Some(())) => {
+                self.commit(transaction);
+                Some(Ok(()))
+            }
+            // It may say that it was cancelled.
+            Err(error) if !is_wanted && !error.stopped_plugin() => None,
+            Err(error) => {
+                let mut views = self.views.iter();
+                let view = views.find(|view| view.id == asked.view);
+                if let Some(renderer) = view.map(|view| view.renderer.clone()) {
+                    self.report_once(plugin, Problem::Render(renderer, error.clone()));
+                }
+                Some(Err(error))
+            }
+        };
+        self.jobs.rendered.push(asked.ended(ended));
     }
 
     fn end_highlight(
@@ -663,6 +799,16 @@ impl PluginHost {
             },
         };
         self.jobs.finished(plugin, job, &end);
+    }
+}
+
+impl AskedView {
+    const fn ended(&self, result: Option<Result<(), PluginError>>) -> Rendered {
+        Rendered {
+            view: self.view,
+            revision: self.revision,
+            result,
+        }
     }
 }
 

@@ -9,8 +9,8 @@ use super::surfaces::{
 };
 use super::{RUN, abc, named_files, trusted};
 use crate::{
-    Limits, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Status, View, ViewId, ViewMode,
+    JobCall, Limits, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, RenderReason,
+    Renderer, Settings, Status, View, ViewId, ViewMode,
 };
 
 const UPPER: &str = "example.upper";
@@ -24,6 +24,7 @@ const FIRST: usize = 7_400;
 const SECOND: usize = 7_408;
 const DOCUMENT: usize = 7_416;
 const SIZE: (u32, u32) = (320, 200);
+const EDIT: &str = "(drop (call $edit (local.get $call)))";
 /// Returns the input as the message of an error.
 const ECHO: &str = "(drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
     (return (i32.const 1))";
@@ -605,4 +606,171 @@ fn views_and_renderers_take_limited_memory() {
         })
     });
     assert_eq!(results, [Ok(()), Err(Some(Status::LimitExceeded))]);
+}
+
+fn begin(host: &mut PluginHost, id: ViewId, buffer: &Buffer) -> std::thread::JoinHandle<()> {
+    let call = host.start_view(id, RenderReason::Document, SIZE, buffer);
+    let call = call.unwrap_or_else(|error| panic!("{error}"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(move || call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    worker
+}
+
+/// How the renders ended, each with the revision that it saw.
+type Ends = Vec<(ViewId, u64, Option<Result<(), PluginError>>)>;
+
+fn ends(host: &mut PluginHost, buffer: &mut Buffer) -> Ends {
+    host.finish_jobs(buffer);
+    let rendered = host.take_rendered().into_iter();
+    let ends = rendered.map(|end| (end.view, end.revision, end.result));
+    ends.collect()
+}
+
+#[test]
+fn a_view_that_renders_beside_the_user_shows_the_same_tree() {
+    let mut host = started(&[hello().build(UPPER)]);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Split, &mut buffer);
+    let worker = begin(&mut host, id, &buffer);
+    let busy = host.start_view(id, RenderReason::Document, SIZE, &buffer);
+    assert_eq!(busy.map(drop), Err(PluginError::Busy));
+    assert!(worker.join().is_ok());
+    assert_eq!(view(&host, id).tree, None);
+    assert_eq!(ends(&mut host, &mut buffer), [(id, 0, Some(Ok(())))]);
+    assert_eq!(ends(&mut host, &mut buffer), []);
+    assert_eq!(view(&host, id).tree, Some(shown(Some(0), "hello")));
+    assert!(host.has_renderer(view(&host, id)));
+
+    // The text changed meanwhile, or the document closed.
+    let mut host = started(&[hello().build(UPPER)]);
+    let id = open(&mut host, ViewMode::Split, &mut buffer);
+    let worker = begin(&mut host, id, &buffer);
+    buffer.insert("x");
+    assert!(worker.join().is_ok());
+    assert_eq!(ends(&mut host, &mut buffer), [(id, 0, None)]);
+    assert_eq!(view(&host, id).tree, None);
+    let worker = begin(&mut host, id, &buffer);
+    host.close_document();
+    assert!(worker.join().is_ok());
+    let revision = buffer.revision();
+    assert_eq!(ends(&mut host, &mut buffer), [(id, revision, None)]);
+    let closed = host.start_view(id, RenderReason::Open, SIZE, &buffer);
+    assert_eq!(closed.map(drop), Err(PluginError::ViewClosed));
+    assert_eq!(host.diagnostics(), []);
+}
+
+/// Returns when it is cancelled, with that status.
+const UNTIL_CANCELLED: &str = "(loop $again
+      (br_if $again (i32.eqz (call $is_cancelled (local.get $call)))))
+    (return (i32.const -12))";
+
+#[test]
+fn a_render_of_no_use_ends_without_a_result() {
+    let mut host = started(&[renders(BOTH, UNTIL_CANCELLED).build(UPPER)]);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Preview, &mut buffer);
+    let other = open(&mut host, ViewMode::Split, &mut buffer);
+    let none = [(id, 0, None)];
+    let worker = begin(&mut host, id, &buffer);
+    host.cancel_render(other);
+    assert_eq!(ends(&mut host, &mut buffer), []);
+    host.cancel_render(id);
+    assert!(worker.join().is_ok());
+    assert_eq!(ends(&mut host, &mut buffer), none);
+    // A command of the plugin does not wait for it either.
+    let worker = begin(&mut host, id, &buffer);
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert!(worker.join().is_ok());
+    assert_eq!(ends(&mut host, &mut buffer), none);
+    // Nor does the end of the view.
+    let worker = begin(&mut host, id, &buffer);
+    host.close_view(id);
+    assert!(worker.join().is_ok());
+    assert_eq!(ends(&mut host, &mut buffer), none);
+    assert_eq!(host.diagnostics(), []);
+}
+
+/// The plugin never got the handle of a view whose render did not begin.
+#[test]
+fn a_render_that_did_not_begin_opens_the_view_later() {
+    fn run_command(host: &mut PluginHost, call: JobCall, buffer: &mut Buffer) {
+        assert_eq!(host.run_command(RUN, buffer), Ok(()));
+        call.run();
+    }
+    fn drop_it(_: &mut PluginHost, call: JobCall, _: &mut Buffer) {
+        drop(call);
+    }
+    let lost = [
+        (run_command as fn(&mut _, _, &mut _), None),
+        (drop_it, Some(Err(PluginError::Busy))),
+    ];
+    for (lose, result) in lost {
+        let mut host = started(&[renders(BOTH, ECHO).build(UPPER)]);
+        let mut buffer = abc();
+        let id = open(&mut host, ViewMode::Preview, &mut buffer);
+        let call = host.start_view(id, RenderReason::Document, SIZE, &buffer);
+        lose(
+            &mut host,
+            call.unwrap_or_else(|error| panic!("{error}")),
+            &mut buffer,
+        );
+        assert_eq!(ends(&mut host, &mut buffer), [(id, 0, result)]);
+        let text = received(&mut host, id, RenderReason::Document, &mut buffer);
+        assert!(text.contains(r#""reason":"open""#), "{text}");
+        let text = received(&mut host, id, RenderReason::Document, &mut buffer);
+        assert!(text.contains(r#""reason":"document""#), "{text}");
+    }
+}
+
+#[test]
+fn a_renderer_that_fails_beside_the_user_is_named_once() {
+    let mut host = started(&[renders(BOTH, "(return (i32.const 5))").build(UPPER)]);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Preview, &mut buffer);
+    let error = PluginError::Failed {
+        status: 5,
+        message: String::new(),
+    };
+    for _ in 0..3 {
+        assert!(begin(&mut host, id, &buffer).join().is_ok());
+        let failed = [(id, 0, Some(Err(error.clone())))];
+        assert_eq!(ends(&mut host, &mut buffer), failed);
+    }
+    let problem = Problem::Render("example.upper.view".to_owned(), error);
+    assert_eq!(problems(&host), [(UPPER, &problem)]);
+
+    // One that stops its plugin has a new instance next, which opens the view.
+    let mut host = started(&[renders(BOTH, "unreachable").build(UPPER)]);
+    let id = open(&mut host, ViewMode::Preview, &mut buffer);
+    assert!(begin(&mut host, id, &buffer).join().is_ok());
+    let failed = ends(&mut host, &mut buffer);
+    assert!(
+        matches!(failed[..], [(_, 0, Some(Err(PluginError::Trap(_))))]),
+        "{failed:?}"
+    );
+    assert_eq!(view(&host, id).handle, None);
+}
+
+/// Its edit would ask for the next render, without an end.
+#[test]
+fn a_render_beside_the_user_cannot_edit() {
+    let length = word("hello").len();
+    let render = EDIT.to_owned() + &of_view(TREE, FIRST, 2) + &write(TREE, length);
+    let mut code = renders(BOTH, &render);
+    code.bytes(TREE, &word("hello"));
+    let mut host = started(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Preview, &mut buffer);
+    assert!(begin(&mut host, id, &buffer).join().is_ok());
+    match &ends(&mut host, &mut buffer)[..] {
+        [(_, 0, Some(Err(PluginError::Commit(refusal))))] => {
+            assert_eq!(refusal.status(), Status::Unsupported);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
+    assert_eq!(view(&host, id).tree, None);
 }

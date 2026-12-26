@@ -7,6 +7,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::invoke;
 
 use crate::call::{Document, Transaction};
+use crate::jobs::JobCall;
 use crate::surfaces::Rendering;
 use crate::{Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger};
 
@@ -131,8 +132,10 @@ impl PluginHost {
         Ok(id)
     }
 
-    /// Closes a view, if it is open. Its handle becomes stale.
+    /// Closes a view, if it is open. Its handle becomes stale, and its render
+    /// is of no use any more.
     pub fn close_view(&mut self, id: ViewId) {
+        self.cancel_render(id);
         self.views.retain(|view| view.id != id);
     }
 
@@ -174,6 +177,47 @@ impl PluginHost {
         }
         self.begin();
         self.settle();
+        let (index, input, transaction, _) = self.view_call(id, reason, (width, height), buffer)?;
+        let result = self.invoke(index, invoke::RENDER, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(drop)
+    }
+
+    /// Asks the renderer of a view, as [`render_view`](Self::render_view), but
+    /// on another thread: [`finish_jobs`](Self::finish_jobs) shows the tree,
+    /// and [`take_rendered`](Self::take_rendered) says so. A result for an
+    /// older text than the open document has then is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Busy`] if something of the plugin runs, or another
+    /// [`PluginError`]; the view stays as it is.
+    pub fn start_view(
+        &mut self,
+        id: ViewId,
+        reason: RenderReason,
+        size: (u32, u32),
+        buffer: &Buffer,
+    ) -> Result<JobCall, PluginError> {
+        self.settle();
+        let plugin = self.views[self.place(id)?].plugin;
+        // First: a view whose plugin is busy has no handle yet.
+        if self.jobs.is_running(plugin) {
+            return Err(PluginError::Busy);
+        }
+        let (index, input, transaction, is_new) = self.view_call(id, reason, size, buffer)?;
+        self.hand_over_view(index, (id, is_new), buffer.revision(), input, transaction)
+    }
+
+    /// The call that renders a view: its plugin, its input and what it begins
+    /// with, and whether the plugin has not seen the handle before.
+    fn view_call(
+        &mut self,
+        id: ViewId,
+        reason: RenderReason,
+        (width, height): (u32, u32),
+        buffer: &Buffer,
+    ) -> Result<(usize, Vec<u8>, Transaction, bool), PluginError> {
         let place = self.place(id)?;
         let view = &mut self.views[place];
         let index = view.plugin;
@@ -194,10 +238,8 @@ impl PluginHost {
         view.styles = styles;
         let handles = &self.handles;
         let shown = *active.document.get_or_insert_with(|| handles.next());
-        let reason = match view.handle {
-            Some(_) => reason,
-            None => RenderReason::Open,
-        };
+        let is_new = view.handle.is_none();
+        let reason = if is_new { RenderReason::Open } else { reason };
         let surface = *view.handle.get_or_insert_with(|| handles.next());
         let document = Document::new(shown, buffer);
         // Identifiers need no escapes in JSON.
@@ -213,15 +255,24 @@ impl PluginHost {
             surface,
             document_bound: true,
         });
-        let result = self.invoke(
-            index,
-            invoke::RENDER,
-            input.into_bytes(),
-            transaction,
-            buffer,
-        );
-        self.stop_quarantined();
-        result.map(drop)
+        Ok((index, input.into_bytes(), transaction, is_new))
+    }
+
+    /// Whether the renderer of a view is still there: its plugin runs, and a
+    /// new instance has registered it too.
+    #[must_use]
+    pub fn has_renderer(&self, view: &View) -> bool {
+        let mut renderers = self.renderers().into_iter();
+        renderers.any(|renderer| {
+            renderer.id == view.renderer && renderer.shows(&view.language, view.mode)
+        })
+    }
+
+    /// The render of a view did not run, so the plugin has not seen its handle.
+    pub(crate) fn forget_handle(&mut self, id: ViewId) {
+        for view in self.views.iter_mut().filter(|view| view.id == id) {
+            view.handle = None;
+        }
     }
 
     /// Where the view `id` is.
