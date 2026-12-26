@@ -4,8 +4,8 @@
 
 use pleat_plugin_sdk::{
     Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan, Host,
-    ImageFolder, Level, Node, Plugin, Range, Render, Replacement, ServiceCall, Status, Transform,
-    View, plugin,
+    ImageFolder, Level, Mode, Node, Plugin, Range, Render, Renderer, Replacement, ServiceCall,
+    Status, Transform, View, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -35,6 +35,13 @@ impl Plugin for Points {
             names: &["Points\u{e9}"],
         };
         host.register_file_type("example.points.file", &file_type)?;
+        let renderer = Renderer {
+            title: "Preview",
+            languages: &["points", "rust"],
+            modes: &[Mode::Preview, Mode::Split],
+            styles: &["text", "code"],
+        };
+        host.register_renderer("example.points.view", &renderer)?;
         let panel = View {
             title: "Panel",
             styles: &["text", "code"],
@@ -122,7 +129,10 @@ impl Plugin for Points {
 
     /// Shows the request and a node of each kind.
     fn render(&mut self, _: &Host, render: &Render) -> Result<Node, Error> {
-        let request = format!("{:?} {}x{}", render.reason, render.width, render.height);
+        let mut request = format!("{:?} {}x{}", render.reason, render.width, render.height);
+        if let Some(view) = &render.view {
+            request = format!("{request} {view:?}");
+        }
         let mut nodes = vec![
             Node::text(request).style(1),
             Node::table(1, vec![vec![Node::text("cell")]]),

@@ -10,7 +10,8 @@ use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Quarantine, RenderReason, Settings, Status, SurfaceKind, Transform, Trigger,
+    Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Status, SurfaceKind, Transform,
+    Trigger, ViewMode,
 };
 
 const A: &str = "example.aaaaa";
@@ -56,6 +57,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         highlights(&mut host(file.clone(), &[]), kind);
         transforms(&mut host(file.clone(), &[]), kind);
         renders(&mut host(file.clone(), &[]), kind);
+        shows_a_view(&mut host(file.clone(), &[]), kind);
         provides_a_service(file.clone(), kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file, kind);
@@ -88,6 +90,14 @@ fn registers(host: &mut PluginHost, kind: &str) {
         let language = host.language_of(name, &mut abc());
         assert_eq!(language.as_deref(), Some("points"), "{kind}");
     }
+    let renderer = Renderer {
+        id: "example.points.view".to_owned(),
+        title: "Preview".to_owned(),
+        languages: vec!["points".to_owned(), "rust".to_owned()],
+        modes: vec![ViewMode::Preview, ViewMode::Split],
+        styles: vec!["text".to_owned(), "code".to_owned()],
+    };
+    assert_eq!(host.renderers(), [&renderer], "{kind}");
     let surfaces = host.surfaces();
     let surfaces: Vec<_> = surfaces
         .iter()
@@ -198,6 +208,20 @@ fn renders(host: &mut PluginHost, kind: &str) {
         (Some(0), nodes),
         "{kind}"
     );
+}
+
+/// It names its renderer, mode and language, and the document.
+fn shows_a_view(host: &mut PluginHost, kind: &str) {
+    let mut buffer = abc();
+    let id = host.open_view("rust", ViewMode::Split, &mut buffer);
+    let id = id.unwrap_or_else(|error| panic!("{kind}: {error}"));
+    let result = host.render_view(id, RenderReason::Open, (320, 200), &mut buffer);
+    assert_eq!(result, Ok(()), "{kind}");
+    let tree = host.views()[0].tree.as_ref();
+    let shown = tree.map(|tree| (tree.revision, tree.nodes[1].text.as_str()));
+    let text = "Open 320x200 RenderView { renderer: \"example.points.view\", mode: Split, \
+                language: \"rust\" }";
+    assert_eq!(shown, Some((Some(0), text)), "{kind}");
 }
 
 /// A caller in WAT: the answer, and an error with its message.

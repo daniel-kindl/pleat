@@ -23,16 +23,16 @@ const SERVICE: &str = "example.aaaaa.echo";
 const REGISTER: u32 = 0x0201;
 const ROOT: u32 = u32::MAX;
 /// Where the trees are, and where the handles of the two surfaces are kept.
-const TREE: usize = 14_000;
+pub const TREE: usize = 14_000;
 const OTHER: usize = 16_000;
 const PANEL_HANDLE: usize = 7_400;
 const VIEW_HANDLE: usize = 7_408;
 
 /// The kind, the parent, the value, the style and the text of a node.
-type Raw<'a> = (u32, u32, u32, u32, &'a str);
+pub type Raw<'a> = (u32, u32, u32, u32, &'a str);
 
 /// A tree without a surface and a document.
-fn record(nodes: &[Raw<'_>]) -> Vec<u8> {
+pub fn record(nodes: &[Raw<'_>]) -> Vec<u8> {
     let int = |value: usize| u32::try_from(value).unwrap_or(0).to_le_bytes();
     let mut text = 48 + nodes.len() * 24;
     let size = text + nodes.iter().map(|node| node.4.len()).sum::<usize>();
@@ -56,12 +56,12 @@ fn record(nodes: &[Raw<'_>]) -> Vec<u8> {
 }
 
 /// A tree of one text.
-fn word(text: &str) -> Vec<u8> {
+pub fn word(text: &str) -> Vec<u8> {
     record(&[(3, ROOT, 0, 0, text)])
 }
 
 /// The same as the host shows it.
-fn shown(revision: Option<u64>, text: &str) -> Tree {
+pub fn shown(revision: Option<u64>, text: &str) -> Tree {
     Tree {
         revision,
         nodes: vec![Node {
@@ -74,7 +74,7 @@ fn shown(revision: Option<u64>, text: &str) -> Tree {
 }
 
 impl Code {
-    fn bytes(&mut self, at: usize, bytes: &[u8]) {
+    pub fn bytes(&mut self, at: usize, bytes: &[u8]) {
         let mut data = String::new();
         for byte in bytes {
             let _ = write!(data, "\\{byte:02x}");
@@ -92,7 +92,7 @@ impl Code {
 }
 
 /// Puts the handle whose digits are at `from` at `to`.
-fn hex(from: usize, to: usize) -> String {
+pub fn hex(from: usize, to: usize) -> String {
     let mut code = format!("(i64.store (i32.const {to}) (i64.const 0))");
     for at in from..from + 16 {
         let digit = format!("(i64.load8_u (i32.const {at}))");
@@ -123,7 +123,7 @@ fn plugin() -> Code {
 }
 
 /// Makes the tree at `tree` one of the surface whose handle is at `handle`.
-fn aim(tree: usize, handle: usize) -> String {
+pub fn aim(tree: usize, handle: usize) -> String {
     format!(
         "(i64.store (i32.const {}) (i64.load (i32.const {handle})))",
         tree + 16
@@ -131,7 +131,7 @@ fn aim(tree: usize, handle: usize) -> String {
 }
 
 /// Makes the tree at `tree` one of the document of a command.
-fn bind(tree: usize) -> String {
+pub fn bind(tree: usize) -> String {
     format!(
         "(drop (call $input_read (local.get $call) (i32.const 16)
            (i32.const {}) (i32.const 16) (i32.const 1000)))",
@@ -139,12 +139,12 @@ fn bind(tree: usize) -> String {
     )
 }
 
-fn store(at: usize, value: u64) -> String {
+pub fn store(at: usize, value: u64) -> String {
     format!("(i64.store (i32.const {at}) (i64.const {value}))")
 }
 
 /// Sends the `length` bytes at `at` with `surface_update`.
-fn update(at: usize, length: usize) -> String {
+pub fn update(at: usize, length: usize) -> String {
     format!(
         "(global.set $status (call $request (local.get $call) (i32.const 0x0103)
            (i32.const {at}) (i32.const {length}) (i32.const 1000)))
@@ -152,7 +152,7 @@ fn update(at: usize, length: usize) -> String {
     )
 }
 
-fn write(at: usize, length: usize) -> String {
+pub fn write(at: usize, length: usize) -> String {
     format!("(drop (call $output_write (local.get $call) (i32.const {at}) (i32.const {length})))")
 }
 
@@ -281,7 +281,7 @@ fn a_plugin_shows_a_tree_as_it_starts() {
 }
 
 /// These trees in one batch.
-fn batch(trees: &[Vec<u8>]) -> Vec<u8> {
+pub fn batch(trees: &[Vec<u8>]) -> Vec<u8> {
     let mut batch = b"PBAT\x01\0\0\0\0\0\0\0\0\0\0\0PRND".to_vec();
     let int = |value: usize| u32::try_from(value).unwrap_or(0).to_le_bytes();
     batch.extend(int(trees.len()));
@@ -687,7 +687,7 @@ fn an_answer_for_something_else_shows_nothing() {
 }
 
 /// Nodes that all have the same long text: the record is short.
-fn overlapping(count: usize, length: usize) -> Vec<u8> {
+pub fn overlapping(count: usize, length: usize) -> Vec<u8> {
     let mut nodes = vec![(1, ROOT, 0, 0, "")];
     nodes.resize(count + 1, (3, 0, 0, 0, ""));
     let mut bytes = record(&nodes);
