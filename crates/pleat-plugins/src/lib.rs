@@ -34,8 +34,8 @@
 //!
 //! A plugin may also register text transforms, which get the selected text and
 //! answer with an edit, and highlighters, which answer with styled spans
-//! (R-016). A file type says which language a file has, by its name. A plugin
-//! describes panels and custom surfaces as trees that the host
+//! (R-016). A file type says which language a file has, by its name, and
+//! a renderer shows a document in a view. A plugin describes panels and custom surfaces as trees that the host
 //! draws (R-017).
 //!
 //! Not here yet: cancellation, jobs and settings (plan increment 12).
@@ -59,6 +59,7 @@ mod services;
 mod surfaces;
 mod trust;
 mod versions;
+mod views;
 mod wasm;
 
 use std::collections::VecDeque;
@@ -82,12 +83,13 @@ pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
 pub use manifest::{
-    Command, Dependency, FileType, Highlighter, Kind, Manifest, Service, Transform,
+    Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,
 };
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
 pub use quarantine::Quarantine;
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
+pub use views::{View, ViewId, ViewMode};
 
 /// When a plugin starts (R-015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,6 +231,8 @@ struct Active {
     highlighters: Vec<Highlighter>,
     /// The file types it registered.
     file_types: Vec<FileType>,
+    /// The renderers it registered.
+    renderers: Vec<Renderer>,
     /// The panels and surfaces it registered.
     surfaces: Vec<Surface>,
     /// The services it registered.
@@ -296,6 +300,8 @@ pub struct PluginHost {
     /// of its publisher.
     events: VecDeque<(usize, Event)>,
     service_handles: Vec<ServiceHandle>,
+    /// The views of the open document.
+    views: Vec<View>,
     /// How many calls of plugins run inside each other, and how many of those
     /// are of services.
     running: usize,
@@ -428,6 +434,7 @@ impl PluginHost {
             quarantine: quarantine.clone(),
             events: VecDeque::new(),
             service_handles: Vec::new(),
+            views: Vec::new(),
             running: 0,
             service_calls: 0,
             provider_fuel: 0,
@@ -448,6 +455,7 @@ impl PluginHost {
             quarantine: Quarantine::default(),
             events: VecDeque::new(),
             service_handles: Vec::new(),
+            views: Vec::new(),
             running: 0,
             service_calls: 0,
             provider_fuel: 0,
@@ -482,6 +490,15 @@ impl PluginHost {
         });
     }
 
+    /// Reports a problem that the user needs to know only once.
+    fn report_once(&mut self, index: usize, problem: Problem) {
+        let plugin = &self.plugins[index].manifest.id;
+        let mut known = self.diagnostics.iter();
+        if !known.any(|known| known.plugin == *plugin && known.problem == problem) {
+            self.report(index, problem);
+        }
+    }
+
     /// Reports the deprecated requests of a call that the plugin has not made
     /// before.
     fn report_deprecated(&mut self, index: usize, deprecated: &[&'static Deprecation]) {
@@ -503,9 +520,10 @@ impl PluginHost {
     }
 
     /// Tells the host that the open document closed or that another one took
-    /// its place: the handles that plugins hold of it become stale, and no
-    /// surface shows it any more.
+    /// its place: the handles that plugins hold of it become stale, its views
+    /// close, and no surface shows it any more.
     pub fn close_document(&mut self) {
+        self.views.clear();
         for active in self.plugins.iter_mut().filter_map(Plugin::active_mut) {
             active.document = None;
             for surface in &mut active.surfaces {

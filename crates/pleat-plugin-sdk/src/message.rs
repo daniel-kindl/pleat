@@ -52,10 +52,11 @@ impl ServiceCall {
     }
 }
 
-/// A request to draw a panel or a surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A request to draw a panel, a surface or a view of a renderer.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Render {
-    /// Its handle, which registering it returned.
+    /// Its handle, which registering it returned. A view gets its handle here,
+    /// with the reason [`Reason::Open`].
     pub surface: u64,
     /// Why Pleat asks.
     pub reason: Reason,
@@ -66,6 +67,37 @@ pub struct Render {
     /// The handle and the revision of the document to draw; none unless the
     /// surface is bound to one.
     pub document: Option<(u64, u64)>,
+    /// What the view of a renderer shows; none for a panel or a surface.
+    pub view: Option<RenderView>,
+}
+
+/// What a view of a renderer shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderView {
+    /// The renderer's identifier.
+    pub renderer: String,
+    /// The mode of the view.
+    pub mode: Mode,
+    /// The language of the document.
+    pub language: String,
+}
+
+/// How a renderer shows a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// In place of its text.
+    Preview,
+    /// Beside its text.
+    Split,
+}
+
+impl Mode {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Split => "split",
+        }
+    }
 }
 
 /// Why Pleat asks for a new tree.
@@ -101,7 +133,25 @@ impl Render {
             "null" => None,
             _ => Some((fields.handle("document")?, fields.integer("revision")?)),
         };
+        let view = if fields.has("renderer") {
+            let name = fields.string("mode")?;
+            let mut modes = [Mode::Preview, Mode::Split].into_iter();
+            let mode = modes.find(|mode| mode.name() == name).ok_or_else(|| {
+                Error::new(
+                    Status::Unsupported,
+                    format!("the SDK does not know the mode {name:?} of a view"),
+                )
+            })?;
+            Some(RenderView {
+                renderer: fields.string("renderer")?,
+                mode,
+                language: fields.string("language")?,
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            view,
             surface: fields.handle("surface")?,
             reason,
             width: fields.integer("width")?,
@@ -135,8 +185,9 @@ mod tests {
                 width: 3,
                 height: 4,
                 document: Some((255, 7)),
+                view: None,
             };
-            assert_eq!(read(name, "\"00000000000000ff\""), Ok(render));
+            assert_eq!(read(name, "\"00000000000000ff\""), Ok(render.clone()));
             let unbound = Render {
                 document: None,
                 ..render
@@ -144,6 +195,26 @@ mod tests {
             assert_eq!(read(name, "null"), Ok(unbound));
         }
         let error = read("other", "null").err().map(|error| error.status());
+        assert_eq!(error, Some(Status::Unsupported));
+    }
+
+    #[test]
+    fn a_render_request_for_a_view_names_its_renderer() {
+        let read = |mode: &str| {
+            let json = format!(
+                r#"{{"surface":"0000000100000005","reason":"open","width":3,"height":4,"document":"00000000000000ff","revision":7,"renderer":"example.md.view","mode":"{mode}","language":"markdown"}}"#
+            );
+            Render::read(json.as_bytes()).map(|render| render.view)
+        };
+        for (name, mode) in [("preview", Mode::Preview), ("split", Mode::Split)] {
+            let view = RenderView {
+                renderer: "example.md.view".to_owned(),
+                mode,
+                language: "markdown".to_owned(),
+            };
+            assert_eq!(read(name), Ok(Some(view)));
+        }
+        let error = read("source").err().map(|error| error.status());
         assert_eq!(error, Some(Status::Unsupported));
     }
 }

@@ -27,7 +27,7 @@ impl PluginHost {
             .with_message_limit(plugin.limits.message)
             .with_grants(Arc::clone(&plugin.grants));
         match plugin.active() {
-            Some(active) => call.with_own(active),
+            Some(active) => call.with_own(active, &self.views),
             None => call,
         }
     }
@@ -169,6 +169,11 @@ impl PluginHost {
                 active.file_types.push(file_type);
             }
         }
+        for (index, renderer) in transaction.renderers {
+            if let Some(active) = self.active_mut(index) {
+                active.renderers.push(renderer);
+            }
+        }
         for (index, surface) in transaction.surfaces {
             if let Some(active) = self.active_mut(index) {
                 active.surfaces.push(surface);
@@ -237,11 +242,13 @@ impl PluginHost {
                 let transforms = active.transforms.iter().map(|transform| &transform.id);
                 let highlighters = active.highlighters.iter().map(|h| &h.id);
                 let file_types = active.file_types.iter().map(|f| &f.id);
+                let renderers = active.renderers.iter().map(|renderer| &renderer.id);
                 let surfaces = active.surfaces.iter().map(|surface| &surface.id);
                 commands
                     .chain(transforms)
                     .chain(highlighters)
                     .chain(file_types)
+                    .chain(renderers)
                     .chain(surfaces)
             })
             .cloned()

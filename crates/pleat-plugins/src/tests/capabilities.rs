@@ -19,7 +19,7 @@ const REQUESTS: [(&str, u32); 9] = [
 ];
 
 /// The extension points with their capabilities.
-const POINTS: [(&str, &[&str]); 7] = [
+const POINTS: [(&str, &[&str]); 8] = [
     ("command", &["commands.register"]),
     ("highlighter", &["document.read"]),
     ("transform", &["document.read", "document.edit"]),
@@ -27,6 +27,7 @@ const POINTS: [(&str, &[&str]); 7] = [
     ("surface", &["ui.render"]),
     ("service", &["services.provide"]),
     ("file_type", &["document.read"]),
+    ("renderer", &["document.read", "ui.render"]),
 ];
 
 fn grants(names: &[&str]) -> Grants {

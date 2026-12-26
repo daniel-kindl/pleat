@@ -63,6 +63,11 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// Whether there is a `key`.
+    pub fn has(&self, key: &str) -> bool {
+        self.0.iter().any(|(found, _)| found == key)
+    }
+
     /// The value of `key` as it is written.
     pub fn raw(&self, key: &str) -> Result<&'a str, Error> {
         let field = self.0.iter().find(|(found, _)| found == key);

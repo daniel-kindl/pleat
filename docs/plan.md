@@ -2,7 +2,7 @@
 
 Issue: none
 Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
-Repository state: increments 1 to 10 without 9f, 11a to 11f1 with 11c2 and 11c3 are merged. Open: 9f, the rest of 11f (11f2 to 11f4) and 12 to 15.
+Repository state: increments 1 to 10 without 9f, 11a to 11f2 with 11c2 and 11c3 are merged. Open: 9f, the rest of 11f (11f3 and 11f4) and 12 to 15.
 Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
@@ -467,6 +467,10 @@ Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugi
 
 ##### 11f2. A plugin renders a preview of a document
 The point `renderer` and its views: several at a time, stale handles, new revisions, a new instance, and a tree without the document of its view, which is refused, also in a batch. A change of the mode keeps the view, or moves it to another plugin if each has only one of the modes.
+Tests first: a renderer is registered as written, and each broken rule is refused with its status; the input of a render for a view, exactly; two views of one renderer have their own handles; a tree without the document, with another one, or of another revision is refused, from `render` and from `surface_update`, also in a batch, and nothing of the batch is shown; the handle of a closed view, of a closed document and of an instance that stopped is stale; a new instance gets a new handle and the reason `open`; a failed render leaves the text and the view; two plugins for one language give the same answer in either order, and a diagnostic; a lazy plugin and an eager one give the same renderer.
+Work: the point `renderer`; `PluginHost::open_view`, `change_view`, `render_view`, `close_view` and `views`; the SDK.
+Not in 11f2: the window, and with it rules 1 and 4 of the order, the message in the view and the layout of only the visible part (12).
+Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-sdk.sh`; CI.
 
 ##### 11f3. A plugin brings a theme
 The point `theme`: colors, missing tokens and tokens that nobody knows.

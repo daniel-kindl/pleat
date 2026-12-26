@@ -19,10 +19,10 @@ use pleat_plugin_api::{
 
 use crate::grants::Grants;
 use crate::limits::Limit;
-use crate::manifest::{Command, FileType, Highlighter, Manifest, Transform};
+use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{Active, PluginHost, Service};
+use crate::{Active, PluginHost, Service, View};
 
 use transaction::own;
 
@@ -60,7 +60,8 @@ pub struct Call {
     /// call.
     services: Vec<Service>,
     subscribed: Vec<String>,
-    /// The panels and surfaces that the plugin has, the ones of this call too.
+    /// The panels, surfaces and views that the plugin has, the ones of this call
+    /// too.
     surfaces: Vec<OwnSurface>,
     /// The bytes of the trees that the plugin keeps in the host: those its
     /// surfaces show, and those it staged.
@@ -122,6 +123,7 @@ impl Call {
                 transforms: Vec::new(),
                 highlighters: Vec::new(),
                 file_types: Vec::new(),
+                renderers: Vec::new(),
                 surfaces: Vec::new(),
                 trees: Vec::new(),
                 services: Vec::new(),
@@ -164,15 +166,16 @@ impl Call {
     }
 
     /// The same call of a plugin that has registered and subscribed to what
-    /// `active` holds.
+    /// `active` holds, and shows `views`.
     /// All of it together, with what is staged, takes no more room than one
     /// message.
-    pub fn with_own(mut self, active: &Active) -> Self {
+    pub fn with_own(mut self, active: &Active, views: &[View]) -> Self {
         let Active {
             commands,
             transforms,
             highlighters,
             file_types,
+            renderers,
             surfaces,
             services,
             subscriptions,
@@ -183,6 +186,7 @@ impl Call {
             transforms: new_transforms,
             highlighters: new_highlighters,
             file_types: new_file_types,
+            renderers: new_renderers,
             surfaces: new_surfaces,
             trees,
             services: new_services,
@@ -195,6 +199,7 @@ impl Call {
             .iter()
             .chain(own(self.plugin, new_highlighters));
         let file_types = file_types.iter().chain(own(self.plugin, new_file_types));
+        let renderers = renderers.iter().chain(own(self.plugin, new_renderers));
         let surfaces = surfaces.iter().chain(own(self.plugin, new_surfaces));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
@@ -204,12 +209,15 @@ impl Call {
             + transforms.map(Transform::size).sum::<usize>()
             + highlighters.map(Highlighter::size).sum::<usize>()
             + file_types.map(FileType::size).sum::<usize>()
+            + renderers.map(Renderer::size).sum::<usize>()
             + surfaces.clone().map(Surface::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();
         self.services = services.cloned().collect();
         self.subscribed = subscriptions.cloned().collect();
-        self.surfaces = surfaces.map(OwnSurface::from).collect();
+        let views = views.iter().filter(|view| view.plugin == self.plugin);
+        let views = views.filter_map(OwnSurface::of_view);
+        self.surfaces = surfaces.map(OwnSurface::from).chain(views).collect();
         self.trees_size = self.surfaces.iter().map(|surface| surface.shown).sum();
         for tree in own(self.plugin, trees) {
             let mut surfaces = self.surfaces.iter_mut();

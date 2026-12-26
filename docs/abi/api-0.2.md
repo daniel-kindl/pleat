@@ -2,7 +2,8 @@
 
 Status: approved by the owner on 2026-12-26, with the four decisions as
 proposed. A part is in force once a slice of plan increment 11f has moved it into
-[v1.md](v1.md), with its code. Done: the version and `file_type` (11f1).
+[v1.md](v1.md), with its code. Done: the version and `file_type` (11f1),
+`renderer` (11f2).
 
 Plugin API 0.2 adds the four extension points of R-016 that API 0.1 only
 reserves: `file_type`, `renderer`, `theme` and `workspace_provider`. No record
@@ -46,7 +47,6 @@ until its slice is merged, a point returns `PLEAT_ERR_UNSUPPORTED`.
 | Limit | Value |
 | --- | --- |
 | Tokens in one theme | 1,024 |
-| Languages of one renderer | 256 |
 | Workspaces in one list | 4,096 |
 | Roots of one workspace | 256 |
 
@@ -54,7 +54,6 @@ until its slice is merged, a point returns `PLEAT_ERR_UNSUPPORTED`.
 
 | `point` | Capability | Further keys |
 | --- | --- | --- |
-| `renderer` | `document.read` and `ui.render` | `title` (string), `languages` (array of language identifiers), `modes` (array of `"preview"` and `"split"`), `styles` (array of theme token names, at most 256) |
 | `theme` | `ui.render` | `title` (string), `appearance` (`"light"` or `"dark"`), `tokens` (object of token names and colors) |
 | `workspace_provider` | `workspace.read` and `workspace.write` | `title` (string) |
 
@@ -67,15 +66,7 @@ In [v1.md](v1.md), section 11.3.
 
 ### `renderer`
 
-```json
-{"point": "renderer", "id": "example.md.view", "title": "Markdown",
- "languages": ["markdown"], "modes": ["preview", "split"], "styles": ["text"]}
-```
-
-- `languages` and `modes` are not empty and have no duplicates.
-- In `preview`, the tree of the renderer takes the place of the text. In
-  `split`, it is beside it. The user can always go back to the source.
-- The tree only shows the document. The text changes only through edits.
+In [v1.md](v1.md), sections 11.3 and 11.8.
 
 ### `theme`
 
@@ -91,47 +82,6 @@ In [v1.md](v1.md), section 11.3.
   the same `appearance`. A token that nobody uses is kept and has no effect,
   because it can belong to a plugin that is not installed.
 - A theme takes effect only when the user selects it.
-
-### More than one candidate
-
-The rules for file types are in [v1.md](v1.md), section 11.3.
-
-For a renderer, only those count that have the language and the requested mode.
-Then rules 1, 4 and 5 decide. If rule 5 has to decide between two plugins, Pleat
-reports the conflict as a diagnostic.
-
-## Views of a renderer (sections 5, 8.6 and 11.8)
-
-Pleat opens a view when the user selects a mode of the renderer for a document.
-It creates a surface handle for the view and invokes `render` (kind 6), as for a
-surface with `document_bound`, with three more keys:
-
-```json
-{"surface": "0000000300000001", "reason": "open", "width": 640, "height": 800,
- "document": "0000000100000002", "revision": 7,
- "renderer": "example.md.view", "mode": "split", "language": "markdown"}
-```
-
-- A plugin can have several views at the same time, also of one document. The
-  handle tells them apart. For panels and surfaces, the three keys are absent.
-- Each tree for a view, from `render` or `surface_update`, must name the document
-  of the view and the revision that the call sees. A tree without a document, or
-  with another one, fails with `PLEAT_ERR_INVALID_ARGUMENT`, and one with another
-  revision with `PLEAT_ERR_STALE_REVISION`. In a batch, the whole batch fails
-  (7.3).
-- The handle is valid until the view closes, the document closes or the plugin
-  stops.
-- When the user changes between `preview` and `split`, Pleat selects the renderer
-  for the new mode. If it is the same renderer in the same instance, the view
-  keeps its handle, and Pleat renders again with the reason `resize`. Otherwise
-  the old view closes, and the other renderer gets a new view with the reason
-  `open`.
-- A new instance of the plugin (section 8.4) gets a new handle and the reason
-  `open`.
-- If a render fails, Pleat shows the message in the view and the text stays
-  usable.
-- `styles` indices, revisions, cancellation, fuel and limits are those of a
-  surface. So one tree has at most 65,536 nodes and fits one message.
 
 ## Workspaces (sections 8.6 and 11.9, both new)
 

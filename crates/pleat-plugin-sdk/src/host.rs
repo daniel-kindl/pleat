@@ -8,7 +8,7 @@ use pleat_plugin_api::{
 };
 
 use crate::json::{Fields, string, strings};
-use crate::{Node, binding};
+use crate::{Mode, Node, binding};
 
 /// Pleat during one call into the plugin. Only the thread of the call can use
 /// it.
@@ -67,6 +67,20 @@ pub struct FileType<'a> {
     pub extensions: &'a [&'a str],
     /// The files' whole names, such as `Makefile`.
     pub names: &'a [&'a str],
+}
+
+/// Which documents a renderer shows, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Renderer<'a> {
+    /// Its title.
+    pub title: &'a str,
+    /// The languages of the documents, 1 to 256.
+    pub languages: &'a [&'a str],
+    /// The modes that it has, at least one.
+    pub modes: &'a [Mode],
+    /// The names of theme tokens that its nodes use by their index, 1 to 256.
+    /// Without any, Pleat refuses each tree.
+    pub styles: &'a [&'a str],
 }
 
 /// A service of another plugin.
@@ -185,6 +199,28 @@ impl Host {
         self.register("file_type", id, &more).map(drop)
     }
 
+    /// Adds a renderer, which shows a document in views beside its text or in
+    /// place of it. Pleat asks for the tree of each view with
+    /// [`Plugin::render`](crate::Plugin::render), which gets the handle of the
+    /// view. A lazy plugin needs the languages or the modes as triggers, such
+    /// as `on_language:markdown` or `on_view:preview`. Needs the capabilities
+    /// `document.read` and `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_renderer(&self, id: &str, renderer: &Renderer) -> Result<(), Error> {
+        let modes: Vec<_> = renderer.modes.iter().map(|mode| mode.name()).collect();
+        let more = format!(
+            r#""title":{},"languages":{},"modes":{},"styles":{}"#,
+            string(renderer.title),
+            strings(renderer.languages),
+            strings(&modes),
+            strings(renderer.styles)
+        );
+        self.register("renderer", id, &more).map(drop)
+    }
+
     /// Adds a panel and returns its handle. Needs the capability `ui.render`.
     ///
     /// # Errors
@@ -250,7 +286,8 @@ impl Host {
         EditResult::read(&self.request(request::EDIT, &edit.write())?)
     }
 
-    /// Replaces what a panel or a surface shows. `document` is the handle and
+    /// Replaces what a panel, a surface or a view of a renderer shows. A view
+    /// needs its document. `document` is the handle and
     /// the revision of the document that `root` was built from, if any. Needs
     /// the capability `ui.render`.
     ///
