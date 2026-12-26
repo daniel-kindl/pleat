@@ -106,6 +106,7 @@ actions!(
         Close,
         NextTab,
         PreviousTab,
+        ShowDocumentList,
     ]
 );
 

@@ -17,7 +17,15 @@
 //! - `expect-panel-color <color> <text>`: the last frame painted this text of a
 //!   panel in this color.
 //! - `expect-tabs <tabs>`: the names of the tabs, with ` | ` between them: the
-//!   shown one in brackets, and ` *` after one with unsaved edits.
+//!   shown one in brackets, ` in ` and the folder after a name that needs it,
+//!   and ` *` after one with unsaved edits.
+//! - `expect-list <documents>`: the document list shows them, written as the
+//!   tabs, with `>` before the line that the keyboard is on.
+//! - `expect-no-list`: the window shows no document list.
+//! - `expect-hidden-tabs <count>`: the last frame had no place for this many.
+//! - `click-line <index>`: clicks a line of the document list.
+//! - `click-list-button`, `click-more-tabs`: clicks the button that shows and
+//!   hides the list, or the one for the tabs that do not fit.
 //! - `click-tab <index>`, `click-close <index>`: clicks a tab or its button to
 //!   close it, counted from 0.
 //! - `click-close-twice <index>`: clicks that button twice before the window
@@ -97,6 +105,8 @@
 
 use std::fmt;
 
+use super::tabs::TabStep;
+
 /// One step of a smoke script.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -110,10 +120,7 @@ pub enum Step {
     ExpectPaletteKeys(String),
     ExpectColor(String),
     ExpectPanelColor(String),
-    ExpectTabs(String),
-    ClickTab(usize),
-    ClickClose(usize),
-    ClickCloseTwice(usize),
+    Tab(TabStep),
     ExpectNoPalette,
     Scroll(i32),
     ExpectTopLine(usize),
@@ -175,10 +182,7 @@ impl fmt::Display for Step {
             Self::ExpectPaletteNot(text) => write!(formatter, "expect-palette-not {text}"),
             Self::ExpectPaletteKeys(keys) => write!(formatter, "expect-palette-keys {keys}"),
             Self::ExpectColor(color) => write!(formatter, "expect-color {color}"),
-            Self::ExpectTabs(tabs) => write!(formatter, "expect-tabs {tabs}"),
-            Self::ClickTab(index) => write!(formatter, "click-tab {index}"),
-            Self::ClickClose(index) => write!(formatter, "click-close {index}"),
-            Self::ClickCloseTwice(index) => write!(formatter, "click-close-twice {index}"),
+            Self::Tab(step) => write!(formatter, "{step}"),
             Self::ExpectPanelColor(color) => write!(formatter, "expect-panel-color {color}"),
             Self::ExpectNoPalette => write!(formatter, "expect-no-palette"),
             Self::Scroll(lines) => write!(formatter, "scroll {lines}"),
@@ -267,11 +271,9 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             return Err(error(format!("a step after {last}")));
         }
         let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
-        if let Some(step) = text_step(command, argument).or_else(|| bare_step(text)) {
-            steps.push(step);
-            continue;
-        }
-        let step = number_step(command, argument).or_else(|| click_step(command, argument));
+        let bare = text_step(command, argument).or_else(|| bare_step(text));
+        let step = bare.map(Ok).or_else(|| number_step(command, argument));
+        let step = step.or_else(|| Some(TabStep::parse(command, argument)?.map(Step::Tab)));
         if let Some(step) = step {
             steps.push(step.map_err(error)?);
             continue;
@@ -355,18 +357,6 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     Ok(steps)
 }
 
-/// A step that clicks something of a tab, if `command` names one.
-fn click_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
-    let make = match command {
-        "click-tab" => Step::ClickTab,
-        "click-close" => Step::ClickClose,
-        "click-close-twice" => Step::ClickCloseTwice,
-        _ => return None,
-    };
-    let index = argument.parse().map(make);
-    Some(index.map_err(|_| format!("{command} needs an index, got {argument:?}")))
-}
-
 /// A step whose argument is any text, if `command` names one and the text is
 /// not empty.
 fn text_step(command: &str, argument: &str) -> Option<Step> {
@@ -378,7 +368,6 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "run" => Step::Run,
         "expect-palette" => Step::ExpectPalette,
         "expect-color" => Step::ExpectColor,
-        "expect-tabs" => Step::ExpectTabs,
         "expect-panel-color" => Step::ExpectPanelColor,
         "expect-palette-keys" => Step::ExpectPaletteKeys,
         "expect-palette-not" => Step::ExpectPaletteNot,
@@ -460,10 +449,11 @@ fn two(argument: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::{ParseError, Step, parse};
+    use crate::smoke::tabs::TabStep;
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nclick-tab 1\nclick-close 0\nclick-close-twice 1\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -477,10 +467,7 @@ mod tests {
                 Step::ExpectPaletteKeys("F2".to_owned()),
                 Step::ExpectColor("text #000000".to_owned()),
                 Step::ExpectPanelColor("#000000 a b".to_owned()),
-                Step::ExpectTabs("[a] | b *".to_owned()),
-                Step::ClickTab(1),
-                Step::ClickClose(0),
-                Step::ClickCloseTwice(1),
+                Step::Tab(TabStep::ExpectTabs("[a] | b *".to_owned())),
                 Step::ExpectNoPalette,
                 Step::Scroll(-3),
                 Step::ExpectTopLine(50),

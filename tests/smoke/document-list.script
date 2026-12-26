@@ -1,0 +1,65 @@
+# The document list on the left (plan increment 12f3, R-028).
+
+resize 800 600
+expect-no-list
+key ctrl-b
+expect-list >[list.txt]
+# The keyboard is in the list: this is no text.
+expect-unbound x
+expect-unmodified
+key escape
+type 1
+expect-list >[list.txt *]
+# Two documents with one name show their folders, in the tabs too.
+open list-one/same.txt
+open ../list-two/same.txt
+expect-list list.txt * | same.txt in list-one | >[same.txt in list-two]
+expect-tabs list.txt * | same.txt in list-one | [same.txt in list-two]
+expect-start two
+# Arrow keys choose a document, and Enter shows it with the keyboard in it.
+key ctrl-b
+expect-no-list
+key ctrl-b
+key up
+expect-list list.txt * | >same.txt in list-one | [same.txt in list-two]
+expect-start two
+key enter
+expect-list list.txt * | >[same.txt in list-one] | same.txt in list-two
+expect-start one
+key end
+expect-selection 3 3
+# So does a press on a line.
+click-line 0
+expect-list >[list.txt *] | same.txt in list-one | same.txt in list-two
+type 2
+expect-start 12text
+# A shortcut in the list is for the text, but Ctrl+W closes the chosen document.
+click-list-button
+expect-no-list
+click-list-button
+key end
+key ctrl-w
+expect-list >[list.txt *] | same.txt
+key home
+key ctrl-s
+expect-status Saved
+expect-list >[list.txt] | same.txt
+# The palette lists the command, and closes the list too.
+key ctrl-shift-p
+type document list
+expect-palette Show or hide the document list
+key enter
+expect-no-list
+# Tabs that do not fit are behind a button that opens the list.
+expect-hidden-tabs 0
+resize 260 400
+expect-hidden-tabs 1
+key ctrl-tab
+expect-tabs list.txt | [same.txt]
+expect-hidden-tabs 1
+click-more-tabs
+expect-list list.txt | >[same.txt]
+key up
+key enter
+expect-start 12text
+close

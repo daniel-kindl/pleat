@@ -1,0 +1,222 @@
+//! The document list (plan increment 12f3): a panel on the left with all
+//! documents of the window, which collapses.
+
+use gpui::{
+    App, ClickEvent, Context, Div, EntityId, Focusable, Hsla, Pixels, Stateful, Window, div,
+    prelude::*, px,
+};
+use pleat_config::Token;
+
+use super::{Shell, Tab};
+use crate::editor::commands::{CLOSE, DOCUMENT_LIST};
+use crate::editor::shortcuts::Press;
+use crate::editor::{Dismiss, Down, End, Home, Newline, ShowDocumentList, Up};
+use crate::theme::color;
+
+/// Its width in logical pixels.
+const WIDTH: Pixels = px(224.);
+
+/// The most of the window's width that it takes, so the text stays visible.
+const MOST_OF_WINDOW: f32 = 0.5;
+
+/// Its width in a window that is `window` wide.
+pub fn width(window: Pixels) -> Pixels {
+    WIDTH.min(window * MOST_OF_WINDOW)
+}
+
+impl Shell {
+    /// Whether the window shows the list.
+    pub fn has_list(&self, cx: &App) -> bool {
+        self.tools.read(cx).has_list
+    }
+
+    /// The place of the line that the keyboard is on.
+    pub fn selected(&self) -> usize {
+        self.index_of(self.selected).unwrap_or(self.active)
+    }
+
+    /// Shows the list, with the keyboard in it, or hides it.
+    pub(super) fn toggle_list(
+        &mut self,
+        _: &ShowDocumentList,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_list(cx) {
+            self.tools.update(cx, |tools, _| tools.has_list = false);
+            self.focus_text(window, cx);
+            cx.notify();
+        } else {
+            self.open_list(window, cx);
+        }
+    }
+
+    /// Shows the list, with the keyboard in it.
+    fn open_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+        self.tools.update(cx, |tools, _| tools.has_list = true);
+        window.focus(&self.list_focus, cx);
+        self.select(self.active, cx);
+    }
+
+    fn focus_text(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle(cx), cx);
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        let index = index.min(self.tabs.len() - 1);
+        self.selected = self.tabs[index].editor.entity_id();
+        self.list_scroll.scroll_to_item(index);
+        cx.notify();
+    }
+
+    /// Runs the command of a shortcut while the keyboard is in the list.
+    fn press_in_list(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
+        match self.editor().read(cx).command_of(press, cx) {
+            // Another binding of the key, such as one that moves in the list.
+            None => cx.propagate(),
+            Some("") => {}
+            Some(CLOSE) => self.close(self.selected_document(), window, cx),
+            Some(DOCUMENT_LIST) => self.toggle_list(&ShowDocumentList, window, cx),
+            // The others are for the text.
+            Some(_) => {
+                self.focus_text(window, cx);
+                let editor = self.editor().clone();
+                editor.update(cx, |editor, cx| editor.press(press, window, cx));
+            }
+        }
+    }
+
+    fn selected_document(&self) -> EntityId {
+        self.tabs[self.selected()].editor.entity_id()
+    }
+
+    /// The button that shows and hides the list.
+    pub(super) fn list_button(cx: &Context<Self>) -> Stateful<Div> {
+        let line = color(Token::Muted, cx);
+        div()
+            .id("document-list-button")
+            .flex_none()
+            .size(px(36.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
+                shell.toggle_list(&ShowDocumentList, window, cx);
+            }))
+            // A window with a panel on its left.
+            .child(
+                div()
+                    .w(px(16.))
+                    .h(px(12.))
+                    .rounded(px(2.))
+                    .border_1()
+                    .border_color(line)
+                    .child(div().w(px(5.)).h_full().border_r_1().border_color(line)),
+            )
+    }
+
+    /// The button for the tabs that do not fit, with their number.
+    pub(super) fn more_button(hidden: usize, cx: &Context<Self>) -> Stateful<Div> {
+        div()
+            .id("more-tabs")
+            .flex_none()
+            .w(super::MORE_WIDTH)
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
+                shell.open_list(window, cx);
+            }))
+            .child(format!("+{hidden}"))
+    }
+
+    pub(super) fn document_list(
+        &self,
+        folders: &[Option<gpui::SharedString>],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let has_focus = self.list_focus.is_focused(window);
+        let (selected, last) = (self.selected(), self.tabs.len() - 1);
+        let lines = self.tabs.iter().zip(folders).enumerate();
+        let lines = lines.map(|(index, (tab, folder))| {
+            let is_selected = has_focus && index == selected;
+            self.line(index, tab, folder.clone(), is_selected, cx)
+        });
+        let drawn = self.drawn.clone();
+        div()
+            .track_focus(&self.list_focus)
+            .flex_none()
+            .w(width(window.viewport_size().width))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(color(Token::Surface, cx))
+            .border_r_1()
+            .border_color(color(Token::Line, cx))
+            .text_color(color(Token::Muted, cx))
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .on_action(cx.listener(Self::press_in_list))
+            .on_action(cx.listener(|shell, _: &Up, _, cx| {
+                shell.select(shell.selected().saturating_sub(1), cx);
+            }))
+            .on_action(cx.listener(|shell, _: &Down, _, cx| shell.select(shell.selected() + 1, cx)))
+            .on_action(cx.listener(|shell, _: &Home, _, cx| shell.select(0, cx)))
+            .on_action(cx.listener(move |shell, _: &End, _, cx| shell.select(last, cx)))
+            .on_action(cx.listener(|shell, _: &Newline, window, cx| {
+                shell.show(shell.selected(), window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| {
+                shell.focus_text(window, cx);
+            }))
+            .on_children_prepainted(move |bounds, _, _| {
+                drawn.borrow_mut().button = bounds.first().copied();
+            })
+            .child(Self::list_button(cx))
+            .child(
+                div()
+                    .id("documents")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
+                    .children(lines),
+            )
+    }
+
+    /// The line of a document.
+    fn line(
+        &self,
+        index: usize,
+        tab: &Tab,
+        folder: Option<gpui::SharedString>,
+        is_selected: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let document = tab.editor.entity_id();
+        let accent = color(Token::Accent, cx);
+        div()
+            .id(("document", index))
+            .flex_none()
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .border_2()
+            .border_color(Hsla::transparent_black())
+            .when(index == self.active, |line| {
+                line.bg(color(Token::Selection, cx))
+                    .text_color(color(Token::Text, cx))
+            })
+            .when(is_selected, |line| line.border_color(accent))
+            .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+                shell.show_document(document, window, cx);
+            }))
+            .children(tab.parts(folder, cx))
+    }
+}

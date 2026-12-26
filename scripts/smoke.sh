@@ -880,6 +880,12 @@ for name in one two; do
     exit 1
   fi
 done
+mkdir -p "$work/list-one" "$work/list-two"
+printf 'text\n' >"$work/list.txt"
+printf '12text\n' >"$work/list-expected.txt"
+printf 'one\n' >"$work/list-one/same.txt"
+printf 'two\n' >"$work/list-two/same.txt"
+run_case document-list "$work/list.txt" "$work/list-expected.txt" "$here/../tests/smoke/document-list.script"
 printf 'mine\n' >"$work/tabs-hidden.txt"
 printf 'theirs\n' >"$work/tabs-hidden-expected.txt"
 printf '1\n2\n3\n' >"$work/tabs-hidden-other.txt"

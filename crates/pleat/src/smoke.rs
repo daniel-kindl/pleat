@@ -8,6 +8,7 @@
 //! suite and checks the saved file.
 
 mod script;
+mod tabs;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -256,6 +257,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Commit => run
             .editor(cx)
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),
+        Step::Tab(step) => step.perform(&run.shell, window, cx)?,
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
         | Step::ExpectStatusNot(_)
@@ -292,10 +294,6 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPaletteKeys(_)
         | Step::ExpectColor(_)
         | Step::ExpectPanelColor(_)
-        | Step::ExpectTabs(_)
-        | Step::ClickTab(_)
-        | Step::ClickClose(_)
-        | Step::ClickCloseTwice(_)
         | Step::ExpectMarkedPieces(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
@@ -308,49 +306,6 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
-}
-
-/// Runs a step about the tabs of the window.
-fn perform_tab_step(
-    run: &Run,
-    step: &Step,
-    window: &mut Window,
-    cx: &mut App,
-) -> Result<(), String> {
-    match step {
-        Step::ExpectTabs(expected) => {
-            let (labels, active) = run.shell.read(cx).labels();
-            let tabs = labels.iter().enumerate().map(|(index, label)| {
-                let dot = if label.edited { " *" } else { "" };
-                let tab = format!("{}{dot}", label.name);
-                if index == active {
-                    format!("[{tab}]")
-                } else {
-                    tab
-                }
-            });
-            let tabs = tabs.collect::<Vec<_>>().join(" | ");
-            if tabs != *expected {
-                return Err(format!("the tabs are {tabs}"));
-            }
-        }
-        Step::ClickTab(number) | Step::ClickClose(number) | Step::ClickCloseTwice(number) => {
-            let tab = run.shell.read(cx).drawn_tab(*number);
-            let tab = tab.ok_or("the last frame drew no such tab")?;
-            let position = if matches!(step, Step::ClickTab(_)) {
-                tab.center()
-            } else {
-                // In the middle of its button.
-                point(tab.right() - px(20.), tab.center().y)
-            };
-            click_at(position, window, cx);
-            if matches!(step, Step::ClickCloseTwice(_)) {
-                click_at(position, window, cx);
-            }
-        }
-        _ => unreachable!("not a tab step: {step}"),
-    }
-    Ok(())
 }
 
 /// Presses and releases the left mouse button.
@@ -754,12 +709,6 @@ fn perform_window_step(
         }
         Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
             expect_palette(run, step, cx)?;
-        }
-        Step::ExpectTabs(_)
-        | Step::ClickTab(_)
-        | Step::ClickClose(_)
-        | Step::ClickCloseTwice(_) => {
-            perform_tab_step(run, step, window, cx)?;
         }
         Step::SaveAs(path) => run.editor(cx).update(cx, |editor, cx| {
             let path = beside(editor, path);
