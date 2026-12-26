@@ -198,7 +198,7 @@ impl Shell {
     }
 
     /// Asks for a file in the platform's open dialog, then opens it.
-    fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
+    fn open(window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -388,7 +388,7 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(|shell, _: &Close, window, cx| {

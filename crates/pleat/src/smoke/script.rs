@@ -279,16 +279,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
                     .parse()
                     .map_err(|_| error(format!("scroll needs a line count, got {argument:?}")))?,
             ),
-            "click-tab" | "click-close" => {
-                let index = argument
-                    .parse()
-                    .map_err(|_| error(format!("{command} needs an index, got {argument:?}")))?;
-                if command == "click-tab" {
-                    Step::ClickTab(index)
-                } else {
-                    Step::ClickClose(index)
-                }
-            }
+            "click-tab" | "click-close" => click_step(command, argument).map_err(error)?,
             "expect-top-line" => {
                 Step::ExpectTopLine(argument.parse().map_err(|_| {
                     error(format!("expect-top-line needs a line, got {argument:?}"))
@@ -355,6 +346,17 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
         });
     }
     Ok(steps)
+}
+
+/// A step that clicks something of a tab.
+fn click_step(command: &str, argument: &str) -> Result<Step, String> {
+    let index = argument
+        .parse()
+        .map_err(|_| format!("{command} needs an index, got {argument:?}"))?;
+    Ok(match command {
+        "click-tab" => Step::ClickTab(index),
+        _ => Step::ClickClose(index),
+    })
 }
 
 /// A step whose argument is any text, if `command` names one and the text is

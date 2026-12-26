@@ -34,7 +34,8 @@ expect-status tabs-other.txt is open in another tab
 expect-tabs [tabs.txt *] | tabs-other.txt *
 # The palette goes with the document that it was opened over.
 key ctrl-shift-p
-expect-palette Show all commands
+type next tab
+expect-palette Next tab
 click-tab 1
 expect-no-palette
 expect-tabs tabs.txt * | [tabs-other.txt *]

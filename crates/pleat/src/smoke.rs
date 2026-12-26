@@ -170,7 +170,7 @@ fn beside(editor: &Editor, path: &str) -> PathBuf {
 /// Checks the first line drawn at the top of the text.
 fn expect_top_line(run: &Run, expected: usize, cx: &App) -> Result<(), String> {
     let actual = run
-        .editor
+        .editor(cx)
         .read(cx)
         .painted_top_line()
         .ok_or("no line was drawn")?;
@@ -306,6 +306,46 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+/// Runs a step about the tabs of the window.
+fn perform_tab_step(
+    run: &Run,
+    step: &Step,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), String> {
+    match step {
+        Step::ExpectTabs(expected) => {
+            let (labels, active) = run.shell.read(cx).labels();
+            let tabs = labels.iter().enumerate().map(|(index, label)| {
+                let dot = if label.edited { " *" } else { "" };
+                let tab = format!("{}{dot}", label.name);
+                if index == active {
+                    format!("[{tab}]")
+                } else {
+                    tab
+                }
+            });
+            let tabs = tabs.collect::<Vec<_>>().join(" | ");
+            if tabs != *expected {
+                return Err(format!("the tabs are {tabs}"));
+            }
+        }
+        Step::ClickTab(number) | Step::ClickClose(number) => {
+            let tab = run.shell.read(cx).drawn_tab(*number);
+            let tab = tab.ok_or("the last frame drew no such tab")?;
+            let position = if matches!(step, Step::ClickTab(_)) {
+                tab.center()
+            } else {
+                // In the middle of its button.
+                point(tab.right() - px(20.), tab.center().y)
+            };
+            click_at(position, window, cx);
+        }
+        _ => unreachable!("not a tab step: {step}"),
+    }
+    Ok(())
 }
 
 /// Presses and releases the left mouse button.
@@ -475,7 +515,7 @@ fn perform_recovery_step(
         }
         Step::Blur => window.blur(cx),
         Step::SlowClose(milliseconds) => run
-            .editor
+            .editor(cx)
             .read(cx)
             .hold_recovery(Duration::from_millis(*milliseconds)),
         Step::Crash => {
@@ -563,7 +603,7 @@ fn close_all(window: &mut Window, cx: &mut App) -> Result<(), String> {
 /// writes or deletes the open file, and what the window then shows.
 fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
     let file = || {
-        run.editor
+        run.editor(cx)
             .read(cx)
             .path()
             .map(Path::to_path_buf)
@@ -698,32 +738,8 @@ fn perform_window_step(
         Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
             expect_palette(run, step, cx)?;
         }
-        Step::ExpectTabs(expected) => {
-            let (labels, active) = run.shell.read(cx).labels();
-            let tabs = labels.iter().enumerate().map(|(index, label)| {
-                let dot = if label.edited { " *" } else { "" };
-                let tab = format!("{}{dot}", label.name);
-                if index == active {
-                    format!("[{tab}]")
-                } else {
-                    tab
-                }
-            });
-            let tabs = tabs.collect::<Vec<_>>().join(" | ");
-            if tabs != *expected {
-                return Err(format!("the tabs are {tabs}"));
-            }
-        }
-        Step::ClickTab(number) | Step::ClickClose(number) => {
-            let tab = run.shell.read(cx).drawn_tab(*number);
-            let tab = tab.ok_or("the last frame drew no such tab")?;
-            let position = if matches!(step, Step::ClickTab(_)) {
-                tab.center()
-            } else {
-                // In the middle of its button.
-                point(tab.right() - px(20.), tab.center().y)
-            };
-            click_at(position, window, cx);
+        Step::ExpectTabs(_) | Step::ClickTab(_) | Step::ClickClose(_) => {
+            perform_tab_step(run, step, window, cx)?;
         }
         Step::SaveAs(path) => run.editor(cx).update(cx, |editor, cx| {
             let path = beside(editor, path);
@@ -761,7 +777,7 @@ fn wait(run: &Run, step: &Step, cx: &App) -> Flow {
 /// Scrolls the mouse wheel over the text by `lines`.
 fn scroll(run: &Run, lines: i32, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let bounds = run
-        .editor
+        .editor(cx)
         .read(cx)
         .text_bounds()
         .ok_or("the text is not laid out yet")?;
@@ -822,7 +838,7 @@ fn perform_caret_step(
         Step::ExpectCaretAtRightEdge => {
             let caret = painted_caret(run, cx)?;
             let bounds = run
-                .editor
+                .editor(cx)
                 .read(cx)
                 .text_bounds()
                 .ok_or("the text is not laid out yet")?;
@@ -876,7 +892,7 @@ fn resize(run: &Run, width: u32, height: u32, window: &mut Window, cx: &App) -> 
 
 /// Where the last frame drew the caret.
 fn painted_caret(run: &Run, cx: &App) -> Result<Bounds<Pixels>, String> {
-    run.editor
+    run.editor(cx)
         .read(cx)
         .painted_caret()
         .ok_or_else(|| "the last frame drew no caret".to_owned())
