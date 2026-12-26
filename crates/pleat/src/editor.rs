@@ -12,11 +12,12 @@ mod external;
 mod files;
 mod input;
 mod panel;
+mod plugin_folder;
+mod plugin_host;
 mod probe;
 mod quarantine;
 mod recovery;
 mod safe_mode;
-mod sample_plugin;
 mod text;
 mod windows;
 
@@ -193,9 +194,11 @@ pub struct Editor {
     /// driver.
     mouse_downs: u64,
     mouse_ups: u64,
-    /// The host with the sample plugin, read by the first run of its command,
-    /// which also starts it: the Wasmi engine is created only then (R-013).
+    /// The host with the installed plugins, once the window has read them. The
+    /// Wasmi engine is created only when a plugin starts (R-013).
     plugins: Option<PluginHost>,
+    /// What was wrong when the host was made.
+    plugin_notice: Option<String>,
     /// The panel of a plugin beside the text, while it is open.
     panel: Option<Entity<Panel>>,
     /// The content key of the last painted frame, and the first frame that
@@ -259,6 +262,7 @@ impl Editor {
             mouse_downs: 0,
             mouse_ups: 0,
             plugins: None,
+            plugin_notice: None,
             panel: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
@@ -304,7 +308,10 @@ impl Editor {
         self.close_recovery_at_the_end(cx);
         Self::stop_plugins_at_the_end(cx);
         self.watch_file(window, cx);
-        self.subscriptions = vec![blur, activation, focus_lost];
+        self.start_plugins(window, cx);
+        // The user may turn them on later.
+        let choice = cx.observe_global_in::<Plugins>(window, Self::start_plugins);
+        self.subscriptions = vec![blur, activation, focus_lost, choice];
     }
 
     /// The document's name in messages: its file, or "untitled".
@@ -753,6 +760,7 @@ impl Editor {
             self.recovery_notice(),
             Plugins::now(cx).notice(),
             Config::notice(cx),
+            self.plugin_notice.clone(),
         ]
         .into_iter()
         .flatten()

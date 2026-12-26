@@ -187,6 +187,25 @@ fn returned(invoke: &str) -> Option<i32> {
 }
 
 #[test]
+fn a_plugin_that_configuration_does_not_name_does_not_run() {
+    let files = [sample(), named(&sample(), "example.other")];
+    let settings = trusted(&files, |_| Mode::Eager);
+    let named = |id: &str| (id != "example.upper").then(|| settings(id));
+    let quarantine = Quarantine::default();
+    let mut host = PluginHost::new(named_files(&files), &Policy::Digest, &quarantine, named);
+    host.start(&mut abc());
+    let [diagnostic] = host.diagnostics() else {
+        panic!("{host:?}");
+    };
+    assert_eq!(diagnostic.plugin, "example.upper");
+    assert_eq!(
+        diagnostic.problem,
+        Problem::NotConfigured(Digest::of(&files[0]))
+    );
+    assert_eq!(host.stores_created(), 1);
+}
+
+#[test]
 fn the_sample_uppercases_the_selection_in_one_undo_step() {
     let mut host = host(&[sample()]);
     let command = Command {

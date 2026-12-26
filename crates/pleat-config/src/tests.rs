@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use super::{KEYS, Problem, Reading, Reload, Settings, read};
+use pleat_plugins::{Grants, Limits, Mode, Policy};
+
+use super::{KEYS, Key, PLUGIN_KEYS, Problem, Reading, Reload, Settings, read};
 
 /// The settings of a text without problems.
 fn settings(text: &str) -> Settings {
@@ -27,6 +29,7 @@ fn without_a_text_the_settings_are_those_of_the_spec() {
         reload: Reload::Auto,
         undo_budget: 64_000_000,
         recovery_cap: 256_000_000,
+        ..Settings::default()
     };
     assert_eq!(Settings::default(), expected);
     assert_eq!(settings(""), expected);
@@ -43,6 +46,7 @@ fn the_text_changes_each_setting() {
         reload: Reload::Prompt,
         undo_budget: 16_000_000,
         recovery_cap: 1_000_000_000,
+        ..Settings::default()
     };
     assert_eq!(settings(text), expected);
     // As an editor on Windows writes it.
@@ -169,6 +173,7 @@ fn a_flag_wins_over_the_text() {
         undo_budget: 1_000_000,
         // The last one.
         recovery_cap: 3_000_000,
+        ..Settings::default()
     };
     assert_eq!(settings, expected);
     assert_eq!(settings.set("files.reload=\"auto\""), Ok(None));
@@ -180,6 +185,10 @@ fn a_wrong_flag_changes_nothing() {
     let mut settings = Settings::default();
     let unknown = Some("unknown key `files.auto_save`".to_owned());
     assert_eq!(settings.set("files.auto_save=true"), Ok(unknown));
+    // The key that is wrong, not the one of the flag.
+    let unknown = Some("unknown key `files.bad`".to_owned());
+    let flag = "files={ autosave = false, bad = 1 }";
+    assert_eq!(settings.set(flag), Ok(unknown));
     for flag in [
         "files.autosave",
         "",
@@ -196,27 +205,160 @@ fn a_wrong_flag_changes_nothing() {
     assert_eq!(settings, Settings::default());
 }
 
+const DIGEST: &str = "00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF";
+const PUBLISHER: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+
+#[test]
+fn a_plugin_is_as_its_table_says() {
+    let text = format!(
+        "[plugins.\"example.upper\"]\nmode = \"eager\"\ndigest = \"{DIGEST}\"\n\
+         native_trusted = true\ngrants = [\"document.read\", \"ui.render\"]\n\
+         [plugins.\"example.upper\".limits]\nmemory = 2\ntable_elements = 3\nfuel = 4\n\
+         message = 5\n[plugins.other]\nmode = \"disabled\"\n[plugins.\"a.b\"]\n"
+    );
+    let mut settings = settings(&text);
+    let expected = pleat_plugins::Settings {
+        mode: Mode::Eager,
+        digest: DIGEST.parse().ok(),
+        native_trusted: true,
+        limits: Limits {
+            memory: 2_000_000,
+            table_elements: 3,
+            fuel: 4,
+            message: 5_000_000,
+        },
+        grants: Grants::new(["document.read", "ui.render"]).unwrap_or_default(),
+    };
+    assert_eq!(settings.plugins.len(), 3);
+    assert_eq!(settings.plugins["example.upper"], expected);
+    assert_eq!(settings.plugins["other"].mode, Mode::Disabled);
+    // A table without a key: the defaults, by which it is not trusted.
+    assert_eq!(settings.plugins["a.b"], pleat_plugins::Settings::default());
+    assert_eq!(settings.plugins["a.b"].mode, Mode::Lazy);
+    // A flag changes only its key.
+    let flag = "plugins.\"example.upper\".mode=lazy";
+    assert_eq!(settings.set(flag), Ok(None));
+    let mode = Mode::Lazy;
+    let expected = pleat_plugins::Settings { mode, ..expected };
+    assert_eq!(settings.plugins["example.upper"], expected);
+}
+
+#[test]
+fn the_trust_policy_is_that_of_the_text() {
+    assert_eq!(settings("").policy(), Policy::Digest);
+    let keys = format!("[trust]\npublishers = [\"{PUBLISHER}\"]\n");
+    // The keys mean nothing without the policy.
+    assert_eq!(settings(&keys).policy(), Policy::Digest);
+    let publishers = vec![PUBLISHER.parse().unwrap_or_else(|e| panic!("{e}"))];
+    let signed = settings(&format!("{keys}policy = \"signed\"\n"));
+    assert_eq!(signed.policy(), Policy::Signed(publishers));
+}
+
+#[test]
+fn a_wrong_value_of_a_plugin_has_its_line() {
+    let digest = "a SHA-256 of 64 hexadecimal digits";
+    let memory = "a whole number of MB from 1 to 4096";
+    let capabilities = "a list of capabilities";
+    for (line, key, expected) in [
+        (
+            "mode = \"on\"",
+            "mode",
+            "`\"disabled\"`, `\"eager\"` or `\"lazy\"`",
+        ),
+        ("digest = \"12\"", "digest", digest),
+        ("digest = 12", "digest", digest),
+        ("native_trusted = 1", "native_trusted", "`true` or `false`"),
+        ("grants = \"ui.render\"", "grants", capabilities),
+        ("grants = [1]", "grants", capabilities),
+        (
+            "grants = [\"ui\"]",
+            "grants",
+            "a list of capabilities: there is no \"ui\"",
+        ),
+        ("limits.memory = 4097", "limits.memory", memory),
+        ("limits = 1", "limits", "a table"),
+    ] {
+        let reason = format!("`plugins.\"a.b\".{key}` is not {expected}");
+        let text = format!("[plugins.\"a.b\"]\n{line}\n");
+        assert_eq!(errors(&text), [(2, reason)], "{line}");
+    }
+    let publishers = "`trust.publishers` is not a list of public keys of minisign".to_owned();
+    assert_eq!(errors("trust.publishers = [\"a\"]"), [(1, publishers)]);
+    let policy = "`trust.policy` is not `\"digest\"` or `\"signed\"`".to_owned();
+    assert_eq!(errors("trust.policy = \"none\""), [(1, policy)]);
+    assert_eq!(
+        errors("plugins = 1"),
+        [(1, "`plugins` is not a table".to_owned())]
+    );
+    let table = "`plugins.a` is not a table".to_owned();
+    assert_eq!(errors("[plugins]\na = 1"), [(2, table)]);
+    let read = read(b"[plugins.a]\nmod = 1\n");
+    let warnings = read.map_or_default(|read| read.warnings);
+    let warnings: Vec<_> = warnings.iter().map(Problem::to_string).collect();
+    assert_eq!(warnings, ["line 2: unknown key `plugins.a.mod`"]);
+}
+
+fn rows<T>(prefix: &str, keys: &[Key<T>]) -> Vec<String> {
+    let row = |key: &Key<T>| {
+        let (name, values, meaning) = (key.name, key.values, key.meaning);
+        let default = key
+            .default
+            .map_or("none".to_owned(), |text| format!("`{text}`"));
+        format!("| `{prefix}{name}` | {values} | {default} | {meaning} |")
+    };
+    keys.iter().map(row).collect()
+}
+
 /// The reference lists what the code has, and nothing else.
 #[test]
 fn the_reference_has_each_key() {
     let reference = include_str!("../../../docs/configuration.md");
-    let rows = KEYS.iter().map(|key| {
-        let (name, values, default) = (key.name, key.values, key.default);
-        format!("| `{name}` | {values} | `{default}` | {} |", key.meaning)
-    });
+    let mut expected = rows("", KEYS);
+    expected.extend(rows("plugins.\"<id>\".", PLUGIN_KEYS));
     let found: Vec<_> = reference.lines().filter(|l| l.starts_with("| `")).collect();
-    assert_eq!(found, rows.collect::<Vec<_>>());
-    // And its defaults are the ones that hold.
+    assert_eq!(found, expected);
+}
+
+/// The defaults of the reference are the ones that hold.
+#[test]
+fn each_default_changes_nothing() {
     let mut settings = Settings {
         autosave: true,
         autosave_delay: Duration::ZERO,
         reload: Reload::Prompt,
         undo_budget: 0,
         recovery_cap: 0,
+        signed: true,
+        publishers: vec![PUBLISHER.parse().unwrap_or_else(|e| panic!("{e}"))],
+        ..Settings::default()
     };
+    let plugin = pleat_plugins::Settings {
+        mode: Mode::Eager,
+        digest: None,
+        native_trusted: true,
+        grants: Grants::new(["ui.render"]).unwrap_or_default(),
+        limits: Limits {
+            memory: 0,
+            table_elements: 0,
+            fuel: 0,
+            message: 0,
+        },
+    };
+    settings.plugins.insert("a".to_owned(), plugin);
+    let mut flags = Vec::new();
     for key in KEYS {
-        let flag = format!("{}={}", key.name, key.default);
+        flags.extend(key.default.map(|text| format!("{}={text}", key.name)));
+    }
+    for key in PLUGIN_KEYS {
+        flags.extend(
+            key.default
+                .map(|text| format!("plugins.a.{}={text}", key.name)),
+        );
+    }
+    for flag in flags {
         assert_eq!(settings.set(&flag), Ok(None), "{flag}");
     }
+    let plugin = settings.plugins.remove("a");
+    assert_eq!(plugin, Some(pleat_plugins::Settings::default()));
     assert_eq!(settings, Settings::default());
 }

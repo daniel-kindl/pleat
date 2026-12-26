@@ -138,10 +138,10 @@ gcc -std=c11 -O2 -shared -fPIC -fvisibility=hidden -I ../../include \
 
 ## Run it
 
-Pleat is in development and does not read a `plugins` folder yet. Until it does,
-it loads one plugin that you name, and F5 runs one command, whose identifier has
-to be `example.upper.run`. The samples have it. To try your own plugin, use this
-identifier for its command, and `example.upper` for the plugin.
+Pleat is in development and has no list of commands yet. Until it does, F5 runs
+one command, whose identifier has to be `example.upper.run`. The samples have it.
+To try your own plugin, use this identifier for its command, and `example.upper`
+for the plugin.
 
 1. Build Pleat. This needs Rust, also for a plugin in C, and on Linux a C++
    compiler and the headers of the libraries that Pleat uses. On Ubuntu:
@@ -155,19 +155,23 @@ identifier for its command, and `example.upper` for the plugin.
    ```
 
    On Windows, only the `cargo` command.
-2. Copy the plugin next to the program, `target/release/pleat`.
-3. In the folder `pleat`, start Pleat with the plugin's file name, its SHA-256 and what you grant:
+2. Copy the plugin into the folder `plugins` next to the program, such as
+   `target/release/plugins`. Make the folder if it is not there.
+3. Name the plugin in the file `pleat.toml` next to the program, with the SHA-256
+   of its file and what you grant. `sha256sum` prints it, or
+   `Get-FileHash` in PowerShell:
 
-   ```text
-   PLEAT_PLUGIN_FILE=uppercase.wasm \
-   PLEAT_PLUGIN_DIGEST=$(sha256sum <target/release/uppercase.wasm | cut -d ' ' -f 1) \
-   PLEAT_PLUGIN_GRANTS=document.read,document.edit,commands.register \
-   target/release/pleat notes.txt
+   ```toml
+   [plugins."example.upper"]
+   digest = "<the SHA-256>"
+   grants = ["document.read", "document.edit", "commands.register"]
    ```
 
-   For a native library, also set `PLEAT_PLUGIN_NATIVE_TRUSTED=on`.
-4. Select a text and press F5.
+   A native library also needs `native_trusted = true`: its code can do all that
+   Pleat can. [configuration.md](configuration.md) has the other keys.
+4. Start Pleat with a file, select a text and press F5.
 
-If the plugin does not load, the status line says why. After three failures in
+If the plugin does not load, the status line says why. After you build it again,
+it has another SHA-256. After three failures in
 ten minutes, Pleat disables a plugin. To use it again, close Pleat and remove it
 from `data/quarantine.toml` next to the program.

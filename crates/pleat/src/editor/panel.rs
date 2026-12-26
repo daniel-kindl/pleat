@@ -363,7 +363,7 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        let Some(mut host) = self.plugin_host(NOT_OPENED, cx) else {
+        let Some(mut host) = self.plugin_host(NOT_OPENED, window, cx) else {
             return;
         };
         let known = host.diagnostics().len();

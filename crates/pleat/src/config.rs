@@ -97,7 +97,7 @@ impl Config {
 }
 
 /// Counts the problems after the first one of `count`.
-fn more(count: usize) -> String {
+pub fn more(count: usize) -> String {
     if count > 1 {
         format!(" (and {} more)", count - 1)
     } else {
@@ -172,7 +172,7 @@ mod tests {
             config.notice.as_deref(),
             Some(
                 "Warning: pleat.toml, line 1: unknown key `a`  ·  \
-                 Warning: --set: unknown key `b.c`"
+                 Warning: --set: unknown key `b`"
             )
         );
         assert_eq!(problems.len(), 2);

@@ -5,7 +5,7 @@ use std::fmt;
 use pleat_plugin_api::Refusal;
 
 use crate::running::MAX_EVENT_CALLS;
-use crate::{DependencyProblem, Distrust, FilePattern, Limit, ViewMode};
+use crate::{DependencyProblem, Digest, Distrust, FilePattern, Limit, ViewMode};
 
 /// What the user reads about a plugin in quarantine.
 const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
@@ -170,6 +170,9 @@ pub enum Problem {
     Refused(Refusal),
     /// The file is not trusted, so the plugin does not load.
     Untrusted(Distrust),
+    /// Configuration does not name it, so it does not run. The user can record
+    /// this SHA-256 of its file.
+    NotConfigured(Digest),
     /// It failed too often, so it is disabled until the user enables it
     /// again (R-022).
     Quarantined,
@@ -233,6 +236,11 @@ impl fmt::Display for Problem {
             Self::Untrusted(reason) => {
                 write!(formatter, "the plugin does not load: {reason}")
             }
+            Self::NotConfigured(digest) => write!(
+                formatter,
+                "the plugin does not run: pleat.toml has no table for it. \
+                 The SHA-256 of its file is {digest}"
+            ),
             Self::Quarantined => formatter.write_str(QUARANTINED),
             Self::Dependency(problem) => problem.fmt(formatter),
             Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),

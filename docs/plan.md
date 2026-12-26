@@ -535,9 +535,31 @@ Keys:
 | `editor.undo_budget` | integer, MB, 1 to 4,096 | `64` |
 | `recovery.cap` | integer, MB, 1 to 65,536 | `256` |
 
-12b adds `trust.policy`, `trust.publishers` and a table `[plugins."<id>"]` with `mode`, `digest`, `native_trusted`, `grants` and `limits`.
 Not in 12a: reading the file again while Pleat runs (12c); a window for settings, which the spec does not ask for in the first release.
 Verification: `cargo test -p pleat-config`; new smoke cases for a setting from the file, for a flag and for a broken file; the existing cases of autosave and of the reload prompt, now with a file.
+Needs OK: none.
+
+#### 12b. Plugins come from `plugins/` by configuration (R-015, R-024a, R-025)
+Depends on: 12a
+Tests first: each plugin in `plugins/` next to the program loads as its table says; one without a table does not run, and the window gives its identifier and SHA-256, which the user can record. A table without a plugin gives a warning. A wrong mode, digest, capability, publisher or limit gives its line, as in 12a. An eager plugin starts with the window, a lazy one on its trigger, a disabled one never. Under `signed`, the `.minisig` next to the file counts. A file that cannot be read stops no other plugin. In safe mode, nothing in the folder is read.
+Work: the keys below in `pleat-config`, which takes their types from `pleat-plugins`; a module of the app that reads the folder; the host of a window gets all plugins, and starts the eager ones once the window is there. The environment variables of the sample plugin go, and the smoke suite and the plugin guide install by copy and configuration. F5 and F4 still use the command and the first panel of the sample plugin, until the palette (12d).
+Keys:
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `trust.policy` | `"digest"` or `"signed"` | `"digest"` |
+| `trust.publishers` | list of minisign public keys | `[]` |
+| `plugins."<id>".mode` | `"disabled"`, `"eager"` or `"lazy"` | `"lazy"` |
+| `plugins."<id>".digest` | SHA-256, 64 hexadecimal digits | none |
+| `plugins."<id>".native_trusted` | boolean | `false` |
+| `plugins."<id>".grants` | list of capabilities | `[]` |
+| `plugins."<id>".limits.memory` | integer, MB, 1 to 4,096 | `64` |
+| `plugins."<id>".limits.table_elements` | integer, 1 to 1,000,000 | `4096` |
+| `plugins."<id>".limits.fuel` | integer, 1 to 1,000,000,000 | `10000000` |
+| `plugins."<id>".limits.message` | integer, MB, 1 to 64 | `1` |
+
+Not in 12b: a change while Pleat runs, and the settings of a plugin (12c); a window that lists the plugins.
+Verification: `cargo test -p pleat-config`; the plugin cases of the smoke suite, with new ones for two plugins, an eager one, a disabled one, one without a table, and two without a good signature under `signed` (the good one is in the tests of `pleat-plugins`); `scripts/check-guide.sh`.
 Needs OK: none.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)

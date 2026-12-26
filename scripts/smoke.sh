@@ -87,9 +87,11 @@ native_path() {
   fi
 }
 
-# No launch reads the settings of the installation. The file does not exist.
+# No launch reads the settings or the plugins of the installation. Neither path
+# exists.
 PLEAT_CONFIG_FILE=$(native_path "$work/no-settings.toml")
-export PLEAT_CONFIG_FILE
+PLEAT_PLUGIN_FOLDER=$(native_path "$work/no-plugins")
+export PLEAT_CONFIG_FILE PLEAT_PLUGIN_FOLDER
 
 # Fails unless every recovery session in a store ended cleanly: after a
 # window closes, the next launch offers nothing, and no lock file is left.
@@ -117,6 +119,17 @@ plugin_digest() {
   sha256sum <"$1/${2:-uppercase.wasm}" | cut -d ' ' -f 1
 }
 
+# The start of a plugin's table in pleat.toml. Usage: plugin_table <file name>
+# <sha256> <grants, with commas between them>
+plugin_table() {
+  local id=example.upper
+  case $1 in
+    lines.wasm) id=example.lines ;;
+    pictures.wasm) id=example.pictures ;;
+  esac
+  printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
+}
+
 # Runs one script on a file and checks the exit status, the driver's report,
 # the saved bytes and that the recovery session ended cleanly. Each case has
 # its own recovery store, unless store= names one, and its own quarantine
@@ -125,26 +138,39 @@ plugin_digest() {
 # startup= names one, and must be gone after the run. With safe=yes, pleat
 # starts with --safe-mode. With click=yes, the
 # script waits for one real click first. config= is the text of pleat.toml,
-# which must be the same after the run; with beside=yes, that file is where
-# pleat looks for it, next to the program. flags= are more arguments. digest=
+# to which the table of the plugin is added. The file must be the same after the
+# run; with beside=yes, it and the plugins are where pleat looks for them, next
+# to the program. flags= are more arguments. plugins= names the folder of the
+# plugins, by default a new one, into which the plugin is copied. table=no leaves
+# out the plugin's table, and mode= is its mode, by default lazy. digest=
 # is the recorded SHA-256 of the sample plugin, by default the right one. plugin= names its file, by default the WASM
-# one, and trusted=on trusts it as native code. grants= names the capabilities
+# one, and trusted=true trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
-# [config=<text>] [beside=yes] [flags=<arguments>] [digest=<sha256>] [plugin=<file>] [trusted=on] [grants=<names>]
+# [config=<text>] [beside=yes] [flags=<arguments>] [plugins=<folder>] [table=no] [mode=<mode>] [digest=<sha256>] [plugin=<file>] [trusted=true] [grants=<names>]
 # [logged=<line>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
   local settings=$work/$name.toml launch=(timeout 180)
+  local folder=${plugins:-$work/plugins-$name} file=${plugin:-uppercase.wasm}
   if [[ ${beside:-} == yes ]]; then
     settings=$(dirname "$binary")/pleat.toml
-    launch=(env -u PLEAT_CONFIG_FILE "${launch[@]}")
+    folder=$(dirname "$binary")/plugins
+    launch=(env -u PLEAT_CONFIG_FILE -u PLEAT_PLUGIN_FOLDER "${launch[@]}")
   fi
-  if [[ -n ${config:-} ]]; then
-    printf '%s' "$config" >"$settings"
-  fi
+  mkdir -p "$folder"
+  cp "$(dirname "$binary")/$file" "$folder/"
+  {
+    printf '%s\n' "${config:-}"
+    if [[ ${table:-} != no ]]; then
+      plugin_table "$file" "${digest:-$(plugin_digest "$folder" "$file")}" \
+        "${grants-document.read,document.edit,commands.register}"
+      printf 'mode = "%s"\nnative_trusted = %s\n' "${mode:-lazy}" "${trusted:-false}"
+    fi
+  } >"$settings"
+  cp "$settings" "$settings.before"
   {
     printf 'compositor %s\n' "$compositor"
     if [[ ${click:-} == yes ]]; then
@@ -162,9 +188,7 @@ run_case() {
     launcher=$!
   fi
   # shellcheck disable=SC2086 # The flags are words.
-  PLEAT_PLUGIN_FILE=${plugin:-uppercase.wasm} PLEAT_PLUGIN_NATIVE_TRUSTED=${trusted:-} \
-    PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
-    PLEAT_PLUGIN_GRANTS=${grants-document.read,document.edit,commands.register} \
+  PLEAT_PLUGIN_FOLDER=$(native_path "$folder") \
     PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
     PLEAT_STARTUP_FILE=$(native_path "$starts") PLEAT_CONFIG_FILE=$(native_path "$settings") \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
@@ -193,7 +217,7 @@ run_case() {
     echo "smoke: FAIL ($name): the start still counts as a failed one" >&2
     exit 1
   fi
-  if [[ $(cat "$settings" 2>/dev/null && printf .) != "${config:+$config.}" ]]; then
+  if ! cmp "$settings.before" "$settings"; then
     echo "smoke: FAIL ($name): pleat wrote its configuration file" >&2
     exit 1
   fi
@@ -208,6 +232,13 @@ run_case() {
   fi
   check_closed "$recovery" "$name"
   echo "smoke: ok ($compositor, $name): saved bytes match"
+}
+
+# Copies the program to the new folder <folder>, as another installation.
+# Usage: install_copy <folder>
+install_copy() {
+  mkdir "$1"
+  cp "$binary" "$(dirname "$binary")/uppercase.wasm" "$1"
 }
 
 # Waits until the driver prints a signal step's text. Usage:
@@ -339,13 +370,38 @@ run_case plugin "$work/plugin.txt" "$work/plugin-expected.txt" "$here/../tests/s
 # The same plugin as a native library does the same (plan increment 9d,
 # R-012), and does not load when it is not trusted as native code (R-025).
 printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin-native.txt"
-plugin=$native trusted=on run_case plugin-native "$work/plugin-native.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
+plugin=$native trusted=true run_case plugin-native "$work/plugin-native.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
 # And the same source in C11 as a WASM module (plan increment 11e, AC-023).
 printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin-c.txt"
 plugin=c.wasm run_case plugin-c "$work/plugin-c.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
 printf 'abc\n' >"$work/plugin-native-untrusted.txt"
 cp "$work/plugin-native-untrusted.txt" "$work/plugin-native-untrusted-expected.txt"
 plugin=$native run_case plugin-native-untrusted "$work/plugin-native-untrusted.txt" "$work/plugin-native-untrusted-expected.txt" "$here/../tests/smoke/plugin-native-untrusted.script"
+
+# Plugins come from their folder as pleat.toml says (plan increment 12b, R-015,
+# R-024a, R-025): two of them run, a disabled one does not, an eager one starts
+# with the window, and one without a table or a good signature does not run.
+printf 'abc\n' >"$work/plugin-two.txt"
+printf 'ABC\n' >"$work/plugin-two-expected.txt"
+mkdir "$work/plugins-plugin-two"
+cp "$(dirname "$binary")/lines.wasm" "$work/plugins-plugin-two/"
+config=$(plugin_table lines.wasm "$(plugin_digest "$(dirname "$binary")" lines.wasm)" document.read,ui.render) \
+  run_case plugin-two "$work/plugin-two.txt" "$work/plugin-two-expected.txt" "$here/../tests/smoke/plugin-two.script"
+for name in plugin-disabled plugin-eager plugin-unlisted plugin-unsigned plugin-signature; do
+  printf 'abc\n' >"$work/$name.txt"
+  cp "$work/$name.txt" "$work/$name-expected.txt"
+done
+# Installed by copy next to the program (AC-024a).
+install_copy "$work/installed-plugin"
+printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin-installed.txt"
+binary=$work/installed-plugin/$(basename "$binary") beside=yes run_case plugin-installed "$work/plugin-installed.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
+mode=disabled run_case plugin-disabled "$work/plugin-disabled.txt" "$work/plugin-disabled-expected.txt" "$here/../tests/smoke/plugin-disabled.script"
+mode=eager plugin=lines.wasm grants=document.read run_case plugin-eager "$work/plugin-eager.txt" "$work/plugin-eager-expected.txt" "$here/../tests/smoke/plugin-eager.script"
+table=no run_case plugin-unlisted "$work/plugin-unlisted.txt" "$work/plugin-unlisted-expected.txt" "$here/../tests/smoke/plugin-unlisted.script"
+config='trust.policy = "signed"' run_case plugin-unsigned "$work/plugin-unsigned.txt" "$work/plugin-unsigned-expected.txt" "$here/../tests/smoke/plugin-unsigned.script"
+mkdir "$work/plugins-plugin-signature"
+printf 'none\n' >"$work/plugins-plugin-signature/uppercase.wasm.minisig"
+config='trust.policy = "signed"' run_case plugin-signature "$work/plugin-signature.txt" "$work/plugin-signature-expected.txt" "$here/../tests/smoke/plugin-signature.script"
 
 # Word, line and page movement (plan increment 7c).
 printf 'one two\nab\nthree four\n' >"$work/navigation.txt"
@@ -671,12 +727,6 @@ if [[ $compositor != Windows ]]; then
   config=$'[files]\nautosave = true\n' launches=link_folders run_case autosave-open-elsewhere "$work/elsewhere-one/new.txt" "$work/autosave-open-elsewhere-expected.txt" "$here/../tests/smoke/autosave-open-elsewhere.script"
 fi
 
-# Copies the program to the new folder <folder>, as another installation.
-# Usage: install_copy <folder>
-install_copy() {
-  mkdir "$1"
-  cp "$binary" "$(dirname "$binary")/uppercase.wasm" "$1"
-}
 program=$(basename "$binary")
 
 # The configuration (plan increment 12a, R-026, AC-026): cases above set the
@@ -817,10 +867,9 @@ run_case plugin-panel-none "$work/plugin-panel-none.txt" "$work/plugin-panel-non
 plugin=lines.wasm grants=document.read run_case plugin-panel-ungranted "$work/plugin-panel-ungranted.txt" "$work/plugin-panel-ungranted-expected.txt" "$here/../tests/smoke/plugin-panel-ungranted.script"
 
 # The images of a panel (plan increment 11c3, R-017): the lines of the document
-# name them. An installation of its own, for the image beside the plugin.
-mkdir -p "$work/installed-pictures/icons"
-cp "$binary" "$(dirname "$binary")/pictures.wasm" "$work/installed-pictures/"
-base64 -d >"$work/installed-pictures/icons/small.png" <<<iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAI0lEQVR42u3NsQ0AAAjAoP7/tJ7hIAk7TZ1ILBaLxWKx+E+8ffodDqIehz0AAAAASUVORK5CYII=
+# name them. A folder of its own, for the image beside the plugin.
+mkdir -p "$work/plugins-pictures/icons"
+base64 -d >"$work/plugins-pictures/icons/small.png" <<<iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAI0lEQVR42u3NsQ0AAAjAoP7/tJ7hIAk7TZ1ILBaLxWKx+E+8ffodDqIehz0AAAAASUVORK5CYII=
 base64 -d >"$work/wide.png" <<<iVBORw0KGgoAAAANSUhEUgAAAhAAAABkCAIAAABYTp4gAAABMUlEQVR42u3VMQ0AAAjAsPk3DRbgb1IFe1YNABxIAIBhAGAYABgGAIYBgGEAYBgAIAEAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAGAYABgGAIYBgGEAYBgAGAYAGAYAhgGAYQBgGAAYBgCGAYBhAIBhAPC271l9xOMLO/UAAAAASUVORK5CYII=
 printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><rect width="99" height="50"/></svg>' >"$work/drawn.svg"
 printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><filter id="f"><feTurbulence numOctaves="999999999" baseFrequency="0.1"/></filter><rect width="99" height="99" filter="url(#f)"/></svg>' >"$work/endless.svg"
@@ -833,7 +882,7 @@ cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
   cat "$work/plugin-pictures-endless.txt"
 } >"$work/plugin-pictures-endless-expected.txt"
 for name in plugin-pictures plugin-pictures-endless; do
-  binary=$work/installed-pictures/$program plugin=pictures.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+  plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes

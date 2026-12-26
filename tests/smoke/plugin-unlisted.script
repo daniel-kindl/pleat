@@ -1,0 +1,9 @@
+# A plugin that pleat.toml does not name does not run, and the window says what
+# to record (plan increment 12b, R-024a, R-025).
+
+expect-status example.upper: the plugin does not run: pleat.toml has no table for it. The SHA-256 of its file is
+key shift-end
+key f5
+expect-start abc
+expect-unmodified
+close

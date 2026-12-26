@@ -1,0 +1,10 @@
+# Two plugins of one folder run in one window (plan increment 12b).
+
+key shift-end
+key f5
+expect-start ABC
+key f4
+expect-panel Lines
+expect-status-not Warning
+key ctrl-s
+close

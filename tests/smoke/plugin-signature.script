@@ -1,0 +1,9 @@
+# Under the policy "signed", the file .minisig next to the plugin counts (plan
+# increment 12b, R-025). This one is no signature.
+
+expect-status example.upper: the plugin does not load: its signature is not a pre-hashed Ed25519 one of minisign
+key shift-end
+key f5
+expect-start abc
+expect-unmodified
+close
