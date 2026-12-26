@@ -158,6 +158,11 @@ fn only_plugins_that_would_run_are_named_as_disabled() {
     assert_eq!(ids(&host(Mode::Disabled)), 0);
     let unnamed = PluginHost::new(named_files(&files), &Policy::Digest, &record, |_| None);
     assert_eq!(ids(&unnamed), 0);
+    // Neither of two files with one identifier runs.
+    let twice = [files[0].clone(), files[0].clone()];
+    let settings = trusted(&twice, |_| Mode::Lazy);
+    let twice = PluginHost::new(named_files(&twice), &Policy::Digest, &record, settings);
+    assert_eq!(ids(&twice), 0);
 }
 
 #[test]
