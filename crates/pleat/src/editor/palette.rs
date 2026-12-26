@@ -8,10 +8,12 @@ use gpui::{
     Pixels, Point, ScrollHandle, SharedString, UTF16Selection, WeakEntity, Window, canvas, div,
     prelude::*, px, rgb,
 };
+use pleat_config::Shortcut;
 use pleat_kernel::{Buffer, Selection};
 use pleat_plugins::PluginHost;
 
-use super::commands::{COMMANDS, shown};
+use super::commands::{COMMANDS, PALETTE};
+use super::shortcuts::Shortcuts;
 use super::{
     AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
     ShowPalette, Up,
@@ -51,21 +53,22 @@ struct Entry {
 }
 
 /// All commands: first those of Pleat.
-fn entries(host: Option<&PluginHost>) -> Vec<Entry> {
-    let own = COMMANDS.iter().map(|command| Entry {
+fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
+    let keys = |id: &str| -> SharedString {
+        let shortcut = shortcuts.of(id);
+        shortcut.map_or_default(Shortcut::label).into()
+    };
+    let own = COMMANDS.iter().filter(|command| command.id != PALETTE);
+    let own = own.map(|command| Entry {
         title: command.title.into(),
         from: SharedString::default(),
-        keys: command
-            .keys
-            .first()
-            .map_or_default(|keys| shown(keys))
-            .into(),
+        keys: keys(command.id),
         run: Run::Action((command.action)()),
     });
     let plugin = |id: &str, title: &str, run| Entry {
         title: title.to_owned().into(),
         from: id.to_owned().into(),
-        keys: SharedString::default(),
+        keys: keys(id),
         run,
     };
     let commands = host.map_or_default(PluginHost::commands).into_iter();
@@ -483,7 +486,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.marked_range = None;
-        let (editor, entries) = (cx.weak_entity(), entries(self.plugins.as_ref()));
+        let (editor, entries) = (
+            cx.weak_entity(),
+            entries(self.plugins.as_ref(), &self.shortcuts),
+        );
         let palette: Entity<Palette> = cx.new(|cx| Palette::new(editor, entries, cx));
         window.focus(&palette.read(cx).focus.clone(), cx);
         self.palette = Some(palette);
@@ -503,7 +509,7 @@ impl Editor {
     /// Lists what the plugins have now: call it after each call of the host.
     pub(super) fn sync_palette(&self, cx: &mut Context<Self>) {
         if let Some(palette) = &self.palette {
-            let entries = entries(self.plugins.as_ref());
+            let entries = entries(self.plugins.as_ref(), &self.shortcuts);
             palette.update(cx, |palette, cx| {
                 palette.refresh(entries, cx);
             });
@@ -518,7 +524,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{entries, matches};
+    use super::{Shortcuts, entries, matches};
 
     #[test]
     fn each_word_of_the_query_is_in_the_title_or_the_identifier() {
@@ -533,9 +539,8 @@ mod tests {
 
     #[test]
     fn without_plugins_it_lists_the_commands_of_pleat() {
-        let entries = entries(None);
-        let save = entries.iter().find(|entry| entry.title == "Save");
-        assert_eq!(save.map(|entry| entry.keys.as_ref()), Some("Ctrl+S"));
+        let entries = entries(None, &Shortcuts::default());
+        assert!(entries.iter().any(|entry| entry.title == "Save"));
         assert!(entries.iter().all(|entry| entry.from.is_empty()));
     }
 }

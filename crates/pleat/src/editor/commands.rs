@@ -1,6 +1,7 @@
-//! The commands of Pleat and their keys (R-030, plan increment 12d).
+//! The commands of Pleat and their shortcuts, and the keys that are no command
+//! (R-030, plan increment 12d).
 
-use gpui::{Action, App, KeyBinding, Keystroke};
+use gpui::{Action, App, KeyBinding};
 
 use super::{
     Backspace, Close, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss, Down, End,
@@ -14,67 +15,75 @@ use super::{
 /// A command that the palette lists.
 pub struct Command {
     /// What names it in a configuration file.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the shortcuts of 12d2 use it"))]
     pub id: &'static str,
     pub title: &'static str,
-    /// Its keys; the palette shows the first one.
+    /// Its shortcuts without a configuration; the palette shows the first one.
     pub keys: &'static [&'static str],
     pub action: fn() -> Box<dyn Action>,
 }
 
+/// The identifier of the palette's own command, which also works in the palette.
+pub const PALETTE: &str = "pleat.palette";
+
 pub const COMMANDS: &[Command] = &[
+    Command {
+        id: PALETTE,
+        title: "Show all commands",
+        keys: &["ctrl+shift+p"],
+        action: || Box::new(ShowPalette),
+    },
     Command {
         id: "pleat.undo",
         title: "Undo",
-        keys: &["ctrl-z"],
+        keys: &["ctrl+z"],
         action: || Box::new(Undo),
     },
     Command {
         id: "pleat.redo",
         title: "Redo",
-        keys: &["ctrl-shift-z", "ctrl-y"],
+        keys: &["ctrl+shift+z", "ctrl+y"],
         action: || Box::new(Redo),
     },
     Command {
         id: "pleat.select-all",
         title: "Select all",
-        keys: &["ctrl-a"],
+        keys: &["ctrl+a"],
         action: || Box::new(SelectAll),
     },
     Command {
         id: "pleat.copy",
         title: "Copy",
-        keys: &["ctrl-c"],
+        keys: &["ctrl+c"],
         action: || Box::new(Copy),
     },
     Command {
         id: "pleat.cut",
         title: "Cut",
-        keys: &["ctrl-x"],
+        keys: &["ctrl+x"],
         action: || Box::new(Cut),
     },
     Command {
         id: "pleat.paste",
         title: "Paste",
-        keys: &["ctrl-v"],
+        keys: &["ctrl+v"],
         action: || Box::new(Paste),
     },
     Command {
         id: "pleat.open",
         title: "Open file…",
-        keys: &["ctrl-o"],
+        keys: &["ctrl+o"],
         action: || Box::new(Open),
     },
     Command {
         id: "pleat.save",
         title: "Save",
-        keys: &["ctrl-s"],
+        keys: &["ctrl+s"],
         action: || Box::new(Save),
     },
     Command {
         id: "pleat.save-as",
         title: "Save as…",
-        keys: &["ctrl-shift-s"],
+        keys: &["ctrl+shift+s"],
         action: || Box::new(SaveAs),
     },
     Command {
@@ -92,19 +101,19 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "pleat.reload-from-disk",
         title: "Reload from disk",
-        keys: &["alt-r"],
+        keys: &["alt+r"],
         action: || Box::new(ReloadFromDisk),
     },
     Command {
         id: "pleat.overwrite",
         title: "Overwrite the file on disk",
-        keys: &["alt-o"],
+        keys: &["alt+o"],
         action: || Box::new(Overwrite),
     },
     Command {
         id: "pleat.compare-with-disk",
         title: "Compare with the file on disk",
-        keys: &["alt-c"],
+        keys: &["alt+c"],
         action: || Box::new(CompareWithDisk),
     },
     Command {
@@ -116,7 +125,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "pleat.discard-recovery",
         title: "Discard recovered edits",
-        keys: &["shift-f9"],
+        keys: &["shift+f9"],
         action: || Box::new(DiscardRecovery),
     },
     Command {
@@ -134,22 +143,20 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "pleat.turn-plugins-on",
         title: "Turn plugins on",
-        keys: &["shift-f7"],
+        keys: &["shift+f7"],
         action: || Box::new(TurnPluginsOn),
     },
     Command {
         id: "pleat.close",
         title: "Close window",
-        keys: &["ctrl-w"],
+        keys: &["ctrl+w"],
         action: || Box::new(Close),
     },
 ];
 
-/// Binds the keys on Linux and Windows.
+/// Binds the keys that are no shortcut of a command: see [`super::shortcuts`].
 pub fn bind_keys(cx: &mut App) {
-    // They move the caret or write text, or work in the palette too.
     cx.bind_keys([
-        KeyBinding::new("ctrl-shift-p", ShowPalette, None),
         KeyBinding::new("backspace", Backspace, None),
         KeyBinding::new("delete", Delete, None),
         KeyBinding::new("left", Left, None),
@@ -174,30 +181,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-pagedown", SelectPageDown, None),
         KeyBinding::new("enter", Newline, None),
         KeyBinding::new("escape", Dismiss, None),
+        // The query of the palette is no document.
+        KeyBinding::new("ctrl-v", Paste, Some("Palette")),
     ]);
-    let bindings = COMMANDS.iter().flat_map(|command| {
-        let keys = command.keys.iter();
-        keys.filter_map(|keys| {
-            KeyBinding::load(keys, (command.action)(), None, false, None, cx).ok()
-        })
-    });
-    let bindings: Vec<_> = bindings.collect();
-    cx.bind_keys(bindings);
-}
-
-/// `keys` as the window shows them, such as `Ctrl+Shift+S`.
-pub fn shown(keys: &'static str) -> String {
-    let Ok(keystroke) = Keystroke::parse(keys) else {
-        return keys.to_owned();
-    };
-    let modifiers = [
-        (keystroke.modifiers.control, "Ctrl+"),
-        (keystroke.modifiers.alt, "Alt+"),
-        (keystroke.modifiers.shift, "Shift+"),
-    ];
-    let modifiers = modifiers.into_iter().filter(|(held, _)| *held);
-    let modifiers: String = modifiers.map(|(_, name)| name).collect();
-    modifiers + &keystroke.key.to_uppercase()
 }
 
 #[cfg(test)]
@@ -205,8 +191,13 @@ mod tests {
     use std::collections::BTreeSet;
 
     use gpui::Keystroke;
+    use pleat_config::Shortcut;
 
-    use super::{COMMANDS, shown};
+    use super::COMMANDS;
+
+    fn shortcut(keys: &str) -> Shortcut {
+        keys.parse().unwrap_or_else(|e| panic!("{keys}: {e}"))
+    }
 
     #[test]
     fn each_command_has_its_own_name_title_and_keys() {
@@ -214,21 +205,29 @@ mod tests {
         let titles: BTreeSet<_> = COMMANDS.iter().map(|command| command.title).collect();
         assert_eq!((ids.len(), titles.len()), (COMMANDS.len(), COMMANDS.len()));
         let all = || COMMANDS.iter().flat_map(|command| command.keys);
-        let keys: BTreeSet<_> = all().collect();
+        let keys: BTreeSet<_> = all().map(|keys| shortcut(keys)).collect();
         assert_eq!(keys.len(), all().count());
         for keys in keys {
-            assert!(Keystroke::parse(keys).is_ok(), "{keys}");
+            assert!(Keystroke::parse(&keys.keystroke()).is_ok(), "{keys}");
         }
     }
 
+    /// The reference lists what the code has, and nothing else.
     #[test]
-    fn keys_are_shown_as_the_keyboard_has_them() {
-        for (keys, expected) in [
-            ("ctrl-shift-s", "Ctrl+Shift+S"),
-            ("alt-r", "Alt+R"),
-            ("shift-f9", "Shift+F9"),
-        ] {
-            assert_eq!(shown(keys), expected);
-        }
+    fn the_reference_has_each_command() {
+        let reference = include_str!("../../../../docs/configuration.md");
+        let row = |command: &super::Command| {
+            let keys = command.keys.iter().map(|keys| format!("`{keys}`"));
+            let keys: Vec<_> = keys.collect();
+            format!(
+                "| {} | `{}` | {} |",
+                command.title,
+                command.id,
+                keys.join(", ")
+            )
+        };
+        let expected: Vec<_> = COMMANDS.iter().map(row).collect();
+        let found = reference.lines().filter(|line| line.contains(" | `pleat."));
+        assert_eq!(found.collect::<Vec<_>>(), expected);
     }
 }

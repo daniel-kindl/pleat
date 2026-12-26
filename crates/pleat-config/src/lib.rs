@@ -3,10 +3,11 @@
 //! file and knows no UI. `docs/configuration.md` lists the keys. It also reads
 //! the settings of a plugin's own, which only the plugin knows (12c3).
 
+mod shortcut;
 mod values;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use pleat_plugins::{Grants, Mode, Policy, Publisher};
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
+pub use shortcut::{NoShortcut, Shortcut};
 pub use values::read_values;
 
 /// The bytes of 1 MB, as the spec counts.
@@ -40,6 +42,9 @@ pub struct Settings {
     /// What the user says about each plugin, by its identifier. One that is
     /// not here must not run.
     pub plugins: BTreeMap<String, pleat_plugins::Settings>,
+    /// The identifier of the command that a shortcut runs, or `None` for a
+    /// shortcut that does nothing (R-030).
+    pub keys: BTreeMap<Shortcut, Option<String>>,
 }
 
 impl Default for Settings {
@@ -53,6 +58,7 @@ impl Default for Settings {
             signed: false,
             publishers: Vec::new(),
             plugins: BTreeMap::new(),
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -379,6 +385,12 @@ impl Reader<'_> {
     /// Reads the whole text.
     fn settings(&mut self, table: &DeTable<'_>, settings: &mut Settings) {
         for (key, value) in table {
+            if key.get_ref() == "keys" {
+                if let Some(keys) = self.inner("keys", value) {
+                    self.shortcuts(keys, &mut settings.keys);
+                }
+                continue;
+            }
             if key.get_ref() != "plugins" {
                 self.entry("", "", (key, value), KEYS, settings);
                 continue;
@@ -397,6 +409,36 @@ impl Reader<'_> {
                     self.entry(&format!("{name}."), "", entry, PLUGIN_KEYS, plugin);
                 }
             }
+        }
+    }
+
+    /// Reads the table `[keys]`.
+    fn shortcuts(&mut self, table: &DeTable<'_>, keys: &mut BTreeMap<Shortcut, Option<String>>) {
+        let mut seen = BTreeSet::new();
+        for (key, value) in table {
+            let name = format!("keys.{}", quoted(key.get_ref()));
+            let shortcut = match key.get_ref().parse::<Shortcut>() {
+                Ok(shortcut) => shortcut,
+                Err(expected) => {
+                    let problem = self.problem(key, not(&name, &expected.to_string()));
+                    self.errors.push(problem);
+                    continue;
+                }
+            };
+            let DeValue::String(command) = value.get_ref() else {
+                let expected = "the identifier of a command, or `\"\"` for none";
+                let problem = self.problem(value, not(&name, expected));
+                self.errors.push(problem);
+                continue;
+            };
+            // TOML compares the texts, and `CTRL+S` is `ctrl+s`.
+            if !seen.insert(shortcut.clone()) {
+                let problem = self.problem(key, format!("`{name}` is there twice"));
+                self.errors.push(problem);
+                continue;
+            }
+            let command = (!command.is_empty()).then(|| command.to_string());
+            keys.insert(shortcut, command);
         }
     }
 

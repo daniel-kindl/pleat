@@ -62,6 +62,7 @@ fn the_golden_blob_reads_back_with_every_field() {
             commands: vec![Command {
                 id: "example.upper.run".to_owned(),
                 title: "Upper case selection".to_owned(),
+                shortcut: None,
             }],
             services: Vec::new(),
         })

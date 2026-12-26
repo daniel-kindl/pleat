@@ -51,12 +51,15 @@ pub struct Command {
     pub id: String,
     /// What the user sees.
     pub title: String,
+    /// The shortcut that the plugin proposes when it registers the command, as
+    /// it wrote it.
+    pub shortcut: Option<String>,
 }
 
 impl Command {
     /// The bytes of its texts.
-    pub(crate) const fn size(&self) -> usize {
-        self.id.len() + self.title.len()
+    pub(crate) fn size(&self) -> usize {
+        self.id.len() + self.title.len() + self.shortcut.as_ref().map_or(0, String::len)
     }
 }
 
@@ -459,7 +462,11 @@ fn contributions(plugin: &str, object: Object) -> Result<(Vec<Command>, Vec<Serv
             let id = own_identifier(plugin, fields.string("id")?)?;
             let title = fields.string("title")?;
             fields.end()?;
-            Ok(Command { id, title })
+            Ok(Command {
+                id,
+                title,
+                shortcut: None,
+            })
         })
         .collect::<Result<_, _>>()?;
     let services = objects("services", fields.optional("services"))?

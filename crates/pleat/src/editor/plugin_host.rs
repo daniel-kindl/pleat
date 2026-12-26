@@ -172,7 +172,7 @@ impl Editor {
             self.text_changed(window, cx);
         }
         self.sync_panel(window, cx);
-        self.sync_palette(cx);
+        self.sync_proposals(cx);
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| {
