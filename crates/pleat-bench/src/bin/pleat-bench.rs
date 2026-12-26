@@ -17,7 +17,8 @@ usage: pleat-bench --app <program> [options]
 
   --out <file>             report path (default target/bench/report.json)
   --fixtures <dir>         fixtures and manifest (default target/fixtures)
-  --only <groups>          comma-separated: size,startup,idle,keystrokes,scroll,open
+  --only <groups>          comma-separated: size,startup,idle,keystrokes,render,
+                           scroll,open
   --evict <method>         vmtouch | none | command (default: vmtouch on Linux)
   --evict-command <line>   shell command run before each cold run (implies --evict command)
   --distribution <dir>     extracted distribution, for the distribution size
