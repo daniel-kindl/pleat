@@ -5,7 +5,7 @@ use std::fmt;
 use pleat_plugin_api::Refusal;
 
 use crate::running::MAX_EVENT_CALLS;
-use crate::{DependencyProblem, Distrust, Limit};
+use crate::{DependencyProblem, Distrust, FilePattern, Limit};
 
 /// What the user reads about a plugin in quarantine.
 const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
@@ -167,6 +167,16 @@ pub enum Problem {
     /// It published this event, but too many followed from one action, so
     /// Pleat dropped this one and the ones after it.
     TooManyEvents(String),
+    /// Pleat does not use its file type for some files, because one of another
+    /// plugin is for the same ones and comes first. Said once for each pattern.
+    FileType {
+        /// The file type.
+        id: String,
+        /// Which files.
+        pattern: FilePattern,
+        /// The file type that Pleat uses.
+        used: String,
+    },
     /// It uses a host request that a later plugin API will not have. Said
     /// once each time the plugin starts.
     Deprecated {
@@ -216,6 +226,12 @@ impl fmt::Display for Problem {
                 formatter,
                 "Pleat dropped the event {name:?} and the ones after it: more than \
                  {MAX_EVENT_CALLS} event calls followed from one action"
+            ),
+            Self::FileType { id, pattern, used } => write!(
+                formatter,
+                "Pleat does not use its file type {id:?} for {:?}: {used:?} of another \
+                 plugin is for the same files",
+                pattern.to_string()
             ),
             Self::Deprecated {
                 request,

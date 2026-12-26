@@ -97,6 +97,34 @@ impl Highlighter {
     }
 }
 
+/// A file type that the plugin registers: which files have a language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileType {
+    /// Its identifier.
+    pub id: String,
+    /// What the user sees.
+    pub title: String,
+    /// The language of the files.
+    pub language: String,
+    /// The ends of their names after a dot, without regard to ASCII case.
+    pub extensions: Vec<String>,
+    /// Their whole names.
+    pub names: Vec<String>,
+}
+
+impl FileType {
+    /// The bytes of its texts and of the lists, whose texts may be short.
+    pub(crate) fn size(&self) -> usize {
+        let lists = self.extensions.iter().chain(&self.names);
+        self.id.len()
+            + self.title.len()
+            + self.language.len()
+            + lists
+                .map(|text| size_of::<String>() + text.len())
+                .sum::<usize>()
+    }
+}
+
 /// A service that the plugin provides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -291,7 +319,7 @@ fn check_versions(manifest: &Object, host: &Api) -> Result<(), Refusal> {
     };
     let Some((text, version)) = api else {
         return Err(bad(
-            "`api` of the manifest is not a version such as \"0.1\"".to_owned(),
+            "`api` of the manifest is not a version such as \"0.2\"".to_owned(),
         ));
     };
     if !host.runs(version) {

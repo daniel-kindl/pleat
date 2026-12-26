@@ -1,12 +1,13 @@
 //! What a call registers with the `register` request (section 11.3).
 
-use pleat_plugin_api::{MAX_STYLES, Refusal, Status};
+use pleat_plugin_api::{MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_STYLES, Refusal, Status};
 
 use super::messages::no_host;
 use super::transaction::owned;
 use super::{Answer, Call, Transaction, utf8};
 use crate::manifest::{
-    Command, Fields, Highlighter, Transform, bad, identifier, own_identifier, strings, version,
+    Command, Fields, FileType, Highlighter, Transform, bad, identifier, own_identifier, strings,
+    version,
 };
 use crate::surfaces::{OwnSurface, Surface, SurfaceKind};
 use crate::{Service, json, next};
@@ -17,7 +18,7 @@ impl Call {
         let point = fields.string("point")?;
         let capabilities: &[&str] = match point.as_str() {
             "command" => &["commands.register"],
-            "highlighter" => &["document.read"],
+            "highlighter" | "file_type" => &["document.read"],
             "transform" => &["document.read", "document.edit"],
             "panel" | "surface" => &["ui.render"],
             "service" => &["services.provide"],
@@ -26,7 +27,7 @@ impl Call {
         for capability in capabilities {
             self.grant(capability)?;
         }
-        // The other extension points come with a later API.
+        // The points that this version of the API still reserves, too.
         if capabilities.is_empty() {
             return Err(Refusal::new(
                 Status::Unsupported,
@@ -56,6 +57,9 @@ impl Call {
             _ => None,
         } {
             return self.register_surface(kind, id, title, fields);
+        }
+        if point == "file_type" {
+            return self.register_file_type(id, title, fields);
         }
         if point == "transform" {
             fields.end()?;
@@ -124,6 +128,32 @@ impl Call {
         Ok(b"{}".to_vec())
     }
 
+    fn register_file_type(
+        &mut self,
+        id: String,
+        title: String,
+        mut fields: Fields,
+    ) -> Answer<Vec<u8>> {
+        let language = identifier(fields.string("language")?)?;
+        let mut patterns = |key: &str| match fields.optional(key) {
+            None => Ok(Vec::new()),
+            Some(value) => strings(key, value),
+        };
+        let file_type = FileType {
+            id,
+            title,
+            language,
+            extensions: patterns("extensions")?,
+            names: patterns("names")?,
+        };
+        fields.end()?;
+        check_patterns(&file_type)?;
+        self.check_new(&file_type.id)?;
+        self.own_size = self.kept(file_type.size())?;
+        self.transaction.file_types.push((self.plugin, file_type));
+        Ok(b"{}".to_vec())
+    }
+
     fn register_service(&mut self, service: Service) -> Answer<Vec<u8>> {
         self.check_new(&service.id)?;
         self.own_size = self.kept(service.id.len())?;
@@ -138,6 +168,7 @@ impl Call {
             + self.transaction.commands.len()
             + self.transaction.transforms.len()
             + self.transaction.highlighters.len()
+            + self.transaction.file_types.len()
             + self.transaction.surfaces.len()
             + self.transaction.services.len();
         self.charge(count as u64)?;
@@ -145,6 +176,7 @@ impl Call {
             commands,
             transforms,
             highlighters,
+            file_types,
             surfaces,
             services,
             ..
@@ -154,6 +186,7 @@ impl Call {
             .chain(owned(commands).map(|command| &command.id))
             .chain(owned(transforms).map(|transform| &transform.id))
             .chain(owned(highlighters).map(|highlighter| &highlighter.id))
+            .chain(owned(file_types).map(|file_type| &file_type.id))
             .chain(owned(surfaces).map(|surface| &surface.id))
             .chain(self.services.iter().map(|service| &service.id))
             .chain(owned(services).map(|service| &service.id));
@@ -175,4 +208,46 @@ fn check_styles(styles: &[String]) -> Answer<()> {
         Status::LimitExceeded,
         format!("there are more than {MAX_STYLES} styles"),
     ))
+}
+
+/// Checks the extensions and names of a file type (sections 6 and 11.3).
+fn check_patterns(file_type: &FileType) -> Answer<()> {
+    let FileType {
+        extensions, names, ..
+    } = file_type;
+    if extensions.is_empty() && names.is_empty() {
+        return Err(Refusal::new(
+            Status::InvalidArgument,
+            "a file type needs an extension or a name".to_owned(),
+        ));
+    }
+    if extensions.len().max(names.len()) > MAX_FILE_PATTERNS {
+        return Err(Refusal::new(
+            Status::LimitExceeded,
+            format!("there are more than {MAX_FILE_PATTERNS} extensions or names"),
+        ));
+    }
+    for text in extensions.iter().chain(names) {
+        if text.len() > MAX_FILE_PATTERN_LENGTH {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("an extension or name is longer than {MAX_FILE_PATTERN_LENGTH} bytes"),
+            ));
+        }
+        // The JSON reader refused U+0000.
+        if text.is_empty() || text.contains(['/', '\\']) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                format!("{text:?} is no extension or name of a file"),
+            ));
+        }
+    }
+    let dotted = |text: &&String| text.starts_with('.') || text.ends_with('.');
+    if let Some(extension) = extensions.iter().find(dotted) {
+        return Err(Refusal::new(
+            Status::InvalidArgument,
+            format!("the extension {extension:?} has a dot at its start or end"),
+        ));
+    }
+    Ok(())
 }

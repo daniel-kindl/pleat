@@ -19,7 +19,7 @@ pub use status::{Refusal, Status};
 /// The ABI version.
 pub const ABI_VERSION: u16 = 1;
 /// The plugin API version, major and minor.
-pub const API_VERSION: (u64, u64) = (0, 1);
+pub const API_VERSION: (u64, u64) = (0, 2);
 
 /// The default limit of a message, in bytes (section 6).
 pub const MESSAGE_LIMIT: usize = 1_000_000;
@@ -35,6 +35,10 @@ pub const MAX_BATCH_COUNT: usize = 4_096;
 pub const MAX_EDIT_ENTRIES: usize = 4_096;
 /// The most styles that a highlighter, a panel or a surface registers.
 pub const MAX_STYLES: usize = 256;
+/// The most extensions, and the most file names, of one file type.
+pub const MAX_FILE_PATTERNS: usize = 256;
+/// The most bytes of one of them.
+pub const MAX_FILE_PATTERN_LENGTH: usize = 128;
 /// The most nodes in one render tree.
 pub const MAX_RENDER_NODES: usize = 65_536;
 
@@ -78,4 +82,26 @@ pub mod invoke {
     pub const TRANSFORM: u32 = 5;
     /// Renders a panel or a surface.
     pub const RENDER: u32 = 6;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_STYLES};
+
+    /// The C header has the same versions and limits.
+    #[test]
+    fn the_header_agrees() {
+        let header = include_str!("../../../include/pleat_abi.h");
+        for (name, value) in [
+            ("ABI_VERSION", u64::from(ABI_VERSION)),
+            ("API_VERSION_MAJOR", API_VERSION.0),
+            ("API_VERSION_MINOR", API_VERSION.1),
+            ("MAX_STYLES", MAX_STYLES as u64),
+            ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
+            ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
+        ] {
+            let line = format!("#define PLEAT_{name} {value}u");
+            assert!(header.lines().any(|found| found == line), "{line}");
+        }
+    }
 }

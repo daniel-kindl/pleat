@@ -34,6 +34,7 @@ fn plugin(id: &str, types: &[(&str, &str, &str)], triggers: &str) -> Vec<u8> {
         let request = code.request(REGISTER, &input(id, language, rest));
         code.activate += &request;
     }
+    code.data = code.data.replace(UPPER, id);
     code.build(id)
 }
 
@@ -338,7 +339,8 @@ fn a_registration_of_a_file_type_follows_the_document() {
             (of(""), invalid),
             (of("a/b"), invalid),
             (of("a\\\\b"), invalid),
-            (of("a\\u0000"), invalid),
+            // Refused by the general rules for strings (11.1).
+            (of("a\\u0000"), json),
         ]);
     }
     for (input, status) in cases {

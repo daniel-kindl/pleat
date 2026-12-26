@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use super::{Digest, Distrust, Policy, Publisher};
 use crate::tests::lifecycle::dependent;
 use crate::tests::{abc, named, sample, sample_grants};
+use crate::versions::Api;
 use crate::{
     DependencyProblem, Diagnostic, Limits, Mode, PluginError, PluginFile, PluginHost, Problem,
     Quarantine, Settings, Trigger, Unavailable,
@@ -15,6 +16,12 @@ const FORGED_SIGNATURE: &str = include_str!("fixtures/forged.minisig");
 const LEGACY_SIGNATURE: &str = include_str!("fixtures/legacy.minisig");
 const PUBLISHER: &str = "RWTgESwh+bpeMCSVbmnG9OVBfxvu1F/Lu15f2ooi6dmiXcKQ8qA27D3Y";
 const OTHER: &str = "RWS2g9U0bj0jde6fG17rBJ3vW0fBZW0Jb9tpA3mxaieen8ZVXUMPPKBv";
+
+/// The plugin API of the signed plugin, whose bytes cannot follow Pleat's.
+static SIGNED_API: Api = Api {
+    version: (0, 1),
+    deprecations: &[],
+};
 
 /// The signed plugin, `example.signed`, which starts on the language
 /// `signed`.
@@ -172,13 +179,15 @@ fn file(name: &str, bytes: Vec<u8>, signature: Option<&str>) -> PluginFile {
 /// Every plugin is eager, so an untrusted one would start with the host.
 fn eager(files: Vec<PluginFile>, policy: &Policy, digest: Option<Digest>) -> PluginHost {
     let mode = Mode::Eager;
-    let mut host = PluginHost::new(files, policy, &Quarantine::default(), |_| Settings {
+    let settings = |_: &str| Settings {
         mode,
         digest,
         native_trusted: false,
         limits: Limits::default(),
         grants: sample_grants(),
-    });
+    };
+    let quarantine = Quarantine::default();
+    let mut host = PluginHost::with_api(files, policy, &quarantine, settings, &SIGNED_API);
     host.start(&mut pleat_kernel::Buffer::default());
     host
 }

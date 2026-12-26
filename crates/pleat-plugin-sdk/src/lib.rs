@@ -35,7 +35,7 @@
 //!   "id": "example.hello",
 //!   "name": "Hello",
 //!   "version": "0.1.0",
-//!   "api": "0.1",
+//!   "api": "0.2",
 //!   "abi": 1,
 //!   "kind": "wasm",
 //!   "capabilities": ["document.edit", "commands.register"],
@@ -51,12 +51,12 @@
 //!
 //! # Extension points
 //!
-//! Plugin API 0.1 has commands with an optional shortcut, highlighters, text
-//! transforms, panels, surfaces, services and events. Each has a method of
+//! Plugin API 0.2 has commands with an optional shortcut, highlighters, text
+//! transforms, file types, panels, surfaces, services and events. Each has a method of
 //! [`Host`], and what the plugin has to answer is a method of [`Plugin`].
 //!
-//! Not available yet: jobs, settings, themes, source, preview and split
-//! renderers, file types and workspace providers. Not planned for the first
+//! Not available yet: jobs, settings, themes, preview and split
+//! renderers, and workspace providers. Not planned for the first
 //! release: rendered editing inside the text.
 //!
 //! # Panics
@@ -75,7 +75,7 @@ mod json;
 mod message;
 mod tree;
 
-pub use host::{Host, Level, Service, Text, View};
+pub use host::{FileType, Host, Level, Service, Text, View};
 pub use message::{Event, Reason, Render, ServiceCall};
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,

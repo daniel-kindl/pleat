@@ -1,5 +1,6 @@
 //! What the plugins offer to the user: commands, text transforms and
-//! highlighters (R-016). Panels and surfaces are in `surfaces.rs`.
+//! highlighters (R-016). File types are in `file_types.rs`, panels and surfaces
+//! in `surfaces.rs`.
 
 use std::ops::Range;
 

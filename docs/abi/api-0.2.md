@@ -1,30 +1,31 @@
-# Proposal: plugin API 0.2
+# Plugin API 0.2
 
-Status: PROPOSED. Nothing here is in force until the owner approves it. Then the
-slices of plan increment 11f move it into [v1.md](v1.md), each with its code.
+Status: approved by the owner on 2026-12-26, with the four decisions as
+proposed. A part is in force once a slice of plan increment 11f has moved it into
+[v1.md](v1.md), with its code. Done: the version and `file_type` (11f1).
 
 Plugin API 0.2 adds the four extension points of R-016 that API 0.1 only
 reserves: `file_type`, `renderer`, `theme` and `workspace_provider`. No record
 layout, magic number or function table changes, so the ABI version stays 1. The
 section numbers are those of v1.md.
 
-## Decisions for the owner
+## Decisions of the owner
 
 1. **Source renderers.** R-016 names "source/preview/split renderers". Proposed:
    the source mode is always Pleat's own text view, styled by a `highlighter`,
    which API 0.1 has. A `renderer` gives the preview and split modes. A plugin
    that draws the editable text itself would be the inline rendering that R-016
    leaves for later.
-2. **File-type handlers.** Proposed: a handler says which language a file has,
+2. **File-type handlers.** a handler says which language a file has,
    by its name. The language then selects the highlighter and the renderer. It
    does not read or convert the file, because the text of the document is
    authoritative (R-033).
-3. **Roots of a workspace.** Proposed: a directory that a provider names is only
+3. **Roots of a workspace.** a directory that a provider names is only
    a text until the user confirms it, and it never gives the plugin access.
    Otherwise a plugin with `workspace.read` could name `/` and read everything,
    and one without any access could make Pleat contact a server by naming a
    network path.
-4. **Long documents in a preview.** Proposed: in 0.2, a renderer always shows the
+4. **Long documents in a preview.** in 0.2, a renderer always shows the
    whole document in one tree, so a document whose tree is over the limits has no
    preview, only a message. Showing a part needs a way to say which part of the
    text is visible beside a tree of another height, which is close to the source
@@ -45,7 +46,6 @@ until its slice is merged, a point returns `PLEAT_ERR_UNSUPPORTED`.
 | Limit | Value |
 | --- | --- |
 | Tokens in one theme | 1,024 |
-| Extensions, and file names, in one file type | 256 each |
 | Languages of one renderer | 256 |
 | Workspaces in one list | 4,096 |
 | Roots of one workspace | 256 |
@@ -54,7 +54,6 @@ until its slice is merged, a point returns `PLEAT_ERR_UNSUPPORTED`.
 
 | `point` | Capability | Further keys |
 | --- | --- | --- |
-| `file_type` | `document.read` | `title` (string), `language` (identifier), `extensions` (optional array of strings), `names` (optional array of strings) |
 | `renderer` | `document.read` and `ui.render` | `title` (string), `languages` (array of language identifiers), `modes` (array of `"preview"` and `"split"`), `styles` (array of theme token names, at most 256) |
 | `theme` | `ui.render` | `title` (string), `appearance` (`"light"` or `"dark"`), `tokens` (object of token names and colors) |
 | `workspace_provider` | `workspace.read` and `workspace.write` | `title` (string) |
@@ -64,20 +63,7 @@ the plugin's own, and a second registration of it fails.
 
 ### `file_type`
 
-```json
-{"point": "file_type", "id": "example.md.file", "title": "Markdown",
- "language": "markdown", "extensions": ["md", "markdown"], "names": ["README"]}
-```
-
-- At least one extension or name is required. Each has 1 to 128 bytes and no
-  `/`, `\` or U+0000. An extension has no dot at its start or end.
-- A name matches the whole file name exactly. An extension matches the end of
-  the file name after a dot, without regard to ASCII case: `d.ts` matches
-  `a.d.ts` and `A.D.TS`.
-- Before Pleat selects a file type, it starts each lazy plugin whose
-  `on_extension` has an extension that matches the file name by the same rule,
-  and waits until its `activate` has returned. For `a.D.TS`, those are `d.ts` and
-  `ts`. So a lazy plugin and an eager one give the same language.
+In [v1.md](v1.md), section 11.3.
 
 ### `renderer`
 
@@ -108,13 +94,7 @@ the plugin's own, and a second registration of it fails.
 
 ### More than one candidate
 
-Several file types can match a file. The first rule that leaves one decides:
-
-1. The user's configuration.
-2. A name wins over an extension.
-3. A longer extension wins over a shorter one.
-4. Pleat's own file type wins over a plugin's.
-5. The lowest identifier of a plugin, then of the contribution, in byte order.
+The rules for file types are in [v1.md](v1.md), section 11.3.
 
 For a renderer, only those count that have the language and the requested mode.
 Then rules 1, 4 and 5 decide. If rule 5 has to decide between two plugins, Pleat
@@ -199,7 +179,7 @@ action:
 
 ## Header and SDK
 
-`pleat_abi.h` gets `PLEAT_API_VERSION_MINOR` 2 and `PLEAT_INVOKE_WORKSPACE` 8.
+`pleat_abi.h` gets `PLEAT_INVOKE_WORKSPACE` 8.
 The SDK for Rust gets a method of `Host` for each point and the method
 `workspace` of the trait `Plugin`. `Render` gets the renderer, the mode and the
 language of a view.

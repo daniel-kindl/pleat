@@ -8,7 +8,7 @@ checks both before it loads any of the plugin's code.
 
 | Pleat | Plugin API | Plugin ABI | Release |
 | --- | --- | --- | --- |
-| 0.0.0 | 0.1 | 1 | not released |
+| 0.0.0 | 0.2 | 1 | not released |
 
 A plugin runs if its ABI version is the same and its API version fits:
 

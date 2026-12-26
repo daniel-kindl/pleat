@@ -19,10 +19,10 @@ use pleat_plugin_api::{
 
 use crate::grants::Grants;
 use crate::limits::Limit;
-use crate::manifest::{Command, Highlighter, Manifest, Transform};
+use crate::manifest::{Command, FileType, Highlighter, Manifest, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{PluginHost, Service};
+use crate::{Active, PluginHost, Service};
 
 use transaction::own;
 
@@ -121,6 +121,7 @@ impl Call {
                 commands: Vec::new(),
                 transforms: Vec::new(),
                 highlighters: Vec::new(),
+                file_types: Vec::new(),
                 surfaces: Vec::new(),
                 trees: Vec::new(),
                 services: Vec::new(),
@@ -162,24 +163,26 @@ impl Call {
         self
     }
 
-    /// The same call of a plugin that has registered these commands,
-    /// transforms, highlighters, surfaces and services and subscribed to these
-    /// events.
-    /// All of them together, with the ones staged, take no more room than one
+    /// The same call of a plugin that has registered and subscribed to what
+    /// `active` holds.
+    /// All of it together, with what is staged, takes no more room than one
     /// message.
-    pub fn with_own(
-        mut self,
-        commands: &[Command],
-        transforms: &[Transform],
-        highlighters: &[Highlighter],
-        surfaces: &[Surface],
-        services: &[Service],
-        subscriptions: &[String],
-    ) -> Self {
+    pub fn with_own(mut self, active: &Active) -> Self {
+        let Active {
+            commands,
+            transforms,
+            highlighters,
+            file_types,
+            surfaces,
+            services,
+            subscriptions,
+            ..
+        } = active;
         let Transaction {
             commands: new_commands,
             transforms: new_transforms,
             highlighters: new_highlighters,
+            file_types: new_file_types,
             surfaces: new_surfaces,
             trees,
             services: new_services,
@@ -191,6 +194,7 @@ impl Call {
         let highlighters = highlighters
             .iter()
             .chain(own(self.plugin, new_highlighters));
+        let file_types = file_types.iter().chain(own(self.plugin, new_file_types));
         let surfaces = surfaces.iter().chain(own(self.plugin, new_surfaces));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
@@ -199,6 +203,7 @@ impl Call {
         self.own_size = commands.map(Command::size).sum::<usize>()
             + transforms.map(Transform::size).sum::<usize>()
             + highlighters.map(Highlighter::size).sum::<usize>()
+            + file_types.map(FileType::size).sum::<usize>()
             + surfaces.clone().map(Surface::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();
@@ -492,7 +497,7 @@ impl Call {
                 self.grant("services.call")?;
                 self.service_call(input)
             }
-            // The other kinds of API 0.1 come with plan increment 12.
+            // The other kinds of API 0.2 come with plan increment 12.
             _ => {
                 if let Some(capability) = capability(kind) {
                     self.grant(capability)?;
