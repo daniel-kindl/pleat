@@ -104,14 +104,16 @@ impl Current {
     /// Takes the themes that the plugins of `window` have now, and says
     /// whether they are news.
     fn offer(&mut self, window: EntityId, themes: Vec<(String, Theme)>) -> bool {
-        let before = if themes.is_empty() {
-            self.offers.remove(&window)
-        } else if self.offers.get(&window) == Some(&themes) {
+        let before = self.offers.get(&window);
+        if before.map_or(themes.is_empty(), |before| *before == themes) {
             return false;
+        }
+        if themes.is_empty() {
+            self.offers.remove(&window);
         } else {
-            self.offers.insert(window, themes.clone())
-        };
-        if before.unwrap_or_default() == themes || self.held != Some(Held::Missing) {
+            self.offers.insert(window, themes);
+        }
+        if self.held != Some(Held::Missing) {
             return false;
         }
         self.take_offer();
