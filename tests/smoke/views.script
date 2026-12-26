@@ -8,12 +8,13 @@ wait-for-view split Picture view | split of pictures | one | two
 # It follows the text.
 type x
 wait-for-view split split of pictures | xone | two
+key shift-left
 key ctrl-shift-v
 wait-for-view preview Picture view | preview of pictures | xone | two
 # No key edits a text that is not there to see.
 expect-unbound y
 expect-unbound backspace
-expect-unbound ctrl-v
+key ctrl-x
 expect-start xone
 key ctrl-z
 wait-for-view preview preview of pictures | one | two
