@@ -95,15 +95,17 @@ impl Followed {
     /// Calls `registered` after each watch began, for the tests.
     fn begin_with(&mut self, mut registered: impl FnMut()) {
         // Again if a folder or a link came before the watch began: nothing
-        // would say so. Not without end: the next look tries again.
+        // would say so. Not without end: then Pleat looks by itself, and the
+        // next look tries again.
         for _ in 0..3 {
             self.watched = self.reachable();
             self.watch();
             registered();
             if self.is_current() {
-                break;
+                return;
             }
         }
+        self.misses = true;
     }
 
     /// Whether the way to the files is as it was when the watch began.
@@ -278,6 +280,19 @@ mod tests {
         followed.begin_with(|| {
             symlink("../elsewhere/a.toml", &file).ok();
         });
+        assert!(followed.misses);
+        // One that comes and goes until the last try, and then is there.
+        fs::remove_file(&file)?;
+        let mut tries = 0;
+        followed.begin_with(|| {
+            tries += 1;
+            if file.is_symlink() {
+                fs::remove_file(&file).ok();
+            } else {
+                symlink("../elsewhere/a.toml", &file).ok();
+            }
+        });
+        assert_eq!(tries, 3);
         assert!(followed.misses);
         fs::remove_dir_all(root)
     }
