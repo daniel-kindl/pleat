@@ -133,8 +133,9 @@ mod tests {
     fn each_load_after_the_first_gets_a_new_copy_beside_the_file() {
         let folder = folder("copies");
         let file = folder.join("a.dll");
-        write(&file, b"on disk");
+        write(&file, b"checked");
         assert_eq!(own(&file), file);
+        write(&file, b"on disk");
         let copies = [own(&file), own(&file)];
         assert_ne!(copies[0], copies[1]);
         for copy in &copies {
@@ -144,6 +145,7 @@ mod tests {
         }
         assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"on disk"[..]));
         // Another library starts with its own file.
+        write(&folder.join("b.dll"), b"checked");
         assert_eq!(own(&folder.join("b.dll")), folder.join("b.dll"));
         assert!(copies.iter().all(|copy| copy.exists()));
         let _ = fs::remove_dir_all(folder);
@@ -225,10 +227,30 @@ mod tests {
         let _ = fs::remove_dir_all(folder);
     }
 
+    /// It loads what was checked, whatever happened to its file (R-027).
+    #[test]
+    fn a_library_whose_file_changed_or_went_gets_a_copy() {
+        let folder = folder("changed");
+        let there = folder.canonicalize().unwrap_or_default();
+        let (changed, gone) = (folder.join("a.dll"), folder.join("b.dll"));
+        write(&changed, b"on disk");
+        for file in [changed, gone] {
+            let resolved = resolved(&file).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(resolved, there.join(file.file_name().unwrap_or_default()));
+            let copy = own(&resolved);
+            assert_ne!(copy, resolved);
+            assert_eq!(copy.parent(), Some(there.as_path()));
+            assert_eq!(fs::read(copy).ok().as_deref(), Some(&b"checked"[..]));
+        }
+        assert!(resolved(&folder.join("none").join("a.dll")).is_err());
+        let _ = fs::remove_dir_all(folder);
+    }
+
     #[test]
     fn a_copy_that_cannot_be_written_is_an_error() {
         let folder = folder("gone");
         let file = folder.join("a.dll");
+        write(&file, b"checked");
         assert_eq!(own(&file), file);
         let _ = fs::remove_dir_all(folder);
         assert!(own_file(&file, b"checked").is_err());

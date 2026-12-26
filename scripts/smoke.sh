@@ -828,7 +828,7 @@ replace_plugin() {
   rm "$file"
   mv "$file.old" "$file"
 }
-launches=replace_plugin plugin=$native trusted=true run_case plugin-replaced "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt" "$here/../tests/smoke/plugin-replaced.script"
+mode=eager launches=replace_plugin plugin=$native trusted=true run_case plugin-replaced "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt" "$here/../tests/smoke/plugin-replaced.script"
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
   status=0

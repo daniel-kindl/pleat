@@ -15,7 +15,8 @@ key f5
 expect-start ABC
 signal another window
 wait-for-windows 2
-# No warning about the new file comes before it.
+# The plugin starts with the window: a warning that it does not, or one about the
+# new file, would come before this.
 wait-for-other-status UTF-8  ·  Restart Pleat to use the new files in `plugins`: uppercase.
 signal back
 wait 1000

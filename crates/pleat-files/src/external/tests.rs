@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units};
+use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units, holds};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -119,9 +119,10 @@ fn one_watch_follows_several_files() -> io::Result<()> {
         fs::write(file, "one")?;
     }
     let (sender, hints) = mpsc::channel();
-    let watch = FileWatch::of_all(&files, move || {
+    let (watch, failed) = FileWatch::of_all(&files, move || {
         sender.send(()).ok();
     })?;
+    assert!(failed.is_empty(), "{failed:?}");
     for file in &files {
         std::thread::sleep(Duration::from_millis(100));
         while hints.try_recv().is_ok() {}
@@ -146,6 +147,40 @@ fn another_file_in_the_folder_gives_no_hint() -> io::Result<()> {
     })?;
     fs::write(root.join("other.txt"), "not it")?;
     assert!(hints.recv_timeout(Duration::from_millis(500)).is_err());
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_file_holds_only_the_same_bytes() -> io::Result<()> {
+    let root = folder("holds")?;
+    let file = root.join("a.txt");
+    assert!(!holds(&file, b""));
+    fs::write(&file, "one")?;
+    assert!(holds(&file, b"one"));
+    for other in ["on", "ona", "one1", ""] {
+        assert!(!holds(&file, other.as_bytes()), "{other}");
+    }
+    assert!(!holds(&root, b""));
+    fs::remove_dir_all(root)
+}
+
+/// One folder that cannot be watched says so, and the others are.
+#[test]
+fn a_missing_folder_does_not_end_the_watch_of_the_others() -> io::Result<()> {
+    let root = folder("watch-missing")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "one")?;
+    let paths = [root.join("none").join("b.txt"), file.clone()];
+    let (sender, hints) = mpsc::channel();
+    let (watch, failed) = FileWatch::of_all(&paths, move || {
+        sender.send(()).ok();
+    })?;
+    let failed: Vec<_> = failed.into_iter().map(|(folder, _)| folder).collect();
+    assert_eq!(failed, [root.join("none")]);
+    fs::write(&file, "two")?;
+    assert!(hints.recv_timeout(Duration::from_secs(5)).is_ok());
+    assert!(FileWatch::new(&paths[0], || ()).is_err());
     drop(watch);
     fs::remove_dir_all(root)
 }

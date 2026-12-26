@@ -231,7 +231,9 @@ mod tests {
         assert_eq!(files[0].signature.as_deref(), Some(&b"a.wasm.minisig"[..]));
         assert_eq!(files[1].signature, None);
         assert_eq!(problems.len(), 1);
-        assert!(problems[0].contains("d.wasm"), "{problems:?}");
+        let (named, advice) = ("d.wasm", "; restart Pleat to try again");
+        assert!(problems[0].contains(named), "{problems:?}");
+        assert!(problems[0].ends_with(advice), "{problems:?}");
         Ok(())
     }
 

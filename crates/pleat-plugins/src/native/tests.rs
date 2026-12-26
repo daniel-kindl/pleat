@@ -878,8 +878,8 @@ fn a_library_loads_only_when_it_is_trusted_as_native_code() {
     assert!(take(&sentinel));
 }
 
-/// The file changes after the check and before the plugin starts. Linux
-/// loads the checked bytes, and Windows refuses the file.
+/// The file changes after the check and before the plugin starts: the checked
+/// bytes load.
 #[test]
 fn a_library_that_changes_after_the_check_does_not_load() {
     let sentinel = folder().join(format!("changed-{}", std::process::id()));
@@ -888,14 +888,8 @@ fn a_library_that_changes_after_the_check_does_not_load() {
     let mut buffer = abc();
     let result = host.run_command(RUN, &mut buffer);
     assert!(!take(&sentinel));
-    if cfg!(windows) {
-        let message = "the library changed on disk after Pleat checked it: restart Pleat";
-        assert_eq!(result, Err(PluginError::Load(message.to_owned())));
-        assert_eq!(buffer.text(), "abc");
-    } else {
-        assert_eq!(result, Ok(()));
-        assert_eq!(buffer.text(), "ABC");
-    }
+    assert_eq!(result, Ok(()));
+    assert_eq!(buffer.text(), "ABC");
 }
 
 /// A file that passes every check of the manifest and is no whole library.
