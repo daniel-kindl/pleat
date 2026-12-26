@@ -12,6 +12,8 @@ use pleat_files::external::FileWatch;
 const SETTLE: Duration = Duration::from_millis(100);
 /// But not later than this many times [`SETTLE`] after the first change.
 const LONGEST_SETTLE: usize = 5;
+/// How often Pleat looks at files of which it cannot watch every one.
+const UNWATCHED: Duration = Duration::from_secs(5);
 
 /// Calls `look` on a background thread now and after each change of a file in
 /// `paths`, and `tell` with what it found, as long as the app runs.
@@ -24,19 +26,30 @@ pub fn follow<T: Send + 'static>(
     let (sender, hints) = async_channel::bounded::<()>(1);
     // A file may have changed since Pleat read it at the start.
     sender.try_send(()).ok();
+    let due = sender.clone();
     let watch = FileWatch::of_all(paths, move || {
         // Full: a look is due already.
-        sender.try_send(()).ok();
+        due.try_send(()).ok();
     });
-    let watch = match watch {
-        Ok(watch) => watch,
+    let (watch, failed) = match watch {
+        Ok((watch, failed)) => (Some(watch), failed),
         Err(error) => {
-            for path in paths {
-                eprintln!("pleat: cannot watch {}: {error}", path.display());
-            }
-            return;
+            let first = paths.first().cloned().unwrap_or_default();
+            (None, vec![(first, error)])
         }
     };
+    for (path, error) in &failed {
+        eprintln!("pleat: cannot watch {}: {error}", path.display());
+    }
+    if !failed.is_empty() {
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(UNWATCHED).await;
+                sender.try_send(()).ok();
+            }
+        })
+        .detach();
+    }
     let look = Arc::new(look);
     cx.spawn(async move |cx| {
         let _watch = watch;

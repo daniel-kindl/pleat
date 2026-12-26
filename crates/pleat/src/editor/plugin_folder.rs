@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gpui::{App, Global};
 use pleat_config::Settings;
+use pleat_files::external::{holds, opens};
 use pleat_plugins::{Mode, PluginFile, PluginHost, Quarantine};
 
 /// Names another folder: see [`crate::data::installed`].
@@ -75,8 +76,12 @@ pub fn notice(cx: &App) -> Option<String> {
 /// The names of the plugins whose file or signature is not as it was read.
 fn changed(files: &[PluginFile]) -> Vec<String> {
     let is_as_before = |file: &&PluginFile| {
-        fs::read(&file.path).is_ok_and(|bytes| bytes == file.bytes)
-            && fs::read(signature(&file.path)).ok() == file.signature
+        let signed = signature(&file.path);
+        let same = file
+            .signature
+            .as_ref()
+            .map_or_else(|| !opens(&signed), |signature| holds(&signed, signature));
+        same && holds(&file.path, &file.bytes)
     };
     let changed = files.iter().filter(|file| !is_as_before(file));
     changed.map(|file| file.name.clone()).collect()
@@ -131,8 +136,13 @@ pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) ->
 /// files it cannot read. A folder that does not exist has none.
 fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
     let (mut files, mut problems) = (Vec::new(), Vec::new());
-    let failed =
-        |path: &Path, error: &io::Error| format!("cannot read {}: {error}", path.display());
+    let failed = |path: &Path, error: &io::Error| {
+        // Pleat reads them once.
+        format!(
+            "cannot read {}: {error}; restart Pleat to try again",
+            path.display()
+        )
+    };
     let paths = match fs::read_dir(folder).and_then(Iterator::collect::<io::Result<Vec<_>>>) {
         Ok(entries) => entries.iter().map(fs::DirEntry::path).collect(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -144,7 +154,7 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
     let mut paths: Vec<PathBuf> = paths.into_iter().filter(|path| is_plugin(path)).collect();
     paths.sort();
     for path in paths {
-        let bytes = match fs::read(&path) {
+        let bytes = match read_file(&path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 problems.push(failed(&path, &error));
@@ -152,7 +162,7 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
             }
         };
         let signed = signature(&path);
-        let signature = match fs::read(&signed) {
+        let signature = match read_file(&signed) {
             Ok(signature) => Some(signature),
             Err(error) => {
                 if error.kind() != io::ErrorKind::NotFound {
@@ -170,6 +180,11 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
         });
     }
     (files, problems)
+}
+
+/// Not of a pipe, which could block.
+fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    pleat_files::external::read(path).map(|(bytes, _)| bytes)
 }
 
 /// Whether the name is one of a WASM module or of a library of this system. The
@@ -231,8 +246,8 @@ mod tests {
         assert_eq!(files[0].signature.as_deref(), Some(&b"a.wasm.minisig"[..]));
         assert_eq!(files[1].signature, None);
         assert_eq!(problems.len(), 1);
-        let (named, advice) = ("d.wasm", "; restart Pleat to try again");
-        assert!(problems[0].contains(named), "{problems:?}");
+        assert!(problems[0].contains("d.wasm"), "{problems:?}");
+        let advice = "; restart Pleat to try again";
         assert!(problems[0].ends_with(advice), "{problems:?}");
         Ok(())
     }

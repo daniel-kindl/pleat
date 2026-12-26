@@ -19,8 +19,23 @@ static USED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 /// The number of the next copy.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+/// The path of `file` without links. A file that is gone has its name in its
+/// folder.
+///
+/// # Errors
+///
+/// The folder is gone too.
+pub fn resolved(file: &Path) -> io::Result<PathBuf> {
+    file.canonicalize().or_else(|error| {
+        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+            return Err(error);
+        };
+        Ok(folder.canonicalize()?.join(name))
+    })
+}
+
 /// The file to load the library `file` from, a path without links: itself
-/// the first time, and then a new copy that holds `checked`. The copy is
+/// the first time, if it still holds `checked`, and else a new copy that does. The copy is
 /// beside the file, where the libraries that it needs are too. Nothing
 /// unloads a library, so a copy stays until a later process removes it.
 ///
@@ -38,7 +53,9 @@ pub fn own_file(file: &Path, checked: &[u8]) -> io::Result<(PathBuf, Option<File
         .insert(file.to_owned());
     if first {
         remove_old_copies(file);
-        return Ok((file.to_owned(), None));
+        if std::fs::read(file).is_ok_and(|bytes| bytes == checked) {
+            return Ok((file.to_owned(), None));
+        }
     }
     loop {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);

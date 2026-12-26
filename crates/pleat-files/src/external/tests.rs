@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units, holds};
+use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units, holds, opens};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -155,13 +155,13 @@ fn another_file_in_the_folder_gives_no_hint() -> io::Result<()> {
 fn a_file_holds_only_the_same_bytes() -> io::Result<()> {
     let root = folder("holds")?;
     let file = root.join("a.txt");
-    assert!(!holds(&file, b""));
+    assert!(!holds(&file, b"") && !opens(&file));
     fs::write(&file, "one")?;
-    assert!(holds(&file, b"one"));
+    assert!(holds(&file, b"one") && opens(&file));
     for other in ["on", "ona", "one1", ""] {
         assert!(!holds(&file, other.as_bytes()), "{other}");
     }
-    assert!(!holds(&root, b""));
+    assert!(!holds(&root, b"") && !opens(&root));
     fs::remove_dir_all(root)
 }
 

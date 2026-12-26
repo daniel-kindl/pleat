@@ -98,6 +98,27 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
     Ok((bytes, Known::Unknown))
 }
 
+/// Whether there is a regular file at `path` that this process may read.
+#[must_use]
+pub fn opens(path: &Path) -> bool {
+    open_regular(path).is_ok()
+}
+
+/// Whether the file at `path` is a regular one that holds `bytes`. Reads no
+/// more than that, whatever is there now.
+#[must_use]
+pub fn holds(path: &Path, bytes: &[u8]) -> bool {
+    use std::io::Read;
+    let most = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let read = || {
+        let mut found = Vec::new();
+        let file = open_regular(path)?;
+        file.take(most.saturating_add(1)).read_to_end(&mut found)?;
+        io::Result::Ok(found)
+    };
+    read().is_ok_and(|found| found == bytes)
+}
+
 /// The one path of the file at `path`, whatever its spelling and the links
 /// to it, to tell whether two paths name one file. What does not exist, the
 /// file or folders above it, keeps its name below the canonical path of the
@@ -267,18 +288,23 @@ impl FileWatch {
     ///
     /// Fails when the folder cannot be watched.
     pub fn new(path: &Path, hint: impl Fn() + Send + 'static) -> io::Result<Self> {
-        Self::of_all(&[path], hint)
+        let (watch, failed) = Self::of_all(&[path], hint)?;
+        failed
+            .into_iter()
+            .next()
+            .map_or(Ok(watch), |(_, error)| Err(error))
     }
 
-    /// [`new`](Self::new) for several files, which need not exist.
+    /// [`new`](Self::new) for several files, which need not exist. With it come
+    /// the folders that it cannot watch, and why.
     ///
     /// # Errors
     ///
-    /// Fails when one of their folders cannot be watched.
+    /// Fails when nothing can be watched.
     pub fn of_all(
         paths: &[impl AsRef<Path>],
         hint: impl Fn() + Send + 'static,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(Self, Vec<(PathBuf, io::Error)>)> {
         let mut folders: Vec<PathBuf> = Vec::new();
         let mut names: Vec<std::ffi::OsString> = Vec::new();
         let paths = paths.iter().map(AsRef::as_ref);
@@ -328,12 +354,13 @@ impl FileWatch {
             Config::default().with_event_kinds(kinds),
         )
         .map_err(io::Error::other)?;
-        for folder in &folders {
-            watcher
-                .watch(folder, RecursiveMode::NonRecursive)
-                .map_err(io::Error::other)?;
+        let mut failed = Vec::new();
+        for folder in folders {
+            if let Err(error) = watcher.watch(&folder, RecursiveMode::NonRecursive) {
+                failed.push((folder, io::Error::other(error)));
+            }
         }
-        Ok(Self { _watcher: watcher })
+        Ok((Self { _watcher: watcher }, failed))
     }
 }
 
