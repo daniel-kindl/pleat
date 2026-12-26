@@ -605,6 +605,17 @@ Not in 12e: the theme of the system, which the spec does not ask for; a window t
 Verification: tests of `pleat-config` and `pleat`; smoke cases that change the theme and its file while Pleat runs; screenshots of both themes.
 Needs OK: none.
 
+#### 12f. Tabs and the document list (R-028, R-047)
+Depends on: 12d, 12e, `DESIGN.md`
+
+- **12f1: tabs.** Tests first, as smoke cases: Ctrl+O and a later launch open a file in a new tab of the window that was used last, but in place of an untitled document without edits; a file that is open has its tab shown, in whichever window it is, so one path keeps one buffer; Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous tab; text, undo history, caret, scroll position, recovery and the watch of the file stay with each document while another tab shows; Ctrl+W closes the tab, and the window with the last one; with edits that no file has, the first Ctrl+W only says so and the second one closes, until 12h brings the dialog; edits of every tab are offered after a crash; a tab that is not shown says with its dot that it has unsaved edits, and a conflict in it is there when it shows again. The plugins of a window run once, whatever the number of tabs: after another tab shows, a handle of the document before is stale, as after Ctrl+O today. Work: a view of the window that has the tabs, and what belongs to the window and not to a document: the host of the plugins, their panel, the palette and the shortcuts.
+- **12f2: the document list.** Tests first: Ctrl+B shows and hides the list on the left; it names all documents of the window, with their dots; a press on a line shows that document; arrow keys and Enter work in it. Tabs that do not fit go behind a button with their number, which opens the list. Work: the list; two documents with one name show their folders.
+- **12f3: the status line.** The path is on the left; the caret, the encoding and the line ending on the right, in the sizes of `DESIGN.md`. Its notices stay on the left until the banners of 12h.
+
+Not in 12f: moving a tab, also to another window; tabs that come back after a restart (12i).
+Verification: smoke cases on X11, Wayland and Windows; tests of the order of the tabs without a window; screenshots of both themes.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
