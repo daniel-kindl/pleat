@@ -7,7 +7,8 @@ use pleat_kernel::Buffer;
 use super::abc;
 use super::events::{Code, ECHO, grants_but, host_with};
 use crate::{
-    JobCall, Limit, Limits, PluginError, PluginHost, Problem, Quarantine, RenderReason, Status,
+    JobCall, Limit, Limits, PluginError, PluginHost, Problem, Quarantine, RenderReason, Settings,
+    Status,
 };
 
 const UPPER: &str = "example.upper";
@@ -317,18 +318,17 @@ fn a_cancelled_job_can_request_and_write_nothing() {
 
 #[test]
 fn a_command_does_not_wait_for_a_job_that_never_asks() {
-    let mut host = host(&plugin(1, FOREVER));
+    // Fuel for longer than the host waits.
+    let mut host = started(&plugin(1, FOREVER), 1_000_000_000);
     let mut buffer = abc();
     run(&mut host, &mut buffer);
     let call = next(&mut host, &buffer);
-    let worker = begin(call);
+    drop(begin(call));
     run(&mut host, &mut buffer);
     let lost = Problem::JobLost("example.upper.work".to_owned());
     assert_eq!(heard(&host), (vec![cancelled()], vec![&lost]));
     // The command ran in a new instance.
     assert_eq!(host.stores_created(), 2);
-    assert!(worker.join().is_ok());
-    // What it left is not taken for a result.
     host.finish_jobs(&mut buffer);
     assert_eq!(host.diagnostics().len(), 2);
 }
@@ -513,4 +513,100 @@ fn the_jobs_of_a_plugin_that_wait_are_limited() {
     assert!(matches!(refused, Err(PluginError::Failed { status: got, .. }) if got == status));
     // The call failed, so none of them is there.
     assert!(host.start_job(&abc()).is_none());
+}
+
+#[test]
+fn a_job_without_a_result_is_lost() {
+    let mut host = host(&plugin(1, ""));
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    next(&mut host, &buffer).lose();
+    host.finish_jobs(&mut buffer);
+    let lost = Problem::JobLost("example.upper.work".to_owned());
+    assert_eq!(heard(&host), (vec![cancelled()], vec![&lost]));
+    // The plugin stays usable.
+    run(&mut host, &mut buffer);
+}
+
+fn without(missing: &str) -> Settings {
+    Settings {
+        grants: grants_but(missing),
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn a_changed_grant_cancels_the_job_that_runs() {
+    let mut host = host(&plugin(2, UNTIL_CANCELLED));
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    let call = next(&mut host, &buffer);
+    let worker = begin(call);
+    // The same grants change nothing.
+    let same = without("");
+    host.configure(|_| Some(&same), &mut buffer);
+    assert_eq!(heard(&host), (vec![], vec![]));
+    let revoked = without("document.edit");
+    host.configure(|_| Some(&revoked), &mut buffer);
+    assert!(worker.join().is_ok());
+    assert_eq!(heard(&host), (vec![cancelled()], vec![]));
+    // The other one runs with the new grants.
+    assert!(host.start_job(&buffer).is_some());
+}
+
+#[test]
+fn a_job_that_no_thread_has_begun_gets_the_new_grants() {
+    let mut host = host(&plugin(1, EDIT));
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    let call = next(&mut host, &buffer);
+    let revoked = without("document.edit");
+    host.configure(|_| Some(&revoked), &mut buffer);
+    on_a_thread(call);
+    host.finish_jobs(&mut buffer);
+    assert_eq!(heard(&host), (vec![], vec![]));
+    on_a_thread(next(&mut host, &buffer));
+    host.finish_jobs(&mut buffer);
+    assert_eq!(buffer.text(), "abc");
+    assert_eq!(heard(&host).0, [(Status::Denied.code(), "{}".to_owned())]);
+}
+
+#[test]
+fn without_its_capability_no_job_waits() {
+    let mut host = host(&plugin(3, UNTIL_CANCELLED));
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    let call = next(&mut host, &buffer);
+    let worker = begin(call);
+    let revoked = without("jobs.spawn");
+    host.configure(|_| Some(&revoked), &mut buffer);
+    assert!(worker.join().is_ok());
+    assert_eq!(heard(&host), (vec![cancelled(); 3], vec![]));
+    assert!(host.start_job(&buffer).is_none());
+}
+
+#[test]
+fn a_service_handle_ends_with_the_instance_that_a_job_loses() {
+    let mut code = plugin(1, FOREVER);
+    code.activate = code.provide("example.other.echo", "1.0.0");
+    let mut caller = Code::default();
+    caller.command = caller.use_service("example.other.echo");
+    let files = [caller.build(UPPER), code.build("example.other")];
+    let limits = |_: &str| Limits {
+        background_fuel: 1_000_000_000,
+        ..Limits::default()
+    };
+    let mut host = host_with(&files, &Quarantine::default(), limits);
+    let mut buffer = abc();
+    host.start(&mut buffer);
+    assert_eq!(host.diagnostics(), []);
+    assert_eq!(host.run_command("example.other.run", &mut buffer), Ok(()));
+    let call = next(&mut host, &buffer);
+    drop(begin(call));
+    let refused = host.run_command(RUN, &mut buffer);
+    let status = Status::StaleHandle.code();
+    assert!(
+        matches!(refused, Err(PluginError::Failed { status: got, .. }) if got == status),
+        "{refused:?}"
+    );
 }

@@ -88,6 +88,11 @@ impl Slot {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the call ended without a result.
+    fn is_gone(&self) -> bool {
+        matches!(*self.lock(), State::Gone)
+    }
+
     /// The result, once there is one.
     fn take_ended(&self) -> Option<Box<Ended>> {
         let mut state = self.lock();
@@ -145,6 +150,8 @@ impl JobCall {
             }
         };
         drop(state);
+        // A panic of the host in the call must not leave the window waiting.
+        let _ends = Ends(&slot);
         let (call, result, fuel) = program.call(Function::Invoke(invoke::JOB), *call);
         let mut state = slot.lock();
         // The host may have given it up.
@@ -156,8 +163,13 @@ impl JobCall {
                 fuel,
             }));
         }
-        drop(state);
-        slot.ended.notify_all();
+    }
+
+    /// Begins it and ends without a result, as a panic does.
+    #[cfg(test)]
+    pub(crate) fn lose(self) {
+        let ends = Ends(&self.0);
+        *ends.0.lock() = State::Running;
     }
 
     /// Whether a thread has begun it, for a test that has given it away.
@@ -165,6 +177,20 @@ impl JobCall {
     pub(crate) fn has_begun(&self) -> impl Fn() -> bool + use<> {
         let slot = Arc::clone(&self.0);
         move || !matches!(*slot.lock(), State::Waiting(..))
+    }
+}
+
+/// Ends the call of a slot when it is dropped, also without a result.
+struct Ends<'a>(&'a Slot);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        if matches!(*state, State::Running) {
+            *state = State::Gone;
+        }
+        drop(state);
+        self.0.ended.notify_all();
     }
 }
 
@@ -277,6 +303,9 @@ impl PluginHost {
             if let Some(ended) = running.slot.take_ended() {
                 let running = self.jobs.running.remove(place);
                 self.end_job(running, *ended, Some(buffer));
+            } else if running.slot.is_gone() {
+                let plugin = running.plugin;
+                self.take_back(plugin);
             } else {
                 place += 1;
             }
@@ -340,6 +369,16 @@ impl PluginHost {
                 self.jobs.finished(index, &running.job, &end);
                 self.report(index, Problem::JobLost(running.job.name));
             }
+        }
+    }
+
+    /// Follows the new grants of a plugin: a job that runs has the old ones.
+    pub(crate) fn follow_grants(&mut self, index: usize) {
+        self.take_back(index);
+        if !self.plugins[index].grants.contains("jobs.spawn") {
+            let queued = self.jobs.queued_of(index).into_iter();
+            let queued: Vec<_> = queued.map(|(handle, _)| handle).collect();
+            self.cancel_queued(index, &queued);
         }
     }
 

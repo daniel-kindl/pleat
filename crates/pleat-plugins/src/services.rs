@@ -153,16 +153,13 @@ impl PluginHost {
     /// waits for that.
     fn prepare_service(&mut self, caller: usize, call: &ServiceCall) -> Answer<ServiceHandle> {
         let refuse = |status, message: &str| Err(Refusal::new(status, message.to_owned()));
-        let mut handles = self.service_handles.iter();
-        let known = handles.find(|known| known.handle == call.handle && known.holder == caller);
-        let known = known.filter(|known| {
-            let id = &self.plugins[known.provider].manifest.id;
-            !self.quarantine.contains(id)
-        });
-        let Some(service) = known.cloned() else {
+        if let Some(service) = self.known_service(caller, call.handle) {
+            self.take_back(service.provider);
+        }
+        // Only now: a job that is cancelled may lose its instance.
+        let Some(service) = self.known_service(caller, call.handle) else {
             return refuse(Status::StaleHandle, "the service handle is not valid");
         };
-        self.take_back(service.provider);
         let provider = &self.plugins[service.provider];
         let running = provider.active().is_some_and(|a| a.program.is_none());
         if running || self.is_changing(service.provider) {
@@ -205,6 +202,15 @@ impl PluginHost {
                 "the provider did not register the service that its manifest names",
             )
         }
+    }
+
+    /// The service with this handle of `caller`, unless its provider is
+    /// disabled.
+    fn known_service(&self, caller: usize, handle: u64) -> Option<ServiceHandle> {
+        let mut handles = self.service_handles.iter();
+        let known = handles.find(|known| known.handle == handle && known.holder == caller)?;
+        let id = &self.plugins[known.provider].manifest.id;
+        (!self.quarantine.contains(id)).then(|| known.clone())
     }
 
     /// Whether a plugin, or one that it requires, runs its `activate` or its
