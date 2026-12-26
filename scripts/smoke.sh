@@ -857,6 +857,11 @@ configure_plugin() {
   save_settings 'lower = true'
   wait_for_signal "$1" broken
   save_settings $'lower = false\nother = inf'
+  wait_for_signal "$1" 'another folder'
+  mkdir "$work/config/new"
+  cp "$work/config/plugins/example.upper.toml" "$work/config/new/"
+  mv "$work/config/plugins" "$work/config/old"
+  mv "$work/config/new" "$work/config/plugins"
   wait_for_signal "$1" upper
   save_settings ''
 }

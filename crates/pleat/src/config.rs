@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Global};
-use pleat_config::{Problem, Reading, Settings, read, read_values};
+use pleat_config::{Reading, Settings, read, read_values};
 use pleat_plugins::{Values, is_identifier};
 
 /// Names another file than the one of the installation: see
@@ -25,8 +25,8 @@ pub struct Config {
     file: Option<PathBuf>,
     /// The flags of the launch.
     flags: Vec<String>,
-    /// What the file held when it was last read; None without a file.
-    bytes: Option<Vec<u8>>,
+    /// What the file held when it was last read.
+    held: Held,
     settings: Settings,
     /// The keys whose new values wait for a restart.
     waiting: Vec<String>,
@@ -41,18 +41,37 @@ pub struct Config {
 struct PluginConfig {
     id: String,
     path: PathBuf,
-    /// What it held when it was last read; None without one.
-    bytes: Option<Vec<u8>>,
+    /// What it held when it was last read.
+    held: Held,
     values: Arc<Values>,
     notice: Option<String>,
 }
 
 impl Global for Config {}
 
+/// What a file held: the same again is no news.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Held {
+    #[default]
+    Missing,
+    /// Why it cannot be read.
+    Unreadable(String),
+    Bytes(Vec<u8>),
+}
+
+impl From<io::Result<Vec<u8>>> for Held {
+    fn from(bytes: io::Result<Vec<u8>>) -> Self {
+        match bytes {
+            Ok(bytes) => Self::Bytes(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Missing,
+            Err(error) => Self::Unreadable(error.to_string()),
+        }
+    }
+}
+
 /// What a file with the flags over it says.
 struct Read {
-    /// What the file holds; None if it cannot be read.
-    bytes: Option<Vec<u8>>,
+    held: Held,
     /// The defaults and the flags if the file is broken.
     settings: Settings,
     broken: bool,
@@ -91,7 +110,7 @@ fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
     });
     let flags = warnings.collect();
     Read {
-        bytes: bytes.ok(),
+        held: bytes.into(),
         settings,
         broken,
         file,
@@ -101,23 +120,20 @@ fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
 
 /// The settings that the file of a plugin holds.
 struct PluginRead {
-    bytes: Option<Vec<u8>>,
+    held: Held,
     values: Result<Values, Vec<String>>,
 }
 
-fn read_plugin(path: &Path) -> PluginRead {
-    let (bytes, values) = match read_file(path) {
-        Ok(bytes) => {
-            let problems = |problems: Vec<Problem>| {
-                let problems = problems.iter().map(ToString::to_string);
-                problems.collect::<Vec<_>>()
-            };
-            let values = read_values(&bytes).map_err(problems);
-            (Some(bytes), values)
-        }
-        Err(error) => (None, Err(vec![format!("cannot read it: {error}")])),
+fn read_plugin(bytes: io::Result<Vec<u8>>) -> PluginRead {
+    let values = match &bytes {
+        Ok(bytes) => read_values(bytes)
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect()),
+        Err(error) => Err(vec![format!("cannot read it: {error}")]),
     };
-    PluginRead { bytes, values }
+    PluginRead {
+        held: bytes.into(),
+        values,
+    }
 }
 
 impl PluginConfig {
@@ -136,10 +152,10 @@ impl PluginConfig {
     /// Follows what the file holds, and says whether it is news. `consequence`
     /// is the one of a broken or missing file.
     fn follow(&mut self, read: PluginRead, consequence: &str) -> bool {
-        if read.bytes == self.bytes {
+        if read.held == self.held {
             return false;
         }
-        self.bytes = read.bytes;
+        self.held = read.held;
         self.notice = match read.values {
             Ok(values) => {
                 self.values = Arc::new(values);
@@ -172,7 +188,7 @@ impl Config {
                 let ids = config.settings.plugins.keys().cloned();
                 config.plugins = PluginConfig::of(ids, &folder);
                 for plugin in &mut config.plugins {
-                    let read = read_plugin(&plugin.path);
+                    let read = read_plugin(read_file(&plugin.path));
                     plugin.follow(read, "no setting of the file holds");
                 }
                 config
@@ -189,7 +205,11 @@ impl Config {
         let read = read_with_flags(shown, &flags);
         let mut config = Self {
             file,
-            bytes: read.bytes.clone().filter(|_| !missing),
+            held: if missing {
+                Held::Missing
+            } else {
+                read.held.clone()
+            },
             flags,
             settings: read.settings.clone(),
             ..Self::default()
@@ -200,12 +220,12 @@ impl Config {
 
     /// Whether the file held something else when it was last read.
     fn is_news(&self, read: &Read) -> bool {
-        read.bytes != self.bytes
+        read.held != self.held
     }
 
     /// Follows what the file holds now.
     fn reload(&mut self, mut read: Read) {
-        self.bytes = read.bytes.take();
+        self.held = std::mem::take(&mut read.held);
         if !read.broken {
             (self.settings, self.waiting) = self.settings.reloaded(&read.settings);
         }
@@ -276,6 +296,7 @@ pub fn follow(config: Config, cx: &mut App) {
     let Some(file) = file else {
         return;
     };
+    let root = file.parent().unwrap_or(Path::new("")).to_owned();
     let watched = vec![file.clone()];
     let look = move || read_with_flags(read_file(&file), &flags);
     let tell = |read, cx: &mut App| {
@@ -284,16 +305,16 @@ pub fn follow(config: Config, cx: &mut App) {
             cx.global_mut::<Config>().reload(read);
         }
     };
-    crate::follow::follow(watched, look, tell, cx);
+    crate::follow::follow(watched, root.clone(), look, tell, cx);
     if !paths.is_empty() {
         let watched = paths.clone();
         let look = move || {
             paths
                 .iter()
-                .map(|path| read_plugin(path))
+                .map(|path| read_plugin(read_file(path)))
                 .collect::<Vec<_>>()
         };
-        crate::follow::follow(watched, look, follow_plugins, cx);
+        crate::follow::follow(watched, root, look, follow_plugins, cx);
     }
 }
 
@@ -325,10 +346,10 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use pleat_config::{Problem, Reload, Settings, read_values};
+    use pleat_config::{Reload, Settings};
     use pleat_plugins::Values;
 
-    use super::{Config, PluginConfig, PluginRead, read_with_flags};
+    use super::{Config, PluginConfig, read_plugin, read_with_flags};
 
     fn config(bytes: io::Result<Vec<u8>>, flags: &[&str]) -> Config {
         let flags = flags.iter().map(|&flag| flag.to_owned()).collect();
@@ -391,43 +412,43 @@ mod tests {
 
     #[test]
     fn a_plugin_keeps_its_settings_when_its_file_breaks_or_goes() {
-        let read = |bytes: Option<&str>| PluginRead {
-            bytes: bytes.map(text),
-            values: bytes.map_or_else(
-                || Err(vec!["cannot read it: gone".to_owned()]),
-                |text| {
-                    let problems = |all: Vec<Problem>| all.iter().map(Problem::to_string).collect();
-                    read_values(text.as_bytes()).map_err(problems)
-                },
-            ),
-        };
+        let gone = || Err(io::ErrorKind::NotFound.into());
+        let read = |text: &str| read_plugin(Ok(text.as_bytes().to_vec()));
         let ids = ["../pleat", "example.upper", "a/b", ""].map(str::to_owned);
         let mut plugins = PluginConfig::of(ids.into_iter(), Path::new("/pleat/config/plugins"));
         assert_eq!(plugins.len(), 1);
         let mut plugin = plugins.remove(0);
         let path = Path::new("/pleat/config/plugins/example.upper.toml");
         assert_eq!(plugin.path, path);
-        // Without a file there is nothing to say.
-        assert!(!plugin.follow(read(None), "x") && plugin.notice.is_none());
-        assert!(plugin.follow(read(Some("a = 1")), "x") && plugin.notice.is_none());
+        // Without a file there is nothing to say, but one that cannot be read
+        // is a problem from the start on.
+        assert!(!plugin.follow(read_plugin(gone()), "x") && plugin.notice.is_none());
+        let denied = || read_plugin(Err(io::Error::other("denied")));
+        assert!(plugin.follow(denied(), "x"));
+        let notice =
+            "Warning: config/plugins/example.upper.toml, cannot read it: denied; x".to_owned();
+        assert_eq!(plugin.notice, Some(notice));
+        assert!(!plugin.follow(denied(), "x"));
+        assert!(plugin.follow(read("a = 1"), "x") && plugin.notice.is_none());
         let values = Values::from([("a".to_owned(), "1".to_owned())]);
         assert_eq!(*plugin.values, values);
-        assert!(!plugin.follow(read(Some("a = 1")), "x"));
-        for (bytes, reason) in [
+        assert!(!plugin.follow(read("a = 1"), "x"));
+        for (broken, reason) in [
             (
-                Some("\na = inf\nb = nan"),
+                read("\na = inf\nb = nan"),
                 "line 2: `a` is not a finite number (and 1 more)",
             ),
-            (None, "cannot read it: gone"),
+            (denied(), "cannot read it: denied"),
+            (read_plugin(gone()), "cannot read it: entity not found"),
         ] {
-            assert!(plugin.follow(read(bytes), "the settings before it hold"));
+            assert!(plugin.follow(broken, "the settings before it hold"));
             assert_eq!(*plugin.values, values);
             let notice = format!(
                 "Warning: config/plugins/example.upper.toml, {reason}; the settings before it hold"
             );
             assert_eq!(plugin.notice, Some(notice));
         }
-        assert!(plugin.follow(read(Some("")), "x") && plugin.notice.is_none());
+        assert!(plugin.follow(read(""), "x") && plugin.notice.is_none());
         assert!(plugin.values.is_empty());
     }
 
@@ -447,6 +468,8 @@ mod tests {
         };
         // Still missing: nothing is new.
         assert!(!reload(&mut config, Err(io::ErrorKind::NotFound.into())));
+        assert!(reload(&mut config, Err(io::Error::other("denied"))));
+        assert!(config.notice.is_some());
         let good = "files = { autosave = true, reload = 'auto' }\nrecovery.cap = 1";
         assert!(reload(&mut config, Ok(text(good))));
         assert!(!reload(&mut config, Ok(text(good))));

@@ -19,6 +19,8 @@ expect-status config/plugins/example.upper.toml, line 2: `other` is not a finite
 key f5
 expect-start abc
 key ctrl-z
+signal another folder
+wait 1000
 signal upper
 wait 1000
 expect-status-not Warning
