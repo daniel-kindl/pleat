@@ -55,13 +55,24 @@ wait-for-view split The renderer failed: the plugin returned error -1: the text 
 type s
 wait-for-view split The renderer failed: the plugin returned error -1: the text begins with fail
 key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
 wait-for-view split split of pictures | xyone | two
 # One that stops its plugin is not asked again for each key, which would
 # disable the plugin, but when the user asks.
-type trapped again
+type trap abc
 wait 500
-expect-start trapped againxyone
+expect-start trap abcxyone
 expect-no-window-banner
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
 key ctrl-z
 key alt-v
 expect-no-view
