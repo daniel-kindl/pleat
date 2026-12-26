@@ -8,8 +8,8 @@ use super::{
     Home, KeepPluginsOff, Left, Newline, NextTab, Open, Overwrite, PageDown, PageUp, Paste,
     PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs,
     SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
-    SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShowPalette, ShowPanel,
-    TurnPluginsOn, Undo, Up, WordLeft, WordRight,
+    SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShowDocumentList,
+    ShowPalette, ShowPanel, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
 };
 
 /// A command that the palette lists.
@@ -24,6 +24,10 @@ pub struct Command {
 
 /// The identifier of the palette's own command, which also works in the palette.
 pub const PALETTE: &str = "pleat.palette";
+
+/// Those of the commands that the document list has a meaning of its own for.
+pub const CLOSE: &str = "pleat.close";
+pub const DOCUMENT_LIST: &str = "pleat.show-document-list";
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -147,7 +151,7 @@ pub const COMMANDS: &[Command] = &[
         action: || Box::new(TurnPluginsOn),
     },
     Command {
-        id: "pleat.close",
+        id: CLOSE,
         title: "Close tab",
         keys: &["ctrl+w"],
         action: || Box::new(Close),
@@ -163,6 +167,12 @@ pub const COMMANDS: &[Command] = &[
         title: "Previous tab",
         keys: &["ctrl+shift+tab"],
         action: || Box::new(PreviousTab),
+    },
+    Command {
+        id: DOCUMENT_LIST,
+        title: "Show or hide the document list",
+        keys: &["ctrl+b"],
+        action: || Box::new(ShowDocumentList),
     },
 ];
 
