@@ -1,9 +1,11 @@
 # With an undo budget of 1 MB, the deletion of 1.8 MB cannot be undone (R-010a,
 # R-026), also in the text that a reload put in place of the first one.
+# An undo would select the text again.
 
 key ctrl-a
 key delete
 key ctrl-z
+expect-selection 0 0
 type X
 expect-start X
 expect-modified
@@ -16,6 +18,7 @@ expect-start words
 key ctrl-a
 key delete
 key ctrl-z
+expect-selection 0 0
 type Y
 expect-start Y
 key ctrl-s

@@ -272,10 +272,11 @@ impl Settings {
     ///
     /// What is wrong with it; the settings are as they were.
     pub fn set(&mut self, flag: &str) -> Result<Option<String>, String> {
-        let Some((name, text)) = flag.split_once('=') else {
+        let parts = flag.split_once('=');
+        let parts = parts.map(|(name, text)| (name.trim(), text.trim()));
+        let Some((name, text)) = parts.filter(|(name, _)| !name.is_empty()) else {
             return Err(format!("`{flag}` is not `<key>=<value>`"));
         };
-        let (name, text) = (name.trim(), text.trim());
         let Some(key) = KEYS.iter().find(|key| key.name == name) else {
             return Ok(Some(unknown(name)));
         };

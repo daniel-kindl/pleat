@@ -183,6 +183,8 @@ fn a_wrong_flag_changes_nothing() {
     for flag in [
         "files.autosave",
         "",
+        "=true",
+        " = 1",
         "files.autosave=",
         "files.autosave=yes",
         "files.reload=never",
