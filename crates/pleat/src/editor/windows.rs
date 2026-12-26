@@ -23,7 +23,7 @@ pub(super) fn register(editor: &Entity<Editor>, window: &Window, cx: &mut App) {
     open.push((window.window_handle(), editor.downgrade()));
 }
 
-/// Forgets a document whose tab closed: something may hold it a little longer.
+/// Forgets a document whose tab closed, whatever still holds it.
 pub(super) fn unregister(document: EntityId, cx: &mut App) {
     let open = &mut cx.default_global::<Open>().0;
     open.retain(|(_, editor)| editor.entity_id() != document);

@@ -109,7 +109,7 @@ impl Editor {
         host.set_values(|id| Config::plugin_values(id, cx));
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
-        if self.read_only.is_some() {
+        if self.is_read_only() {
             // An event must not edit this text, so they get another one.
             host.start(&mut Buffer::new());
             host.close_document();
@@ -146,7 +146,7 @@ impl Editor {
         let revision = self.buffer.revision();
         // As in `start_plugins`: no plugin knows a read-only text.
         let mut other = Buffer::new();
-        let buffer = if self.read_only.is_some() {
+        let buffer = if self.is_read_only() {
             &mut other
         } else {
             &mut self.buffer

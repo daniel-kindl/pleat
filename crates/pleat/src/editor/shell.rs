@@ -146,9 +146,13 @@ impl Shell {
     /// Shows the tab at `index`. The plugins of the window see its document from
     /// now on.
     fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor()
-            .clone()
-            .update(cx, |editor, cx| editor.close_palette(window, cx));
+        let leaves = index != self.active;
+        self.editor().clone().update(cx, |editor, cx| {
+            editor.close_palette(window, cx);
+            if leaves {
+                editor.ask_again_to_close();
+            }
+        });
         self.active = index;
         let editor = self.editor().clone();
         let shown = editor.entity_id();
@@ -189,12 +193,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut tabs = self.tabs.iter();
-        let index = tabs.position(|tab| tab.editor.entity_id() == document);
+        let index = self.index_of(document);
         if let Some(index) = index {
             self.show(index, window, cx);
         }
         index.is_some()
+    }
+
+    /// The place of the tab of `document`. A click names the document: the tabs
+    /// may have changed since the frame that it was made on.
+    fn index_of(&self, document: EntityId) -> Option<usize> {
+        let mut tabs = self.tabs.iter();
+        tabs.position(|tab| tab.editor.entity_id() == document)
     }
 
     /// Asks for a file in the platform's open dialog, then opens it.
@@ -280,15 +290,20 @@ impl Shell {
         self.show((self.active + count - 1) % count, window, cx);
     }
 
-    /// Closes the tab at `index`, and the window with the last one. A document
-    /// with unsaved edits first says so.
-    fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes the tab of `document`, and the window with the last one. A
+    /// document with unsaved edits first says so.
+    fn close(&mut self, document: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.index_of(document) else {
+            return;
+        };
         let editor = self.tabs[index].editor.clone();
         if !editor.update(cx, Editor::may_close) {
             // The user sees what the edits are of.
             self.show(index, window, cx);
             return;
         }
+        // The last frame holds the document until the next one.
+        unregister(document, cx);
         if self.tabs.len() == 1 {
             window.remove_window();
             return;
@@ -296,7 +311,6 @@ impl Shell {
         let next = after_close(index, self.active, self.tabs.len());
         let was_active = index == self.active;
         self.tabs.remove(index);
-        unregister(editor.entity_id(), cx);
         self.active = next;
         if was_active {
             self.show(next, window, cx);
@@ -329,18 +343,20 @@ impl Shell {
             .text_size(px(13.))
             .line_height(px(20.))
             .on_children_prepainted(move |bounds, _, _| *drawn.borrow_mut() = bounds)
-            .children(tabs.map(|(index, tab)| self.tab(index, &tab.label, cx)))
+            .children(tabs.map(|(index, tab)| self.tab(index, tab, cx)))
     }
 
-    fn tab(&self, index: usize, label: &Label, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn tab(&self, index: usize, tab: &Tab, cx: &Context<Self>) -> impl IntoElement + use<> {
         let is_active = index == self.active;
+        let label = &tab.label;
+        let document = tab.editor.entity_id();
         let accent = color(Token::Accent, cx);
         let show = cx.listener(move |shell, _: &ClickEvent, window, cx| {
-            shell.show(index, window, cx);
+            shell.show_document(document, window, cx);
         });
         let close = cx.listener(move |shell, _: &ClickEvent, window, cx| {
             cx.stop_propagation();
-            shell.close(index, window, cx);
+            shell.close(document, window, cx);
         });
         div()
             .id(("tab", index))
@@ -393,7 +409,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(|shell, _: &Close, window, cx| {
-                shell.close(shell.active, window, cx);
+                shell.close(shell.editor().entity_id(), window, cx);
             }))
             .child(self.tab_bar(cx))
             .child(div().flex_1().min_h_0().child(self.editor().clone()))

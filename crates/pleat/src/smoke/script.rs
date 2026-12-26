@@ -20,6 +20,8 @@
 //!   shown one in brackets, and ` *` after one with unsaved edits.
 //! - `click-tab <index>`, `click-close <index>`: clicks a tab or its button to
 //!   close it, counted from 0.
+//! - `click-close-twice <index>`: clicks that button twice before the window
+//!   draws a frame again.
 //! - `expect-no-palette`: the palette is closed.
 //! - `scroll <lines>`: scrolls the mouse wheel over the text by this many
 //!   lines; positive scrolls down.
@@ -78,6 +80,7 @@
 //! - `wait-for-other-status <text>`: waits until the status line of the one
 //!   other window contains `text`.
 //! - `type-other <text>`: types `text` in the one other window, as `type`.
+//! - `key-other <keys>`: presses a key in the one other window, as `key`.
 //! - `save-as <path>`: saves to `path`, relative to the open file's folder,
 //!   as if the Save As dialog had picked it.
 //! - `signal <text>`: prints `smoke: <text>`, for the suite to go on, such
@@ -110,6 +113,7 @@ pub enum Step {
     ExpectTabs(String),
     ClickTab(usize),
     ClickClose(usize),
+    ClickCloseTwice(usize),
     ExpectNoPalette,
     Scroll(i32),
     ExpectTopLine(usize),
@@ -151,6 +155,7 @@ pub enum Step {
     ExpectOtherStart(String),
     WaitForOtherStatus(String),
     TypeOther(String),
+    KeyOther(String),
     SaveAs(String),
     Signal(String),
     Close,
@@ -173,6 +178,7 @@ impl fmt::Display for Step {
             Self::ExpectTabs(tabs) => write!(formatter, "expect-tabs {tabs}"),
             Self::ClickTab(index) => write!(formatter, "click-tab {index}"),
             Self::ClickClose(index) => write!(formatter, "click-close {index}"),
+            Self::ClickCloseTwice(index) => write!(formatter, "click-close-twice {index}"),
             Self::ExpectPanelColor(color) => write!(formatter, "expect-panel-color {color}"),
             Self::ExpectNoPalette => write!(formatter, "expect-no-palette"),
             Self::Scroll(lines) => write!(formatter, "scroll {lines}"),
@@ -219,6 +225,7 @@ impl fmt::Display for Step {
             Self::ExpectOtherStart(text) => write!(formatter, "expect-other-start {text}"),
             Self::WaitForOtherStatus(text) => write!(formatter, "wait-for-other-status {text}"),
             Self::TypeOther(text) => write!(formatter, "type-other {text}"),
+            Self::KeyOther(source) => write!(formatter, "key-other {source}"),
             Self::SaveAs(path) => write!(formatter, "save-as {path}"),
             Self::Signal(text) => write!(formatter, "signal {text}"),
             Self::Close => write!(formatter, "close"),
@@ -279,7 +286,9 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
                     .parse()
                     .map_err(|_| error(format!("scroll needs a line count, got {argument:?}")))?,
             ),
-            "click-tab" | "click-close" => click_step(command, argument).map_err(error)?,
+            "click-tab" | "click-close" | "click-close-twice" => {
+                click_step(command, argument).map_err(error)?
+            }
             "expect-top-line" => {
                 Step::ExpectTopLine(argument.parse().map_err(|_| {
                     error(format!("expect-top-line needs a line, got {argument:?}"))
@@ -355,6 +364,7 @@ fn click_step(command: &str, argument: &str) -> Result<Step, String> {
         .map_err(|_| format!("{command} needs an index, got {argument:?}"))?;
     Ok(match command {
         "click-tab" => Step::ClickTab(index),
+        "click-close-twice" => Step::ClickCloseTwice(index),
         _ => Step::ClickClose(index),
     })
 }
@@ -388,6 +398,7 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "expect-other-start" => Step::ExpectOtherStart,
         "wait-for-other-status" => Step::WaitForOtherStatus,
         "type-other" => Step::TypeOther,
+        "key-other" => Step::KeyOther,
         "save-as" => Step::SaveAs,
         "signal" => Step::Signal,
         _ => return None,
@@ -454,7 +465,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nclick-tab 1\nclick-close 0\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nclick-tab 1\nclick-close 0\nclick-close-twice 1\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -471,6 +482,7 @@ mod tests {
                 Step::ExpectTabs("[a] | b *".to_owned()),
                 Step::ClickTab(1),
                 Step::ClickClose(0),
+                Step::ClickCloseTwice(1),
                 Step::ExpectNoPalette,
                 Step::Scroll(-3),
                 Step::ExpectTopLine(50),
@@ -512,6 +524,7 @@ mod tests {
                 Step::ExpectOtherStart("on disk".to_owned()),
                 Step::WaitForOtherStatus("Read-only".to_owned()),
                 Step::TypeOther("X y".to_owned()),
+                Step::KeyOther("ctrl-w".to_owned()),
                 Step::SaveAs("b c.txt".to_owned()),
                 Step::Signal("ready now".to_owned()),
                 Step::Close,

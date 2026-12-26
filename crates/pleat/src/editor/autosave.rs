@@ -122,7 +122,7 @@ impl Editor {
     /// edit schedules another try.
     fn autosave_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let offer_pending = self.target.utf8_destination().is_some();
-        if self.read_only.is_some() || !self.is_in_step() || offer_pending {
+        if self.is_read_only() || !self.is_in_step() || offer_pending {
             return;
         }
         let path = self.path().map(Path::to_path_buf);

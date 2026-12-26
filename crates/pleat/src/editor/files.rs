@@ -66,6 +66,18 @@ impl Editor {
         false
     }
 
+    /// Forgets that the user has seen that a close loses edits: another document
+    /// shows now.
+    pub(super) fn ask_again_to_close(&mut self) {
+        self.close_confirmation = None;
+    }
+
+    /// Whether nothing may change the text, as [`Self::refuse_read_only`] says to
+    /// the user.
+    pub(super) const fn is_read_only(&self) -> bool {
+        self.read_only.is_some() || self.comparison
+    }
+
     /// Reads the file again in the encoding after the current one in
     /// [`TextEncoding::ALL`]. Refused while there are unsaved edits, which
     /// the reread would discard.

@@ -46,6 +46,11 @@ key left
 key escape
 key ctrl-w
 expect-status has unsaved edits
+# It asks again after another tab showed.
+key ctrl-tab
+click-close 1
+expect-tabs tabs.txt * | [tabs-other.txt *]
+expect-status has unsaved edits
 key ctrl-w
 expect-tabs [tabs.txt *]
 expect-window tabs.txt - pleat
@@ -57,6 +62,19 @@ expect-tabs [tabs.txt *] | tabs-other.txt
 expect-status has unsaved edits
 key ctrl-s
 expect-tabs [tabs.txt] | tabs-other.txt
-click-close 1
+# The second click comes before a frame without the tab: it closes nothing.
+click-close-twice 1
+expect-tabs [tabs.txt]
+# The scroll position stays with its document.
+open tabs-long.txt
+scroll 50
+expect-top-line 50
+key ctrl-tab
+expect-start 1text
+expect-top-line 0
+key ctrl-tab
+expect-start 1
+expect-top-line 50
+key ctrl-w
 expect-tabs [tabs.txt]
 close

@@ -283,6 +283,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectOtherStart(_)
         | Step::WaitForOtherStatus(_)
         | Step::TypeOther(_)
+        | Step::KeyOther(_)
         | Step::SaveAs(_)
         | Step::Run(_)
         | Step::ExpectUnbound(_)
@@ -294,6 +295,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectTabs(_)
         | Step::ClickTab(_)
         | Step::ClickClose(_)
+        | Step::ClickCloseTwice(_)
         | Step::ExpectMarkedPieces(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
@@ -332,7 +334,7 @@ fn perform_tab_step(
                 return Err(format!("the tabs are {tabs}"));
             }
         }
-        Step::ClickTab(number) | Step::ClickClose(number) => {
+        Step::ClickTab(number) | Step::ClickClose(number) | Step::ClickCloseTwice(number) => {
             let tab = run.shell.read(cx).drawn_tab(*number);
             let tab = tab.ok_or("the last frame drew no such tab")?;
             let position = if matches!(step, Step::ClickTab(_)) {
@@ -342,6 +344,9 @@ fn perform_tab_step(
                 point(tab.right() - px(20.), tab.center().y)
             };
             click_at(position, window, cx);
+            if matches!(step, Step::ClickCloseTwice(_)) {
+                click_at(position, window, cx);
+            }
         }
         _ => unreachable!("not a tab step: {step}"),
     }
@@ -686,14 +691,23 @@ fn perform_window_step(
                 return Ok(Flow::Again);
             }
         }
-        Step::TypeOther(text) => other_window(window, cx)?
+        Step::TypeOther(_) | Step::KeyOther(_) => other_window(window, cx)?
             .update(cx, |_, window, cx| {
                 // The window draws the editor, so it cannot be held here.
-                let text = text.clone();
+                let step = step.clone();
                 let outcome = Rc::clone(&run.outcome);
                 window.defer(cx, move |window, cx| {
-                    if let Err(error) = type_text(&text, window, cx) {
-                        fail(&outcome, format!("step type-other {text}: {error}"), cx);
+                    let done = match &step {
+                        Step::TypeOther(text) => type_text(text, window, cx),
+                        Step::KeyOther(source) => match press(source, window, cx) {
+                            Ok(true) => Ok(()),
+                            Ok(false) => Err("no key binding handled it".to_owned()),
+                            Err(error) => Err(error),
+                        },
+                        _ => unreachable!("not a step of the other window: {step}"),
+                    };
+                    if let Err(error) = done {
+                        fail(&outcome, format!("step {step}: {error}"), cx);
                     }
                 });
             })
@@ -738,7 +752,10 @@ fn perform_window_step(
         Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
             expect_palette(run, step, cx)?;
         }
-        Step::ExpectTabs(_) | Step::ClickTab(_) | Step::ClickClose(_) => {
+        Step::ExpectTabs(_)
+        | Step::ClickTab(_)
+        | Step::ClickClose(_)
+        | Step::ClickCloseTwice(_) => {
             perform_tab_step(run, step, window, cx)?;
         }
         Step::SaveAs(path) => run.editor(cx).update(cx, |editor, cx| {

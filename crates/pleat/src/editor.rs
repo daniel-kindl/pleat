@@ -733,7 +733,7 @@ impl Editor {
     fn status_line(&self, cx: &App) -> SharedString {
         let selection = self.buffer.selection();
         let line = self.buffer.line_of(selection.head()).unwrap_or(0) + 1;
-        let read_only = if self.read_only.is_some() || self.comparison {
+        let read_only = if self.is_read_only() {
             "  ·  read-only"
         } else {
             ""
