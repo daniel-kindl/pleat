@@ -3,8 +3,9 @@
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan, Host, ImageFolder, Level,
-    Node, Plugin, Range, Render, Replacement, ServiceCall, Status, Transform, View, plugin,
+    Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan, Host,
+    ImageFolder, Level, Node, Plugin, Range, Render, Replacement, ServiceCall, Status, Transform,
+    View, plugin,
 };
 
 #[cfg(target_family = "wasm")]

@@ -11,21 +11,21 @@ section numbers are those of v1.md.
 
 ## Decisions of the owner
 
-1. **Source renderers.** R-016 names "source/preview/split renderers". Proposed:
-   the source mode is always Pleat's own text view, styled by a `highlighter`,
+1. **Source renderers.** R-016 names "source/preview/split renderers". The
+   source mode is always Pleat's own text view, styled by a `highlighter`,
    which API 0.1 has. A `renderer` gives the preview and split modes. A plugin
    that draws the editable text itself would be the inline rendering that R-016
    leaves for later.
-2. **File-type handlers.** a handler says which language a file has,
+2. **File-type handlers.** A handler says which language a file has,
    by its name. The language then selects the highlighter and the renderer. It
    does not read or convert the file, because the text of the document is
    authoritative (R-033).
-3. **Roots of a workspace.** a directory that a provider names is only
+3. **Roots of a workspace.** A directory that a provider names is only
    a text until the user confirms it, and it never gives the plugin access.
    Otherwise a plugin with `workspace.read` could name `/` and read everything,
    and one without any access could make Pleat contact a server by naming a
    network path.
-4. **Long documents in a preview.** in 0.2, a renderer always shows the
+4. **Long documents in a preview.** In 0.2, a renderer always shows the
    whole document in one tree, so a document whose tree is over the limits has no
    preview, only a message. Showing a part needs a way to say which part of the
    text is visible beside a tree of another height, which is close to the source
