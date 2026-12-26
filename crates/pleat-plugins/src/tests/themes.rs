@@ -44,8 +44,8 @@ fn failed(status: Status) -> PluginError {
 
 #[test]
 fn a_theme_is_registered_as_it_was_written() {
-    let tokens = r##""text":"#e8E6e3","selection":"#3a4a5E80","example.other.token":"#000000"##;
-    let mut host = started(&[themed(&format!("{tokens}\"")).build(UPPER)]);
+    let tokens = r##""text":"#e8E6e3","selection":"#3a4a5E80","example.other.token":"#000000""##;
+    let mut host = started(&[themed(tokens).build(UPPER)]);
     let expected = Theme {
         id: "example.upper.dusk".to_owned(),
         title: "T".to_owned(),

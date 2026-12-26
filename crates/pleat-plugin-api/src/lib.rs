@@ -39,6 +39,8 @@ pub const MAX_STYLES: usize = 256;
 pub const MAX_FILE_PATTERNS: usize = 256;
 /// The most bytes of one of them.
 pub const MAX_FILE_PATTERN_LENGTH: usize = 128;
+/// The most tokens in one theme.
+pub const MAX_THEME_TOKENS: usize = 1_024;
 /// The most languages of one renderer.
 pub const MAX_RENDERER_LANGUAGES: usize = 256;
 /// The most nodes in one render tree.
@@ -90,7 +92,7 @@ pub mod invoke {
 mod tests {
     use super::{
         ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS,
-        MAX_RENDERER_LANGUAGES, MAX_STYLES,
+        MAX_RENDERER_LANGUAGES, MAX_STYLES, MAX_THEME_TOKENS,
     };
 
     /// The C header has the same versions and limits.
@@ -102,6 +104,7 @@ mod tests {
             ("API_VERSION_MAJOR", API_VERSION.0),
             ("API_VERSION_MINOR", API_VERSION.1),
             ("MAX_STYLES", MAX_STYLES as u64),
+            ("MAX_THEME_TOKENS", MAX_THEME_TOKENS as u64),
             ("MAX_RENDERER_LANGUAGES", MAX_RENDERER_LANGUAGES as u64),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),

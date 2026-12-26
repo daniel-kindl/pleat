@@ -83,6 +83,28 @@ pub struct Renderer<'a> {
     pub styles: &'a [&'a str],
 }
 
+/// Colors for Pleat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Theme<'a> {
+    /// Its title.
+    pub title: &'a str,
+    /// Whether it is light or dark. Pleat's own theme of the same kind gives
+    /// the tokens that are not in `tokens` their colors.
+    pub appearance: Appearance,
+    /// Names of theme tokens, each once and at most 1,024, with their colors
+    /// as `#rrggbb` or `#rrggbbaa`.
+    pub tokens: &'a [(&'a str, &'a str)],
+}
+
+/// What a [`Theme`] is made for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appearance {
+    /// Dark text on a light ground.
+    Light,
+    /// Light text on a dark ground.
+    Dark,
+}
+
 /// A service of another plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -219,6 +241,30 @@ impl Host {
             strings(renderer.styles)
         );
         self.register("renderer", id, &more).map(drop)
+    }
+
+    /// Adds a theme, which has an effect only when the user selects it. No
+    /// trigger is for a theme, so its plugin has to start with Pleat. Needs
+    /// the capability `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_theme(&self, id: &str, theme: &Theme) -> Result<(), Error> {
+        let appearance = match theme.appearance {
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+        };
+        let tokens = theme.tokens.iter();
+        let tokens: Vec<_> = tokens
+            .map(|(name, color)| format!("{}:{}", string(name), string(color)))
+            .collect();
+        let more = format!(
+            r#""title":{},"appearance":"{appearance}","tokens":{{{}}}"#,
+            string(theme.title),
+            tokens.join(",")
+        );
+        self.register("theme", id, &more).map(drop)
     }
 
     /// Adds a panel and returns its handle. Needs the capability `ui.render`.

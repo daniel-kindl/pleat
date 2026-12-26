@@ -214,7 +214,7 @@ impl PluginHost {
             return Err(error);
         }
         self.plugins[index].restart = Restart::No;
-        self.plugins[index].state = State::Active(Active {
+        self.plugins[index].state = State::Active(Box::new(Active {
             program: Some(program),
             code: match source {
                 Source::Code(code) => Some(code),
@@ -225,11 +225,12 @@ impl PluginHost {
             highlighters: Vec::new(),
             file_types: Vec::new(),
             renderers: Vec::new(),
+            themes: Vec::new(),
             surfaces: Vec::new(),
             services: Vec::new(),
             subscriptions: Vec::new(),
             document: None,
-        });
+        }));
         self.commit(transaction);
         Ok(())
     }
@@ -320,11 +321,12 @@ impl PluginHost {
     /// it registered, also if that fails.
     fn stop_one(&mut self, index: usize) {
         let state = std::mem::replace(&mut self.plugins[index].state, State::Stopping);
-        let ran = if let State::Active(Active {
-            program: Some(mut program),
-            ..
-        }) = state
-        {
+        let program = if let State::Active(active) = state {
+            active.program
+        } else {
+            None
+        };
+        let ran = if let Some(mut program) = program {
             let call = self.call(index, Vec::new(), Transaction::default());
             let call = call.deactivating();
             Some(self.run(index, &mut *program, Function::Deactivate, call))

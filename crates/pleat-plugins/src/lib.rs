@@ -35,7 +35,7 @@
 //! A plugin may also register text transforms, which get the selected text and
 //! answer with an edit, and highlighters, which answer with styled spans
 //! (R-016). A file type says which language a file has, by its name, and
-//! a renderer shows a document in a view. A plugin describes panels and custom surfaces as trees that the host
+//! a renderer shows a document in a view. A theme has colors. A plugin describes panels and custom surfaces as trees that the host
 //! draws (R-017).
 //!
 //! Not here yet: cancellation, jobs and settings (plan increment 12).
@@ -57,6 +57,7 @@ mod runtime;
 mod section;
 mod services;
 mod surfaces;
+mod themes;
 mod trust;
 mod versions;
 mod views;
@@ -88,6 +89,7 @@ pub use manifest::{
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
 pub use quarantine::Quarantine;
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
+pub use themes::{Appearance, Color, Theme};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 pub use views::{View, ViewId, ViewMode};
 
@@ -205,7 +207,7 @@ enum State {
     /// until Pleat ends (R-027), so it gets no second try.
     Failed(PluginError),
     /// It has started.
-    Active(Active),
+    Active(Box<Active>),
     /// Its `deactivate` runs.
     Stopping,
 }
@@ -233,6 +235,8 @@ struct Active {
     file_types: Vec<FileType>,
     /// The renderers it registered.
     renderers: Vec<Renderer>,
+    /// The themes it registered.
+    themes: Vec<Theme>,
     /// The panels and surfaces it registered.
     surfaces: Vec<Surface>,
     /// The services it registered.

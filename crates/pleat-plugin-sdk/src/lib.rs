@@ -52,11 +52,10 @@
 //! # Extension points
 //!
 //! Plugin API 0.2 has commands with an optional shortcut, highlighters, text
-//! transforms, file types, renderers for previews, panels, surfaces, services and events. Each has a method of
+//! transforms, file types, renderers for previews, themes, panels, surfaces, services and events. Each has a method of
 //! [`Host`], and what the plugin has to answer is a method of [`Plugin`].
 //!
-//! Not available yet: jobs, settings, themes and workspace
-//! providers. Not planned for the first
+//! Not available yet: jobs, settings, workspace providers. Not planned for the first
 //! release: rendered editing inside the text.
 //!
 //! # Panics
@@ -75,7 +74,7 @@ mod json;
 mod message;
 mod tree;
 
-pub use host::{FileType, Host, Level, Renderer, Service, Text, View};
+pub use host::{Appearance, FileType, Host, Level, Renderer, Service, Text, Theme, View};
 pub use message::{Event, Mode, Reason, Render, RenderView, ServiceCall};
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,

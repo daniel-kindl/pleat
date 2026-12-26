@@ -22,7 +22,7 @@ use crate::limits::Limit;
 use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{Active, PluginHost, Service, View};
+use crate::{Active, PluginHost, Service, Theme, View};
 
 use transaction::own;
 
@@ -124,6 +124,7 @@ impl Call {
                 highlighters: Vec::new(),
                 file_types: Vec::new(),
                 renderers: Vec::new(),
+                themes: Vec::new(),
                 surfaces: Vec::new(),
                 trees: Vec::new(),
                 services: Vec::new(),
@@ -176,6 +177,7 @@ impl Call {
             highlighters,
             file_types,
             renderers,
+            themes,
             surfaces,
             services,
             subscriptions,
@@ -187,6 +189,7 @@ impl Call {
             highlighters: new_highlighters,
             file_types: new_file_types,
             renderers: new_renderers,
+            themes: new_themes,
             surfaces: new_surfaces,
             trees,
             services: new_services,
@@ -200,6 +203,7 @@ impl Call {
             .chain(own(self.plugin, new_highlighters));
         let file_types = file_types.iter().chain(own(self.plugin, new_file_types));
         let renderers = renderers.iter().chain(own(self.plugin, new_renderers));
+        let themes = themes.iter().chain(own(self.plugin, new_themes));
         let surfaces = surfaces.iter().chain(own(self.plugin, new_surfaces));
         let services = services.iter().chain(own(self.plugin, new_services));
         let subscriptions = subscriptions
@@ -210,6 +214,7 @@ impl Call {
             + highlighters.map(Highlighter::size).sum::<usize>()
             + file_types.map(FileType::size).sum::<usize>()
             + renderers.map(Renderer::size).sum::<usize>()
+            + themes.map(Theme::size).sum::<usize>()
             + surfaces.clone().map(Surface::size).sum::<usize>()
             + services.clone().map(|s| s.id.len()).sum::<usize>()
             + subscriptions.clone().map(String::len).sum::<usize>();

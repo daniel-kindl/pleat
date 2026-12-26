@@ -174,6 +174,11 @@ impl PluginHost {
                 active.renderers.push(renderer);
             }
         }
+        for (index, theme) in transaction.themes {
+            if let Some(active) = self.active_mut(index) {
+                active.themes.push(theme);
+            }
+        }
         for (index, surface) in transaction.surfaces {
             if let Some(active) = self.active_mut(index) {
                 active.surfaces.push(surface);
@@ -243,12 +248,14 @@ impl PluginHost {
                 let highlighters = active.highlighters.iter().map(|h| &h.id);
                 let file_types = active.file_types.iter().map(|f| &f.id);
                 let renderers = active.renderers.iter().map(|renderer| &renderer.id);
+                let themes = active.themes.iter().map(|theme| &theme.id);
                 let surfaces = active.surfaces.iter().map(|surface| &surface.id);
                 commands
                     .chain(transforms)
                     .chain(highlighters)
                     .chain(file_types)
                     .chain(renderers)
+                    .chain(themes)
                     .chain(surfaces)
             })
             .cloned()
