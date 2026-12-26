@@ -97,7 +97,7 @@ impl Config {
 }
 
 /// Counts the problems after the first one of `count`.
-fn more(count: usize) -> String {
+pub fn more(count: usize) -> String {
     if count > 1 {
         format!(" (and {} more)", count - 1)
     } else {

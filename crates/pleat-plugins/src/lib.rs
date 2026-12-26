@@ -96,7 +96,7 @@ pub use views::{View, ViewId, ViewMode};
 pub use workspaces::{Workspace, WorkspaceContent, WorkspaceProvider};
 
 /// When a plugin starts (R-015).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     /// Never.
     Disabled,
@@ -104,11 +104,13 @@ pub enum Mode {
     Eager,
     /// On the first of the triggers in its manifest, or when a plugin that
     /// requires it starts.
+    #[default]
     Lazy,
 }
 
-/// What configuration says about one plugin.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What configuration says about one plugin. `Default` is a lazy plugin that
+/// nothing makes trusted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// When it starts.
     pub mode: Mode,
@@ -336,25 +338,25 @@ impl fmt::Debug for PluginHost {
 impl PluginHost {
     /// Reads the manifests of the installed plugins, checks the files
     /// under `policy` and resolves the dependencies. `settings` gives what
-    /// configuration says about the plugin with an identifier, and
+    /// configuration says about the plugin with an identifier, if it does, and
     /// `quarantine` which ones may not start. Runs no plugin code, loads no
     /// library and creates no WASM engine; what is wrong with a plugin is in
     /// [`diagnostics`](Self::diagnostics).
-    pub fn new(
+    pub fn new<S: Into<Option<Settings>>>(
         files: Vec<PluginFile>,
         policy: &Policy,
         quarantine: &Quarantine,
-        settings: impl Fn(&str) -> Settings,
+        settings: impl Fn(&str) -> S,
     ) -> Self {
         Self::with_api(files, policy, quarantine, settings, &API)
     }
 
     /// [`new`](Self::new) with another plugin API than this Pleat's.
-    fn with_api(
+    fn with_api<S: Into<Option<Settings>>>(
         files: Vec<PluginFile>,
         policy: &Policy,
         quarantine: &Quarantine,
-        settings: impl Fn(&str) -> Settings,
+        settings: impl Fn(&str) -> S,
         api: &'static Api,
     ) -> Self {
         let mut diagnostics = Vec::new();
@@ -372,13 +374,15 @@ impl PluginHost {
                     continue;
                 }
             };
+            let configured = settings(&manifest.id).into();
+            let unnamed = configured.is_none();
             let Settings {
                 mode,
                 digest,
                 native_trusted,
                 limits,
                 grants,
-            } = settings(&manifest.id);
+            } = configured.unwrap_or_default();
             let trusted = || {
                 policy.check(&file.bytes, digest, file.signature.as_deref())?;
                 match manifest.kind {
@@ -386,7 +390,13 @@ impl PluginHost {
                     Kind::Native => trust::check_native(&file.bytes, native_trusted, digest),
                 }
             };
-            out.push(if mode == Mode::Disabled {
+            out.push(if unnamed {
+                diagnostics.push(Diagnostic {
+                    plugin: manifest.id.clone(),
+                    problem: Problem::NotConfigured(Digest::of(&file.bytes)),
+                });
+                Some(Unavailable::Disabled)
+            } else if mode == Mode::Disabled {
                 Some(Unavailable::Disabled)
             } else if quarantine.contains(&manifest.id) {
                 diagnostics.push(Diagnostic {

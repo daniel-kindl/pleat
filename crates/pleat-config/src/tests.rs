@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use pleat_plugins::{Grants, Limits, Mode, Policy};
 
-use super::{KEYS, Key, PLUGIN_KEYS, Problem, Reading, Reload, Settings, no_plugin, read};
+use super::{KEYS, Key, PLUGIN_KEYS, Problem, Reading, Reload, Settings, read};
 
 /// The settings of a text without problems.
 fn settings(text: &str) -> Settings {
@@ -229,7 +229,7 @@ fn a_plugin_is_as_its_table_says() {
     assert_eq!(settings.plugins["example.upper"], expected);
     assert_eq!(settings.plugins["other"].mode, Mode::Disabled);
     // A table without a key: the defaults, by which it is not trusted.
-    assert_eq!(settings.plugins["a.b"], no_plugin());
+    assert_eq!(settings.plugins["a.b"], pleat_plugins::Settings::default());
     assert_eq!(settings.plugins["a.b"].mode, Mode::Lazy);
     // A flag changes only its key.
     let flag = "plugins.\"example.upper\".mode=lazy";
@@ -328,15 +328,17 @@ fn each_default_changes_nothing() {
         publishers: vec![PUBLISHER.parse().unwrap_or_else(|e| panic!("{e}"))],
         ..Settings::default()
     };
-    let mut plugin = no_plugin();
-    plugin.mode = Mode::Eager;
-    plugin.native_trusted = true;
-    plugin.grants = Grants::new(["ui.render"]).unwrap_or_default();
-    plugin.limits = Limits {
-        memory: 0,
-        table_elements: 0,
-        fuel: 0,
-        message: 0,
+    let plugin = pleat_plugins::Settings {
+        mode: Mode::Eager,
+        digest: None,
+        native_trusted: true,
+        grants: Grants::new(["ui.render"]).unwrap_or_default(),
+        limits: Limits {
+            memory: 0,
+            table_elements: 0,
+            fuel: 0,
+            message: 0,
+        },
     };
     settings.plugins.insert("a".to_owned(), plugin);
     let mut flags = Vec::new();
@@ -353,6 +355,6 @@ fn each_default_changes_nothing() {
         assert_eq!(settings.set(&flag), Ok(None), "{flag}");
     }
     let plugin = settings.plugins.remove("a");
-    assert_eq!(plugin, Some(no_plugin()));
+    assert_eq!(plugin, Some(pleat_plugins::Settings::default()));
     assert_eq!(settings, Settings::default());
 }

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use pleat_plugins::{Grants, Limits, Mode, Policy, Publisher};
+use pleat_plugins::{Grants, Mode, Policy, Publisher};
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
@@ -29,8 +29,9 @@ pub struct Settings {
     /// The most bytes of all recovery checkpoints.
     pub recovery_cap: u64,
     /// Whether a plugin needs a signature of a publisher (R-025).
-    signed: bool,
-    publishers: Vec<Publisher>,
+    pub signed: bool,
+    /// The publishers whose signature counts then.
+    pub publishers: Vec<Publisher>,
     /// What the user says about each plugin, by its identifier. One that is
     /// not here must not run.
     pub plugins: BTreeMap<String, pleat_plugins::Settings>,
@@ -48,17 +49,6 @@ impl Default for Settings {
             publishers: Vec::new(),
             plugins: BTreeMap::new(),
         }
-    }
-}
-
-/// A plugin with an empty table.
-fn no_plugin() -> pleat_plugins::Settings {
-    pleat_plugins::Settings {
-        mode: Mode::Lazy,
-        digest: None,
-        native_trusted: false,
-        limits: Limits::default(),
-        grants: Grants::default(),
     }
 }
 
@@ -395,7 +385,7 @@ impl Reader<'_> {
                     continue;
                 };
                 let id = id.get_ref().to_string();
-                let plugin = settings.plugins.entry(id).or_insert_with(no_plugin);
+                let plugin = settings.plugins.entry(id).or_default();
                 for entry in table {
                     self.entry(&format!("{name}."), "", entry, PLUGIN_KEYS, plugin);
                 }
@@ -491,7 +481,7 @@ impl Settings {
             return Err(wrong());
         }
         *self = settings;
-        Ok(reader.warnings.pop().map(|warning| warning.reason))
+        Ok(reader.warnings.pop().map(|_| unknown(name.trim())))
     }
 
     /// What makes the file of a plugin trusted.

@@ -411,8 +411,9 @@ impl Runner<'_> {
             .env(EVENTS_ENV, &events)
             .env("PLEAT_RECOVERY_DIR", &recovery)
             .env("PLEAT_STARTUP_FILE", recovery.join("startup"))
-            // Not there: the settings are the defaults.
+            // Not there: the settings are the defaults, without plugins.
             .env("PLEAT_CONFIG_FILE", recovery.join("pleat.toml"))
+            .env("PLEAT_PLUGIN_FOLDER", recovery.join("plugins"))
             .env(MODE_ENV, mode.as_str())
             .env(COUNT_ENV, protocol.keystrokes.to_string())
             .env(INPUT_ENV, self.options.input.as_str())

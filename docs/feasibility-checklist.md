@@ -322,13 +322,10 @@ audit is not part of this checklist; it belongs to AC-001 (increment 15).
 
 The sample plugin (`crates/pleat-plugins/samples/uppercase.wat`) turns the
 ASCII letters `a`–`z` of its input into `A`–`Z` and keeps every other byte.
-F5 runs it on the selection. The prototype loads it from `uppercase.wasm` in
-the folder of its own binary, on the first F5. Compile it there with
-`cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm`.
-Pleat runs it only when `PLEAT_PLUGIN_DIGEST` holds the file's SHA-256 in
-hexadecimal, which `sha256sum` prints, and the plugin works only with
-`PLEAT_PLUGIN_GRANTS=document.read,document.edit,commands.register`. The smoke suite covers the same sample
-as a native library (plan increment 9d).
+F5 runs it on the selection. Compile it with
+`cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm`
+and install it as "Run it" in [plugin-guide.md](plugin-guide.md) says. The smoke
+suite covers the same sample as a native library (plan increment 9d).
 Run on Bazzite in 4c, and everywhere in increment 5.
 
 Steps:
@@ -338,7 +335,7 @@ Steps:
    F5.
 4. Open `unicode.txt`, click on line 3 (`abc مرحبا def`), press Home, then
    Shift+End, and press F5.
-5. Move `uppercase.wasm` away, restart the prototype, select text and press
+5. Move `uppercase.wasm` out of `plugins`, restart the prototype, select text and press
    F5. Put it back.
 
 Required:

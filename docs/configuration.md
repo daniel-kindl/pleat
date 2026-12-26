@@ -17,6 +17,22 @@ cap = 512
 2. `pleat.toml`, over the default.
 3. The flag `--set <key>=<value>`, over the file, for this start alone. It can be given several times: `pleat --set files.autosave=true --set files.reload=prompt notes.txt`. Close a running Pleat of the same folder first.
 
+## Plugins
+
+A plugin is a file in the folder `plugins` next to the program: a WASM module, or a native library (`.so` on Linux, `.dll` on Windows). It runs only if `pleat.toml` has a table with its identifier:
+
+```toml
+[plugins."example.upper"]
+digest = "<the SHA-256 of the file>"
+grants = ["document.read", "document.edit", "commands.register"]
+```
+
+For a plugin without a table, the window shows the identifier and the SHA-256 that you can record. Get the plugin from somebody you trust: the SHA-256 proves that the file did not change, not who made it.
+
+With `trust.policy = "signed"`, the file needs a signature of one of `trust.publishers`, made with [minisign](https://jedisct1.github.io/minisign/), next to it: `<file>.minisig`. A native plugin also needs its `digest` and `native_trusted = true`.
+
+Copy a plugin and change its table while Pleat is closed.
+
 ## Mistakes in the file
 
 - A key that Pleat does not know gives a warning, and the other keys hold.

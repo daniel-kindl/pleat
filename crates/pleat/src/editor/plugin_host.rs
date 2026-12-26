@@ -1,36 +1,15 @@
-//! The plugin host of the window, with the one plugin that the prototype has
-//! (plan increment 4c), until `pleat.toml` lists the installed ones (12).
+//! The plugin host of the window, with the installed plugins (plan increments
+//! 4c and 12b).
 
 use gpui::{App, Context, Window};
-use pleat_plugins::{
-    Diagnostic, Grants, Limits, Mode, PluginFile, PluginHost, Policy, Problem, Quarantine, Settings,
-};
+use pleat_kernel::Buffer;
+use pleat_plugins::{Diagnostic, PluginHost, Problem};
 
-use super::{Editor, Plugins, RunPlugin, quarantine};
+use super::{Editor, Plugins, RunPlugin, plugin_folder, quarantine};
+use crate::config::{Config, more};
 
-/// The file name of the compiled sample plugin, which the prototype loads
-/// from the folder of its own binary (plan increment 4c).
-const SAMPLE_PLUGIN: &str = "uppercase.wasm";
-
-/// Names another file in that folder, for the native sample, until
-/// `pleat.toml` lists the installed plugins (plan increment 12).
-const PLUGIN_FILE_ENV: &str = "PLEAT_PLUGIN_FILE";
-
-/// `on` trusts the sample plugin to run as native code, until `pleat.toml`
-/// has `native_trusted` (plan increment 12, R-025).
-const PLUGIN_NATIVE_ENV: &str = "PLEAT_PLUGIN_NATIVE_TRUSTED";
-
-/// Gives the SHA-256 of the sample plugin until `pleat.toml` records the
-/// digests of the installed plugins (plan increment 12). Without it, the
-/// plugin is not trusted (R-025).
-const PLUGIN_DIGEST_ENV: &str = "PLEAT_PLUGIN_DIGEST";
-
-/// Names the capabilities that the sample plugin gets, with commas between
-/// them, until `pleat.toml` grants them (plan increment 12). Without it, the
-/// plugin gets none (R-014).
-const PLUGIN_GRANTS_ENV: &str = "PLEAT_PLUGIN_GRANTS";
-
-/// The command that the sample plugin registers.
+/// The command that F5 runs, until the palette has them all (plan increment
+/// 12d).
 const SAMPLE_COMMAND: &str = "example.upper.run";
 
 impl Editor {
@@ -50,7 +29,7 @@ impl Editor {
             self.report("Select text to run the plugin".to_owned(), cx);
             return;
         }
-        let Some(mut host) = self.plugin_host("The plugin did not run", cx) else {
+        let Some(mut host) = self.plugin_host("The plugin did not run", window, cx) else {
             return;
         };
         let known = host.diagnostics().len();
@@ -68,23 +47,63 @@ impl Editor {
         }
     }
 
-    /// Takes the host with the sample plugin, which the first use reads. The
-    /// caller puts it back. Without one, the status line says why, after
-    /// `failure`.
+    /// Takes the host of the window. The caller puts it back. Without one, the
+    /// status line says why, after `failure`.
     pub(super) fn plugin_host(
         &mut self,
         failure: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PluginHost> {
         if Plugins::now(cx) != Plugins::On {
             self.report(format!("{failure}: plugins are off"), cx);
             return None;
         }
-        if let Some(host) = self.plugins.take() {
-            return Some(host);
+        // What was wrong the first time may be repaired.
+        self.start_plugins(window, cx);
+        if self.plugins.is_none() {
+            self.report(failure.to_owned(), cx);
         }
-        let host = quarantine::shared(cx).and_then(|q| read_sample_plugin(&q));
-        host.map_err(|message| self.report(message, cx)).ok()
+        self.plugins.take()
+    }
+
+    /// Reads the installed plugins and starts the eager ones, unless plugins
+    /// are off or this window has them. The window goes on saying what is wrong
+    /// with one.
+    pub(super) fn start_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Plugins::now(cx) != Plugins::On || self.plugins.is_some() {
+            return;
+        }
+        let quarantine = match quarantine::shared(cx) {
+            Ok(quarantine) => quarantine,
+            Err(error) => {
+                self.plugin_notice = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let (mut host, mut problems) = plugin_folder::host(&Config::settings(cx), &quarantine);
+        let known = host.diagnostics().len();
+        let revision = self.buffer.revision();
+        if self.read_only.is_some() {
+            // An event must not edit this text, so they get another one.
+            host.start(&mut Buffer::new());
+            host.close_document();
+        } else {
+            host.start(&mut self.buffer);
+        }
+        problems.extend(host.diagnostics().iter().map(ToString::to_string));
+        self.plugins = Some(host);
+        for problem in &problems {
+            eprintln!("pleat: {problem}");
+        }
+        let said = problems.first().map(|first| {
+            let more = more(problems.len());
+            format!("Warning: {first}{more}")
+        });
+        let state = self.after_plugins(known, revision, said.as_deref().unwrap_or(""), window, cx);
+        self.plugin_notice = said.map(|said| said + &state);
+        cx.notify();
     }
 
     /// Follows a call of the host, which had `known` diagnostics before it,
@@ -163,55 +182,6 @@ fn plugin_state(new: &[Diagnostic], said: &str) -> String {
         Some((_, error)) if said.contains(&error) => ". It did not start again".to_owned(),
         Some((_, error)) => format!(". It did not start again: {error}"),
         None => String::new(),
-    }
-}
-
-/// A host with the sample plugin from the folder of the running binary. The
-/// plugin is lazy: its command starts it.
-fn read_sample_plugin(quarantine: &Quarantine) -> Result<PluginHost, String> {
-    let name = std::env::var(PLUGIN_FILE_ENV).unwrap_or_else(|_| SAMPLE_PLUGIN.to_owned());
-    if std::path::Path::new(&name).file_name() != Some(name.as_ref()) {
-        return Err(format!("{PLUGIN_FILE_ENV} is not a file name: {name}"));
-    }
-    let path = std::env::current_exe()
-        .map_err(|error| format!("Cannot find the sample plugin: {error}"))?
-        .with_file_name(&name);
-    let bytes = std::fs::read(&path)
-        .map_err(|error| format!("Cannot read the sample plugin {}: {error}", path.display()))?;
-    let native_trusted = std::env::var(PLUGIN_NATIVE_ENV).is_ok_and(|value| value == "on");
-    let digest = match std::env::var(PLUGIN_DIGEST_ENV) {
-        Ok(text) => Some(
-            text.parse()
-                .map_err(|error| format!("{PLUGIN_DIGEST_ENV}: {error}"))?,
-        ),
-        Err(_) => None,
-    };
-    let grants = match std::env::var(PLUGIN_GRANTS_ENV) {
-        Err(std::env::VarError::NotPresent) => String::new(),
-        grants => grants.map_err(|error| format!("{PLUGIN_GRANTS_ENV}: {error}"))?,
-    };
-    let names = grants.split(',').filter(|name| !name.is_empty());
-    let grants = Grants::new(names).map_err(|error| format!("{PLUGIN_GRANTS_ENV}: {error}"))?;
-    let file = PluginFile {
-        name,
-        path: path.clone(),
-        bytes,
-        signature: None,
-    };
-    let host = PluginHost::new(vec![file], &Policy::Digest, quarantine, |_| Settings {
-        mode: Mode::Lazy,
-        digest,
-        native_trusted,
-        limits: Limits::default(),
-        grants: grants.clone(),
-    });
-    match host.diagnostics().first() {
-        None => Ok(host),
-        Some(diagnostic) => Err(format!(
-            "Cannot load the sample plugin {}: {}",
-            path.display(),
-            diagnostic.problem
-        )),
     }
 }
 
