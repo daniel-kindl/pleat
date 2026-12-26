@@ -8,6 +8,7 @@ use pleat_kernel::Buffer;
 
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
 use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, read_file};
+use crate::config::Config;
 use crate::save_target::SaveError;
 
 impl Editor {
@@ -148,6 +149,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.buffer = buffer;
+        let settings = Config::settings(cx);
+        self.buffer.set_undo_budget(settings.undo_budget);
         // The new buffer starts at revision 0 again, so a plugin must not take
         // it for the old one.
         if let Some(host) = &mut self.plugins {

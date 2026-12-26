@@ -12,6 +12,7 @@ use gpui::{
 };
 use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 
+use crate::config::Config;
 use crate::editor::{self, Editor, Recovery};
 use crate::startup::Startup;
 use crate::{bench, smoke};
@@ -98,7 +99,13 @@ pub fn open_first_window(
         startup,
         requests,
     } = start;
-    let opening = open_window(document, path, Recovery::start(), bench, cx);
+    let opening = open_window(
+        document,
+        path,
+        Recovery::start(Config::settings(cx).recovery_cap),
+        bench,
+        cx,
+    );
     cx.spawn(async move |cx| {
         let result = match opening.await {
             Ok(handle) => handle.update(cx, |_, window, cx| {
@@ -217,7 +224,7 @@ async fn open_file(file: &Path, cx: &mut AsyncApp) -> Result<(), String> {
     let opening = cx.update(|cx| {
         let path = Some(file.to_path_buf());
         // The first window offers what a crash left.
-        let recovery = Recovery::start_without_offers();
+        let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
         open_window(document, path, recovery, None, cx)
     });
     opening.await.map_err(|error| format!("{error:#}"))?;

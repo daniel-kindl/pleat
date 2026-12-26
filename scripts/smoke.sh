@@ -137,13 +137,10 @@ plugin_digest() {
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
-  local settings=$work/$name.toml
-  local -x PLEAT_CONFIG_FILE
+  local settings=$work/$name.toml launch=(timeout 180)
   if [[ ${beside:-} == yes ]]; then
     settings=$(dirname "$binary")/pleat.toml
-    unset PLEAT_CONFIG_FILE
-  else
-    PLEAT_CONFIG_FILE=$(native_path "$settings")
+    launch=(env -u PLEAT_CONFIG_FILE "${launch[@]}")
   fi
   if [[ -n ${config:-} ]]; then
     printf '%s' "$config" >"$settings"
@@ -169,9 +166,9 @@ run_case() {
     PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
     PLEAT_PLUGIN_GRANTS=${grants-document.read,document.edit,commands.register} \
     PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
-    PLEAT_STARTUP_FILE=$(native_path "$starts") \
+    PLEAT_STARTUP_FILE=$(native_path "$starts") PLEAT_CONFIG_FILE=$(native_path "$settings") \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
-    timeout 180 "$binary" ${safe:+--safe-mode} ${flags:-} "$input" >"$work/$name.log" 2>&1 || status=$?
+    "${launch[@]}" "$binary" ${safe:+--safe-mode} ${flags:-} "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
   fi

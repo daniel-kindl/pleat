@@ -3841,6 +3841,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "gpui_platform",
+ "pleat-config",
  "pleat-files",
  "pleat-images",
  "pleat-instance",

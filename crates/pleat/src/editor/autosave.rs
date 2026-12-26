@@ -1,5 +1,5 @@
 //! Autosave in the editor (plan increment 8e, spec R-009): off by default;
-//! when on, the text is saved 30 s after the last edit.
+//! when on, the text is saved a set time after the last edit.
 //!
 //! An autosave is never the user's choice: it writes only the document's
 //! own file, and only while that file is as the document knows it. A
@@ -11,14 +11,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use gpui::{Context, Window};
-use pleat_files::autosave::{Autosave, DEFAULT_DELAY};
+use pleat_config::Settings;
+use pleat_files::autosave::Autosave;
 
 use super::Editor;
 use super::document::format_name;
 use crate::save_target::SaveError;
-
-/// Turns autosave on with `on`. The configuration file comes with R-026.
-const AUTOSAVE_ENV: &str = "PLEAT_AUTOSAVE";
 
 /// The autosave state of the editor's document.
 #[derive(Default)]
@@ -29,11 +27,10 @@ pub struct AutosaveState {
 }
 
 impl AutosaveState {
-    pub fn new() -> Self {
-        let on = std::env::var_os(AUTOSAVE_ENV).is_some_and(|value| value == "on");
+    pub fn new(settings: &Settings) -> Self {
         Self {
-            schedule: if on {
-                Autosave::after(DEFAULT_DELAY)
+            schedule: if settings.autosave {
+                Autosave::after(settings.autosave_delay)
             } else {
                 Autosave::default()
             },

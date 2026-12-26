@@ -6,7 +6,7 @@ use super::{KEYS, Problem, Reading, Reload, Settings, read};
 
 /// The settings of a text without problems.
 fn settings(text: &str) -> Settings {
-    match read(text) {
+    match read(text.as_bytes()) {
         Ok(Reading { settings, warnings }) if warnings.is_empty() => settings,
         other => panic!("{text}: {other:?}"),
     }
@@ -14,7 +14,7 @@ fn settings(text: &str) -> Settings {
 
 /// The lines and reasons of the errors in `text`.
 fn errors(text: &str) -> Vec<(usize, String)> {
-    let problems = read(text).err().unwrap_or_default();
+    let problems = read(text.as_bytes()).err().unwrap_or_default();
     let problems = problems.into_iter();
     problems.map(|p| (p.line, p.reason)).collect()
 }
@@ -58,7 +58,7 @@ fn the_text_changes_each_setting() {
 fn an_unknown_key_is_a_warning_and_the_others_hold() {
     let text = "[files]\nautosave = true\nauto_save = true\n\n[colors]\nred = 1\n\
         [editor]\n\"undo_budget.x\" = 1\n";
-    let Ok(Reading { settings, warnings }) = read(text) else {
+    let Ok(Reading { settings, warnings }) = read(text.as_bytes()) else {
         panic!("no settings");
     };
     assert!(settings.autosave);
@@ -75,7 +75,7 @@ fn an_unknown_key_is_a_warning_and_the_others_hold() {
     // In the order of the lines.
     assert!(warnings[0].starts_with("line 3") && warnings[2].starts_with("line 8"));
     // A name with a dot is no path.
-    let read = read("\"files.autosave\" = true");
+    let read = read(b"\"files.autosave\" = true");
     assert!(read.is_ok_and(|read| !read.settings.autosave && read.warnings.len() == 1));
 }
 
@@ -141,6 +141,13 @@ fn a_text_that_is_no_toml_has_a_line_too() {
         assert_eq!(found[0].0, line, "{text:?}: {found:?}");
         assert!(!found[0].1.is_empty() && !found[0].1.contains('\n'));
     }
+}
+
+#[test]
+fn bytes_that_are_no_text_have_a_line_too() {
+    let reason = "not UTF-8".to_owned();
+    let expected = Err(vec![Problem { line: 2, reason }]);
+    assert_eq!(read(b"[files]\n# \xff\nautosave = 1\n"), expected);
 }
 
 #[test]

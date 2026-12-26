@@ -32,6 +32,7 @@ use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::PluginHost;
 
+use crate::config::Config;
 use crate::save_target::SaveTarget;
 use autosave::AutosaveState;
 use document::{format_name, read_only_warning};
@@ -234,12 +235,15 @@ impl Editor {
         recovery: Recovery,
         cx: &mut Context<Self>,
     ) -> Self {
+        let settings = Config::settings(cx);
+        let mut buffer = document.buffer;
+        buffer.set_undo_budget(settings.undo_budget);
         let status = document
             .read_only
             .map_or_default(|reason| read_only_warning(reason, document.format));
         Self {
-            saved_revision: document.buffer.revision(),
-            buffer: document.buffer,
+            saved_revision: buffer.revision(),
+            buffer,
             target: SaveTarget::new(path, document.format, document.known),
             read_only: document.read_only,
             focus_handle: cx.focus_handle(),
@@ -259,8 +263,8 @@ impl Editor {
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
-            external: External::new(),
-            autosave: AutosaveState::new(),
+            external: External::new(settings.reload),
+            autosave: AutosaveState::new(&settings),
             comparison: false,
         }
     }
@@ -748,6 +752,7 @@ impl Editor {
             self.external_notice(),
             self.recovery_notice(),
             Plugins::now(cx).notice(),
+            Config::notice(cx),
         ]
         .into_iter()
         .flatten()

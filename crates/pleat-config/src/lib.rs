@@ -4,7 +4,6 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::ops::Range;
 use std::time::Duration;
 
 use toml::Spanned;
@@ -172,16 +171,22 @@ fn unknown(name: &str) -> String {
     format!("unknown key `{name}`")
 }
 
-/// Reads the text of `pleat.toml`.
+/// Reads the bytes of `pleat.toml`.
 ///
 /// # Errors
 ///
 /// Everything that is wrong, in the order of the text; the first error only
 /// if it is no TOML. No setting of it holds then.
-pub fn read(text: &str) -> Result<Reading, Vec<Problem>> {
+pub fn read(bytes: &[u8]) -> Result<Reading, Vec<Problem>> {
+    let text = std::str::from_utf8(bytes).map_err(|error| {
+        vec![Problem {
+            line: line(bytes, error.valid_up_to()),
+            reason: "not UTF-8".to_owned(),
+        }]
+    })?;
     let table = DeTable::parse(text).map_err(|error| {
         let reason = error.message().replace('\n', " ");
-        let line = line(text, error.span().unwrap_or_default());
+        let line = line(bytes, error.span().unwrap_or_default().start);
         vec![Problem { line, reason }]
     })?;
     let mut reader = Reader {
@@ -205,9 +210,9 @@ pub fn read(text: &str) -> Result<Reading, Vec<Problem>> {
     Err(errors)
 }
 
-/// The line where `span` begins, counted from 1.
-fn line(text: &str, span: Range<usize>) -> usize {
-    let before = text.as_bytes().iter().take(span.start);
+/// The line of the byte at `offset`, counted from 1.
+fn line(bytes: &[u8], offset: usize) -> usize {
+    let before = bytes.iter().take(offset);
     1 + before.filter(|byte| **byte == b'\n').count()
 }
 
@@ -243,7 +248,7 @@ impl Reader<'_> {
 
     fn problem<T>(&self, place: &Spanned<T>, reason: String) -> Problem {
         Problem {
-            line: line(self.text, place.span()),
+            line: line(self.text.as_bytes(), place.span().start),
             reason,
         }
     }
