@@ -130,7 +130,6 @@ fn main() -> ExitCode {
             editor::bind_keys(cx);
             editor::end_at_quit(cx);
             config::follow(config, cx);
-            theme::start(cx);
             cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });

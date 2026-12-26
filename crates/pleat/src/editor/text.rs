@@ -141,7 +141,7 @@ impl Element for TextElement {
                 bounds.left() - scroll_x + alignment(view_width, &geometry),
                 bounds.top() + line_height * line_to_f32(row) - offset_y,
             );
-            selection_quads.extend(selection_quads_for_line(
+            let selected = selection_on_line(
                 &geometry,
                 shaped.width,
                 &range,
@@ -149,8 +149,9 @@ impl Element for TextElement {
                 origin,
                 line_height,
                 font_size,
-                color(Token::Selection, cx),
-            ));
+            );
+            let ground = color(Token::Selection, cx);
+            selection_quads.extend(selected.into_iter().map(|bounds| fill(bounds, ground)));
             if let Some(marked) = &editor.marked_range {
                 marked_quads.extend(marked_quads_for_line(
                     &geometry,
@@ -299,9 +300,9 @@ fn shape_line(
     (shaped, geometry)
 }
 
-/// The quads that show the part of `selection` on one line, whose text
+/// The boxes that show the part of `selection` on one line, whose text
 /// spans `range` and starts at `origin`.
-fn selection_quads_for_line(
+fn selection_on_line(
     geometry: &LineGeometry,
     width: Pixels,
     range: &Range<usize>,
@@ -309,8 +310,7 @@ fn selection_quads_for_line(
     origin: Point<Pixels>,
     line_height: Pixels,
     font_size: Pixels,
-    ground: Rgba,
-) -> Vec<PaintQuad> {
+) -> Vec<Bounds<Pixels>> {
     let start = selection.start().max(range.start);
     let end = selection.end().min(range.end);
     if selection.is_empty() || start > end || selection.start() > range.end {
@@ -330,12 +330,9 @@ fn selection_quads_for_line(
     pieces
         .into_iter()
         .map(|piece| {
-            fill(
-                Bounds::from_corners(
-                    point(origin.x + piece.start, origin.y),
-                    point(origin.x + piece.end, origin.y + line_height),
-                ),
-                ground,
+            Bounds::from_corners(
+                point(origin.x + piece.start, origin.y),
+                point(origin.x + piece.end, origin.y + line_height),
             )
         })
         .collect()

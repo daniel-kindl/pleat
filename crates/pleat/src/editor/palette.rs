@@ -6,7 +6,7 @@ use std::ops::Range;
 use gpui::{
     Action, App, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     Pixels, Point, ScrollHandle, SharedString, UTF16Selection, WeakEntity, Window, canvas, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use pleat_config::{Shortcut, Token};
 use pleat_kernel::{Buffer, Selection};

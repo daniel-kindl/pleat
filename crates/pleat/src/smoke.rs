@@ -249,14 +249,6 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Commit => run
             .editor
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),
-        Step::ExpectMarkedPieces(expected) => {
-            let actual = run.editor.read(cx).painted_marked_pieces();
-            if actual != *expected {
-                return Err(format!(
-                    "the composed text's underline was drawn as {actual} pieces"
-                ));
-            }
-        }
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
         | Step::ExpectStatusNot(_)
@@ -291,6 +283,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPaletteNot(_)
         | Step::ExpectPaletteKeys(_)
         | Step::ExpectColor(_)
+        | Step::ExpectMarkedPieces(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
@@ -615,6 +608,14 @@ fn perform_window_step(
         Step::Run(command) => run
             .editor
             .update(cx, |editor, cx| editor.run_command(command, window, cx)),
+        Step::ExpectMarkedPieces(expected) => {
+            let actual = run.editor.read(cx).painted_marked_pieces();
+            if actual != *expected {
+                return Err(format!(
+                    "the composed text's underline was drawn as {actual} pieces"
+                ));
+            }
+        }
         Step::ExpectColor(expected) => {
             let (token, expected) = expected.split_once(' ').ok_or("no color")?;
             let color = crate::theme::named(token, cx);

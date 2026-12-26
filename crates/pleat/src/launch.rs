@@ -92,6 +92,7 @@ pub fn open_first_window(
     start: Start,
     cx: &mut App,
 ) {
+    crate::theme::start(cx);
     let Start {
         steps,
         bench,
