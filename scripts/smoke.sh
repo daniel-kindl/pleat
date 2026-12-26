@@ -794,6 +794,22 @@ change_plugin() {
   save_settings "$good"
 }
 launches=change_plugin run_case plugin-revoked "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt" "$here/../tests/smoke/plugin-revoked.script"
+printf 'abc\n' >"$work/plugin-replaced.txt"
+cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
+printf 'other\n' >"$work/plugin-replaced-other.txt"
+# Windows lets nobody write to a loaded library, but it can get another name.
+replace_plugin() {
+  local file=$work/plugins-plugin-replaced/$native
+  wait_for_signal "$1" replaced
+  mv "$file" "$file.old"
+  cp "$(dirname "$binary")/uppercase.wasm" "$file"
+  wait_for_signal "$1" 'another window'
+  launch_again 0 "$work/plugin-replaced-other.txt"
+  wait_for_signal "$1" back
+  rm "$file"
+  mv "$file.old" "$file"
+}
+launches=replace_plugin plugin=$native trusted=true run_case plugin-replaced "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt" "$here/../tests/smoke/plugin-replaced.script"
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
   status=0

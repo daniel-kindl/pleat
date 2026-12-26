@@ -1,0 +1,25 @@
+# A plugin's file is replaced while Pleat runs (plan increment 12c2, R-027): the
+# window asks for a restart, the loaded library goes on, and a new window runs
+# the same plugins as the others. scripts/smoke.sh acts at each signal.
+
+key shift-end
+key f5
+expect-start ABC
+expect-status-not Restart
+signal replaced
+wait 1000
+expect-status Restart Pleat to use the new files in `plugins`: uppercase.
+key ctrl-z
+expect-start abc
+key f5
+expect-start ABC
+signal another window
+wait-for-windows 2
+# No warning about the new file comes before it.
+wait-for-other-status UTF-8  ·  Restart Pleat to use the new files in `plugins`: uppercase.
+signal back
+wait 1000
+expect-status-not Restart
+key ctrl-z
+expect-start abc
+close

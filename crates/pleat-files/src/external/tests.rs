@@ -106,6 +106,36 @@ fn the_watch_hints_at_a_write_a_replace_and_a_delete() -> io::Result<()> {
 }
 
 #[test]
+fn one_watch_follows_several_files() -> io::Result<()> {
+    let root = folder("watch-several")?;
+    let elsewhere = folder("watch-elsewhere")?;
+    // The last one is not there yet, as a signature may be.
+    let files = [
+        root.join("a.wasm"),
+        elsewhere.join("b.wasm"),
+        root.join("a.wasm.minisig"),
+    ];
+    for file in &files[..2] {
+        fs::write(file, "one")?;
+    }
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::of_all(&files, move || {
+        sender.send(()).ok();
+    })?;
+    for file in &files {
+        std::thread::sleep(Duration::from_millis(100));
+        while hints.try_recv().is_ok() {}
+        fs::write(file, "two")?;
+        hints
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| io::Error::other(format!("no hint for {}", file.display())))?;
+    }
+    drop(watch);
+    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(elsewhere)
+}
+
+#[test]
 fn another_file_in_the_folder_gives_no_hint() -> io::Result<()> {
     let root = folder("watch-other")?;
     let file = root.join("a.txt");

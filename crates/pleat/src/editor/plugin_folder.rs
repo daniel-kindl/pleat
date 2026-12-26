@@ -120,7 +120,7 @@ mod tests {
 
     use pleat_plugins::Quarantine;
 
-    use super::{installed, read};
+    use super::{Files, changed, installed, read};
 
     struct Folder(PathBuf);
 
@@ -166,13 +166,40 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_or_deleted_file_is_named_until_it_is_back() -> std::io::Result<()> {
+        let folder = Folder::new("changed");
+        fs::create_dir(&folder.0)?;
+        for name in ["a.wasm", "a.wasm.minisig", "b.wasm"] {
+            fs::write(folder.0.join(name), name)?;
+        }
+        let (files, _) = read(&folder.0);
+        assert!(changed(&files).is_empty());
+        // Of the same size, and a file that is new in the folder.
+        fs::write(folder.0.join("a.wasm"), "A.wasm")?;
+        fs::write(folder.0.join("c.wasm"), "c.wasm")?;
+        assert_eq!(changed(&files), ["a.wasm"]);
+        fs::write(folder.0.join("a.wasm"), "a.wasm")?;
+        fs::write(folder.0.join("a.wasm.minisig"), "other")?;
+        fs::remove_file(folder.0.join("b.wasm"))?;
+        assert_eq!(changed(&files), ["a.wasm", "b.wasm"]);
+        fs::remove_file(folder.0.join("a.wasm.minisig"))?;
+        fs::write(folder.0.join("b.wasm"), "b.wasm")?;
+        // A signature that appears counts too.
+        fs::write(folder.0.join("b.wasm.minisig"), "new")?;
+        assert_eq!(changed(&files), ["a.wasm", "b.wasm"]);
+        fs::remove_file(folder.0.join("b.wasm.minisig"))?;
+        fs::write(folder.0.join("a.wasm.minisig"), "a.wasm.minisig")?;
+        assert!(changed(&files).is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn a_table_without_a_plugin_is_said() {
         let mut settings = pleat_config::Settings::default();
         for flag in ["plugins.a.mode=eager", "plugins.b.mode=disabled"] {
             assert_eq!(settings.set(flag), Ok(None));
         }
-        // The folder of the test program has no `plugins`.
-        let missing = installed(&settings, &Quarantine::default()).missing;
+        let missing = installed(&Files::default(), &settings, &Quarantine::default()).missing;
         assert_eq!(missing.len(), 1);
         assert!(missing[0].starts_with("a: "), "{missing:?}");
     }

@@ -49,6 +49,7 @@ These wait for the next start, and the window names them:
 - `recovery.cap`, `trust.policy` and `trust.publishers`.
 - A plugin that is new or enabled again.
 - Each key of a plugin but `grants`. The mode `"disabled"` applies at once too: the plugin stops, and so it does when its table is gone.
+- The files of plugins. When one of them, or its signature, is replaced or deleted, Pleat goes on with the plugins that it read at its start.
 
 ## Keys
 
