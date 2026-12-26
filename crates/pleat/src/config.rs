@@ -51,7 +51,7 @@ impl Global for Config {}
 
 /// What a file held: the same again is no news.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-enum Held {
+pub enum Held {
     #[default]
     Missing,
     /// Why it cannot be read.
@@ -257,6 +257,12 @@ impl Config {
         self.notice = (!notices.is_empty()).then(|| notices.join("  ·  "));
     }
 
+    /// The folder of the file, if it is known.
+    pub fn folder(cx: &App) -> Option<PathBuf> {
+        let file = cx.try_global::<Self>()?.file.as_deref()?;
+        Some(file.parent().unwrap_or(Path::new("")).to_owned())
+    }
+
     /// The settings that hold now.
     pub fn settings(cx: &App) -> Settings {
         cx.try_global::<Self>()
@@ -281,7 +287,7 @@ impl Config {
 }
 
 /// Not of a pipe, which could block.
-fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
     pleat_files::external::read(path).map(|(bytes, _)| bytes)
 }
 
@@ -305,7 +311,7 @@ pub fn follow(config: Config, cx: &mut App) {
             cx.global_mut::<Config>().reload(read);
         }
     };
-    crate::follow::follow(watched, root.clone(), look, tell, cx);
+    crate::follow::follow(watched, root.clone(), look, tell, cx).detach();
     if !paths.is_empty() {
         let watched = paths.clone();
         let look = move || {
@@ -314,7 +320,7 @@ pub fn follow(config: Config, cx: &mut App) {
                 .map(|path| read_plugin(read_file(path)))
                 .collect::<Vec<_>>()
         };
-        crate::follow::follow(watched, root, look, follow_plugins, cx);
+        crate::follow::follow(watched, root, look, follow_plugins, cx).detach();
     }
 }
 

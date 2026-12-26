@@ -4,6 +4,7 @@
 //! the settings of a plugin's own, which only the plugin knows (12c3).
 
 mod shortcut;
+mod theme;
 mod values;
 
 use std::borrow::Cow;
@@ -11,11 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use pleat_plugins::{Grants, Mode, Policy, Publisher};
+use pleat_plugins::{Grants, Mode, Policy, Publisher, is_identifier};
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
 pub use shortcut::{NoShortcut, Shortcut};
+pub use theme::{DARK, Theme, ThemeReading, Token, read_theme};
 pub use values::read_values;
 
 /// The bytes of 1 MB, as the spec counts.
@@ -42,6 +44,8 @@ pub struct Settings {
     /// What the user says about each plugin, by its identifier. One that is
     /// not here must not run.
     pub plugins: BTreeMap<String, pleat_plugins::Settings>,
+    /// The name of the theme: one of Pleat's own, or of a file.
+    pub theme: String,
     /// The identifier of the command that a shortcut runs, or `None` for a
     /// shortcut that does nothing (R-030).
     pub keys: BTreeMap<Shortcut, Option<String>>,
@@ -58,6 +62,7 @@ impl Default for Settings {
             signed: false,
             publishers: Vec::new(),
             plugins: BTreeMap::new(),
+            theme: DARK.to_owned(),
             keys: BTreeMap::new(),
         }
     }
@@ -157,6 +162,19 @@ const KEYS: &[Key<Settings>] = &[
         meaning: "The most memory for the undo history of one document. The oldest changes go first.",
         set: |settings, value| {
             settings.undo_budget = megabytes(value, 4_096)?;
+            Ok(())
+        },
+    },
+    Key {
+        name: "ui.theme",
+        values: "`\"pleat-dark\"`, `\"pleat-light\"` or the name of a theme file",
+        default: Some("\"pleat-dark\""),
+        meaning: "The colors of the windows.",
+        set: |settings, value| {
+            let name = value.as_str().filter(|name| is_identifier(name));
+            let expected =
+                "the name of a theme: small letters and digits, with `.`, `_` or `-` between them";
+            name.ok_or(expected)?.clone_into(&mut settings.theme);
             Ok(())
         },
     },

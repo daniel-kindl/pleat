@@ -17,6 +17,7 @@ mod launch;
 mod save_target;
 mod smoke;
 mod startup;
+mod theme;
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -129,6 +130,7 @@ fn main() -> ExitCode {
             editor::bind_keys(cx);
             editor::end_at_quit(cx);
             config::follow(config, cx);
+            theme::start(cx);
             cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });

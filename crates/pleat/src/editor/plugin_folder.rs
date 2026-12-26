@@ -71,7 +71,7 @@ pub fn read_once(cx: &mut App) {
             cx.global_mut::<Files>().changed = changed;
         }
     };
-    crate::follow::follow(watched, root, move || changed(&files), tell, cx);
+    crate::follow::follow(watched, root, move || changed(&files), tell, cx).detach();
 }
 
 /// What every window shows about files that are not as they were.

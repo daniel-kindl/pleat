@@ -854,6 +854,30 @@ launches=change_shortcuts mode=eager config=$(
   plugin_table pictures.wasm "$(plugin_digest "$(dirname "$binary")" pictures.wasm)" document.read,document.edit,commands.register,ui.render
   printf 'mode = "eager"\n'
 ) run_case shortcuts "$work/shortcuts.txt" "$work/shortcuts-expected.txt" "$here/../tests/smoke/shortcuts.script"
+# Themes (plan increment 12e1, R-031): the ones of Pleat and a file, which
+# changes while pleat runs.
+printf 'text\n' >"$work/theme.txt"
+printf '12text\n' >"$work/theme-expected.txt"
+change_theme() {
+  local main=$settings settings
+  local own=$work/config/themes/dusk.toml
+  wait_for_signal "$1" light
+  settings=$main save_settings $'[ui]\ntheme = "pleat-light"'
+  wait_for_signal "$1" own
+  mkdir -p "$work/config/themes"
+  settings=$own save_settings $'appearance = "dark"\n[tokens]\nbackground = "#010203"'
+  settings=$main save_settings $'[ui]\ntheme = "dusk"'
+  wait_for_signal "$1" saved
+  settings=$own save_settings $'appearance = "light"\n[tokens]\nbackground = "#040506"'
+  wait_for_signal "$1" broken
+  settings=$own save_settings $'appearance = "light"\n[tokens]\nbackground = "blue"'
+  wait_for_signal "$1" missing
+  settings=$main save_settings $'[ui]\ntheme = "nowhere"'
+  wait_for_signal "$1" dark
+  settings=$main save_settings ''
+}
+table=no launches=change_theme run_case theme "$work/theme.txt" "$work/theme-expected.txt" "$here/../tests/smoke/theme.script"
+rm -r "$work/config"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
 printf 'other\n' >"$work/plugin-replaced-other.txt"

@@ -21,6 +21,8 @@ use gpui::{
     WindowHandle, point, px, size,
 };
 
+use pleat_plugins::Color;
+
 use crate::editor::Editor;
 pub use script::Step;
 
@@ -288,6 +290,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPalette(_)
         | Step::ExpectPaletteNot(_)
         | Step::ExpectPaletteKeys(_)
+        | Step::ExpectColor(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
@@ -612,6 +615,13 @@ fn perform_window_step(
         Step::Run(command) => run
             .editor
             .update(cx, |editor, cx| editor.run_command(command, window, cx)),
+        Step::ExpectColor(expected) => {
+            let (token, expected) = expected.split_once(' ').ok_or("no color")?;
+            let color = crate::theme::named(token, cx);
+            if color.is_none() || color != Color::parse(expected) {
+                return Err(format!("it has {color:?}"));
+            }
+        }
         Step::ExpectPaletteKeys(keys) => {
             let palette = run.editor.read(cx).palette();
             let shown = palette.map(|palette| palette.read(cx).selected_keys());

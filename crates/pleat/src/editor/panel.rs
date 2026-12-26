@@ -12,16 +12,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Corners, Div, Entity, Pixels, SharedString, Size, StyleRefinement,
-    Window, canvas, div, prelude::*, px, relative, rgb,
+    AnyElement, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, SharedString, Size,
+    StyleRefinement, Window, canvas, div, prelude::*, px, relative,
 };
 use pictures::{Folders, Pictures, Shown};
+use pleat_config::Token;
 use pleat_images::Space;
 use pleat_plugins::{
     ImageFolder, Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
 };
 
 use super::{Editor, ShowPanel};
+use crate::theme::color;
 
 /// The command that starts the sample plugin with a panel, until the
 /// configuration says which panels are open (plan increment 12).
@@ -175,7 +177,7 @@ impl Panel {
     }
 
     /// The element of a tree within the limits.
-    fn draw(&self, nodes: &[Node]) -> AnyElement {
+    fn draw(&self, nodes: &[Node], line: Rgba) -> AnyElement {
         // A node comes after its parent, so from the last to the first, each
         // one has all its children, the last child first.
         let mut children: Vec<Vec<AnyElement>> = Vec::new();
@@ -185,7 +187,7 @@ impl Panel {
         for (index, node) in nodes.iter().enumerate().rev() {
             let mut inside = std::mem::take(&mut children[index]);
             inside.reverse();
-            let element = self.node(nodes, node, inside);
+            let element = self.node(nodes, node, inside, line);
             let parent = node.parent.and_then(|parent| nodes.get(parent));
             let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
                 let gives = if has_text[index] { TEXT_GIVES } else { 1. };
@@ -205,7 +207,7 @@ impl Panel {
         div().into_any_element()
     }
 
-    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>) -> Div {
+    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>, line: Rgba) -> Div {
         let column = || div().flex().flex_col().min_w_0();
         let element = match node.kind {
             NodeKind::Column | NodeKind::Table(_) => column(),
@@ -215,7 +217,7 @@ impl Panel {
             NodeKind::Border(width) => {
                 // At most 16, as the host has checked.
                 let width = f32::from(u8::try_from(width).unwrap_or(u8::MAX));
-                let mut border = column().border_color(rgb(0x00b0_b0b0));
+                let mut border = column().border_color(line);
                 let widths = &mut border.style().border_widths;
                 widths.top = Some(px(width).into());
                 widths.right = Some(px(width).into());
@@ -306,7 +308,7 @@ fn is_drawable(nodes: &[Node]) -> bool {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.painted.borrow_mut().clear();
         let title = div()
             .flex_none()
@@ -314,14 +316,16 @@ impl Render for Panel {
             .flex_row()
             .gap(px(4.))
             .px(px(8.))
-            .bg(rgb(0x00ee_eeee))
+            .bg(color(Token::Surface, cx))
             .child(self.text(self.title.clone()).min_w_0().truncate())
             .children(
                 self.outdated
                     .then(|| self.text(OUTDATED.into()).flex_none().whitespace_nowrap()),
             );
         let content = match &self.tree {
-            Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes),
+            Some(tree) if is_drawable(&tree.nodes) => {
+                self.draw(&tree.nodes, color(Token::Line, cx))
+            }
             Some(_) => self.text(TOO_LARGE.into()).into_any_element(),
             None => self.text(EMPTY.into()).into_any_element(),
         };
@@ -330,8 +334,8 @@ impl Render for Panel {
             .flex()
             .flex_col()
             .border_l(px(f32::from(BORDER)))
-            .border_color(rgb(0x00d0_d0d0))
-            .bg(rgb(0x00f7_f7f7))
+            .border_color(color(Token::Line, cx))
+            .bg(color(Token::Background, cx))
             .text_size(px(13.))
             .child(title)
             .child(

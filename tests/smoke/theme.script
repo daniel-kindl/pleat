@@ -1,0 +1,34 @@
+# Themes while Pleat runs (plan increment 12e1, R-004, R-027, R-031).
+# scripts/smoke.sh changes `ui.theme` and the file of a theme at the signals.
+
+expect-color background #15171a
+expect-color text #d9dce1
+type 1
+signal light
+wait 1000
+expect-color background #ffffff
+type 2
+signal own
+wait 1000
+expect-color background #010203
+expect-color text #d9dce1
+signal saved
+wait 1000
+expect-color background #040506
+# Of the light theme now.
+expect-color text #1f2328
+signal broken
+wait 1000
+expect-status config/themes/dusk.toml, line 3: `tokens.background` is not a color
+expect-color background #040506
+signal missing
+wait 1000
+expect-status Warning: config/themes/nowhere.toml, cannot read it
+expect-color background #040506
+signal dark
+wait 1000
+expect-status-not Warning
+expect-color background #15171a
+expect-start 12text
+key ctrl-s
+close

@@ -44,8 +44,9 @@ pub enum Appearance {
 }
 
 impl Appearance {
-    /// The one that a plugin names so.
-    pub(crate) fn named(name: &str) -> Option<Self> {
+    /// The one that a plugin or a theme file names so.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
         match name {
             "light" => Some(Self::Light),
             "dark" => Some(Self::Dark),
@@ -69,7 +70,8 @@ pub struct Color {
 
 impl Color {
     /// The color that `text` is, as `#rrggbb` or `#rrggbbaa`.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#')?;
         // `from_str_radix` would take a sign.
         if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {

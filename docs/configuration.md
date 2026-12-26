@@ -33,6 +33,35 @@ With `trust.policy = "signed"`, the file needs a signature of one of `trust.publ
 
 Copy a plugin into the folder while Pleat is closed.
 
+## Themes
+
+`ui.theme` names the theme: `pleat-dark`, `pleat-light`, or a file of your own. The theme `dusk` is the file `config/themes/dusk.toml` next to `pleat.toml`:
+
+```toml
+appearance = "dark"
+
+[tokens]
+background = "#1d1f21"
+accent = "#8fb8de"
+```
+
+`appearance` is `"dark"` or `"light"`. A color is `#rrggbb`, or `#rrggbbaa` with an opacity. A token that the file does not have gets its color from Pleat's theme with the same `appearance`.
+
+| Color of | Token |
+| --- | --- |
+| The ground of a document | `background` |
+| The ground around it, such as the status line and the palette | `surface` |
+| The ground of selected text, and of the selected line of a list | `selection` |
+| The lines between the parts of the window | `line` |
+| Text | `text` |
+| Text that says less, such as a shortcut | `muted` |
+| The caret | `accent` |
+| Text on the accent color | `on-accent` |
+| What you have to look at | `warning` |
+| Types and strings in source code | `syntax-type`, `syntax-string` |
+
+A saved theme applies within a second. With a mistake in the file, or without it, the colors before it go on holding, and the window says what is wrong.
+
 ## Shortcuts
 
 The table `[keys]` says which command a shortcut runs, by its identifier. An empty text takes a shortcut away:
@@ -116,6 +145,7 @@ These wait for the next start, and the window names them:
 | `files.autosave_delay` | whole number of seconds, 1 to 3600 | `30` | How long after the last edit autosave saves. |
 | `files.reload` | `"auto"` or `"prompt"` | `"auto"` | When another program changes the file of a document without edits: show the new text at once, or offer to. |
 | `editor.undo_budget` | whole number of MB, 1 to 4096 | `64` | The most memory for the undo history of one document. The oldest changes go first. |
+| `ui.theme` | `"pleat-dark"`, `"pleat-light"` or the name of a theme file | `"pleat-dark"` | The colors of the windows. |
 | `recovery.cap` | whole number of MB, 1 to 65536 | `256` | The most disk space for the checkpoints of unsaved edits. |
 | `trust.policy` | `"digest"` or `"signed"` | `"digest"` | What makes a plugin trusted: the SHA-256 in its table, or a signature of a publisher. |
 | `trust.publishers` | list of public keys of minisign | `[]` | The publishers whose signature counts with the policy `"signed"`. |

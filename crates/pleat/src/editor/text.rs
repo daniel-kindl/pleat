@@ -4,13 +4,15 @@ use std::ops::Range;
 
 use gpui::{
     App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, LayoutId,
-    PaintQuad, Pixels, Point, ShapedLine, Style, TextRun, Window, fill, point, prelude::*, px,
-    relative, rgb, rgba, size,
+    PaintQuad, Pixels, Point, Rgba, ShapedLine, Style, TextRun, Window, fill, point, prelude::*,
+    px, relative, size,
 };
+use pleat_config::Token;
 use pleat_kernel::Selection;
 
 use super::Editor;
 use crate::caret::{LineGeometry, shaping_text};
+use crate::theme::color;
 
 /// The lines laid out in the last frame.
 pub struct Layout {
@@ -147,6 +149,7 @@ impl Element for TextElement {
                 origin,
                 line_height,
                 font_size,
+                color(Token::Selection, cx),
             ));
             if let Some(marked) = &editor.marked_range {
                 marked_quads.extend(marked_quads_for_line(
@@ -155,6 +158,7 @@ impl Element for TextElement {
                     marked,
                     origin,
                     line_height,
+                    color(Token::Text, cx),
                 ));
             }
             if caret_line == Some(line) {
@@ -164,7 +168,7 @@ impl Element for TextElement {
                         point(origin.x + x, origin.y),
                         size(caret_width, line_height),
                     ),
-                    rgb(0x0020_40c0),
+                    color(Token::Accent, cx),
                 ));
             }
             lines.push(LaidOutLine {
@@ -305,6 +309,7 @@ fn selection_quads_for_line(
     origin: Point<Pixels>,
     line_height: Pixels,
     font_size: Pixels,
+    ground: Rgba,
 ) -> Vec<PaintQuad> {
     let start = selection.start().max(range.start);
     let end = selection.end().min(range.end);
@@ -330,7 +335,7 @@ fn selection_quads_for_line(
                     point(origin.x + piece.start, origin.y),
                     point(origin.x + piece.end, origin.y + line_height),
                 ),
-                rgba(0x3366_ff40),
+                ground,
             )
         })
         .collect()
@@ -344,6 +349,7 @@ fn marked_quads_for_line(
     marked: &Range<usize>,
     origin: Point<Pixels>,
     line_height: Pixels,
+    line_color: Rgba,
 ) -> Vec<PaintQuad> {
     let start = marked.start.max(range.start);
     let end = marked.end.min(range.end);
@@ -366,7 +372,7 @@ fn marked_quads_for_line(
                         origin.y + line_height - thickness * 2.,
                     ),
                 ),
-                rgb(0x0020_2020),
+                line_color,
             )
         })
         .collect()
