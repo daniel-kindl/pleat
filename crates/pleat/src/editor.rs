@@ -35,13 +35,11 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
     SharedString, Size, Subscription, Window, actions, div, prelude::*, px,
 };
-use pleat_config::Token;
 use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
 
 use crate::config::Config;
 use crate::save_target::SaveTarget;
-use crate::theme::color;
 use autosave::AutosaveState;
 use document::read_only_warning;
 use external::External;
@@ -647,21 +645,8 @@ impl Render for Editor {
             .relative()
             .flex()
             .flex_col()
-            .bg(color(Token::Background, cx))
-            .text_color(color(Token::Text, cx))
-            .text_size(px(15.))
-            .line_height(px(21.))
             .on_action(cx.listener(Self::press))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .child(self.text_area(cx))
-                    .children(self.panel_element(cx)),
-            )
-            .child(self.status_line(cx))
+            .child(self.text_area(cx))
             .children(self.palette.clone())
     }
 }
@@ -671,8 +656,8 @@ impl Editor {
     fn text_area(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .px(px(8.))
             .key_context("Editor")
             .track_focus(&self.focus_handle)
