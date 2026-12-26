@@ -1,0 +1,19 @@
+# A smaller undo budget holds at once for the text that is open (plan increment
+# 12c1, R-010a, R-027): the deletion of 1.8 MB cannot be undone any more. An undo
+# would select the text again.
+
+key ctrl-a
+key delete
+key ctrl-z
+expect-start words
+signal smaller
+wait 1000
+key ctrl-a
+key delete
+key ctrl-z
+expect-selection 0 0
+type Y
+expect-start Y
+key ctrl-s
+expect-status Saved
+close

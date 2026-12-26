@@ -120,6 +120,24 @@ fn another_file_in_the_folder_gives_no_hint() -> io::Result<()> {
     fs::remove_dir_all(root)
 }
 
+/// Who reads the file at each hint would never stop.
+#[test]
+fn a_read_gives_no_hint() -> io::Result<()> {
+    let root = folder("watch-read")?;
+    let file = root.join("a.txt");
+    fs::write(&file, "one")?;
+    let (sender, hints) = mpsc::channel();
+    let watch = FileWatch::new(&file, move || {
+        sender.send(()).ok();
+    })?;
+    super::read(&file)?;
+    assert!(hints.recv_timeout(Duration::from_millis(500)).is_err());
+    fs::write(&file, "two")?;
+    assert!(hints.recv_timeout(Duration::from_secs(5)).is_ok());
+    drop(watch);
+    fs::remove_dir_all(root)
+}
+
 #[test]
 fn a_save_returns_the_stamp_the_file_then_has() -> io::Result<()> {
     let root = folder("save-stamp")?;

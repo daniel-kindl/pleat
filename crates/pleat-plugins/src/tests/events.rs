@@ -424,6 +424,38 @@ fn every_function_of_a_plugin_can_publish() {
     assert_eq!(received(&host).len(), 2);
 }
 
+/// A plugin that stops may publish: who receives that has its new grants, or is
+/// stopped too, wherever it is in the order (R-027).
+#[test]
+fn a_configuration_holds_before_the_events_of_a_plugin_that_it_stops() {
+    let mut code = Code::default();
+    code.deactivate = code.publish("example.aaaaa.stop", "{}");
+    let files = [code.build(A), receiver(UPPER, &["example.aaaaa.stop"], EDIT)];
+    let disabled = Settings {
+        mode: Mode::Disabled,
+        ..Settings::default()
+    };
+    let with = |grants| Settings {
+        grants,
+        ..Settings::default()
+    };
+    for (receiver, edits) in [
+        (with(grants()), true),
+        (with(grants_but("document.edit")), false),
+        (disabled.clone(), false),
+    ] {
+        let publisher = Settings {
+            mode: Mode::Disabled,
+            ..with(grants())
+        };
+        let mut host = started(&files);
+        let mut buffer = abc();
+        let settings = |id: &str| Some(if id == A { &publisher } else { &receiver });
+        host.configure(settings, &mut buffer);
+        assert_eq!(buffer.text() != "abc", edits, "{receiver:?}");
+    }
+}
+
 #[test]
 fn a_plugin_that_a_trigger_starts_can_publish() {
     let mut code = Code::default();

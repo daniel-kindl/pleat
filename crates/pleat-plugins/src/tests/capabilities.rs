@@ -188,14 +188,20 @@ fn a_revoked_grant_holds_from_the_next_call() {
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
     assert_eq!(buffer.text(), "ABC");
     let mut buffer = abc();
-    host.set_grants("example.upper", grants(&["document.read"]));
+    let settings = |names: &[&str]| Settings {
+        grants: grants(names),
+        ..Settings::default()
+    };
+    let revoked = settings(&["document.read"]);
+    host.configure(|_| Some(&revoked), &mut buffer);
     let Err(PluginError::Failed { status, .. }) = host.run_command(RUN, &mut buffer) else {
         panic!("{host:?}");
     };
     assert_eq!(status, Status::Denied as i32);
     assert_eq!(buffer.text(), "abc");
-    // And a grant that came back.
-    host.set_grants("example.upper", grants(&["document.read", "document.edit"]));
+    // And a grant that came back. Without settings, nothing changes.
+    let granted = settings(&["document.read", "document.edit"]);
+    host.configure(|_| Some(&granted), &mut buffer);
+    host.configure(|_| None, &mut buffer);
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
-    host.set_grants("example.gone", Grants::default());
 }

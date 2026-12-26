@@ -358,6 +358,13 @@ fn a_disabled_plugin_stops_at_once_and_starts_after_a_restart() {
         assert_eq!(now.plugins["a.b"].mode, Mode::Disabled);
         assert_eq!(waiting, ["plugins.\"a.b\""]);
     }
+    // It stops with the grants of the new file.
+    let on = "[plugins.a]\ngrants = ['document.read', 'document.edit']\n";
+    let grants = "grants = ['document.read']";
+    let (now, _) = reloaded(on, &format!("[plugins.a]\nmode = 'disabled'\n{grants}\n"));
+    let expected = Grants::new(["document.read"]).unwrap_or_default();
+    assert_eq!(now.plugins["a"].grants, expected);
+    assert_eq!(reloaded(on, "").0.plugins["a"].grants, Grants::default());
     // A new one waits too.
     let (now, waiting) = reloaded("", "[plugins.c]\n");
     assert_eq!(now.plugins["c"].mode, Mode::Disabled);
