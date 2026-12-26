@@ -207,8 +207,9 @@ pub fn follow(config: Config, cx: &mut App) {
                 }
             }
             let (file, flags) = (file.clone(), flags.clone());
-            let read =
-                cx.background_spawn(async move { read_with_flags(read_file(&file), &flags) });
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_with_flags(read_file(&file), &flags) });
             let read = read.await;
             cx.update(|cx| {
                 if cx.global::<Config>().is_news(&read) {
