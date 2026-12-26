@@ -17,7 +17,7 @@ use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
 pub use shortcut::{NoShortcut, Shortcut};
-pub use theme::{DARK, Theme, ThemeReading, Token, read_theme};
+pub use theme::{Theme, ThemeReading, Token, read_theme};
 pub use values::read_values;
 
 /// The bytes of 1 MB, as the spec counts.
@@ -62,7 +62,7 @@ impl Default for Settings {
             signed: false,
             publishers: Vec::new(),
             plugins: BTreeMap::new(),
-            theme: DARK.to_owned(),
+            theme: theme::DARK.to_owned(),
             keys: BTreeMap::new(),
         }
     }

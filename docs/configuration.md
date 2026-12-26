@@ -1,6 +1,6 @@
 # Configuration
 
-Pleat reads its settings from the file `pleat.toml` in its own folder, next to the program. The file is [TOML](https://toml.io), in UTF-8. Pleat works without it and never writes it.
+Pleat reads its settings from the file `pleat.toml` in its own folder, next to the program. The file is [TOML](https://toml.io), in UTF-8. Pleat works without it and never writes it. It and each other file here have at most 1 MiB.
 
 ```toml
 [files]
@@ -35,7 +35,7 @@ Copy a plugin into the folder while Pleat is closed.
 
 ## Themes
 
-`ui.theme` names the theme: `pleat-dark`, `pleat-light`, a file of your own, or the theme of a plugin, such as `example.dusk`. The theme `dusk` is the file `config/themes/dusk.toml` next to `pleat.toml`:
+`ui.theme` names the theme: `pleat-dark`, `pleat-light`, a file of your own, or the theme of a plugin, such as `example.dusk`. The theme `dusk` is the file `themes/dusk.toml` next to `pleat.toml`:
 
 ```toml
 appearance = "dark"

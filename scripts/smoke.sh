@@ -860,11 +860,11 @@ printf 'text\n' >"$work/theme.txt"
 printf '12text\n' >"$work/theme-expected.txt"
 change_theme() {
   local main=$settings settings
-  local own=$work/config/themes/dusk.toml
+  local own=$work/themes/dusk.toml
   wait_for_signal "$1" light
   settings=$main save_settings $'[ui]\ntheme = "pleat-light"'
   wait_for_signal "$1" own
-  mkdir -p "$work/config/themes"
+  mkdir -p "$work/themes"
   settings=$own save_settings $'appearance = "dark"\n[tokens]\nbackground = "#010203"'
   settings=$main save_settings $'[ui]\ntheme = "dusk"'
   wait_for_signal "$1" saved
@@ -886,17 +886,17 @@ change_plugin_theme() {
   wait_for_signal "$1" light
   save_settings "${first/example.pictures.dusk/pleat-light}"
   wait_for_signal "$1" own
-  settings=$work/config/themes/own.toml save_settings $'appearance = "dark"\n[tokens]\n"example.pictures.end" = "#010203"'
+  settings=$work/themes/own.toml save_settings $'appearance = "dark"\n[tokens]\n"example.pictures.end" = "#010203"'
   save_settings "${first/example.pictures.dusk/own}"
   wait_for_signal "$1" 'own token'
-  settings=$work/config/themes/own.toml save_settings $'appearance = "dark"\n[tokens]\n"example.pictures.end" = "#040506"'
+  settings=$work/themes/own.toml save_settings $'appearance = "dark"\n[tokens]\n"example.pictures.end" = "#040506"'
   wait_for_signal "$1" back
   save_settings "$first"
   wait_for_signal "$1" disabled
   save_settings "${first/eager/disabled}"
 }
 config=$'[ui]\ntheme = "example.pictures.dusk"\n' mode=eager launches=change_plugin_theme plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case theme-plugin "$work/theme-plugin.txt" "$work/theme-plugin-expected.txt" "$here/../tests/smoke/theme-plugin.script"
-rm -r "$work/config"
+rm -r "$work/themes"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
 printf 'other\n' >"$work/plugin-replaced-other.txt"

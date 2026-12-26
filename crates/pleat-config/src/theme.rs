@@ -10,7 +10,7 @@ use toml::de::{DeString, DeValue};
 use crate::{Problem, Reader, not, parse, quoted, unknown};
 
 /// The name of the theme of a fresh start.
-pub const DARK: &str = "pleat-dark";
+pub(crate) const DARK: &str = "pleat-dark";
 const LIGHT: &str = "pleat-light";
 
 /// What a color of Pleat is for.

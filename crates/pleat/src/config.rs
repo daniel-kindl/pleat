@@ -286,9 +286,13 @@ impl Config {
     }
 }
 
+/// The most bytes of a file with settings or of a theme. Pleat keeps them, to
+/// see whether the file changed.
+const MOST_BYTES: u64 = 1024 * 1024;
+
 /// Not of a pipe, which could block.
 pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
-    pleat_files::external::read(path).map(|(bytes, _)| bytes)
+    pleat_files::external::read_at_most(path, MOST_BYTES).map(|(bytes, _)| bytes)
 }
 
 /// Makes `config` the one of the windows, and follows its files as long as
