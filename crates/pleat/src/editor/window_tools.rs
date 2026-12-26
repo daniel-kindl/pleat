@@ -4,7 +4,7 @@
 //! An editor borrows them for a call, and they never read an editor: GPUI
 //! refuses to read an entity while it is updated.
 
-use gpui::{App, Context, Entity};
+use gpui::{App, Context, Entity, EntityId};
 use pleat_plugins::PluginHost;
 
 use super::panel::Panel;
@@ -22,6 +22,8 @@ pub struct WindowTools {
     /// The panel of a plugin beside the text, while it is open.
     pub(super) panel: Option<Entity<Panel>>,
     pub(super) shortcuts: Shortcuts,
+    /// The document that the window shows, the only one that the plugins see.
+    shown: Option<EntityId>,
 }
 
 impl WindowTools {
@@ -41,6 +43,27 @@ impl WindowTools {
         })
         .detach();
         Self::default()
+    }
+
+    /// The window shows `document` now. Says whether it is another one.
+    pub(super) fn show(&mut self, document: EntityId) -> bool {
+        let is_new = self.shown.replace(document) != Some(document);
+        if is_new {
+            self.close_document();
+        }
+        is_new
+    }
+
+    /// Whether the window shows `document`.
+    pub(super) fn shows(&self, document: EntityId) -> bool {
+        self.shown == Some(document)
+    }
+
+    /// Tells the plugins that the text they know is not the shown one any more.
+    pub(super) fn close_document(&mut self) {
+        if let Some(host) = &mut self.plugins {
+            host.close_document();
+        }
     }
 
     fn stop_plugins(&mut self, cx: &App) {

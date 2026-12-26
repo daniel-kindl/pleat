@@ -108,10 +108,10 @@ pub fn open_first_window(
     );
     cx.spawn(async move |cx| {
         let result = match opening.await {
-            Ok(handle) => handle.update(cx, |shell, window, _| {
+            Ok(handle) => handle.update(cx, |_, window, cx| {
                 ready_when_drawn(Rc::clone(&startup), window);
                 if let Some(steps) = steps {
-                    smoke::start(steps, shell.editor().clone(), Rc::clone(&outcome), window);
+                    smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
                 }
             }),
             Err(error) => Err(error),
@@ -205,15 +205,11 @@ async fn open_files(files: &[PathBuf], cx: &mut AsyncApp) -> Option<Result<(), S
     })
 }
 
-/// Shows the window that has `file` open, with its edits, or opens one.
+/// Shows the tab that has `file` open, with its edits, or opens a window.
 async fn open_file(file: &Path, cx: &mut AsyncApp) -> Result<(), String> {
     let shown = cx.update(|cx| {
-        let window = editor::window_showing(file, None, cx)?;
-        window
-            .update(cx, |_, window, _| window.activate_window())
-            .ok()?;
-        cx.activate(true);
-        Some(())
+        let (window, document) = editor::document_showing(file, None, cx)?;
+        editor::show_in(window, document, cx).then(|| cx.activate(true))
     });
     if shown.is_some() {
         return Ok(());

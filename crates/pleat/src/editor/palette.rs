@@ -509,7 +509,7 @@ impl Editor {
     }
 
     /// Says whether it was open.
-    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let open = self.palette.take().is_some();
         if open {
             window.focus(&self.focus_handle, cx);

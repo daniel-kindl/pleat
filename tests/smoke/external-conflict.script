@@ -42,4 +42,7 @@ expect-start mine Ybase
 key alt-o
 expect-status Saved
 expect-status-not changed on disk
+# A window closes with its last tab.
+key-other ctrl-w
+wait-for-windows 1
 close

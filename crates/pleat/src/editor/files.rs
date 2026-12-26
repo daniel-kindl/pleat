@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, PathPromptOptions, Window, px};
+use gpui::{Context, Window, px};
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::Buffer;
 
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
-use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, read_file};
+use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8};
 use crate::config::Config;
 use crate::save_target::SaveError;
 
@@ -44,48 +44,38 @@ impl Editor {
         differs_from_file(&self.buffer.text(), file)
     }
 
-    /// Asks for a file in the platform's open dialog, then opens it in place
-    /// of the current one. Unsaved changes are discarded (the prototype has
-    /// no prompt; R-048 leaves it open).
-    pub(super) fn open(window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let chosen = chosen.await;
-            this.update_in(cx, |editor, window, cx| match chosen {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        editor.open_path(path, window, cx);
-                    }
-                }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    editor.report(format!("Cannot show the open dialog: {error:#}"), cx);
-                }
-                Err(_) => editor.report("The open dialog closed without an answer".to_owned(), cx),
-            })
-        })
-        .detach();
+    /// Whether it is an untitled document that nobody has typed in: a file can
+    /// take its place.
+    pub(super) fn is_untouched(&self) -> bool {
+        self.path().is_none() && !self.is_modified() && !self.comparison
     }
 
-    /// Opens the file at `path` in place of the current one, or shows the
-    /// other window that has it open.
-    pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(other) = Self::other_window_showing(&path, window, cx) {
-            other
-                .update(cx, |_, window, _| window.activate_window())
-                .ok();
-            self.report(format!("{} is open in another window", path.display()), cx);
-            return;
+    /// Whether the document can close: it has no edits to lose, or the user has
+    /// seen that it has and closes it again.
+    pub(super) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let confirmed = self.close_confirmation.as_ref() == Some(&self.status);
+        if confirmed || self.comparison || !self.has_edits_to_lose() {
+            return true;
         }
-        match read_file(&path) {
-            Ok(document) => self.show_document(document, path, window, cx),
-            Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
-        }
+        let name = self.document_name();
+        self.report(
+            format!("{name} has unsaved edits. Ctrl+W again: close without saving"),
+            cx,
+        );
+        self.close_confirmation = Some(self.status.clone());
+        false
+    }
+
+    /// Forgets that the user has seen that a close loses edits: another document
+    /// shows now.
+    pub(super) fn ask_again_to_close(&mut self) {
+        self.close_confirmation = None;
+    }
+
+    /// Whether nothing may change the text, as [`Self::refuse_read_only`] says to
+    /// the user.
+    pub(super) const fn is_read_only(&self) -> bool {
+        self.read_only.is_some() || self.comparison
     }
 
     /// Reads the file again in the encoding after the current one in
@@ -133,6 +123,11 @@ impl Editor {
         self.target.opened(path, document.format, document.known);
         self.show_buffer(document.buffer, document.read_only, window, cx);
         self.in_step(window, cx);
+        self.say_opened();
+    }
+
+    /// Says which file it is, or why it cannot change.
+    pub(super) fn say_opened(&mut self) {
         self.status = match self.read_only {
             Some(reason) => read_only_warning(reason, self.target.format()),
             None => format!("Opened {}", self.path_display()),
@@ -153,9 +148,11 @@ impl Editor {
         self.buffer.set_undo_budget(settings.undo_budget);
         // The new buffer starts at revision 0 again, so a plugin must not take
         // it for the old one.
+        // They know only the document that the window shows.
+        let shown = cx.entity_id();
         self.tools.update(cx, |tools, _| {
-            if let Some(host) = &mut tools.plugins {
-                host.close_document();
+            if tools.shows(shown) {
+                tools.close_document();
             }
         });
         self.sync_panel(window, cx);
