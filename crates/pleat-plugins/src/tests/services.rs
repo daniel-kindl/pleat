@@ -716,9 +716,15 @@ fn plugins_that_are_disabled_together_do_not_start_each_other() {
         grants: grants(),
         ..Settings::default()
     };
-    for provider in [waiting(A, "", "1.2.0"), waiting_with(A, UPPER)] {
-        let mut host = lazy(&[code.build(UPPER), provider]);
-        assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    let stops = code.build(B);
+    // Plugins without a dependency stop in the reverse order of their files.
+    for files in [
+        [stops.clone(), waiting(A, "", "1.2.0")],
+        [waiting(A, "", "1.2.0"), stops.clone()],
+        [stops, waiting_with(A, B)],
+    ] {
+        let mut host = lazy(&files);
+        assert_eq!(host.run_command("example.bbbbb.run", &mut abc()), Ok(()));
         assert_eq!(host.stores_created(), 1);
         host.configure(|_| Some(&disabled), &mut abc());
         assert_eq!(host.stores_created(), 1);
