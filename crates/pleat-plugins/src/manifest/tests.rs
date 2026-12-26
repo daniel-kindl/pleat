@@ -210,17 +210,17 @@ fn another_version_or_kind_is_refused_and_named() {
             "it needs plugin ABI 0, but this Pleat has 1",
         ),
         (
-            changed(r#""api": "0.1""#, r#""api": "0.2""#),
-            "it needs plugin API 0.2, but this Pleat has 0.1",
+            changed(r#""api": "0.2""#, r#""api": "0.1""#),
+            "it needs plugin API 0.1, but this Pleat has 0.2",
         ),
         (
-            changed(r#""api": "0.1""#, r#""api": "1.1""#),
-            "it needs plugin API 1.1, but this Pleat has 0.1",
+            changed(r#""api": "0.2""#, r#""api": "1.1""#),
+            "it needs plugin API 1.1, but this Pleat has 0.2",
         ),
         // Keys that only the other version has do not hide the reason.
         (
-            changed(r#""api": "0.1""#, r#""later": 1, "api": "0.2""#),
-            "it needs plugin API 0.2, but this Pleat has 0.1",
+            changed(r#""api": "0.2""#, r#""later": 1, "api": "0.1""#),
+            "it needs plugin API 0.1, but this Pleat has 0.2",
         ),
         (
             changed(r#""kind": "wasm""#, r#""kind": "native""#),
@@ -255,10 +255,10 @@ fn a_manifest_that_breaks_a_rule_is_refused() {
         // The commands are not this plugin's.
         changed(id, r#""id": "example.up","#),
         changed(r#""version": "0.1.0""#, r#""version": "0.1""#),
-        changed(r#""api": "0.1""#, r#""api": 0.1"#),
-        changed(r#""api": "0.1""#, r#""api": "0.01""#),
-        changed(r#""api": "0.1""#, r#""api": "0.1.0""#),
-        changed(r#""api": "0.1""#, r#""api": "0.""#),
+        changed(r#""api": "0.2""#, r#""api": 0.1"#),
+        changed(r#""api": "0.2""#, r#""api": "0.01""#),
+        changed(r#""api": "0.2""#, r#""api": "0.1.0""#),
+        changed(r#""api": "0.2""#, r#""api": "0.""#),
         changed(r#""abi": 1"#, r#""abi": 1.0"#),
         changed(r#""abi": 1"#, r#""abi": -0.0"#),
         changed(r#""abi": 1"#, r#""abi": -0e0"#),

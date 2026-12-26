@@ -105,7 +105,7 @@ PLEAT_PLUGIN(activate, deactivate, invoke, {
   "id": "example.upper",
   "name": "Upper case",
   "version": "0.1.0",
-  "api": "0.1",
+  "api": "0.2",
   "abi": 1,
   "kind": PLEAT_PLUGIN_KIND,
   "capabilities": ["document.read", "document.edit", "commands.register"],

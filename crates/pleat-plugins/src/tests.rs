@@ -491,7 +491,7 @@ fn a_refused_plugin_loads_nothing() {
     // The module itself is good: only its manifest is for another version.
     let sample = wat::parse_str(include_str!("../samples/uppercase.wat"))
         .unwrap_or_else(|error| panic!("{error}"));
-    let other_api = MANIFEST.replace(r#""api": "0.1""#, r#""api": "0.9""#);
+    let other_api = MANIFEST.replace(r#""api": "0.2""#, r#""api": "0.1""#);
     for (file, status) in [
         (sample.clone(), Status::InvalidArgument),
         (
@@ -602,6 +602,7 @@ fn an_unknown_command_is_rejected() {
 
 mod capabilities;
 pub mod events;
+mod file_types;
 mod highlighters;
 pub mod lifecycle;
 mod limits;

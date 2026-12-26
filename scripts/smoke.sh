@@ -675,7 +675,7 @@ fi
 # (plan increment 9a, R-020): the text stays, and the window says why. The
 # new version has the same length, so the module stays whole.
 install_copy "$work/installed-other-api"
-LC_ALL=C sed 's/"api": "0\.1"/"api": "0.9"/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-other-api/uppercase.wasm"
+LC_ALL=C sed 's/"api": "0\.2"/"api": "0.9"/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-other-api/uppercase.wasm"
 if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-other-api/uppercase.wasm"; then
   echo "smoke: FAIL (plugin-refused): the sample plugin has no API version to change" >&2
   exit 1

@@ -25,7 +25,7 @@ extern "C" {
 /* The plugin API version (R-020) that this header describes. A plugin
  * declares the API version it needs in its manifest ("api"). */
 #define PLEAT_API_VERSION_MAJOR 0u
-#define PLEAT_API_VERSION_MINOR 1u
+#define PLEAT_API_VERSION_MINOR 2u
 
 /* ---- 3. Magic numbers --------------------------------------------------- */
 
@@ -95,6 +95,8 @@ typedef uint64_t pleat_handle;
 #define PLEAT_MAX_RENDER_NODES 65536u
 #define PLEAT_MAX_EDIT_ENTRIES 4096u
 #define PLEAT_MAX_STYLES 256u
+#define PLEAT_MAX_FILE_PATTERNS 256u
+#define PLEAT_MAX_FILE_PATTERN_LENGTH 128u
 
 /* ---- 7. Wire records ---------------------------------------------------- */
 /*

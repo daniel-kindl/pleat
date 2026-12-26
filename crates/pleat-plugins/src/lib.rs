@@ -34,7 +34,8 @@
 //!
 //! A plugin may also register text transforms, which get the selected text and
 //! answer with an edit, and highlighters, which answer with styled spans
-//! (R-016). It describes panels and custom surfaces as trees that the host
+//! (R-016). A file type says which language a file has, by its name. A plugin
+//! describes panels and custom surfaces as trees that the host
 //! draws (R-017).
 //!
 //! Not here yet: cancellation, jobs and settings (plan increment 12).
@@ -42,6 +43,7 @@
 mod call;
 mod contributions;
 mod diagnostics;
+mod file_types;
 mod grants;
 mod graph;
 mod json;
@@ -75,10 +77,13 @@ use wasm::WasmiRuntime;
 
 pub use contributions::{Highlights, StyledRange};
 pub use diagnostics::{Diagnostic, PluginError, Problem};
+pub use file_types::FilePattern;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
-pub use manifest::{Command, Dependency, Highlighter, Kind, Manifest, Service, Transform};
+pub use manifest::{
+    Command, Dependency, FileType, Highlighter, Kind, Manifest, Service, Transform,
+};
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
 pub use quarantine::Quarantine;
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
@@ -120,7 +125,7 @@ pub enum Trigger<'a> {
     Command(&'a str),
     /// A document in this language opens.
     Language(&'a str),
-    /// A file with this extension opens.
+    /// A file with this extension opens. ASCII case does not matter.
     Extension(&'a str),
     /// This view mode opens.
     View(&'a str),
@@ -222,6 +227,8 @@ struct Active {
     transforms: Vec<Transform>,
     /// The highlighters it registered.
     highlighters: Vec<Highlighter>,
+    /// The file types it registered.
+    file_types: Vec<FileType>,
     /// The panels and surfaces it registered.
     surfaces: Vec<Surface>,
     /// The services it registered.
@@ -263,8 +270,13 @@ impl Plugin {
 
     /// Whether `trigger` is one that its manifest names.
     fn answers(&self, trigger: Trigger<'_>) -> bool {
+        let mut named = self.manifest.activation.iter();
+        if let Trigger::Extension(extension) = trigger {
+            let mut named = named.filter_map(|name| name.strip_prefix("on_extension:"));
+            return named.any(|name| name.eq_ignore_ascii_case(extension));
+        }
         let trigger = trigger.to_string();
-        self.manifest.activation.contains(&trigger)
+        named.any(|name| *name == trigger)
     }
 }
 

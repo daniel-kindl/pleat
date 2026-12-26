@@ -2,7 +2,7 @@
 
 Issue: none
 Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
-Repository state: increments 1 to 10 without 9f, 11a to 11e with 11c2 and 11c3 are merged. Open: 9f, 11f and 12 to 15.
+Repository state: increments 1 to 10 without 9f, 11a to 11f1 with 11c2 and 11c3 are merged. Open: 9f, the rest of 11f (11f2 to 11f4) and 12 to 15.
 Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
@@ -455,12 +455,14 @@ Verification: `cargo test -p pleat-plugins`; `scripts/check-abi.sh`; `scripts/ch
 #### 11f. Themes, renderers, file types and workspace providers (R-016)
 Depends on: 11e
 Four slices, each one pull request. Each moves its part of [abi/api-0.2.md](abi/api-0.2.md) into `docs/abi/v1.md`, and gives the point to the host, the SDK, the API documentation and the test plugin `points`, as a WASM module and as a native library (AC-016). They change the same files, so they come one after the other.
-Needs OK: the proposal, with its four decisions. `docs/abi/v1.md` is final for 0.1.
+Needs OK: the proposal, with its four decisions (given by the owner 2026-12-26). `docs/abi/v1.md` is final for 0.1.
 Not in 11f: everything that the user sees, which comes with the shell (12): colors, the preview and split modes, the choice of a theme or a renderer, and opening a workspace. So there is no new smoke case. The storage that the `workspace` plugin needs is an addition to the API before 13.
 
 ##### 11f1. A plugin says which language a file has
 Tests first: a name wins over an extension and a longer extension over a shorter one; case, dots and characters that are not allowed; a lazy plugin and an eager one give the same language, also for `a.D.TS`; two plugins for one extension give the same answer in either order of loading, and a diagnostic; a plugin without the grant is refused; a plugin for API 0.1 is refused before any of its code loads.
-Work: API version 0.2 in the host, the header, the SDK, the samples, the templates and the compatibility matrix; the point `file_type`; the host answers which language a file name has.
+Work: API version 0.2 in the host, the header, the SDK, the samples, the templates and the compatibility matrix; the point `file_type`; the host answers which language a file name has (`PluginHost::language_of`).
+Decided: the signed test plugin stays at API 0.1, and its tests give the host that version, because its signing keys no longer exist.
+Not in 11f1: the user's configuration and Pleat's own file types, rules 1 and 4 of the order (12).
 Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-abi.sh`; `scripts/check-sdk.sh`; the smoke suite, because every sample changes its API version.
 
 ##### 11f2. A plugin renders a preview of a document

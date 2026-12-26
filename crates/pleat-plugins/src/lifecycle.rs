@@ -215,6 +215,7 @@ impl PluginHost {
             commands: Vec::new(),
             transforms: Vec::new(),
             highlighters: Vec::new(),
+            file_types: Vec::new(),
             surfaces: Vec::new(),
             services: Vec::new(),
             subscriptions: Vec::new(),

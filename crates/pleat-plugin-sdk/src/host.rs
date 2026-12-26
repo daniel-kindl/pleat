@@ -55,6 +55,20 @@ pub struct View<'a> {
     pub document_bound: bool,
 }
 
+/// Which files have a language, by their names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileType<'a> {
+    /// Its title.
+    pub title: &'a str,
+    /// The language, as a highlighter names it.
+    pub language: &'a str,
+    /// The ends of the files' names after a dot, such as `md` or `d.ts`,
+    /// without regard to ASCII case.
+    pub extensions: &'a [&'a str],
+    /// The files' whole names, such as `Makefile`.
+    pub names: &'a [&'a str],
+}
+
 /// A service of another plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -149,6 +163,26 @@ impl Host {
     pub fn register_transform(&self, id: &str, title: &str) -> Result<(), Error> {
         self.register("transform", id, &format!(r#""title":{}"#, string(title)))
             .map(drop)
+    }
+
+    /// Adds a file type, which has at least one extension or name and at most
+    /// 256 of each. If several match a file, a name comes before an extension
+    /// and a longer extension before a shorter one. A lazy plugin also needs
+    /// each extension as a trigger, `on_extension:<extension>`; no trigger is
+    /// for a name. Needs the capability `document.read`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_file_type(&self, id: &str, file_type: &FileType) -> Result<(), Error> {
+        let more = format!(
+            r#""title":{},"language":{},"extensions":{},"names":{}"#,
+            string(file_type.title),
+            string(file_type.language),
+            strings(file_type.extensions),
+            strings(file_type.names)
+        );
+        self.register("file_type", id, &more).map(drop)
     }
 
     /// Adds a panel and returns its handle. Needs the capability `ui.render`.

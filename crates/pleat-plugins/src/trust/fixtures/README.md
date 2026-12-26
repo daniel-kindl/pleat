@@ -10,5 +10,8 @@ exact bytes. minisign 0.11 made the signatures; the test keys no longer exist.
   place of the other key's.
 - `legacy.minisig`: by the publisher, not pre-hashed (`minisign -S -l`).
 
+It is for plugin API 0.1. The tests give their host that version, so a new API
+needs no new signatures.
+
 To change the plugin, make two new key pairs with `minisign -G -W`, sign with
 both, and replace all files and keys together.
