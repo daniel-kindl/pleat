@@ -1,6 +1,7 @@
 /target/
 # The plugin crates outside the workspace.
 /examples/*/target/
+/templates/*/target/
 /crates/pleat-plugin-sdk/tests/*/target/
 # The report of cargo-mutants.
 mutants.out/

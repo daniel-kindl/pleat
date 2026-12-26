@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use pleat_kernel::{Buffer, Selection};
 
+use crate::section::{Target, manifest_json};
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
@@ -47,10 +48,20 @@ fn source(path: &str) -> PathBuf {
 fn c_sample() -> Vec<u8> {
     static LIBRARY: OnceLock<Vec<u8>> = OnceLock::new();
     built(&LIBRARY, "uppercase-c", |out| {
-        compile::c_library(&source("samples/uppercase.c"), out)
+        compile::c_library(&source(C_EXAMPLE), out)
     })
 }
 
+/// The same source as a WASM module.
+fn c_wasm_sample() -> Vec<u8> {
+    static MODULE: OnceLock<Vec<u8>> = OnceLock::new();
+    built(&MODULE, "uppercase-c-wasm", |out| {
+        compile::c_module(&source(C_EXAMPLE), out)
+    })
+}
+
+/// The example in C11.
+const C_EXAMPLE: &str = "../../examples/c-plugin/uppercase.c";
 /// The WASM target of the Rust plugins.
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 /// The example of the SDK, outside the workspace: its folder and its name.
@@ -215,6 +226,7 @@ fn the_samples_differ_only_in_their_kind() {
     assert_eq!(Manifest::from_file(&rust_sample()), native);
     let wasm = Manifest::from_file(&sample());
     assert_eq!(Manifest::from_file(&rust_wasm_sample()), wasm);
+    assert_eq!(Manifest::from_file(&c_wasm_sample()), wasm);
 }
 
 /// All that a user can see of a run of the sample.
@@ -271,6 +283,7 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
     let samples = [
         ("wasm", sample()),
         ("c", c_sample()),
+        ("c-wasm", c_wasm_sample()),
         ("rust", rust_sample()),
         ("rust-wasm", rust_wasm_sample()),
     ];
@@ -311,6 +324,85 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
         for ((language, _), seen) in samples.iter().zip(&seen) {
             assert!(*wasm == seen[index], "{name}: {language} differs");
         }
+    }
+}
+
+/// The template in Rust, in a folder of its own as its user has it, but with
+/// the SDK of this checkout.
+fn rust_template() -> PathBuf {
+    let from = source("../../templates/rust-plugin");
+    let to = folder().join("template");
+    let read = |name: &str| {
+        let path = from.join(name);
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    std::fs::create_dir_all(to.join("src")).unwrap_or_else(|error| panic!("{error}"));
+    for name in ["Cargo.toml", "src/lib.rs", "wasm.json", "native.json"] {
+        let mut text = read(name);
+        if name == "Cargo.toml" {
+            let git = r#"git = "https://github.com/daniel-kindl/pleat""#;
+            assert!(text.contains(git), "{text}");
+            let sdk = source("../pleat-plugin-sdk");
+            text = text.replace(git, &format!("path = '{}'", sdk.display()));
+            // This folder is inside Pleat's workspace.
+            text.push_str("\n[workspace]\n");
+        }
+        std::fs::write(to.join(name), text).unwrap_or_else(|error| panic!("{error}"));
+    }
+    let mut cargo = Process::new(env!("CARGO"));
+    cargo
+        .current_dir(&to)
+        .args(["generate-lockfile", "--offline", "--quiet"]);
+    let status = cargo.status().unwrap_or_else(|error| panic!("{error}"));
+    assert!(status.success());
+    to
+}
+
+/// R-023: each template builds as both kinds, and its command does something
+/// that its user can see.
+#[test]
+fn the_templates_insert_a_text() {
+    let rust = rust_template();
+    let rust = rust.to_str().unwrap_or_else(|| panic!("{rust:?}"));
+    let c = source("../../templates/c-plugin/plugin.c");
+    let build = |name: &str, build: &dyn Fn(&Path) -> Result<(), String>| {
+        let path = library_path(&format!("template-{name}"));
+        build(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"))
+    };
+    let templates = [
+        ("c", build("c", &|out| compile::c_library(&c, out))),
+        ("c-wasm", build("c-wasm", &|out| compile::c_module(&c, out))),
+        (
+            "rust",
+            build("rust", &|out| cargo_plugin((rust, "hello"), None, out)),
+        ),
+        (
+            "rust-wasm",
+            build("rust-wasm", &|out| {
+                cargo_plugin((rust, "hello"), Some(WASM_TARGET), out)
+            }),
+        ),
+    ];
+    let manifest =
+        |file: &[u8]| Manifest::from_file(file).unwrap_or_else(|error| panic!("{error}"));
+    let first = manifest(&templates[0].1);
+    for (name, file) in templates {
+        let kind = if name.ends_with("wasm") {
+            Kind::Wasm
+        } else {
+            Kind::Native
+        };
+        let expected = Manifest {
+            kind,
+            ..first.clone()
+        };
+        assert_eq!(manifest(&file), expected, "{name}");
+        let mut host = host(written(&format!("template-{name}-run"), file));
+        let mut buffer = abc();
+        let result = host.run_command("example.hello.run", &mut buffer);
+        assert_eq!(result, Ok(()), "{name}");
+        assert_eq!(buffer.text(), "abcHello", "{name}");
     }
 }
 
@@ -828,8 +920,25 @@ fn a_library_that_the_system_refuses_gives_its_reason() {
 
 #[test]
 fn the_golden_manifest_is_the_samples() {
-    let json = MANIFEST.replace("\"wasm\"", "\"native\"");
-    let length = json.len();
+    // The preprocessor of C joins the lines of the manifest, so whitespace
+    // between the parts of the JSON does not count. Inside a string it does.
+    let compact = |json: &str| -> String {
+        let (mut in_string, mut escaped) = (false, false);
+        let kept = json.chars().filter(|&char| {
+            let keep = in_string || !char.is_ascii_whitespace();
+            if char == '"' && !escaped {
+                in_string = !in_string;
+            }
+            escaped = in_string && char == '\\' && !escaped;
+            keep
+        });
+        kept.collect()
+    };
+    assert_eq!(compact(r#"{ "a b": "\" c" }"#), r#"{"a b":"\" c"}"#);
     let library = c_sample();
-    assert!(library.windows(length).any(|part| part == json.as_bytes()));
+    let (kind, json) =
+        manifest_json(&library, &Target::HOST).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(kind, Kind::Native);
+    let golden = MANIFEST.replace("\"wasm\"", "\"native\"");
+    assert_eq!(compact(json), compact(&golden));
 }

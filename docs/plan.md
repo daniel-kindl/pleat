@@ -2,7 +2,7 @@
 
 Issue: none
 Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
-Repository state: increments 1 to 10 without 9f, 11a to 11d2 and 11c3 are merged. Open: 9f, 11e, 11f and 12 to 15.
+Repository state: increments 1 to 10 without 9f, 11a to 11e with 11c2 and 11c3 are merged. Open: 9f, 11f and 12 to 15.
 Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
@@ -444,8 +444,13 @@ Work: a method of the trait `Plugin` for each invocation, which fails as unsuppo
 Not in 11d2: the effect of a shortcut, which the host only checks until the keymap (12); jobs and settings, which the host does not have yet (12); the extension points of plugin API 0.2 (11f). So AC-016 stays open.
 Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-sdk.sh`; `scripts/check-api-deps.sh`.
 
-#### 11e. A plugin written in C11, and templates (R-023)
-C11 samples for native and wasm32, templates and the build guide, followed in a clean container. Needs `wasm-ld`.
+#### 11e. A plugin written in C11, and templates (R-023, R-045)
+Depends on: 11d2
+Tests first: the sample in C11 builds as a WASM module too, from the same source as the native library, and does exactly what the other samples do (AC-012). `templates/rust-plugin` and `templates/c-plugin`, copied out of the repository, each build as both kinds; their command inserts a text at the caret, and their manifests differ only in `kind`. A clean container with nothing but the packages that the guide names runs the commands of the guide, and the plugins it builds pass the smoke suite in the release binary.
+Work: `include/pleat_plugin.h`, an optional header that gives the host functions one name for both kinds, exports the plugin and embeds its manifest, which is JSON in the source; `examples/c-plugin`, which replaces `samples/uppercase.c`; the two templates; the guide `docs/plugin-guide.md`; `scripts/check-guide.sh`, which runs the guide's own commands, and a CI job for it.
+Decided: the Rust template takes the SDK from the Git repository, because no crate is published yet (AR-001) and a plugin elsewhere has no checkout of Pleat. The tests link WASM modules in C with the `wasm-ld` of the pinned Rust toolchain, so a build machine needs only `clang` in addition; without it the tests fail. Plugin authors take `wasm-ld` from their system (package `lld`).
+Not in 11e: loading from `plugins/` by configuration, and running a command with any other identifier than the sample's in the window (both 12). So AC-023 stays open. AC-045 stays open until the release build has the bundled plugins (13).
+Verification: `cargo test -p pleat-plugins`; `scripts/check-abi.sh`; `scripts/check-sdk.sh`; `scripts/check-guide.sh` in an Ubuntu 22.04 container; the smoke case `plugin-c` and the rest of the suite.
 
 #### 11f. Themes, renderers, file types and workspace providers (R-016)
 Plugin API 0.2. Needs OK: the addition to `docs/abi/v1.md`, which is final for 0.1.

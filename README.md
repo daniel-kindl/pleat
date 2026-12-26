@@ -17,6 +17,11 @@ cargo build --workspace --release --locked
 
 The binary is `target/release/pleat` (`pleat.exe` on Windows).
 
+## Plugins
+
+[docs/plugin-guide.md](docs/plugin-guide.md) shows how to write a plugin in Rust
+or C11, from the templates in [templates](templates/).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues:

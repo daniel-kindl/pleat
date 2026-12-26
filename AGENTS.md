@@ -25,8 +25,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `rustup target add x86_64-pc-windows-msvc`): the same command with
   `--target x86_64-pc-windows-msvc`
 - Test: `cargo test --workspace --locked`. The tests of `pleat-plugins`
-  compile plugins, so they need a C compiler (gcc, clang or MSVC) and the Rust
-  target `wasm32-unknown-unknown`, which `rust-toolchain.toml` names.
+  compile plugins, so they need a C compiler (gcc, clang or MSVC), clang for
+  the WASM modules in C, and the Rust target `wasm32-unknown-unknown`, which
+  `rust-toolchain.toml` names. The linker for WASM comes with the toolchain.
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
@@ -37,8 +38,13 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 - Dependencies: `cargo deny --locked check`
 - Plugin API and SDK crates (AC-013, AC-017: no other dependencies, so no
   Wasmi and no GPUI): `scripts/check-api-deps.sh`
-- Plugin crates outside the workspace (`examples/rust-plugin` and the test
-  plugin of the SDK): `scripts/check-sdk.sh` checks their format and lints,
+- Plugin guide (AC-023, needs podman): `scripts/check-guide.sh <folder>`
+  follows [docs/plugin-guide.md](docs/plugin-guide.md) in a clean container by
+  running its `sh` blocks, so a changed command there is a changed test. It uses
+  the last commit. Keep the compiler options there the same as in
+  `crates/pleat-plugins/samples/compile.rs`.
+- Plugin crates outside the workspace (`examples/rust-plugin`,
+  `templates/rust-plugin` and the test plugins of the SDK): `scripts/check-sdk.sh` checks their format and lints,
   which the workspace commands leave out.
 - Scripts: `shellcheck scripts/*.sh` and `scripts/test-gates.sh`
 - Plugin ABI (header as strict C11 for native and wasm32, golden payloads):
@@ -64,8 +70,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   checks the saved bytes. It needs the compiled sample plugins next to the
   binary: `cargo run --locked -p pleat-plugins --example sample-wasm --
   target/release/uppercase.wasm`, the same for `lines.wasm`, whose panel F4
-  opens, the same with `--example sample-native`
-  for `uppercase.so` (`uppercase.dll` on Windows), and
+  opens, the same with `--example sample-c`
+  for `c.wasm` and for `uppercase.so` (`uppercase.dll` on Windows), and
   `scripts/build-example.sh target/release/sdk.wasm`, and the same for
   `pictures.wasm`. The suite gives the binary
   the plugin's SHA-256; to run it with F5 yourself, set `PLEAT_PLUGIN_DIGEST`
@@ -172,8 +178,8 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   pointers that they pass to the host functions. Reason: a C ABI between two
   binaries has no safe form. Everything else of the native adapter is in
   `pleat-plugins`, without `unsafe`. The native sample and the test fixture
-  (`crates/pleat-plugins/samples/uppercase.c`, `src/native/fixture.c`) are
-  plugins in C: the tests and the `sample-native` example compile them.
+  (`examples/c-plugin/uppercase.c`, `crates/pleat-plugins/src/native/fixture.c`)
+  are plugins in C: the tests and the `sample-c` example compile them.
 - `unsafe` code in `crates/pleat-plugin-sdk` (owner, 2026-12-23, plan
   increment 11d), with the same lints as `pleat-os`: the imports of a WASM
   plugin, the host functions behind the function table of a native one, the

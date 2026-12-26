@@ -8,8 +8,10 @@
 # The compiled sample plugins uppercase.wasm and lines.wasm must be next to the
 # binary, each compiled with its own file name:
 # cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
-# and so must the native one, uppercase.so or uppercase.dll:
-# cargo run -p pleat-plugins --example sample-native -- target/release/uppercase.so
+# and so must the one in C11, as the module c.wasm and as the native library
+# uppercase.so or uppercase.dll:
+# cargo run -p pleat-plugins --example sample-c -- target/release/c.wasm
+# cargo run -p pleat-plugins --example sample-c -- target/release/uppercase.so
 # and the example of the SDK, examples/rust-plugin, compiled to sdk.wasm:
 # scripts/build-example.sh target/release/sdk.wasm
 # And the plugin whose panel shows images, with the same script:
@@ -22,7 +24,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm c.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -321,6 +323,9 @@ run_case plugin "$work/plugin.txt" "$work/plugin-expected.txt" "$here/../tests/s
 # R-012), and does not load when it is not trusted as native code (R-025).
 printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin-native.txt"
 plugin=$native trusted=on run_case plugin-native "$work/plugin-native.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
+# And the same source in C11 as a WASM module (plan increment 11e, AC-023).
+printf 'abc \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 def\nxyz\n' >"$work/plugin-c.txt"
+plugin=c.wasm run_case plugin-c "$work/plugin-c.txt" "$work/plugin-expected.txt" "$here/../tests/smoke/plugin.script"
 printf 'abc\n' >"$work/plugin-native-untrusted.txt"
 cp "$work/plugin-native-untrusted.txt" "$work/plugin-native-untrusted-expected.txt"
 plugin=$native run_case plugin-native-untrusted "$work/plugin-native-untrusted.txt" "$work/plugin-native-untrusted-expected.txt" "$here/../tests/smoke/plugin-native-untrusted.script"

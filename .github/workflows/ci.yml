@@ -115,6 +115,8 @@ jobs:
           cl /nologo /std:c11 /W4 /WX /Iinclude /c /Fotarget\abi\include.obj target\abi\include.c || exit /b 1
           cl /nologo /std:c11 /W4 /WX /Iinclude /Fotarget\abi\ /Fetarget\abi\check_golden.exe tests\abi\check_golden.c || exit /b 1
           target\abi\check_golden.exe docs\abi\golden || exit /b 1
+          cl /nologo /std:c11 /W4 /WX /Iinclude /Fotarget\abi\ /Fetarget\abi\check_plugin.exe tests\abi\check_plugin.c || exit /b 1
+          target\abi\check_plugin.exe || exit /b 1
 
       # R-045: one documented command builds the release artifacts.
       - name: Build the release binary
@@ -122,15 +124,16 @@ jobs:
 
       # Plan increment 4c: the prototype loads the compiled sample plugin
       # from its own folder. The example compiles the WAT with the `wat` dev
-      # dependency, so the release binary has no WAT parser. The native sample
-      # is C11 (9d).
+      # dependency, so the release binary has no WAT parser. The sample in C11
+      # is a WASM module and a native library (9d, 11e).
       - name: Compile the sample plugins
         run: |
           cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm
           cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/lines.wasm
           scripts/build-example.sh target/release/sdk.wasm
           scripts/build-example.sh target/release/pictures.wasm
-          cargo run --locked -p pleat-plugins --example sample-native -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
+          cargo run --locked -p pleat-plugins --example sample-c -- target/release/c.wasm
+          cargo run --locked -p pleat-plugins --example sample-c -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
 
       # AC-047: another user gets nothing through the single-instance
       # endpoint. The runner is thrown away, and its second user with it.
@@ -165,6 +168,7 @@ jobs:
             target/release/lines.wasm
             target/release/sdk.wasm
             target/release/pictures.wasm
+            target/release/c.wasm
             target/release/uppercase.so
             target/release/pleat-bench
             target/release/pleat-fixtures
@@ -441,6 +445,51 @@ jobs:
             /repo/bin/pleat-fixtures
             /repo/scripts/display-check.sh weston /repo/scripts/bench-hooks.sh /repo/bin/pleat /repo/bin/pleat-bench
           '
+
+  # AC-023: the plugin guide, followed in a clean container, builds plugins
+  # that run in the release binary (plan increment 11e).
+  plugin-guide:
+    name: plugin guide
+    needs: rust
+    if: ${{ !cancelled() && github.event_name != 'pull_request_review' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # check-guide.sh clones this checkout, and Cargo fetches from the
+          # clone.
+          fetch-depth: 0
+
+      - name: Install the display packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            xvfb xclip xdotool mesa-vulkan-drivers vulkan-tools fonts-dejavu-core \
+            libvulkan1 libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb1 libx11-xcb1 libfontconfig1 libfreetype6
+
+      - name: Download the Linux binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pleat-linux
+          path: bin
+
+      # The guide's plugins replace the ones of the rust job.
+      - name: Follow the guide
+        run: |
+          rm bin/sdk.wasm bin/c.wasm bin/uppercase.so
+          scripts/check-guide.sh bin
+
+      - name: Run the smoke suite with the plugins of the guide
+        run: |
+          chmod +x bin/pleat
+          scripts/display-check.sh xvfb scripts/smoke.sh bin/pleat
 
   validate:
     name: validate
