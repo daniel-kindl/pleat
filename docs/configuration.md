@@ -33,6 +33,46 @@ With `trust.policy = "signed"`, the file needs a signature of one of `trust.publ
 
 Copy a plugin into the folder while Pleat is closed.
 
+## Shortcuts
+
+The table `[keys]` says which command a shortcut runs, by its identifier. An empty text takes a shortcut away:
+
+```toml
+[keys]
+"ctrl+shift+u" = "example.upper.run"
+"ctrl+w" = ""
+```
+
+A shortcut is `ctrl`, `alt` and `shift`, in any order, and a key, with `+` between them. It needs `ctrl` or `alt`, or is a function key, `f1` to `f24`: the other keys write text or move the caret. A key is a letter, a digit or a sign of ASCII, or one of `backspace`, `delete`, `down`, `end`, `enter`, `escape`, `home`, `insert`, `left`, `pagedown`, `pageup`, `right`, `space`, `tab` and `up`. For a sign that needs Shift, write the sign without `shift`, such as `ctrl+!`.
+
+These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands of plugins with their identifiers. Their text transforms can have a shortcut too, which works once the plugin runs.
+
+| Command | Identifier | Shortcut without a setting |
+| --- | --- | --- |
+| Show all commands | `pleat.palette` | `ctrl+shift+p` |
+| Undo | `pleat.undo` | `ctrl+z` |
+| Redo | `pleat.redo` | `ctrl+shift+z`, `ctrl+y` |
+| Select all | `pleat.select-all` | `ctrl+a` |
+| Copy | `pleat.copy` | `ctrl+c` |
+| Cut | `pleat.cut` | `ctrl+x` |
+| Paste | `pleat.paste` | `ctrl+v` |
+| Open file… | `pleat.open` | `ctrl+o` |
+| Save | `pleat.save` | `ctrl+s` |
+| Save as… | `pleat.save-as` | `ctrl+shift+s` |
+| Save as UTF-8 | `pleat.save-as-utf-8` | `f8` |
+| Reopen with the next encoding | `pleat.reopen-with-next-encoding` | `f6` |
+| Reload from disk | `pleat.reload-from-disk` | `alt+r` |
+| Overwrite the file on disk | `pleat.overwrite` | `alt+o` |
+| Compare with the file on disk | `pleat.compare-with-disk` | `alt+c` |
+| Recover edits | `pleat.recover` | `f9` |
+| Discard recovered edits | `pleat.discard-recovery` | `shift+f9` |
+| Show or hide the panel | `pleat.show-panel` | `f4` |
+| Keep plugins off | `pleat.keep-plugins-off` | `f7` |
+| Turn plugins on | `pleat.turn-plugins-on` | `shift+f7` |
+| Close window | `pleat.close` | `ctrl+w` |
+
+Your shortcuts win over the ones of Pleat, and these over the ones that plugins propose. If two commands of plugins want the same shortcut, neither gets it, and the window names both: choose one in `[keys]`. What a plugin proposes holds once it runs. A shortcut for its command in `[keys]` works before that too, and starts it.
+
 ## Settings of a plugin
 
 A plugin can have settings of its own, in the file `config/plugins/<identifier>.toml` next to `pleat.toml`, such as `config/plugins/example.upper.toml`:
@@ -50,6 +90,7 @@ With a mistake in the TOML, a number that is `inf` or `nan`, a text with U+0000 
 ## Mistakes in the file
 
 - A key that Pleat does not know gives a warning, and the other keys hold.
+- A command that is not there says so when you press its shortcut.
 - With a mistake in the TOML, or a value that a key does not take, Pleat uses no setting of the file. It starts with the defaults and the flags, and says which line is wrong and why.
 
 A wrong value in a flag ends the start with a message.

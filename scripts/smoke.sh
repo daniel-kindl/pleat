@@ -823,14 +823,37 @@ stop_plugins() {
   local good
   good=$(<"$settings")
   wait_for_signal "$1" revoked
-  save_settings "${good/\"document.edit\", \"commands/\"commands}"
+  # Of the last table only.
+  save_settings "${good%\"document.edit\"*}${good##*\"document.edit\", }"
   wait_for_signal "$1" disabled
   save_settings "${good/lazy/disabled}"
 }
 launches=stop_plugins config=$(
-  plugin_table pictures.wasm "$(plugin_digest "$(dirname "$binary")" pictures.wasm)" document.read,document.edit,ui.render
+  plugin_table pictures.wasm "$(plugin_digest "$(dirname "$binary")" pictures.wasm)" document.read,document.edit,commands.register,ui.render
   printf 'mode = "eager"\n'
 ) run_case palette "$work/palette.txt" "$work/palette-expected.txt" "$here/../tests/smoke/palette.script"
+# Shortcuts of the user and of two plugins that want the same one (plan
+# increment 12d2, R-030), while pleat.toml changes.
+printf 'abc\n' >"$work/shortcuts.txt"
+cp "$work/shortcuts.txt" "$work/shortcuts-expected.txt"
+mkdir "$work/plugins-shortcuts"
+cp "$(dirname "$binary")/pictures.wasm" "$work/plugins-shortcuts/"
+change_shortcuts() {
+  local good keys
+  good=$(<"$settings")
+  keys=$'[keys]\n"ctrl+shift+u" = "example.upper.run"\n"ctrl+shift+r" = "example.pictures.reverse"\n"f2" = "pleat.palette"\n"ctrl+s" = ""'
+  wait_for_signal "$1" chosen
+  save_settings "$good"$'\n'"$keys"
+  wait_for_signal "$1" broken
+  save_settings $'[keys]\n"ctrl+" = "pleat.save"'
+  wait_for_signal "$1" disabled
+  # Of the first table only.
+  save_settings "${good/eager/disabled}"
+}
+launches=change_shortcuts mode=eager config=$(
+  plugin_table pictures.wasm "$(plugin_digest "$(dirname "$binary")" pictures.wasm)" document.read,document.edit,commands.register,ui.render
+  printf 'mode = "eager"\n'
+) run_case shortcuts "$work/shortcuts.txt" "$work/shortcuts-expected.txt" "$here/../tests/smoke/shortcuts.script"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
 printf 'other\n' >"$work/plugin-replaced-other.txt"
@@ -1011,7 +1034,7 @@ cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
   cat "$work/plugin-pictures-endless.txt"
 } >"$work/plugin-pictures-endless-expected.txt"
 for name in plugin-pictures plugin-pictures-endless; do
-  plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,document.edit,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+  plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes

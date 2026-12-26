@@ -13,7 +13,8 @@ struct Uppercase;
 
 impl Plugin for Uppercase {
     fn activate(host: &Host) -> Result<Self, Error> {
-        host.register_command("example.upper.run", "Upper case selection")?;
+        let (id, title) = ("example.upper.run", "Upper case selection");
+        host.register_command_with_shortcut(id, title, "ctrl+shift+u")?;
         Ok(Self)
     }
 

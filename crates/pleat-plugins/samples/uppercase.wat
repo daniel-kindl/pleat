@@ -20,7 +20,7 @@
   ;; The range record: magic, version and flags, size, reserved.
   (data (i32.const 16) "PRNG\01\00\00\00\30\00\00\00\00\00\00\00")
   (data (i32.const 256)
-    "{\"point\":\"command\",\"id\":\"example.upper.run\",\"title\":\"Upper case selection\"}")
+    "{\"point\":\"command\",\"id\":\"example.upper.run\",\"title\":\"Upper case selection\",\"shortcut\":\"ctrl+shift+u\"}")
 
   ;; Runs a request. On an error, passes the host's message on.
   (func $ask (param $call i64) (param $kind i32) (param $at i32) (param $length i32)
@@ -38,7 +38,7 @@
     (local.get $status))
 
   (func (export "pleat_activate") (param $call i64) (result i32)
-    (call $ask (local.get $call) (i32.const 0x0201) (i32.const 256) (i32.const 75)))
+    (call $ask (local.get $call) (i32.const 0x0201) (i32.const 256) (i32.const 101)))
 
   (func (export "pleat_deactivate") (param $call i64) (result i32)
     (i32.const 0))

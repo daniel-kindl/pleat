@@ -1,10 +1,11 @@
 //! AC-026: each layer of the configuration, and what is wrong with it.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use pleat_plugins::{Grants, Limits, Mode, Policy};
 
-use super::{KEYS, Key, PLUGIN_KEYS, Problem, Reading, Reload, Settings, read};
+use super::{KEYS, Key, PLUGIN_KEYS, Problem, Reading, Reload, Settings, Shortcut, read};
 
 /// The settings of a text without problems.
 fn settings(text: &str) -> Settings {
@@ -434,4 +435,36 @@ fn each_default_changes_nothing() {
     let plugin = settings.plugins.remove("a");
     assert_eq!(plugin, Some(pleat_plugins::Settings::default()));
     assert_eq!(settings, Settings::default());
+}
+
+#[test]
+fn a_shortcut_runs_a_command_or_nothing() {
+    let shortcut = |text: &str| -> Shortcut { text.parse().unwrap_or_else(|e| panic!("{e}")) };
+    let text = b"[keys]\n\"Shift+Ctrl+U\" = \"example.upper.run\"\n\"f8\" = \"\"\n";
+    let mut settings = read(text).unwrap_or_else(|e| panic!("{e:?}")).settings;
+    let upper = || Some("example.upper.run".to_owned());
+    let expected = BTreeMap::from([(shortcut("ctrl+shift+u"), upper()), (shortcut("f8"), None)]);
+    assert_eq!(settings.keys, expected);
+    // It applies at once, and a flag wins over the file.
+    let (now, waiting) = Settings::default().reloaded(&settings);
+    assert_eq!((now.keys, waiting), (expected, Vec::new()));
+    assert_eq!(settings.set("keys.f8=example.upper.run"), Ok(None));
+    assert_eq!(settings.keys.get(&shortcut("f8")), Some(&upper()));
+}
+
+#[test]
+fn a_wrong_shortcut_gives_its_line() {
+    let text =
+        b"[keys]\n\"ctrl+\" = \"a\"\n\"ctrl+a\" = 1\n\"ctrl+b\" = \"a\"\n\"CTRL+B\" = \"b\"\n";
+    let errors = read(text).err().unwrap_or_default();
+    let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        errors,
+        [
+            "line 2: `keys.\"ctrl+\"` is not a shortcut such as `ctrl+shift+u`, `alt+up` or `f5`",
+            "line 3: `keys.\"ctrl+a\"` is not the identifier of a command, or `\"\"` for none",
+            errors.get(2).map_or("", String::as_str),
+        ]
+    );
+    assert!(errors[2].ends_with("is there twice"), "{}", errors[2]);
 }

@@ -20,6 +20,7 @@ mod probe;
 mod quarantine;
 mod recovery;
 mod safe_mode;
+mod shortcuts;
 mod text;
 mod windows;
 
@@ -42,6 +43,7 @@ use document::{format_name, read_only_warning};
 use external::External;
 use palette::Palette;
 use panel::Panel;
+use shortcuts::Shortcuts;
 use text::{Layout, TextElement, floor_to_line, line_to_f32};
 
 pub use commands::bind_keys;
@@ -155,6 +157,7 @@ pub struct Editor {
     panel: Option<Entity<Panel>>,
     /// The list of all commands, while it is open.
     palette: Option<Entity<Palette>>,
+    shortcuts: Shortcuts,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
@@ -198,7 +201,7 @@ impl Editor {
         let status = document
             .read_only
             .map_or_default(|reason| read_only_warning(reason, document.format));
-        Self {
+        let mut editor = Self {
             saved_revision: buffer.revision(),
             buffer,
             target: SaveTarget::new(path, document.format, document.known),
@@ -219,13 +222,16 @@ impl Editor {
             plugin_notice: None,
             panel: None,
             palette: None,
+            shortcuts: Shortcuts::default(),
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
             external: External::new(settings.reload),
             autosave: AutosaveState::new(&settings),
             comparison: false,
-        }
+        };
+        editor.sync_shortcuts(cx);
+        editor
     }
 
     /// A read-only view of `document`, the file at `path` as it is on disk,
@@ -278,6 +284,7 @@ impl Editor {
         self.external.set_reload(settings.reload);
         self.configure_autosave(&settings, window, cx);
         self.configure_plugins(&settings, window, cx);
+        self.sync_shortcuts(cx);
         cx.notify();
     }
 
@@ -641,6 +648,7 @@ impl Render for Editor {
             .text_color(rgb(0x0020_2020))
             .text_size(px(15.))
             .line_height(px(21.))
+            .on_action(cx.listener(Self::press))
             .child(
                 div()
                     .flex_1()
@@ -730,6 +738,7 @@ impl Editor {
             Plugins::now(cx).notice(),
             Config::notice(cx),
             self.plugin_notice.clone(),
+            self.shortcuts.notice.clone(),
             plugin_folder::notice(cx),
         ]
         .into_iter()

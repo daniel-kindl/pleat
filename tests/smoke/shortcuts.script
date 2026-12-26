@@ -1,0 +1,53 @@
+# Shortcuts (plan increment 12d2, R-030, AC-027). scripts/smoke.sh installs two
+# plugins that want Ctrl+Shift+U, and changes `[keys]` at the signals.
+
+expect-status Ctrl+Shift+U does nothing, because example.pictures.none and example.upper.run want it
+key shift-end
+expect-unbound ctrl-shift-u
+expect-start abc
+# The user chooses, also a transform, another key for the palette and no Save.
+signal chosen
+wait 1000
+expect-status-not does nothing
+key ctrl-shift-u
+expect-start ABC
+key ctrl-z
+key ctrl-shift-r
+expect-start cba
+key ctrl-z
+expect-start abc
+key f2
+type upper
+expect-palette Upper case selection
+expect-palette-keys Ctrl+Shift+U
+key f2
+expect-no-palette
+key ctrl-s
+expect-status-not Saved
+# A wrong file changes nothing.
+signal broken
+wait 1000
+expect-status line 2: `keys."ctrl+"` is not a shortcut such as `ctrl+shift+u`, `alt+up` or `f5`; the settings before it hold
+key ctrl-shift-u
+expect-start ABC
+key ctrl-z
+# Without the other plugin, there is no tie, and the defaults are back, also in
+# the open palette.
+key f2
+type save
+expect-palette Save
+expect-palette-keys none
+signal disabled
+wait 1000
+expect-palette-keys Ctrl+S
+key escape
+expect-status-not does nothing
+expect-unbound ctrl-shift-r
+expect-unbound f2
+key ctrl-shift-u
+expect-start ABC
+key ctrl-z
+expect-start abc
+key ctrl-s
+expect-status Saved
+close

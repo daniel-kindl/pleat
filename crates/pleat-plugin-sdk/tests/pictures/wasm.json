@@ -5,6 +5,6 @@
   "api": "0.2",
   "abi": 1,
   "kind": "wasm",
-  "capabilities": ["document.read", "document.edit", "ui.render"],
+  "capabilities": ["document.read", "document.edit", "commands.register", "ui.render"],
   "activation": ["on_command:example.lines.open"]
 }

@@ -165,8 +165,9 @@ impl Host {
     }
 
     /// Adds a command as [`register_command`](Self::register_command) does,
-    /// with a proposal for its shortcut, such as `ctrl+shift+u`. Pleat does
-    /// not use it yet.
+    /// with a proposal for its shortcut, such as `ctrl+shift+u`. The shortcuts
+    /// of the user and of Pleat win over it, and if two commands of plugins
+    /// propose the same one, neither gets it.
     ///
     /// # Errors
     ///

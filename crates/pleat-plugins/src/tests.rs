@@ -211,6 +211,12 @@ fn the_sample_uppercases_the_selection_in_one_undo_step() {
     let command = Command {
         id: RUN.to_owned(),
         title: "Upper case selection".to_owned(),
+        shortcut: Some("ctrl+shift+u".to_owned()),
+    };
+    // The manifest names no shortcut.
+    let listed = Command {
+        shortcut: None,
+        ..command.clone()
     };
     let mut buffer = Buffer::from_text("x abc \u{e9}\0 abc");
     // Backward, so the anchor is the end.
@@ -218,9 +224,10 @@ fn the_sample_uppercases_the_selection_in_one_undo_step() {
     buffer
         .set_selection(selection)
         .unwrap_or_else(|error| panic!("{error}"));
-    for (text, revision) in [("x ABC \u{e9}\0 abc", 1), ("x ABC \u{e9}\0 abc", 1)] {
-        // Listed from the manifest first, and then as registered.
-        assert_eq!(host.commands(), [&command]);
+    // Listed from the manifest first, and then as registered.
+    for listed in [&listed, &command] {
+        let (text, revision) = ("x ABC \u{e9}\0 abc", 1);
+        assert_eq!(host.commands(), [listed]);
         assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
         assert_eq!(buffer.text(), text);
         assert_eq!(buffer.selection(), selection);

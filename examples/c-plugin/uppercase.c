@@ -34,7 +34,8 @@ static pleat_status ask(pleat_handle call, uint32_t kind, const void *input,
 static pleat_status activate(pleat_handle call) {
   static const char command[] =
       "{\"point\":\"command\",\"id\":\"example.upper.run\","
-      "\"title\":\"Upper case selection\"}";
+      "\"title\":\"Upper case selection\","
+      "\"shortcut\":\"ctrl+shift+u\"}";
   return ask(call, PLEAT_REQUEST_REGISTER, command, sizeof(command) - 1);
 }
 

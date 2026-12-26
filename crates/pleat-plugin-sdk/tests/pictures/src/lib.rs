@@ -2,10 +2,11 @@
 //! images that the lines of the document name, from the folder of the plugin
 //! or of the document. F4 opens the panel of the sample plugin `lines`, so
 //! this one answers the same command. Its text transform (plan increment 12d1)
-//! reverses the selected text.
+//! reverses the selected text. Its command (12d2) does nothing, and wants the
+//! shortcut of the sample plugin `uppercase`.
 
 use pleat_plugin_sdk::{
-    Change, Error, Host, ImageFolder, Node, Plugin, Range, Render, Transform, View, plugin,
+    Change, Command, Error, Host, ImageFolder, Node, Plugin, Range, Render, Transform, View, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -24,7 +25,13 @@ impl Plugin for Pictures {
         };
         host.register_panel("example.pictures.panel", &view)?;
         host.register_transform("example.pictures.reverse", "Reverse selection")?;
+        let shortcut = "ctrl+shift+u";
+        host.register_command_with_shortcut("example.pictures.none", "Do nothing", shortcut)?;
         Ok(Self)
+    }
+
+    fn command(&mut self, _: &Host, _: &Command) -> Result<(), Error> {
+        Ok(())
     }
 
     fn transform(&mut self, _: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {

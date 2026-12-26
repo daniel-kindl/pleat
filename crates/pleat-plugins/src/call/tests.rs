@@ -347,6 +347,7 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         [Command {
             id: "example.upper.run".to_owned(),
             title: "Upper case selection".to_owned(),
+            shortcut: Some("ctrl+shift+u".to_owned()),
         }]
     );
     // A command of an earlier call counts too.

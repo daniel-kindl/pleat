@@ -90,14 +90,18 @@ impl Call {
             self.transaction.transforms.push((self.plugin, transform));
             return Ok(b"{}".to_vec());
         }
-        // Checked only: shortcuts come with the shell (plan increment 12).
-        match fields.optional("shortcut") {
-            None | Some(json::Value::String(_)) => {}
+        let shortcut = match fields.optional("shortcut") {
+            None => None,
+            Some(json::Value::String(shortcut)) => Some(shortcut),
             Some(_) => return Err(bad("`shortcut` is not a string".to_owned())),
-        }
+        };
         fields.end()?;
         self.check_new(&id)?;
-        let command = Command { id, title };
+        let command = Command {
+            id,
+            title,
+            shortcut,
+        };
         self.own_size = self.kept(command.size())?;
         self.transaction.commands.push((self.plugin, command));
         Ok(b"{}".to_vec())

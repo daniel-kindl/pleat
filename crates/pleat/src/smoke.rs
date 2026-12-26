@@ -208,9 +208,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         }
         Step::Type(text) => type_text(text, window, cx)?,
         Step::Key(source) => {
-            let keystroke = Keystroke::parse_with_os(source, cx.platform_info().os)
-                .map_err(|error| format!("bad keystroke: {error}"))?;
-            if !window.dispatch_keystroke(keystroke, cx) {
+            if !press(source, window, cx)? {
                 return Err("no key binding handled it".to_owned());
             }
         }
@@ -286,8 +284,10 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::TypeOther(_)
         | Step::SaveAs(_)
         | Step::Run(_)
+        | Step::ExpectUnbound(_)
         | Step::ExpectPalette(_)
         | Step::ExpectPaletteNot(_)
+        | Step::ExpectPaletteKeys(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
@@ -299,6 +299,13 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+/// Presses a key, and says whether something handled it.
+fn press(source: &str, window: &mut Window, cx: &mut App) -> Result<bool, String> {
+    let keystroke = Keystroke::parse_with_os(source, cx.platform_info().os)
+        .map_err(|error| format!("bad keystroke: {error}"))?;
+    Ok(window.dispatch_keystroke(keystroke, cx))
 }
 
 /// Checks what the palette lists, or that it is closed.
@@ -597,9 +604,22 @@ fn perform_window_step(
                 });
             })
             .map_err(|error| format!("cannot type in the other window: {error:#}"))?,
+        Step::ExpectUnbound(source) => {
+            if press(source, window, cx)? {
+                return Err("a key binding handled it".to_owned());
+            }
+        }
         Step::Run(command) => run
             .editor
             .update(cx, |editor, cx| editor.run_command(command, window, cx)),
+        Step::ExpectPaletteKeys(keys) => {
+            let palette = run.editor.read(cx).palette();
+            let shown = palette.map(|palette| palette.read(cx).selected_keys());
+            let shown = shown.ok_or("the palette is closed")?;
+            if shown != keys.strip_prefix("none").unwrap_or(keys) {
+                return Err(format!("the palette shows {shown:?}"));
+            }
+        }
         Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
             expect_palette(run, step, cx)?;
         }
