@@ -3,7 +3,7 @@
 # the same plugins as the others. scripts/smoke.sh acts at each signal.
 
 key shift-end
-key f5
+run example.upper.run
 expect-start ABC
 expect-status-not Restart
 signal replaced
@@ -11,7 +11,7 @@ wait 1000
 expect-status Restart Pleat to use the new files in `plugins`: uppercase.
 key ctrl-z
 expect-start abc
-key f5
+run example.upper.run
 expect-start ABC
 signal another window
 wait-for-windows 2

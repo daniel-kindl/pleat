@@ -3,8 +3,8 @@
 
 expect-status-not Warning
 key shift-end
-key f5
-expect-status The sample plugin failed: no plugin has registered the command
+run example.upper.run
+expect-status example.upper.run failed: no plugin has registered the command
 expect-start abc
 expect-unmodified
 close

@@ -813,6 +813,24 @@ change_plugin() {
   save_settings "$good"
 }
 launches=change_plugin run_case plugin-revoked "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt" "$here/../tests/smoke/plugin-revoked.script"
+# The palette (plan increment 12d1, R-030) lists the commands of a plugin that
+# has not started and the transform of one that has.
+printf 'abc\n' >"$work/palette.txt"
+printf 'Xabc\n' >"$work/palette-expected.txt"
+mkdir "$work/plugins-palette"
+cp "$(dirname "$binary")/pictures.wasm" "$work/plugins-palette/"
+stop_plugins() {
+  local good
+  good=$(<"$settings")
+  wait_for_signal "$1" revoked
+  save_settings "${good/\"document.edit\", \"commands/\"commands}"
+  wait_for_signal "$1" disabled
+  save_settings "${good/lazy/disabled}"
+}
+launches=stop_plugins config=$(
+  plugin_table pictures.wasm "$(plugin_digest "$(dirname "$binary")" pictures.wasm)" document.read,document.edit,ui.render
+  printf 'mode = "eager"\n'
+) run_case palette "$work/palette.txt" "$work/palette-expected.txt" "$here/../tests/smoke/palette.script"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
 printf 'other\n' >"$work/plugin-replaced-other.txt"
@@ -993,7 +1011,7 @@ cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
   cat "$work/plugin-pictures-endless.txt"
 } >"$work/plugin-pictures-endless-expected.txt"
 for name in plugin-pictures plugin-pictures-endless; do
-  plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+  plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,document.edit,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes

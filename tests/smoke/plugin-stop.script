@@ -3,7 +3,7 @@
 # and looks for the failure on standard error.
 
 key shift-end
-key f5
+run example.upper.run
 expect-start ABC
 key ctrl-s
 close

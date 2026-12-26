@@ -3,7 +3,7 @@
 
 expect-status example.upper: the plugin does not run: pleat.toml has no table for it. The SHA-256 of its file is
 key shift-end
-key f5
+run example.upper.run
 expect-start abc
 expect-unmodified
 close

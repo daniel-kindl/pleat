@@ -4,7 +4,7 @@ key f7
 expect-status-not Pleat failed to start twice
 expect-status Safe mode: plugins are off
 key shift-end
-key f5
+run example.upper.run
 expect-status The plugin did not run: plugins are off
 expect-start abc
 # There is no offer left to answer.

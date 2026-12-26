@@ -1,9 +1,12 @@
 //! A plugin for the smoke suite (plan increment 11c3): its panel shows the
 //! images that the lines of the document name, from the folder of the plugin
 //! or of the document. F4 opens the panel of the sample plugin `lines`, so
-//! this one answers the same command.
+//! this one answers the same command. Its text transform (plan increment 12d1)
+//! reverses the selected text.
 
-use pleat_plugin_sdk::{Error, Host, ImageFolder, Node, Plugin, Range, Render, View, plugin};
+use pleat_plugin_sdk::{
+    Change, Error, Host, ImageFolder, Node, Plugin, Range, Render, Transform, View, plugin,
+};
 
 #[cfg(target_family = "wasm")]
 plugin!(Pictures, include_str!("../wasm.json"));
@@ -20,7 +23,16 @@ impl Plugin for Pictures {
             document_bound: true,
         };
         host.register_panel("example.pictures.panel", &view)?;
+        host.register_transform("example.pictures.reverse", "Reverse selection")?;
         Ok(Self)
+    }
+
+    fn transform(&mut self, _: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {
+        Ok(vec![Change {
+            start: transform.start,
+            end: transform.start + transform.text.len() as u64,
+            text: transform.text.chars().rev().collect(),
+        }])
     }
 
     fn render(&mut self, host: &Host, render: &Render) -> Result<Node, Error> {

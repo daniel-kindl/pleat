@@ -143,11 +143,6 @@ gcc -std=c11 -O2 -shared -fPIC -fvisibility=hidden -I ../../include \
 
 ## Run it
 
-Pleat is in development and has no list of commands yet. Until it does, F5 runs
-one command, whose identifier has to be `example.upper.run`. The samples have it.
-To try your own plugin, use this identifier for its command, and `example.upper`
-for the plugin.
-
 1. Build Pleat. This needs Rust, also for a plugin in C, and on Linux a C++
    compiler and the headers of the libraries that Pleat uses. On Ubuntu:
 
@@ -167,14 +162,16 @@ for the plugin.
    `Get-FileHash` in PowerShell:
 
    ```toml
-   [plugins."example.upper"]
+   [plugins."example.upper"] # the identifier of the plugin
    digest = "<the SHA-256>"
    grants = ["document.read", "document.edit", "commands.register"]
    ```
 
    A native library also needs `native_trusted = true`: its code can do all that
    Pleat can. [configuration.md](configuration.md) has the other keys.
-4. Start Pleat with a file, select a text and press F5.
+4. Start Pleat with a file, select a text and press Ctrl+Shift+P. The palette
+   lists the commands of your plugin. Type a part of the title, and press Enter.
+   A text transform is there once the plugin runs.
 
 If the plugin does not load, the status line says why. After you build it again,
 it has another SHA-256. After three failures in

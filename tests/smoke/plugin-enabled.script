@@ -2,7 +2,7 @@
 # increment 10c, R-022).
 
 key shift-end
-key f5
+run example.upper.run
 expect-start ABC
 key ctrl-s
 close

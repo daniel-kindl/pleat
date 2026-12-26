@@ -3,7 +3,7 @@
 
 expect-status example.upper: the plugin does not load: its signature is not a pre-hashed Ed25519 one of minisign
 key shift-end
-key f5
+run example.upper.run
 expect-start abc
 expect-unmodified
 close

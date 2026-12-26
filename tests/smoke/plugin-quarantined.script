@@ -3,7 +3,7 @@
 # plugin and the file that the case plugin-quarantine must leave.
 
 key shift-end
-key f5
+run example.upper.run
 expect-status the plugin is disabled because it failed 3 times in 10 minutes
 expect-start abc
 key left

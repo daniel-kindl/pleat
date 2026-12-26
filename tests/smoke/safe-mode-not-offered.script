@@ -2,7 +2,7 @@
 
 expect-status-not plugins are off
 key shift-end
-key f5
+run example.upper.run
 expect-start ABC
 key ctrl-s
 close

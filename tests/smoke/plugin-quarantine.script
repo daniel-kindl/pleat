@@ -4,23 +4,23 @@
 
 type x
 key shift-end
-key f5
-expect-status The sample plugin failed: the plugin trapped
+run example.upper.run
+expect-status example.upper.run failed: the plugin trapped
 expect-status-not It is now disabled
 expect-start xabc
 key left
 type y
 key shift-end
-key f5
-expect-status The sample plugin failed: the plugin trapped
+run example.upper.run
+expect-status example.upper.run failed: the plugin trapped
 expect-status-not It is now disabled
 key left
 type z
 key shift-end
-key f5
+run example.upper.run
 expect-status . It is now disabled
 expect-start xyzabc
-key f5
+run example.upper.run
 expect-status it failed 3 times in 10 minutes. To enable it, close Pleat and remove it from data/quarantine.toml
 key ctrl-s
 close

@@ -3,7 +3,7 @@
 
 expect-status Safe mode: plugins are off
 key shift-end
-key f5
+run example.upper.run
 expect-status The plugin did not run: plugins are off
 expect-start abc
 key left

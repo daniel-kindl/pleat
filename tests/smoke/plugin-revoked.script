@@ -3,29 +3,29 @@
 # once, and it is back only after a restart. The text stays.
 
 key shift-end
-key f5
+run example.upper.run
 expect-start ABC
 key ctrl-z
 expect-start abc
 signal revoked
 wait 1000
-key f5
+run example.upper.run
 expect-status configuration does not grant `document.edit`
 expect-start abc
 signal granted
 wait 1000
-key f5
+run example.upper.run
 expect-start ABC
 signal disabled
 wait 1000
 expect-status-not Restart
 key ctrl-z
-key f5
-expect-status The sample plugin failed: no plugin has registered the command
+run example.upper.run
+expect-status example.upper.run failed: no plugin has registered the command
 expect-start abc
 signal enabled
 wait 1000
 expect-status Restart Pleat to apply: plugins."example.upper"
-key f5
+run example.upper.run
 expect-start abc
 close
