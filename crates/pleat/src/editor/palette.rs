@@ -510,15 +510,12 @@ impl Editor {
 
     /// Says whether it was open.
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(palette) = self.palette.take() else {
-            return false;
-        };
-        // A click into another pane has moved the focus there already.
-        if palette.read(cx).focus.is_focused(window) {
+        let open = self.palette.take().is_some();
+        if open {
             window.focus(&self.focus_handle, cx);
+            cx.notify();
         }
-        cx.notify();
-        true
+        open
     }
 
     /// Lists what the plugins have now: call it after each call of the host.
