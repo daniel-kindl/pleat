@@ -43,14 +43,20 @@ fn is_straight(path: &Path) -> bool {
         .parent()
         .and_then(|folder| fs::canonicalize(folder).ok());
     // What the link says, without a look at the file system.
-    let mut said = PathBuf::new();
-    for part in folder.unwrap_or_default().join(link).components() {
+    let mut said = folder.unwrap_or_default();
+    let mut named = false;
+    for part in link.components() {
         match part {
             Component::CurDir => {}
+            // Out of a folder that may be another link.
+            Component::ParentDir if named => return false,
             Component::ParentDir => {
                 said.pop();
             }
-            part => said.push(part),
+            part => {
+                named |= matches!(part, Component::Normal(_));
+                said.push(part);
+            }
         }
     }
     said == file
@@ -271,6 +277,7 @@ mod tests {
             ("../releases/v1/a.wasm", false),
             ("../releases/current/a.wasm", true),
             ("../releases/a.wasm", true),
+            ("../releases/current/../v1/a.wasm", true),
             ("./../releases/v1/a.wasm", false),
         ] {
             fs::remove_file(&link).ok();
