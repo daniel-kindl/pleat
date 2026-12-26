@@ -21,7 +21,7 @@ const NAME: &str = "plugins";
 /// The files of the plugins as this process read them, the same for all windows.
 #[derive(Default)]
 pub struct Files {
-    files: Arc<Vec<PluginFile>>,
+    plugins: Arc<Vec<PluginFile>>,
     /// What cannot be read.
     unreadable: Vec<String>,
     /// The names of the ones that are not as they were.
@@ -44,7 +44,7 @@ pub fn read_once(cx: &mut App) {
     };
     let files = Arc::new(files);
     cx.set_global(Files {
-        files: Arc::clone(&files),
+        plugins: Arc::clone(&files),
         unreadable,
         changed: Vec::new(),
     });
@@ -103,10 +103,15 @@ pub struct Installed {
 pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) -> Installed {
     let mut missing = Vec::new();
     let installed = RefCell::new(BTreeSet::new());
-    let host = PluginHost::new(files.files.to_vec(), &settings.policy(), quarantine, |id| {
-        installed.borrow_mut().insert(id.to_owned());
-        settings.plugins.get(id).cloned()
-    });
+    let host = PluginHost::new(
+        files.plugins.to_vec(),
+        &settings.policy(),
+        quarantine,
+        |id| {
+            installed.borrow_mut().insert(id.to_owned());
+            settings.plugins.get(id).cloned()
+        },
+    );
     let installed = installed.into_inner();
     for (id, plugin) in &settings.plugins {
         if plugin.mode != Mode::Disabled && !installed.contains(id) {
@@ -238,7 +243,7 @@ mod tests {
             fs::write(folder.0.join(name), name)?;
         }
         let (files, _) = read(&folder.0);
-        assert!(changed(&files).is_empty());
+        assert_eq!(changed(&files), Vec::<String>::new());
         // Of the same size, and a file that is new in the folder.
         fs::write(folder.0.join("a.wasm"), "A.wasm")?;
         fs::write(folder.0.join("c.wasm"), "c.wasm")?;
@@ -254,7 +259,7 @@ mod tests {
         assert_eq!(changed(&files), ["a.wasm", "b.wasm"]);
         fs::remove_file(folder.0.join("b.wasm.minisig"))?;
         fs::write(folder.0.join("a.wasm.minisig"), "a.wasm.minisig")?;
-        assert!(changed(&files).is_empty());
+        assert_eq!(changed(&files), Vec::<String>::new());
         Ok(())
     }
 
