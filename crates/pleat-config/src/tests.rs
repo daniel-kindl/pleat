@@ -1,0 +1,213 @@
+//! AC-026: each layer of the configuration, and what is wrong with it.
+
+use std::time::Duration;
+
+use super::{KEYS, Problem, Reading, Reload, Settings, read};
+
+/// The settings of a text without problems.
+fn settings(text: &str) -> Settings {
+    match read(text) {
+        Ok(Reading { settings, warnings }) if warnings.is_empty() => settings,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// The lines and reasons of the errors in `text`.
+fn errors(text: &str) -> Vec<(usize, String)> {
+    let problems = read(text).err().unwrap_or_default();
+    let problems = problems.into_iter();
+    problems.map(|p| (p.line, p.reason)).collect()
+}
+
+#[test]
+fn without_a_text_the_settings_are_those_of_the_spec() {
+    let expected = Settings {
+        autosave: false,
+        autosave_delay: Duration::from_secs(30),
+        reload: Reload::Auto,
+        undo_budget: 64_000_000,
+        recovery_cap: 256_000_000,
+    };
+    assert_eq!(Settings::default(), expected);
+    assert_eq!(settings(""), expected);
+    assert_eq!(settings("# only a comment\n[files]\n[editor]\n"), expected);
+}
+
+#[test]
+fn the_text_changes_each_setting() {
+    let text = "[files]\nautosave = true\nautosave_delay = 5\nreload = 'prompt'\n\
+        [editor]\nundo_budget = 0x10\n[recovery]\ncap = 1_000\n";
+    let expected = Settings {
+        autosave: true,
+        autosave_delay: Duration::from_secs(5),
+        reload: Reload::Prompt,
+        undo_budget: 16_000_000,
+        recovery_cap: 1_000_000_000,
+    };
+    assert_eq!(settings(text), expected);
+    // As an editor on Windows writes it.
+    let windows = format!("\u{feff}{}", text.replace('\n', "\r\n"));
+    assert_eq!(settings(&windows), expected);
+    // The other ways to write a table.
+    let dotted = settings("files.autosave = true\nfiles.reload = \"prompt\"");
+    assert_eq!((dotted.autosave, dotted.reload), (true, Reload::Prompt));
+    assert!(settings("files = { autosave = true }").autosave);
+}
+
+#[test]
+fn an_unknown_key_is_a_warning_and_the_others_hold() {
+    let text = "[files]\nautosave = true\nauto_save = true\n\n[colors]\nred = 1\n\
+        [editor]\n\"undo_budget.x\" = 1\n";
+    let Ok(Reading { settings, warnings }) = read(text) else {
+        panic!("no settings");
+    };
+    assert!(settings.autosave);
+    let warnings: Vec<_> = warnings.iter().map(Problem::to_string).collect();
+    let mut expected = [
+        "line 3: unknown key `files.auto_save`",
+        "line 5: unknown key `colors`",
+        "line 8: unknown key `editor.\"undo_budget.x\"`",
+    ];
+    expected.sort_unstable();
+    let mut sorted = warnings.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, expected);
+    // In the order of the lines.
+    assert!(warnings[0].starts_with("line 3") && warnings[2].starts_with("line 8"));
+    // A name with a dot is no path.
+    let read = read("\"files.autosave\" = true");
+    assert!(read.is_ok_and(|read| !read.settings.autosave && read.warnings.len() == 1));
+}
+
+#[test]
+fn an_error_has_its_line_and_reason() {
+    let range = |key: &str, unit: &str, last: &str| {
+        format!("`{key}` is not a whole number of {unit} from 1 to {last}")
+    };
+    let delay = || range("files.autosave_delay", "seconds", "3600");
+    let budget = || range("editor.undo_budget", "MB", "4096");
+    let cap = || range("recovery.cap", "MB", "65536");
+    let switch = || "`files.autosave` is not `true` or `false`".to_owned();
+    let reload = || "`files.reload` is not `\"auto\"` or `\"prompt\"`".to_owned();
+    for (table, line, reason) in [
+        ("files", "autosave = 1", switch()),
+        ("files", "autosave = 'true'", switch()),
+        ("files", "autosave_delay = 0", delay()),
+        ("files", "autosave_delay = 3601", delay()),
+        ("files", "autosave_delay = -1", delay()),
+        ("files", "autosave_delay = 1.0", delay()),
+        ("files", "autosave_delay = 99999999999999999999", delay()),
+        ("files", "reload = 'Auto'", reload()),
+        ("files", "reload = true", reload()),
+        ("editor", "undo_budget = 0", budget()),
+        ("editor", "undo_budget = 4097", budget()),
+        ("recovery", "cap = 0", cap()),
+        ("recovery", "cap = 65537", cap()),
+        ("recovery", "cap = {}", cap()),
+    ] {
+        let text = format!("# é\n\n[{table}]\n{line}\n");
+        assert_eq!(errors(&text), [(4, reason)], "{line}");
+    }
+    for (line, last) in [
+        ("files.autosave_delay = 3600", 3_600),
+        ("files.autosave_delay = 1", 1),
+    ] {
+        assert_eq!(settings(line).autosave_delay, Duration::from_secs(last));
+    }
+    assert_eq!(
+        settings("recovery.cap = 65536").recovery_cap,
+        65_536_000_000
+    );
+    assert_eq!(
+        errors("\nfiles = 1"),
+        [(2, "`files` is not a table".to_owned())]
+    );
+    // Each one is there, so the user can repair them together.
+    let both = errors("[recovery]\ncap = 0\n[files]\nautosave = 1\n");
+    assert_eq!(both, [(2, cap()), (4, switch())]);
+}
+
+#[test]
+fn a_text_that_is_no_toml_has_a_line_too() {
+    for (text, line) in [
+        ("[files]\nautosave = \n", 2),
+        ("[files\n", 1),
+        ("[files]\nautosave = true\nautosave = false\n", 3),
+        ("\n\nfiles", 3),
+        ("[files]\nreload = \"auto", 2),
+    ] {
+        let found = errors(text);
+        assert_eq!(found.len(), 1, "{text:?}: {found:?}");
+        assert_eq!(found[0].0, line, "{text:?}: {found:?}");
+        assert!(!found[0].1.is_empty() && !found[0].1.contains('\n'));
+    }
+}
+
+#[test]
+fn a_flag_wins_over_the_text() {
+    let mut settings = settings("[files]\nautosave = true\nautosave_delay = 5\n");
+    for flag in [
+        "files.autosave=false",
+        "files.reload=prompt",
+        "editor.undo_budget = 1",
+        "recovery.cap=2",
+        "recovery.cap=3",
+    ] {
+        assert_eq!(settings.set(flag), Ok(None), "{flag}");
+    }
+    let expected = Settings {
+        autosave: false,
+        autosave_delay: Duration::from_secs(5),
+        reload: Reload::Prompt,
+        undo_budget: 1_000_000,
+        // The last one.
+        recovery_cap: 3_000_000,
+    };
+    assert_eq!(settings, expected);
+    assert_eq!(settings.set("files.reload=\"auto\""), Ok(None));
+    assert_eq!(settings.reload, Reload::Auto);
+}
+
+#[test]
+fn a_wrong_flag_changes_nothing() {
+    let mut settings = Settings::default();
+    let unknown = Some("unknown key `files.auto_save`".to_owned());
+    assert_eq!(settings.set("files.auto_save=true"), Ok(unknown));
+    for flag in [
+        "files.autosave",
+        "",
+        "files.autosave=",
+        "files.autosave=yes",
+        "files.reload=never",
+        "recovery.cap=0",
+        "recovery.cap=1\nfiles.autosave=true",
+    ] {
+        assert!(settings.set(flag).is_err(), "{flag}");
+    }
+    assert_eq!(settings, Settings::default());
+}
+
+/// The reference lists what the code has, and nothing else.
+#[test]
+fn the_reference_has_each_key() {
+    let reference = include_str!("../../../docs/configuration.md");
+    let rows = KEYS.iter().map(|key| {
+        let (name, values, default) = (key.name, key.values, key.default);
+        format!("| `{name}` | {values} | `{default}` | {} |", key.meaning)
+    });
+    let found: Vec<_> = reference.lines().filter(|l| l.starts_with("| `")).collect();
+    assert_eq!(found, rows.collect::<Vec<_>>());
+    // And its defaults are the ones that hold.
+    let mut settings = Settings {
+        autosave: true,
+        autosave_delay: Duration::ZERO,
+        reload: Reload::Prompt,
+        undo_budget: 0,
+        recovery_cap: 0,
+    };
+    for key in KEYS {
+        let flag = format!("{}={}", key.name, key.default);
+        assert_eq!(settings.set(&flag), Ok(None), "{flag}");
+    }
+    assert_eq!(settings, Settings::default());
+}

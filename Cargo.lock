@@ -3864,6 +3864,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-config"
+version = "0.0.0"
+dependencies = [
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "pleat-files"
 version = "0.0.0"
 dependencies = [
