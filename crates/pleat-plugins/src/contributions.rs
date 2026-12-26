@@ -11,8 +11,8 @@ use pleat_plugin_api::{
 
 use crate::call::{Document, Transaction};
 use crate::{
-    Command, Diagnostic, Highlighter, Mode, Plugin, PluginError, PluginHost, Problem, State,
-    Transform, Trigger, next,
+    Command, DependencyProblem, Diagnostic, Highlighter, Mode, Plugin, PluginError, PluginHost,
+    Problem, State, Transform, Trigger, next,
 };
 
 /// What a highlighter says about the document.
@@ -52,11 +52,15 @@ impl PluginHost {
     #[must_use]
     pub fn quarantined(&self) -> Vec<(&str, &str)> {
         let runs = |plugin: &&Plugin| {
-            let unnamed = |diagnostic: &Diagnostic| {
+            let unusable = |diagnostic: &Diagnostic| {
                 diagnostic.plugin == plugin.manifest.id
-                    && matches!(diagnostic.problem, Problem::NotConfigured(_))
+                    && matches!(
+                        diagnostic.problem,
+                        Problem::NotConfigured(_)
+                            | Problem::Dependency(DependencyProblem::Duplicate)
+                    )
             };
-            plugin.mode != Mode::Disabled && !self.diagnostics.iter().any(unnamed)
+            plugin.mode != Mode::Disabled && !self.diagnostics.iter().any(unusable)
         };
         let plugins = self.plugins.iter().filter(runs);
         let plugins = plugins.map(|plugin| (&*plugin.manifest.id, &*plugin.manifest.name));
