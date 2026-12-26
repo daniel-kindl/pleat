@@ -3,7 +3,7 @@
 Status: approved by the owner on 2026-12-26, with the four decisions as
 proposed. A part is in force once a slice of plan increment 11f has moved it into
 [v1.md](v1.md), with its code. Done: the version and `file_type` (11f1),
-`renderer` (11f2).
+`renderer` (11f2) and `theme` (11f3).
 
 Plugin API 0.2 adds the four extension points of R-016 that API 0.1 only
 reserves: `file_type`, `renderer`, `theme` and `workspace_provider`. No record
@@ -46,7 +46,6 @@ until its slice is merged, a point returns `PLEAT_ERR_UNSUPPORTED`.
 
 | Limit | Value |
 | --- | --- |
-| Tokens in one theme | 1,024 |
 | Workspaces in one list | 4,096 |
 | Roots of one workspace | 256 |
 
@@ -54,7 +53,6 @@ until its slice is merged, a point returns `PLEAT_ERR_UNSUPPORTED`.
 
 | `point` | Capability | Further keys |
 | --- | --- | --- |
-| `theme` | `ui.render` | `title` (string), `appearance` (`"light"` or `"dark"`), `tokens` (object of token names and colors) |
 | `workspace_provider` | `workspace.read` and `workspace.write` | `title` (string) |
 
 The result is `{}` for each. As for the other points, the identifier starts with
@@ -70,18 +68,7 @@ In [v1.md](v1.md), sections 11.3 and 11.8.
 
 ### `theme`
 
-```json
-{"point": "theme", "id": "example.dusk", "title": "Dusk", "appearance": "dark",
- "tokens": {"text": "#e8e6e3", "background": "#1d1f21", "selection": "#3a4a5e80"}}
-```
-
-- A color is `#rrggbb` or `#rrggbbaa` in hexadecimal. A token name follows the
-  rules of an identifier (section 6). Anything else fails with
-  `PLEAT_ERR_INVALID_ARGUMENT`.
-- A token that the theme does not have gets its value from Pleat's own theme of
-  the same `appearance`. A token that nobody uses is kept and has no effect,
-  because it can belong to a plugin that is not installed.
-- A theme takes effect only when the user selects it.
+In [v1.md](v1.md), section 11.3.
 
 ## Workspaces (sections 8.6 and 11.9, both new)
 

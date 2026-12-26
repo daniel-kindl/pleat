@@ -612,4 +612,5 @@ mod renderers;
 mod restart;
 pub mod services;
 pub mod surfaces;
+mod themes;
 mod transforms;

@@ -8,7 +8,7 @@ use pleat_plugin_api::{Refusal, Status};
 use super::Document;
 use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
 use crate::surfaces::{Rendering, StagedTree, Surface};
-use crate::{Service, StyledRange};
+use crate::{Service, StyledRange, Theme};
 
 /// What a call may change, and nothing else changed yet. The effects of the
 /// services that it called are here too, so each names its plugin by index.
@@ -26,6 +26,8 @@ pub struct Transaction {
     pub file_types: Vec<(usize, FileType)>,
     /// The renderers it registered.
     pub renderers: Vec<(usize, Renderer)>,
+    /// The themes it registered.
+    pub themes: Vec<(usize, Theme)>,
     /// The panels and surfaces it registered.
     pub surfaces: Vec<(usize, Surface)>,
     /// The trees it sent, in order: a later one replaces an earlier one of
@@ -60,6 +62,7 @@ pub struct Savepoint {
     highlighters: usize,
     file_types: usize,
     renderers: usize,
+    themes: usize,
     surfaces: usize,
     trees: usize,
     services: usize,
@@ -117,6 +120,7 @@ impl Transaction {
             highlighters: self.highlighters.len(),
             file_types: self.file_types.len(),
             renderers: self.renderers.len(),
+            themes: self.themes.len(),
             surfaces: self.surfaces.len(),
             trees: self.trees.len(),
             services: self.services.len(),
@@ -137,6 +141,7 @@ impl Transaction {
         self.highlighters.truncate(savepoint.highlighters);
         self.file_types.truncate(savepoint.file_types);
         self.renderers.truncate(savepoint.renderers);
+        self.themes.truncate(savepoint.themes);
         self.surfaces.truncate(savepoint.surfaces);
         self.trees.truncate(savepoint.trees);
         self.services.truncate(savepoint.services);
@@ -155,6 +160,7 @@ impl Transaction {
         let highlighters = self.highlighters.iter_mut().map(|(owner, _)| owner);
         let file_types = self.file_types.iter_mut().map(|(owner, _)| owner);
         let renderers = self.renderers.iter_mut().map(|(owner, _)| owner);
+        let themes = self.themes.iter_mut().map(|(owner, _)| owner);
         let surfaces = self.surfaces.iter_mut().map(|(owner, _)| owner);
         let trees = self.trees.iter_mut().map(|(owner, _)| owner);
         let services = self.services.iter_mut().map(|(owner, _)| owner);
@@ -164,6 +170,7 @@ impl Transaction {
             .chain(highlighters)
             .chain(file_types)
             .chain(renderers)
+            .chain(themes)
             .chain(surfaces)
             .chain(trees)
             .chain(services)

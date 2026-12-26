@@ -2,7 +2,7 @@
 
 Issue: none
 Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
-Repository state: increments 1 to 10 without 9f, 11a to 11f2 with 11c2 and 11c3 are merged. Open: 9f, the rest of 11f (11f3 and 11f4) and 12 to 15.
+Repository state: increments 1 to 10 without 9f, 11a to 11f3 with 11c2 and 11c3 are merged. Open: 9f, 11f4 and 12 to 15.
 Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
@@ -474,6 +474,10 @@ Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-
 
 ##### 11f3. A plugin brings a theme
 The point `theme`: colors, missing tokens and tokens that nobody knows.
+Tests first: a theme is registered as written, with and without alpha, in either case of the digits; a token that nobody knows is kept, and a missing one has no color; each broken rule is refused with its status; the capability; the name is taken once; the tokens count towards what a plugin keeps.
+Work: the point `theme`; `PluginHost::themes`; the SDK.
+Not in 11f3: Pleat's own themes, which give the missing tokens their colors, and the choice of a theme (12).
+Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-sdk.sh`; CI.
 
 ##### 11f4. A plugin keeps workspaces
 The point `workspace_provider` and the invocation `workspace`: list, open and save, bad identifiers and paths, and no access through a root. The host gives the shell the roots as text, and a test shows that it touches neither the file system nor the network for them.

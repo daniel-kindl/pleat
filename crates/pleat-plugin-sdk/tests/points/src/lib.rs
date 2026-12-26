@@ -3,9 +3,9 @@
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan, Host,
-    ImageFolder, Level, Mode, Node, Plugin, Range, Render, Renderer, Replacement, ServiceCall,
-    Status, Transform, View, plugin,
+    Appearance, Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan,
+    Host, ImageFolder, Level, Mode, Node, Plugin, Range, Render, Renderer, Replacement,
+    ServiceCall, Status, Theme, Transform, View, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -42,6 +42,12 @@ impl Plugin for Points {
             styles: &["text", "code"],
         };
         host.register_renderer("example.points.view", &renderer)?;
+        let theme = Theme {
+            title: "Dusk",
+            appearance: Appearance::Dark,
+            tokens: &[("text", "#e8e6e3"), ("example.points.own", "#3A4a5e80")],
+        };
+        host.register_theme("example.points.dusk", &theme)?;
         let panel = View {
             title: "Panel",
             styles: &["text", "code"],
