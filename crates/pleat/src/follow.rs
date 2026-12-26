@@ -1,6 +1,7 @@
 //! Follows files that change while Pleat runs (plan increment 12c, spec R-027).
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,11 +21,36 @@ const UNWATCHED: Duration = Duration::from_millis(400);
 const _: () =
     assert!(UNWATCHED.as_millis() + SETTLE.as_millis() * (LONGEST_SETTLE as u128) < 1_000);
 
+/// Where a path leads.
+#[derive(PartialEq, Eq)]
+struct Target {
+    file: Option<PathBuf>,
+    /// Whether a watch sees each change of that: see [`is_straight`].
+    straight: bool,
+}
+
+/// Whether `path` is no link, or one that leads straight to its file. The
+/// watch sees the link and the file, but no other link between them, and not
+/// how a missing folder of the file comes.
+fn is_straight(path: &Path) -> bool {
+    let Ok(link) = fs::read_link(path) else {
+        return true;
+    };
+    let next = path.with_file_name("").join(link);
+    let folder = next
+        .parent()
+        .and_then(|folder| fs::canonicalize(folder).ok());
+    let straight = folder.zip(next.file_name());
+    straight.is_some_and(|(folder, name)| {
+        fs::canonicalize(path).is_ok_and(|file| file == folder.join(name))
+    })
+}
+
 /// The watch of files, some of which may be links.
 struct Followed {
     paths: Vec<PathBuf>,
     /// Where each path led when the watch began.
-    targets: Vec<Option<PathBuf>>,
+    targets: Vec<Target>,
     watch: Option<FileWatch>,
     /// Whether the watch misses changes.
     misses: bool,
@@ -51,8 +77,12 @@ impl Followed {
         (followed, hints)
     }
 
-    fn targets(&self) -> Vec<Option<PathBuf>> {
-        self.paths.iter().map(|path| watched_file(path)).collect()
+    fn targets(&self) -> Vec<Target> {
+        let targets = self.paths.iter().map(|path| Target {
+            file: watched_file(path),
+            straight: is_straight(path),
+        });
+        targets.collect()
     }
 
     fn begin(&mut self) {
@@ -73,7 +103,7 @@ impl Followed {
                 vec![(first, error)]
             }
         };
-        self.misses = !failed.is_empty();
+        self.misses = !failed.is_empty() || self.targets.iter().any(|target| !target.straight);
         for (path, error) in &failed {
             eprintln!("pleat: cannot watch {}: {error}", path.display());
         }
@@ -82,7 +112,8 @@ impl Followed {
     }
 
     /// Watches where the paths lead now, if a link leads elsewhere, or a file
-    /// or a folder came or went. For before each look, which then sees what no watch saw.
+    /// or a folder came or went. For before each look, which then sees what no
+    /// watch saw.
     fn renew(&mut self) {
         let came = self.absent.iter().any(|folder| folder.is_dir());
         if came || self.targets != self.targets() {
@@ -184,6 +215,51 @@ mod tests {
         while hints.try_recv().is_ok() {}
         fs::write(targets[1].join("a.wasm"), "b")?;
         assert!(hints.recv_blocking().is_ok());
+        fs::remove_dir_all(root)
+    }
+
+    /// No watch sees the folder of the target come.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_missing_folder_is_looked_at_until_it_leads_to_a_file() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let root = folder("missing")?;
+        let link = root.join("a.wasm");
+        fs::write(&link, "a")?;
+        let (mut followed, _hints) = Followed::new(vec![link.clone()]);
+        assert!(!followed.misses);
+        fs::remove_file(&link)?;
+        symlink("later/a.wasm", &link)?;
+        followed.renew();
+        assert!(followed.misses);
+        fs::create_dir(root.join("later"))?;
+        followed.renew();
+        assert!(followed.misses);
+        fs::write(root.join("later").join("a.wasm"), "a")?;
+        followed.renew();
+        assert!(!followed.misses);
+        fs::remove_dir_all(root)
+    }
+
+    /// No watch sees the link in the middle change.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_link_is_looked_at() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let root = folder("links")?;
+        fs::create_dir(root.join("other"))?;
+        fs::write(root.join("other").join("file.wasm"), "a")?;
+        symlink("file.wasm", root.join("other").join("middle.wasm"))?;
+        let link = root.join("a.wasm");
+        symlink("other/middle.wasm", &link)?;
+        let (mut followed, _hints) = Followed::new(vec![link.clone()]);
+        assert!(followed.misses);
+        fs::remove_file(&link)?;
+        symlink("other/file.wasm", &link)?;
+        followed.renew();
+        assert!(!followed.misses);
         fs::remove_dir_all(root)
     }
 }
