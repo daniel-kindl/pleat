@@ -705,6 +705,75 @@ fn the_handle_of_a_provider_that_never_started_becomes_stale() {
     assert_eq!(host.stores_created(), 1);
 }
 
+/// One configuration disables both: the one that stops first starts no other
+/// one, and none stops because of the other (R-015, R-027).
+#[test]
+fn plugins_that_are_disabled_together_do_not_start_each_other() {
+    let mut code = Code::default();
+    code.deactivate = ignore(&code.use_service(ECHO));
+    let disabled = Settings {
+        mode: Mode::Disabled,
+        grants: grants(),
+        ..Settings::default()
+    };
+    let stops = code.build(B);
+    // Plugins without a dependency stop in the reverse order of their files.
+    for files in [
+        [stops.clone(), waiting(A, "", "1.2.0")],
+        [waiting(A, "", "1.2.0"), stops.clone()],
+        [stops, waiting_with(A, B)],
+    ] {
+        let mut host = lazy(&files);
+        assert_eq!(host.run_command("example.bbbbb.run", &mut abc()), Ok(()));
+        assert_eq!(host.stores_created(), 1);
+        host.configure(|_| Some(&disabled), &mut abc());
+        assert_eq!(host.stores_created(), 1);
+        assert_eq!(problems(&host), []);
+        assert_eq!(host.commands().len(), 0);
+    }
+}
+
+/// The provider that the host stops in a call gets no new instance: it is to
+/// stop too.
+#[test]
+fn a_provider_that_fails_as_both_are_disabled_does_not_start_anew() {
+    let mut code = Code::default();
+    for _ in 0..2 {
+        let call = code.use_service(ECHO);
+        code.deactivate += &ignore(&call);
+    }
+    let mut host = started(&[trapping(A), code.build(B)]);
+    assert_eq!(host.stores_created(), 2);
+    let disabled = Settings {
+        mode: Mode::Disabled,
+        grants: grants(),
+        ..Settings::default()
+    };
+    host.configure(|_| Some(&disabled), &mut abc());
+    assert_eq!(host.stores_created(), 2);
+    let [(A, Problem::Service(..))] = problems(&host)[..] else {
+        panic!("{:?}", problems(&host));
+    };
+}
+
+#[test]
+fn the_handle_of_a_provider_that_is_disabled_too_is_stale() {
+    let mut code = Code::default();
+    code.command = code.find(ECHO, "*");
+    code.deactivate = code.call("run", "{}");
+    let mut host = lazy(&[waiting(A, "", "1.2.0"), code.build(B)]);
+    let mut buffer = abc();
+    assert_eq!(host.run_command("example.bbbbb.run", &mut buffer), Ok(()));
+    let disabled = Settings {
+        mode: Mode::Disabled,
+        grants: grants(),
+        ..Settings::default()
+    };
+    host.configure(|_| Some(&disabled), &mut buffer);
+    let stop = Problem::Stop(failed(Status::StaleHandle, ""));
+    assert_eq!(problems(&host), [(B, &stop)]);
+}
+
 /// A plugin that stops calls another one, which calls it back.
 #[test]
 fn a_plugin_that_stops_is_not_called_again() {

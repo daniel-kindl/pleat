@@ -138,7 +138,7 @@ impl PluginHost {
             !stopped && self.quarantine.contains(&plugin.manifest.id)
         }) {
             self.report(index, Problem::Quarantined);
-            self.turn_off(index, &Unavailable::Quarantined);
+            self.turn_off(&[index], &Unavailable::Quarantined);
         }
     }
 
@@ -241,7 +241,7 @@ impl PluginHost {
     /// with everything it registered: its memory may be half changed, so it
     /// is not deactivated either. Only the plugins that require it stay. A
     /// new instance starts when the plugin is needed or in
-    /// [`settle`](Self::settle).
+    /// [`settle`](Self::settle), but not if it is to stop for good.
     pub(crate) fn drop_instance(&mut self, index: usize, transaction: &mut Transaction) {
         let plugin = &mut self.plugins[index];
         if let State::Active(active) = &mut plugin.state {
@@ -251,6 +251,10 @@ impl PluginHost {
             plugin.stopped_services = std::mem::take(&mut active.services);
             plugin.state = State::Ready(Source::Code(code));
             plugin.restart = Restart::Now;
+        }
+        if plugin.leaving {
+            plugin.state = State::Off;
+            plugin.restart = Restart::No;
         }
         self.drop_service_handles(index);
         self.leave_views(index);
@@ -298,33 +302,33 @@ impl PluginHost {
 
     /// Stops these plugins, and only then delivers what they published.
     fn disable_all(&mut self, disabled: &[usize], buffer: &mut Buffer) {
-        let mut stopped = false;
-        for &index in disabled {
-            // Also one that is not in the order, or stopped with another one.
-            if !matches!(self.plugins[index].state, State::Off) {
-                self.turn_off(index, &Unavailable::Disabled);
-                stopped = true;
-            }
+        let runs = |&index: &usize| !matches!(self.plugins[index].state, State::Off);
+        let disabled: Vec<_> = disabled.iter().copied().filter(runs).collect();
+        if disabled.is_empty() {
+            return;
         }
-        if stopped {
-            // One that stopped may have called a service that failed too often.
-            self.stop_quarantined();
-            self.deliver_events(buffer);
-        }
+        self.turn_off(&disabled, &Unavailable::Disabled);
+        // One that stopped may have called a service that failed too often.
+        self.stop_quarantined();
+        self.deliver_events(buffer);
     }
 
-    /// Stops a plugin after the ones that require it, and tells those why.
-    fn turn_off(&mut self, disabled: usize, why: &Unavailable) {
+    /// Stops plugins after the ones that require them, and tells those why.
+    fn turn_off(&mut self, disabled: &[usize], why: &Unavailable) {
         // Each plugin comes after the ones it requires.
-        let mut stopping = vec![disabled];
+        let mut stopping = Vec::new();
         for &index in &self.order {
             if matches!(self.plugins[index].state, State::Off) {
+                continue;
+            }
+            if disabled.contains(&index) {
+                stopping.push(index);
                 continue;
             }
             let requires = &self.requires[index];
             if let Some(&required) = requires.iter().find(|other| stopping.contains(other)) {
                 stopping.push(index);
-                let reason = if required == disabled {
+                let reason = if disabled.contains(&required) {
                     why.clone()
                 } else {
                     Unavailable::Blocked
@@ -336,6 +340,16 @@ impl PluginHost {
                         reason,
                     }),
                 });
+            }
+        }
+        // One that stops may call a service: that must not start any of these.
+        for &index in &stopping {
+            let plugin = &mut self.plugins[index];
+            plugin.leaving = true;
+            if plugin.is_waiting() {
+                plugin.state = State::Off;
+                plugin.restart = Restart::No;
+                self.drop_service_handles(index);
             }
         }
         for index in stopping.into_iter().rev() {

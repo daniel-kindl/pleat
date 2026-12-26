@@ -178,6 +178,8 @@ struct Plugin {
     state: State,
     /// Whether the host stopped it in a call and it has not started anew yet.
     restart: Restart,
+    /// Whether it is to stop for good: no call starts it again.
+    leaving: bool,
     /// The services of the instance that the host stopped, for a caller that
     /// looks for them before the plugin has started anew.
     stopped_services: Vec<Service>,
@@ -422,6 +424,7 @@ impl PluginHost {
                 state: State::Ready(Source::File(file.bytes)),
                 deprecated: Vec::new(),
                 restart: Restart::No,
+                leaving: false,
                 stopped_services: Vec::new(),
                 failure: None,
             });
