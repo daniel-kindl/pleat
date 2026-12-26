@@ -1,0 +1,28 @@
+# The status line (plan increment 12f4): the path, the caret, the encoding and
+# the line ending. scripts/smoke.sh opens a file with CRLF.
+
+expect-path status-line.txt
+expect-status Line 1, column 1  ·  UTF-8  ·  CRLF
+key right
+expect-status Line 1, column 2
+key down
+key end
+expect-status Line 2, column 4
+type 1
+expect-status Line 2, column 5
+open status-line-lf.txt
+expect-path status-line-lf.txt
+expect-status UTF-8  ·  LF  ·  Opened
+# One line has no line ending.
+open status-line-one.txt
+expect-status UTF-8  ·  Opened
+key ctrl-tab
+expect-status Line 2, column 5  ·  UTF-8  ·  CRLF
+key ctrl-s
+expect-path status-line.txt
+# A message in a narrow window leaves room for the text.
+open a-file-that-is-not-there.txt
+expect-status Cannot open
+resize 300 300
+expect-caret-visible
+close

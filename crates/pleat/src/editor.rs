@@ -22,6 +22,7 @@ mod recovery;
 mod safe_mode;
 mod shell;
 mod shortcuts;
+mod status;
 mod text;
 mod window_tools;
 mod windows;
@@ -42,7 +43,7 @@ use crate::config::Config;
 use crate::save_target::SaveTarget;
 use crate::theme::color;
 use autosave::AutosaveState;
-use document::{format_name, read_only_warning};
+use document::read_only_warning;
 use external::External;
 use palette::Palette;
 use text::{Layout, TextElement, floor_to_line, line_to_f32};
@@ -179,18 +180,6 @@ pub struct Editor {
     close_confirmation: Option<SharedString>,
 }
 
-/// The status line: the position, then the recovery notice, which stays
-/// until its cause is gone, then the last message. A message never replaces
-/// the notice (spec R-009).
-fn status_text(position: String, notice: Option<&str>, message: &str) -> String {
-    let mut line = position;
-    for part in notice.into_iter().chain([message]) {
-        if !part.is_empty() {
-            line = format!("{line}  ·  {part}");
-        }
-    }
-    line
-}
 impl Editor {
     /// A view over `document`, saved to `path`.
     pub fn new(
@@ -672,13 +661,7 @@ impl Render for Editor {
                     .child(self.text_area(cx))
                     .children(self.panel_element(cx)),
             )
-            .child(
-                div()
-                    .px(px(8.))
-                    .bg(color(Token::Surface, cx))
-                    .text_size(px(13.))
-                    .child(self.status_line(cx)),
-            )
+            .child(self.status_line(cx))
             .children(self.palette.clone())
     }
 }
@@ -729,59 +712,5 @@ impl Editor {
             .child(TextElement {
                 editor: cx.entity(),
             })
-    }
-
-    fn status_line(&self, cx: &App) -> SharedString {
-        let selection = self.buffer.selection();
-        let line = self.buffer.line_of(selection.head()).unwrap_or(0) + 1;
-        let read_only = if self.is_read_only() {
-            "  ·  read-only"
-        } else {
-            ""
-        };
-        let position = format!(
-            "Line {line}, {} lines  ·  {}{read_only}",
-            self.buffer.line_count(),
-            format_name(self.target.format())
-        );
-        let notices: Vec<String> = [
-            self.external_notice(),
-            self.recovery_notice(),
-            Plugins::now(cx).notice(),
-            Config::notice(cx),
-            crate::theme::notice(cx),
-            self.tools.read(cx).plugin_notice.clone(),
-            self.tools.read(cx).shortcuts.notice.clone(),
-            plugin_folder::notice(cx),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let notice = (!notices.is_empty()).then(|| notices.join("  ·  "));
-        status_text(position, notice.as_deref(), &self.status).into()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::status_text;
-
-    #[test]
-    fn a_message_never_replaces_the_recovery_notice() {
-        let position = || "Line 1, 1 lines  ·  UTF-8".to_owned();
-        let notice = || Some("Warning: not protected");
-        assert_eq!(
-            status_text(position(), notice(), "Saved a.txt"),
-            "Line 1, 1 lines  ·  UTF-8  ·  Warning: not protected  ·  Saved a.txt"
-        );
-        assert_eq!(
-            status_text(position(), notice(), ""),
-            "Line 1, 1 lines  ·  UTF-8  ·  Warning: not protected"
-        );
-        assert_eq!(
-            status_text(position(), None, "Saved a.txt"),
-            "Line 1, 1 lines  ·  UTF-8  ·  Saved a.txt"
-        );
-        assert_eq!(status_text(position(), None, ""), position());
     }
 }

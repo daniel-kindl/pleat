@@ -189,6 +189,7 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
     let passed = match step {
         Step::ExpectStatus(text) => status.contains(text.as_str()),
         Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
+        Step::ExpectPath(name) => editor.status_path().ends_with(name.as_str()),
         Step::ExpectUnmodified => !editor.is_modified(),
         Step::ExpectModified => editor.is_modified(),
         Step::ExpectStart(text) => editor.text_starts_with(text),
@@ -202,6 +203,8 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
         Err("the text is unchanged".to_owned())
     } else if let Step::ExpectStart(_) = step {
         Err("the text starts otherwise".to_owned())
+    } else if let Step::ExpectPath(_) = step {
+        Err(format!("the path is {}", editor.status_path()))
     } else {
         Err(format!("the status line is {status:?}"))
     }
@@ -261,6 +264,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
         | Step::ExpectStatusNot(_)
+        | Step::ExpectPath(_)
         | Step::ExpectUnmodified
         | Step::ExpectModified
         | Step::ExpectStart(_) => {

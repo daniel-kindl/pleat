@@ -1,7 +1,7 @@
 //! What the smoke driver and the benchmark hooks read from the view, and the
 //! scrolling of the benchmark.
 
-use gpui::{App, Bounds, Context, Pixels, SharedString, Size};
+use gpui::{Bounds, Context, Pixels, Size};
 
 use super::Editor;
 use super::text::line_to_f32;
@@ -79,11 +79,6 @@ impl Editor {
     /// Whether the text starts with `prefix`, for the smoke driver.
     pub fn text_starts_with(&self, prefix: &str) -> bool {
         self.buffer.text().starts_with(prefix)
-    }
-
-    /// The status line as drawn, for the smoke driver.
-    pub fn status(&self, cx: &App) -> SharedString {
-        self.status_line(cx)
     }
 
     /// Identifies what the view shows: the document and its revision. Each
