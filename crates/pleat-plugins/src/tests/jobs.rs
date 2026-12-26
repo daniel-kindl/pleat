@@ -587,7 +587,9 @@ fn without_its_capability_no_job_waits() {
 
 #[test]
 fn a_service_handle_ends_with_the_instance_that_a_job_loses() {
-    let mut code = plugin(1, FOREVER);
+    let mut code = plugin(0, FOREVER);
+    let input = r#"{"name":"example.other.work","params":{}}"#;
+    code.command = code.request(SPAWN, input);
     code.activate = code.provide("example.other.echo", "1.0.0");
     let mut caller = Code::default();
     caller.command = caller.use_service("example.other.echo");
