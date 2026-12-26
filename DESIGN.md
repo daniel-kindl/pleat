@@ -62,5 +62,6 @@ Text has at least 4.5:1 on its background, in both themes. A focused control has
 - 2026-12-26, proposed: panes are side by side with equal widths, `Ctrl+\` moves the shown tab into a new one, and `Alt+Right` and `Alt+Left` go to the next and the previous one.
 - 2026-12-26, proposed: Pleat draws its dialogs itself, in the middle of the window over a dimmed one, with the safe answer selected. The offer of safe mode and a disabled plugin have a banner over all panes, because they belong to no document.
 - 2026-12-26, proposed: a banner of a document stands between its tabs and its text, with an edge in the warning color, and each choice names its shortcut. "Discard and reload" asks in a dialog with Cancel selected.
+- 2026-12-26, proposed: the banner of a disabled plugin has Enable and Close. Close hides it until the next start, and the plugin stays off.
 - 2026-12-26, rejected: B alone, a document list without tabs, in teal.
 - 2026-12-26, rejected: C, one line for each pane and no tabs, in coral.

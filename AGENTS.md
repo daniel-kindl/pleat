@@ -77,8 +77,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   itself, in new folders. To run one yourself, follow "Run it" in
   [docs/plugin-guide.md](docs/plugin-guide.md); for F4, install `lines.wasm` as
   `example.lines` with the grants `document.read` and `ui.render`. After three failures in ten
-  minutes, Pleat disables the plugin: close Pleat and remove it from
-  `data/quarantine.toml` next to the binary. The
+  minutes, Pleat disables the plugin: press Enable in the banner. The
   suite replaces the system clipboard; on a desktop
   session, do not use the keyboard or mouse while it runs. The clipboard
   cases need real input on Wayland: on headless Weston, `xdotool` clicks

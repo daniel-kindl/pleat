@@ -647,7 +647,7 @@ impl Render for Editor {
             .relative()
             .flex()
             .flex_col()
-            .on_children_prepainted(move |children, _, _| Self::note_banners(&drawn, children))
+            .on_children_prepainted(move |children, _, _| drawn.borrow_mut().note(children))
             .on_action(cx.listener(Self::press))
             .children(self.banner_elements(cx))
             .child(self.text_area(cx))

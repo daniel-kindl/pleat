@@ -1,7 +1,8 @@
 # The user accepts the offer of safe mode (plan increment 10d, R-022).
 
+expect-window-banner Pleat failed to start twice
 key f7
-expect-status-not Pleat failed to start twice
+expect-no-window-banner
 expect-status Safe mode: plugins are off
 key shift-end
 run example.upper.run

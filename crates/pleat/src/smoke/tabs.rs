@@ -26,6 +26,9 @@ pub enum TabStep {
     ClickAnswerTwice(usize),
     /// The choice with this title in a banner of a pane, this many times.
     ClickBanner(usize, String, usize),
+    ExpectWindowBanner(String),
+    ExpectNoWindowBanner,
+    ClickWindowBanner(String),
     /// Answers a Save As with this file, or cancels it.
     ChooseFile(PathBuf),
     CancelFile,
@@ -55,6 +58,9 @@ impl fmt::Display for TabStep {
             Self::ExpectList(documents) => write!(formatter, "expect-list {documents}"),
             Self::ExpectNoList => write!(formatter, "expect-no-list"),
             Self::ExpectDialog(dialog) => write!(formatter, "expect-dialog {dialog}"),
+            Self::ExpectWindowBanner(text) => write!(formatter, "expect-window-banner {text}"),
+            Self::ExpectNoWindowBanner => write!(formatter, "expect-no-window-banner"),
+            Self::ClickWindowBanner(choice) => write!(formatter, "click-window-banner {choice}"),
             Self::ExpectNoDialog => write!(formatter, "expect-no-dialog"),
             Self::CloseWindow => write!(formatter, "close-window"),
             Self::Click(Target::Answer(index)) => write!(formatter, "click-answer {index}"),
@@ -81,6 +87,7 @@ impl TabStep {
     pub fn parse(command: &str, argument: &str) -> Option<Result<Self, String>> {
         let bare = match command {
             "expect-no-list" => Some(Self::ExpectNoList),
+            "expect-no-window-banner" => Some(Self::ExpectNoWindowBanner),
             "expect-no-dialog" => Some(Self::ExpectNoDialog),
             "close-window" => Some(Self::CloseWindow),
             "cancel-file" => Some(Self::CancelFile),
@@ -109,6 +116,8 @@ impl TabStep {
         let text: Option<fn(String) -> Self> = match command {
             "expect-tabs" => Some(Self::ExpectTabs),
             "expect-list" => Some(Self::ExpectList),
+            "expect-window-banner" => Some(Self::ExpectWindowBanner),
+            "click-window-banner" => Some(Self::ClickWindowBanner),
             "expect-dialog" => Some(Self::ExpectDialog),
             "choose-file" => Some(|path| Self::ChooseFile(path.into())),
             _ => None,
@@ -141,6 +150,25 @@ impl TabStep {
     ) -> Result<(), String> {
         let shown = shell.read(cx);
         let (target, clicks) = match self {
+            Self::ExpectWindowBanner(expected) => {
+                let banners = shown.drawn_banner_text(cx)?;
+                let found = banners.contains(expected.as_str());
+                let wrong = || format!("the banners of the window are {banners:?}");
+                return found.then_some(()).ok_or_else(wrong);
+            }
+            Self::ExpectNoWindowBanner => {
+                return same(
+                    "the banners of the window are",
+                    &shown.drawn_banner_text(cx)?,
+                    "",
+                );
+            }
+            Self::ClickWindowBanner(choice) => {
+                let bounds = shown.drawn_choice(choice, cx);
+                let position = bounds.ok_or("no banner has this choice")?.center();
+                click_at(position, window, cx);
+                return Ok(());
+            }
             Self::ClickBanner(pane, choice, clicks) => {
                 let editor = shown.editor_of(*pane).ok_or("there is no such pane")?;
                 let bounds = editor.read(cx).drawn_choice(choice);
@@ -331,6 +359,9 @@ mod tests {
             "click-answer 2",
             "click-answer-twice 1",
             "click-banner 1 Save as",
+            "expect-window-banner Upper case is off",
+            "expect-no-window-banner",
+            "click-window-banner Turn plugins on",
             "click-banner-twice 0 Reload",
             "choose-file a b.txt",
             "cancel-file",

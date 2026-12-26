@@ -69,6 +69,12 @@ impl WindowTools {
         }
     }
 
+    /// Stops the plugins of the window and their panel, for a new host.
+    pub(super) fn drop_plugins(&mut self, cx: &App) {
+        self.panel = None;
+        self.stop_plugins(cx);
+    }
+
     fn stop_plugins(&mut self, cx: &App) {
         let Some(mut host) = self.plugins.take() else {
             return;

@@ -106,6 +106,16 @@ impl Quarantine {
         self.0.borrow_mut().unsaved = false;
     }
 
+    /// Lets the plugin `id` run again, with no failures counted. A host that has
+    /// stopped it does not start it: that takes a new one.
+    pub fn enable(&self, id: &str) {
+        let mut record = self.0.borrow_mut();
+        record.failures.remove(id);
+        if record.plugins.remove(id) {
+            record.unsaved = true;
+        }
+    }
+
     /// Whether the plugin `id` is disabled.
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.0.borrow().plugins.contains(id)

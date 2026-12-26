@@ -116,7 +116,14 @@ impl Editor {
         } else {
             host.start(&mut self.buffer);
         }
-        problems.extend(host.diagnostics().iter().map(ToString::to_string));
+        for diagnostic in host.diagnostics() {
+            if diagnostic.problem == Problem::Quarantined {
+                // It has a banner.
+                eprintln!("pleat: {diagnostic}");
+            } else {
+                problems.push(diagnostic.to_string());
+            }
+        }
         // Last: a problem above may be why.
         problems.extend(missing);
         self.put_host(host, cx);
@@ -183,6 +190,10 @@ impl Editor {
             .as_ref()
             .map_or(&[][..], |host| &host.diagnostics()[known..]);
         let state = plugin_state(new, said);
+        if new.iter().any(|new| new.problem == Problem::Quarantined) {
+            // It is off in the other windows too, which say so.
+            cx.refresh_windows();
+        }
         // Also after a call that failed: an event may have edited the text.
         if self.buffer.revision() != revision {
             self.text_changed(window, cx);

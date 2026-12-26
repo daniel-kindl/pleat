@@ -8,6 +8,7 @@ mod dialog;
 mod document_list;
 mod label;
 mod layout;
+mod window_banner;
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -25,8 +26,10 @@ pub use label::{Label, folders};
 pub use layout::Layout;
 use pleat_config::Token;
 
+use super::banner::SharedDrawn;
 use super::external::AskToReload;
 use super::panel::panel_width;
+use super::quarantine::Enabled;
 use super::window_tools::WindowTools;
 use super::windows::{document_showing, register, show_in, unregister};
 use super::{
@@ -73,6 +76,7 @@ pub struct Shell {
     /// Hooks on the configuration and the plugins, once a document needs them.
     hooks: Vec<Subscription>,
     drawn: Rc<RefCell<Drawn>>,
+    drawn_banners: SharedDrawn,
 }
 
 struct Tab {
@@ -137,6 +141,7 @@ impl Shell {
             title: String::new(),
             hooks: Vec::new(),
             drawn: Rc::default(),
+            drawn_banners: SharedDrawn::default(),
         };
         let editor = cx.new(|cx| editor(tools, cx));
         shell.add(editor, window, cx);
@@ -165,6 +170,10 @@ impl Shell {
         self.hooks = vec![
             // The user may turn them on later.
             cx.observe_global_in::<Plugins>(window, start),
+            cx.observe_global_in::<Enabled>(window, move |shell, window, cx| {
+                shell.tools.update(cx, |tools, cx| tools.drop_plugins(cx));
+                start(shell, window, cx);
+            }),
             cx.observe_global_in::<Config>(window, |shell, window, cx| {
                 let editor = shell.editor().clone();
                 editor.update(cx, |editor, cx| editor.configure_tools(window, cx));
@@ -681,6 +690,7 @@ impl Render for Shell {
         let panel = self.panel(room, cx);
         let taken = panel.as_ref().map_or(px(0.), |_| panel_width(room));
         let texts = self.panes(room - taken, &folders, cx);
+        let drawn = Rc::clone(&self.drawn_banners);
         let window = div()
             .size_full()
             .flex()
@@ -703,6 +713,8 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
+                    .on_children_prepainted(move |children, _, _| drawn.borrow_mut().note(children))
+                    .children(self.banner_elements(cx))
                     .child(
                         div()
                             .flex_1()

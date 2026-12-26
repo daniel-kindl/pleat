@@ -1,0 +1,22 @@
+# Enable in the banner lets a disabled plugin run again, in all windows and
+# without a restart (plan increment 12h3, R-022). scripts/smoke.sh opens a second
+# window at the signal, and checks that the file does not name the plugin at the
+# end.
+
+expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
+signal ready
+wait-for-windows 2
+wait-for-other-frame
+click-window-banner Enable
+expect-no-window-banner
+key shift-end
+run example.upper.run
+expect-start ABC
+key-other shift-end
+key-other ctrl-shift-p
+type-other upper
+key-other enter
+wait 500
+expect-other-start OTHER
+key ctrl-s
+close

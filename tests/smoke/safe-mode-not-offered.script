@@ -1,6 +1,7 @@
 # One failed start is not enough for the offer (plan increment 10d, R-022).
 
 expect-status-not plugins are off
+expect-no-window-banner
 key shift-end
 run example.upper.run
 expect-start ABC

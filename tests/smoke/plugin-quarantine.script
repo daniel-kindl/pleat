@@ -14,6 +14,7 @@ key shift-end
 run example.upper.run
 expect-status example.upper.run failed: the plugin trapped
 expect-status-not It is now disabled
+expect-no-window-banner
 key left
 type z
 key shift-end
@@ -21,6 +22,10 @@ run example.upper.run
 expect-status . It is now disabled
 expect-start xyzabc
 run example.upper.run
-expect-status it failed 3 times in 10 minutes. To enable it, close Pleat and remove it from data/quarantine.toml
+expect-status the plugin is disabled because it failed 3 times in 10 minutes
+expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
+# The user can close the banner; the plugin stays off.
+click-window-banner Close
+expect-no-window-banner
 key ctrl-s
 close

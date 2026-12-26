@@ -11,7 +11,8 @@ use pleat_plugin_api::{
 
 use crate::call::{Document, Transaction};
 use crate::{
-    Command, Highlighter, Plugin, PluginError, PluginHost, State, Transform, Trigger, next,
+    Command, Diagnostic, Highlighter, Mode, Plugin, PluginError, PluginHost, Problem, State,
+    Transform, Trigger, next,
 };
 
 /// What a highlighter says about the document.
@@ -44,6 +45,24 @@ impl PluginHost {
         self.plugins
             .iter()
             .any(|plugin| plugin.answers(trigger) && self.quarantine.contains(&plugin.manifest.id))
+    }
+
+    /// The plugins that would run if they had not failed too often: their
+    /// identifiers and names.
+    #[must_use]
+    pub fn quarantined(&self) -> Vec<(&str, &str)> {
+        let runs = |plugin: &&Plugin| {
+            let unnamed = |diagnostic: &Diagnostic| {
+                diagnostic.plugin == plugin.manifest.id
+                    && matches!(diagnostic.problem, Problem::NotConfigured(_))
+            };
+            plugin.mode != Mode::Disabled && !self.diagnostics.iter().any(unnamed)
+        };
+        let plugins = self.plugins.iter().filter(runs);
+        let plugins = plugins.map(|plugin| (&*plugin.manifest.id, &*plugin.manifest.name));
+        plugins
+            .filter(|(id, _)| self.quarantine.contains(id))
+            .collect()
     }
 
     /// The commands that can run: the registered ones, and those that would

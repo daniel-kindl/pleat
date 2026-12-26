@@ -16,7 +16,7 @@ use super::commands::{COMMANDS, PALETTE};
 use super::shortcuts::Shortcuts;
 use super::{
     AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
-    ShowPalette, Up,
+    ShowPalette, Up, quarantine,
 };
 use crate::theme::color;
 
@@ -31,6 +31,11 @@ pub enum Run {
     Command(String),
     /// The text transform of a plugin.
     Transform(String),
+    /// Lets a disabled plugin run again.
+    Enable {
+        id: String,
+        name: String,
+    },
 }
 
 impl Clone for Run {
@@ -39,6 +44,10 @@ impl Clone for Run {
             Self::Action(action) => Self::Action(action.boxed_clone()),
             Self::Command(id) => Self::Command(id.clone()),
             Self::Transform(id) => Self::Transform(id.clone()),
+            Self::Enable { id, name } => Self::Enable {
+                id: id.clone(),
+                name: name.clone(),
+            },
         }
     }
 }
@@ -76,7 +85,19 @@ fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
     let commands = commands.map(|c| plugin(&c.id, &c.title, Run::Command(c.id.clone())));
     let transforms = host.map_or_default(PluginHost::transforms).into_iter();
     let transforms = transforms.map(|t| plugin(&t.id, &t.title, Run::Transform(t.id.clone())));
-    own.chain(commands).chain(transforms).collect()
+    let disabled = host.map_or_default(PluginHost::quarantined).into_iter();
+    let disabled = disabled.map(|(id, name)| {
+        let (id, name) = (id.to_owned(), name.to_owned());
+        plugin(
+            &id.clone(),
+            &format!("Enable {name}"),
+            Run::Enable { id, name },
+        )
+    });
+    own.chain(commands)
+        .chain(transforms)
+        .chain(disabled)
+        .collect()
 }
 
 /// Whether `title` or `from` has each word of `query`, in any case.
@@ -185,6 +206,7 @@ impl Palette {
             Run::Action(action) => window.dispatch_action(action, cx),
             Run::Command(id) => editor.run_command(&id, window, cx),
             Run::Transform(id) => editor.run_transform(&id, window, cx),
+            Run::Enable { id, name } => quarantine::enable(&id, &name, cx),
         });
     }
 

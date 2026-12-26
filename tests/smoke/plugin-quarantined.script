@@ -2,6 +2,8 @@
 # increment 10c, R-022). scripts/smoke.sh opens `abc` with the good sample
 # plugin and the file that the case plugin-quarantine must leave.
 
+expect-status-not Warning
+expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
 key shift-end
 run example.upper.run
 expect-status the plugin is disabled because it failed 3 times in 10 minutes

@@ -178,5 +178,5 @@ gcc -std=c11 -O2 -shared -fPIC -fvisibility=hidden -I ../../include \
 
 If the plugin does not load, the status line says why. After you build it again,
 it has another SHA-256. After three failures in
-ten minutes, Pleat disables a plugin. To use it again, close Pleat and remove it
-from `data/quarantine.toml` next to the program.
+ten minutes, Pleat disables a plugin. A banner says so: to use the plugin again,
+press Enable there, or run "Enable" with its name from the palette.

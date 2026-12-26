@@ -1294,6 +1294,30 @@ printf 'abc\n' >"$work/plugin-enabled.txt"
 printf 'ABC\n' >"$work/plugin-enabled-expected.txt"
 quarantine=$work/enabled.toml run_case plugin-enabled "$work/plugin-enabled.txt" "$work/plugin-enabled-expected.txt" "$here/../tests/smoke/plugin-enabled.script"
 
+# Enable in Pleat: in all windows at once, and also after a restart (12h3).
+printf 'abc\n' >"$work/plugin-enable.txt"
+printf 'ABC\n' >"$work/plugin-enable-expected.txt"
+printf 'other\n' >"$work/plugin-enable-other.txt"
+cp "$work/disabled.toml" "$work/enable.toml"
+printf '# Plugins that Pleat disabled because they failed repeatedly.\nplugins = []\n' >"$work/enable-expected.toml"
+open_enable_other() {
+  wait_for_signal "$1" ready
+  launch_again 0 "$work/plugin-enable-other.txt"
+}
+launches=open_enable_other quarantine=$work/enable.toml disabled=$work/enable-expected.toml run_case plugin-enable "$work/plugin-enable.txt" "$work/plugin-enable-expected.txt" "$here/../tests/smoke/plugin-enable.script"
+printf 'abc\n' >"$work/plugin-enable-again.txt"
+cp "$work/plugin-enable-again.txt" "$work/plugin-enable-again-expected.txt"
+cp "$work/disabled.toml" "$work/enable-again.toml"
+case $compositor in
+  Windows) attrib +r "$(cygpath -w "$work/enable-again.toml")" ;;
+  *) chmod a-w "$work/enable-again.toml" ;;
+esac
+quarantine=$work/enable-again.toml disabled=$work/disabled.toml binary=$work/installed-trap/$program run_case plugin-enable-again "$work/plugin-enable-again.txt" "$work/plugin-enable-again-expected.txt" "$here/../tests/smoke/plugin-enable-again.script"
+case $compositor in
+  Windows) attrib -r "$(cygpath -w "$work/enable-again.toml")" ;;
+  *) chmod u+w "$work/enable-again.toml" ;;
+esac
+
 # After two starts that crashed before the window was there, the next one
 # offers safe mode (plan increment 10d, R-022). One does not, and a crash
 # later does not count: crash_run checks that.

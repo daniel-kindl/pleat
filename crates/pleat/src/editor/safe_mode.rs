@@ -35,11 +35,8 @@ impl Plugins {
     /// What every window shows as long as it is so.
     pub fn notice(self) -> Option<String> {
         let notice = match self {
-            Self::On => return None,
-            Self::Offered => {
-                "Pleat failed to start twice, so plugins are off. \
-                 F7: use safe mode, Shift+F7: turn plugins on"
-            }
+            // The offer has a banner.
+            Self::On | Self::Offered => return None,
             Self::Off => "Safe mode: plugins are off",
         };
         Some(notice.to_owned())
