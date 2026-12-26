@@ -860,11 +860,11 @@ printf 'text\n' >"$work/theme.txt"
 printf '12text\n' >"$work/theme-expected.txt"
 change_theme() {
   local main=$settings settings
-  local own=$work/config/themes/dusk.toml
+  local own=$work/themes/dusk.toml
   wait_for_signal "$1" light
   settings=$main save_settings $'[ui]\ntheme = "pleat-light"'
   wait_for_signal "$1" own
-  mkdir -p "$work/config/themes"
+  mkdir -p "$work/themes"
   settings=$own save_settings $'appearance = "dark"\n[tokens]\nbackground = "#010203"'
   settings=$main save_settings $'[ui]\ntheme = "dusk"'
   wait_for_signal "$1" saved
@@ -877,7 +877,7 @@ change_theme() {
   settings=$main save_settings ''
 }
 table=no launches=change_theme run_case theme "$work/theme.txt" "$work/theme-expected.txt" "$here/../tests/smoke/theme.script"
-rm -r "$work/config"
+rm -r "$work/themes"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
 printf 'other\n' >"$work/plugin-replaced-other.txt"

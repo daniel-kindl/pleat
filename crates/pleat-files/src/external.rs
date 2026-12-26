@@ -84,13 +84,29 @@ impl Known {
 ///
 /// Fails when the file cannot be opened or read.
 pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
+    read_at_most(path, u64::MAX)
+}
+
+/// The same for a file of at most `most` bytes. Reads no more than that,
+/// whatever is there.
+///
+/// # Errors
+///
+/// Also fails when the file is larger.
+pub fn read_at_most(path: &Path, most: u64) -> io::Result<(Vec<u8>, Known)> {
     use std::io::Read;
     let mut bytes = Vec::new();
     for _ in 0..3 {
         let mut file = open_regular(path)?;
         let before = Stamp::of_file(&file)?;
         bytes.clear();
-        file.read_to_end(&mut bytes)?;
+        let read = (&mut file)
+            .take(most.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if u64::try_from(read).is_ok_and(|read| read > most) {
+            let reason = format!("it has more than {most} bytes");
+            return Err(io::Error::new(io::ErrorKind::FileTooLarge, reason));
+        }
         if Stamp::of_file(&file)? == before {
             return Ok((bytes, Known::Present(before)));
         }

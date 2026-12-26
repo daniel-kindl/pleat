@@ -10,7 +10,7 @@ use pleat_plugins::Color;
 use crate::config::{Config, Held, more, read_file};
 
 /// The folder of the theme files, next to `pleat.toml`.
-const FOLDER: &str = "config/themes";
+const FOLDER: &str = "themes";
 
 /// The same in all windows.
 #[derive(Default)]
@@ -164,7 +164,7 @@ mod tests {
             assert!(current.take(read(bytes)));
             assert_eq!(current.theme, colors);
             let notice = current.notice.clone().unwrap_or_default();
-            let start = format!("Warning: config/themes/dusk.toml, {reason}");
+            let start = format!("Warning: themes/dusk.toml, {reason}");
             assert!(notice.starts_with(&start), "{notice}");
             assert!(notice.ends_with("; the colors before it hold"), "{notice}");
         }
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(current.theme, Theme::default());
         assert_eq!(
             current.notice.as_deref(),
-            Some("Warning: config/themes/dusk.toml, line 2: unknown key `b`")
+            Some("Warning: themes/dusk.toml, line 2: unknown key `b`")
         );
     }
 }
