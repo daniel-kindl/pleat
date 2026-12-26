@@ -8,8 +8,8 @@ use pleat_kernel::Buffer;
 use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
-    Active, DependencyProblem, Diagnostic, Grants, Kind, Mode, Plugin, PluginError, PluginHost,
-    Problem, Restart, Source, State, Trigger, Unavailable, native,
+    Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
+    Restart, Settings, Source, State, Trigger, Unavailable, native,
 };
 
 impl PluginHost {
@@ -264,30 +264,53 @@ impl PluginHost {
             .retain(|h| h.holder != index && h.provider != index);
     }
 
-    /// Gives the plugin `id`, if it is there, other grants. They hold from its
-    /// next call (R-027). What it registered with an older one stays.
-    pub fn set_grants(&mut self, id: &str, grants: Grants) {
-        let mut plugins = self.plugins.iter_mut();
-        if let Some(plugin) = plugins.find(|plugin| plugin.manifest.id == id) {
-            plugin.grants = Arc::new(grants);
+    /// Follows what configuration says now (R-027). `settings` gives it for the
+    /// plugin with an identifier, and nothing for one that it does not change.
+    /// The grants hold from the next call; what a plugin registered with older
+    /// ones stays. A disabled plugin stops, as in [`disable`](Self::disable).
+    /// The rest holds only in a new host.
+    pub fn configure<'a>(
+        &mut self,
+        settings: impl Fn(&str) -> Option<&'a Settings>,
+        buffer: &mut Buffer,
+    ) {
+        let mut disabled = Vec::new();
+        // First all the grants: a plugin that stops may call another one.
+        for (index, plugin) in self.plugins.iter_mut().enumerate() {
+            if let Some(settings) = settings(&plugin.manifest.id) {
+                plugin.grants = Arc::new(settings.grants.clone());
+                if settings.mode == Mode::Disabled {
+                    disabled.push(index);
+                }
+            }
         }
+        self.disable_all(&disabled, buffer);
     }
 
     /// Stops the plugin `id`, if it is there, after the plugins that require
     /// it. Their commands are gone, and they do not start again in this
     /// host (R-027).
     pub fn disable(&mut self, id: &str, buffer: &mut Buffer) {
-        let found = |&&index: &&usize| self.plugins[index].manifest.id == id;
-        let Some(&disabled) = self.order.iter().find(found) else {
-            return;
-        };
-        if matches!(self.plugins[disabled].state, State::Off) {
-            return;
+        let found = |plugin: &Plugin| plugin.manifest.id == id;
+        let disabled = self.plugins.iter().position(found);
+        self.disable_all(disabled.as_slice(), buffer);
+    }
+
+    /// Stops these plugins, and only then delivers what they published.
+    fn disable_all(&mut self, disabled: &[usize], buffer: &mut Buffer) {
+        let mut stopped = false;
+        for &index in disabled {
+            // Also one that is not in the order, or stopped with another one.
+            if !matches!(self.plugins[index].state, State::Off) {
+                self.turn_off(index, &Unavailable::Disabled);
+                stopped = true;
+            }
         }
-        self.turn_off(disabled, &Unavailable::Disabled);
-        // One that stopped may have called a service that failed too often.
-        self.stop_quarantined();
-        self.deliver_events(buffer);
+        if stopped {
+            // One that stopped may have called a service that failed too often.
+            self.stop_quarantined();
+            self.deliver_events(buffer);
+        }
     }
 
     /// Stops a plugin after the ones that require it, and tells those why.

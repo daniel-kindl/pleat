@@ -774,10 +774,29 @@ change_settings() {
   rm "$settings"
   wait_for_signal "$1" good
   save_settings ''
+  wait_for_signal "$1" 'another window'
+  launch_again 0 "$work/config-reload-other.txt"
   wait_for_signal "$1" cap
   save_settings 'recovery.cap = 1'
 }
-table=no launches=change_settings run_case config-reload "$work/config-reload.txt" "$work/config-reload-expected.txt" "$here/../tests/smoke/config-reload.script"
+printf 'other\n' >"$work/config-reload-other.txt"
+config=$'[files]\nautosave = true\nautosave_delay = 3600' table=no launches=change_settings run_case config-reload "$work/config-reload.txt" "$work/config-reload-expected.txt" "$here/../tests/smoke/config-reload.script"
+awk 'BEGIN { for (i = 0; i < 300000; i++) printf "words\n" }' >"$work/config-undo-reload.txt"
+printf 'Y' >"$work/config-undo-reload-expected.txt"
+shrink_undo() {
+  wait_for_signal "$1" smaller
+  save_settings 'editor.undo_budget = 1'
+}
+table=no launches=shrink_undo run_case config-undo-reload "$work/config-undo-reload.txt" "$work/config-undo-reload-expected.txt" "$here/../tests/smoke/config-undo-reload.script"
+printf 'one\ntwo\n' >"$work/plugin-panel-disabled.txt"
+cp "$work/plugin-panel-disabled.txt" "$work/plugin-panel-disabled-expected.txt"
+disable_plugin() {
+  local good
+  good=$(<"$settings")
+  wait_for_signal "$1" disabled
+  save_settings "${good/lazy/disabled}"
+}
+launches=disable_plugin plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-disabled "$work/plugin-panel-disabled.txt" "$work/plugin-panel-disabled-expected.txt" "$here/../tests/smoke/plugin-panel-disabled.script"
 printf 'abc\n' >"$work/plugin-revoked.txt"
 cp "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt"
 change_plugin() {

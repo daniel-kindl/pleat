@@ -40,6 +40,8 @@ impl Global for Config {}
 
 /// What a file with the flags over it says.
 struct Read {
+    /// What the file holds; None if it cannot be read.
+    bytes: Option<Vec<u8>>,
     /// The defaults and the flags if the file is broken.
     settings: Settings,
     broken: bool,
@@ -48,7 +50,7 @@ struct Read {
     flags: Vec<String>,
 }
 
-fn read_with_flags(bytes: &io::Result<Vec<u8>>, flags: &[String]) -> Read {
+fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
     let mut settings = Settings::default();
     let mut broken = false;
     let mut file = Vec::new();
@@ -78,6 +80,7 @@ fn read_with_flags(bytes: &io::Result<Vec<u8>>, flags: &[String]) -> Read {
     });
     let flags = warnings.collect();
     Read {
+        bytes: bytes.ok(),
         settings,
         broken,
         file,
@@ -103,10 +106,10 @@ impl Config {
         // A missing file is no problem at the start.
         let missing = matches!(&bytes, Err(error) if error.kind() == io::ErrorKind::NotFound);
         let shown = if missing { Ok(Vec::new()) } else { bytes };
-        let read = read_with_flags(&shown, &flags);
+        let read = read_with_flags(shown, &flags);
         let mut config = Self {
             file,
-            bytes: shown.ok().filter(|_| !missing),
+            bytes: read.bytes.clone().filter(|_| !missing),
             flags,
             settings: read.settings.clone(),
             ..Self::default()
@@ -115,18 +118,18 @@ impl Config {
         config
     }
 
-    /// Follows what the file holds now. Returns whether anything is new.
-    fn reload(&mut self, bytes: io::Result<Vec<u8>>) -> bool {
-        if bytes.as_ref().ok() == self.bytes.as_ref() {
-            return false;
-        }
-        let read = read_with_flags(&bytes, &self.flags);
-        self.bytes = bytes.ok();
+    /// Whether the file held something else when it was last read.
+    fn is_news(&self, read: &Read) -> bool {
+        read.bytes != self.bytes
+    }
+
+    /// Follows what the file holds now.
+    fn reload(&mut self, mut read: Read) {
+        self.bytes = read.bytes.take();
         if !read.broken {
             (self.settings, self.waiting) = self.settings.reloaded(&read.settings);
         }
         self.say(&read, "; the settings before it hold");
-        true
     }
 
     /// Keeps for the windows what is wrong, and writes all of it to standard
@@ -175,11 +178,14 @@ fn read_file(path: &Path) -> io::Result<Vec<u8>> {
 /// app runs.
 pub fn follow(config: Config, cx: &mut App) {
     let file = config.file.clone();
+    let flags = config.flags.clone();
     cx.set_global(config);
     let Some(file) = file else {
         return;
     };
     let (sender, hints) = async_channel::bounded::<()>(1);
+    // The file may have changed since the start of the process read it.
+    sender.try_send(()).ok();
     let watch = FileWatch::new(&file, move || {
         // Full: a look is due already.
         sender.try_send(()).ok();
@@ -200,9 +206,16 @@ pub fn follow(config: Config, cx: &mut App) {
                     break;
                 }
             }
-            let bytes = read_file(&file);
-            // This tells the windows.
-            cx.update(|cx| cx.global_mut::<Config>().reload(bytes));
+            let (file, flags) = (file.clone(), flags.clone());
+            let read =
+                cx.background_spawn(async move { read_with_flags(read_file(&file), &flags) });
+            let read = read.await;
+            cx.update(|cx| {
+                if cx.global::<Config>().is_news(&read) {
+                    // This tells the windows.
+                    cx.global_mut::<Config>().reload(read);
+                }
+            });
         }
     })
     .detach();
@@ -223,7 +236,7 @@ mod tests {
 
     use pleat_config::{Reload, Settings};
 
-    use super::Config;
+    use super::{Config, read_with_flags};
 
     fn config(bytes: io::Result<Vec<u8>>, flags: &[&str]) -> Config {
         let flags = flags.iter().map(|&flag| flag.to_owned()).collect();
@@ -290,11 +303,19 @@ mod tests {
             Err(io::ErrorKind::NotFound.into()),
             &["files.reload=prompt"],
         );
+        let reload = |config: &mut Config, bytes| {
+            let read = read_with_flags(bytes, &config.flags);
+            let news = config.is_news(&read);
+            if news {
+                config.reload(read);
+            }
+            news
+        };
         // Still missing: nothing is new.
-        assert!(!config.reload(Err(io::ErrorKind::NotFound.into())));
+        assert!(!reload(&mut config, Err(io::ErrorKind::NotFound.into())));
         let good = "files = { autosave = true, reload = 'auto' }\nrecovery.cap = 1";
-        assert!(config.reload(Ok(text(good))));
-        assert!(!config.reload(Ok(text(good))));
+        assert!(reload(&mut config, Ok(text(good))));
+        assert!(!reload(&mut config, Ok(text(good))));
         assert!(config.settings.autosave);
         assert_eq!(config.settings.reload, Reload::Prompt);
         let waiting = "Restart Pleat to apply: recovery.cap";
@@ -307,14 +328,14 @@ mod tests {
             (Err(io::Error::other("gone")), "cannot read it: gone"),
         ] {
             let before = config.settings.clone();
-            assert!(config.reload(bytes));
+            assert!(reload(&mut config, bytes));
             assert_eq!(config.settings, before);
             let notice = config.notice.clone().unwrap_or_default();
             let expected =
                 format!("Warning: pleat.toml, {reason}; the settings before it hold  ·  {waiting}");
             assert_eq!(notice, expected);
         }
-        assert!(config.reload(Ok(text(""))));
+        assert!(reload(&mut config, Ok(text(""))));
         assert!(!config.settings.autosave && config.notice.is_none());
     }
 }

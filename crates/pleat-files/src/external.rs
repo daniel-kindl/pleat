@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 
 /// A file's modification time and size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,8 +287,11 @@ impl FileWatch {
                 names.push(name.to_owned());
             }
         }
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        // By default, an open counts too: a caller that reads the file at a hint
+        // would get the next one from that.
+        let kinds = EventKindMask::CORE | EventKindMask::ACCESS_CLOSE;
+        let mut watcher = RecommendedWatcher::new(
+            move |event: notify::Result<notify::Event>| {
                 let concerns_file = match &event {
                     // An event without paths, or an error such as a lost queue,
                     // may have hidden a change to the file.
@@ -305,8 +308,10 @@ impl FileWatch {
                 if concerns_file {
                     hint();
                 }
-            })
-            .map_err(io::Error::other)?;
+            },
+            Config::default().with_event_kinds(kinds),
+        )
+        .map_err(io::Error::other)?;
         for folder in &folders {
             watcher
                 .watch(folder, RecursiveMode::NonRecursive)

@@ -499,10 +499,11 @@ impl Settings {
         .collect();
         let mut plugins = self.plugins.clone();
         for (id, plugin) in &mut plugins {
-            match new.plugins.get(id) {
-                Some(new) if new.mode != Mode::Disabled => plugin.grants = new.grants.clone(),
+            let new = new.plugins.get(id);
+            plugin.grants = new.map_or_default(|new| new.grants.clone());
+            if new.is_none_or(|new| new.mode == Mode::Disabled) {
                 // It stops, and this process does not start it again.
-                _ => plugin.mode = Mode::Disabled,
+                plugin.mode = Mode::Disabled;
             }
         }
         for (id, new) in &new.plugins {

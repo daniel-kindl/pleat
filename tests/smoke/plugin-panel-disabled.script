@@ -1,0 +1,9 @@
+# The panel of a plugin that the user disables is gone at once (plan increment
+# 12c1, R-027).
+
+key f4
+expect-panel Lines
+signal disabled
+wait 1000
+expect-no-panel
+close
