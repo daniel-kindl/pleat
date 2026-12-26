@@ -8,6 +8,7 @@
 mod document;
 mod messages;
 mod register;
+mod settings;
 mod transaction;
 mod trees;
 
@@ -22,12 +23,13 @@ use crate::limits::Limit;
 use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{Active, PluginHost, Service, Theme, View, WorkspaceProvider};
+use crate::{Active, PluginHost, Service, Theme, Values, View, WorkspaceProvider};
 
 use transaction::own;
 
 pub use document::Document;
 pub use messages::wrapped_room;
+pub use settings::MAX_VALUE_DEPTH;
 pub use transaction::{Event, ServiceCall, Transaction};
 
 /// How many bytes that the host reads or writes cost one unit of fuel: as
@@ -53,6 +55,8 @@ pub struct Call {
     /// What configuration grants the plugin; nothing until
     /// [`with_grants`](Self::with_grants).
     grants: Option<Arc<Grants>>,
+    /// The plugin's own settings.
+    values: Arc<Values>,
     /// The identifiers that all plugins registered before this call, but for
     /// those of services.
     registered: Vec<String>,
@@ -101,7 +105,7 @@ pub struct Call {
 pub type Answer<T> = Result<T, Refusal>;
 
 impl Call {
-    pub const fn new(
+    pub fn new(
         handle: u64,
         manifest: Arc<Manifest>,
         registered: Vec<String>,
@@ -113,6 +117,7 @@ impl Call {
             plugin: 0,
             manifest,
             grants: None,
+            values: Arc::new(Values::new()),
             registered,
             services: Vec::new(),
             subscribed: Vec::new(),
@@ -251,6 +256,12 @@ impl Call {
     /// The same call with what configuration grants the plugin.
     pub fn with_grants(mut self, grants: Arc<Grants>) -> Self {
         self.grants = Some(grants);
+        self
+    }
+
+    /// The same call with the settings of the plugin's own.
+    pub fn with_values(mut self, values: Arc<Values>) -> Self {
+        self.values = values;
         self
     }
 
@@ -503,6 +514,7 @@ impl Call {
                 self.surface_update(input)
             }
             request::REGISTER => self.register(input),
+            request::SETTINGS_GET => self.settings_get(input),
             request::EVENT_SUBSCRIBE => {
                 self.grant("events.subscribe")?;
                 self.event_subscribe(input)

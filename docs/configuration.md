@@ -33,6 +33,20 @@ With `trust.policy = "signed"`, the file needs a signature of one of `trust.publ
 
 Copy a plugin into the folder while Pleat is closed.
 
+## Settings of a plugin
+
+A plugin can have settings of its own, in the file `config/plugins/<identifier>.toml` next to `pleat.toml`, such as `config/plugins/example.upper.toml`:
+
+```toml
+lower = true
+```
+
+The description of the plugin lists its keys: Pleat does not know them, so it does not warn about a wrong one. A plugin sees only its own file. A saved change is there at the next thing that the plugin does. The file does not say whether a plugin runs or what it may do: only `pleat.toml` does.
+
+Pleat follows the files of the plugins that had a table in `pleat.toml` at its start. There is no flag for these settings.
+
+With a mistake in the TOML, a number that is `inf` or `nan`, a text with U+0000 or more than 62 levels, no setting of the file holds. When this happens while Pleat runs, or the file is gone, the settings before it go on holding. The window says what is wrong.
+
 ## Mistakes in the file
 
 - A key that Pleat does not know gives a warning, and the other keys hold.

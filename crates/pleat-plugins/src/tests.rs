@@ -630,6 +630,7 @@ mod quarantine;
 mod renderers;
 mod restart;
 pub mod services;
+mod settings;
 pub mod surfaces;
 mod themes;
 mod transforms;

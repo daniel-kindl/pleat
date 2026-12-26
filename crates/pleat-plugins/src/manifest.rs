@@ -377,6 +377,13 @@ fn api_version(text: &str) -> Option<ApiVersion> {
     Some((number(major)?, number(minor)?))
 }
 
+/// Whether `text` can be the identifier of a plugin: such a text is also a
+/// plain name for a file, whatever the user wrote in a table.
+#[must_use]
+pub fn is_identifier(text: &str) -> bool {
+    identifier(text.to_owned()).is_ok()
+}
+
 /// An identifier: `^[a-z0-9]+([._-][a-z0-9]+)*$`, at most 128 bytes.
 pub fn identifier(text: String) -> Result<String, Refusal> {
     if text.len() > MAX_NAME {

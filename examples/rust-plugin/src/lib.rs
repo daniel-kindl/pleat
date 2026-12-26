@@ -1,7 +1,8 @@
 //! A Pleat plugin that turns the ASCII letters of the selection into upper
-//! case. It builds as a WASM module and as a native library.
+//! case, or into lower case with the setting `lower = true`. It builds as a WASM
+//! module and as a native library.
 
-use pleat_plugin_sdk::{Command, Edit, Error, Host, Plugin, Range, Replacement, plugin};
+use pleat_plugin_sdk::{Command, Edit, Error, Host, Plugin, Range, Replacement, Setting, plugin};
 
 #[cfg(target_family = "wasm")]
 plugin!(Uppercase, include_str!("../wasm.json"));
@@ -17,6 +18,7 @@ impl Plugin for Uppercase {
     }
 
     fn command(&mut self, host: &Host, command: &Command) -> Result<(), Error> {
+        let lower = host.setting("lower")? == Some(Setting::Bool(true));
         // The selection's anchor and head come in either order.
         let mut start = command.anchor.min(command.head);
         let end = command.anchor.max(command.head);
@@ -29,13 +31,18 @@ impl Plugin for Uppercase {
                 start,
                 end,
             })?;
+            let text = if lower {
+                selected.text.to_ascii_lowercase()
+            } else {
+                selected.text.to_ascii_uppercase()
+            };
             host.edit(&Edit {
                 document: selected.document,
                 base_revision: selected.revision,
                 replacements: vec![Replacement {
                     start,
                     end: selected.end(),
-                    text: &selected.text.to_ascii_uppercase(),
+                    text: &text,
                 }],
             })?;
             start = selected.end();

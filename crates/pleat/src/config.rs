@@ -1,17 +1,22 @@
 //! The settings of this process (plan increments 12a and 12c, spec R-026 and
 //! R-027): the defaults, `pleat.toml` over them, and the flags of the launch
-//! over both. A saved file applies while Pleat runs.
+//! over both; and the settings of each plugin's own from `config/plugins`. A
+//! saved file applies while Pleat runs.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{App, Global};
-use pleat_config::{Reading, Settings, read};
+use pleat_config::{Problem, Reading, Settings, read, read_values};
+use pleat_plugins::{Values, is_identifier};
 
 /// Names another file than the one of the installation: see
 /// [`crate::data::installed`].
 const FILE_ENV: &str = "PLEAT_CONFIG_FILE";
 const NAME: &str = "pleat.toml";
+/// The folder with the files of the plugins, next to that file.
+const PLUGINS: &str = "config/plugins";
 
 /// The same in all windows, which observe it.
 #[derive(Debug, Default)]
@@ -25,6 +30,20 @@ pub struct Config {
     settings: Settings,
     /// The keys whose new values wait for a restart.
     waiting: Vec<String>,
+    notice: Option<String>,
+    /// Those of the plugins that had a table at the start: another one does
+    /// not run before the next start.
+    plugins: Vec<PluginConfig>,
+}
+
+/// The file with the settings of a plugin's own.
+#[derive(Clone, Debug, Default)]
+struct PluginConfig {
+    id: String,
+    path: PathBuf,
+    /// What it held when it was last read; None without one.
+    bytes: Option<Vec<u8>>,
+    values: Arc<Values>,
     notice: Option<String>,
 }
 
@@ -80,6 +99,67 @@ fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
     }
 }
 
+/// The settings that the file of a plugin holds.
+struct PluginRead {
+    bytes: Option<Vec<u8>>,
+    values: Result<Values, Vec<String>>,
+}
+
+fn read_plugin(path: &Path) -> PluginRead {
+    let (bytes, values) = match read_file(path) {
+        Ok(bytes) => {
+            let problems = |problems: Vec<Problem>| {
+                let problems = problems.iter().map(ToString::to_string);
+                problems.collect::<Vec<_>>()
+            };
+            let values = read_values(&bytes).map_err(problems);
+            (Some(bytes), values)
+        }
+        Err(error) => (None, Err(vec![format!("cannot read it: {error}")])),
+    };
+    PluginRead { bytes, values }
+}
+
+impl PluginConfig {
+    /// The files of `ids` in `folder`, without what they hold.
+    fn of(ids: impl Iterator<Item = String>, folder: &Path) -> Vec<Self> {
+        // Another text names no plugin, and could name a file elsewhere.
+        let ids = ids.filter(|id| is_identifier(id));
+        let files = ids.map(|id| Self {
+            path: folder.join(format!("{id}.toml")),
+            id,
+            ..Self::default()
+        });
+        files.collect()
+    }
+
+    /// Follows what the file holds, and says whether it is news. `consequence`
+    /// is the one of a broken or missing file.
+    fn follow(&mut self, read: PluginRead, consequence: &str) -> bool {
+        if read.bytes == self.bytes {
+            return false;
+        }
+        self.bytes = read.bytes;
+        self.notice = match read.values {
+            Ok(values) => {
+                self.values = Arc::new(values);
+                None
+            }
+            Err(problems) => {
+                for problem in &problems {
+                    eprintln!("pleat: {}, {problem}", self.path.display());
+                }
+                problems.first().map(|first| {
+                    let more = more(problems.len());
+                    let id = &self.id;
+                    format!("Warning: {PLUGINS}/{id}.toml, {first}{more}; {consequence}")
+                })
+            }
+        };
+        true
+    }
+}
+
 impl Config {
     /// Reads the file, and puts `flags` over it. What is wrong is written to
     /// standard error; the windows show the start of it.
@@ -87,7 +167,15 @@ impl Config {
         match crate::data::installed(FILE_ENV, Path::new(NAME)) {
             Ok(path) => {
                 let bytes = read_file(&path);
-                Self::of(Some(path), bytes, flags)
+                let folder = path.with_file_name(PLUGINS);
+                let mut config = Self::of(Some(path), bytes, flags);
+                let ids = config.settings.plugins.keys().cloned();
+                config.plugins = PluginConfig::of(ids, &folder);
+                for plugin in &mut config.plugins {
+                    let read = read_plugin(&plugin.path);
+                    plugin.follow(read, "no setting of the file holds");
+                }
+                config
             }
             Err(error) => Self::of(None, Err(error), flags),
         }
@@ -157,7 +245,18 @@ impl Config {
 
     /// What every window shows about the configuration.
     pub fn notice(cx: &App) -> Option<String> {
-        cx.try_global::<Self>()?.notice.clone()
+        let config = cx.try_global::<Self>()?;
+        let plugins = config.plugins.iter().map(|plugin| &plugin.notice);
+        let notices = [&config.notice].into_iter().chain(plugins).flatten();
+        let notices: Vec<_> = notices.map(String::as_str).collect();
+        (!notices.is_empty()).then(|| notices.join("  ·  "))
+    }
+
+    /// The settings of its own that the plugin `id` has now.
+    pub fn plugin_values(id: &str, cx: &App) -> Arc<Values> {
+        let config = cx.try_global::<Self>();
+        let plugin = config.and_then(|config| config.plugins.iter().find(|plugin| plugin.id == id));
+        plugin.map_or_else(Arc::default, |plugin| Arc::clone(&plugin.values))
     }
 }
 
@@ -166,11 +265,13 @@ fn read_file(path: &Path) -> io::Result<Vec<u8>> {
     pleat_files::external::read(path).map(|(bytes, _)| bytes)
 }
 
-/// Makes `config` the one of the windows, and follows its file as long as the
-/// app runs.
+/// Makes `config` the one of the windows, and follows its files as long as
+/// the app runs.
 pub fn follow(config: Config, cx: &mut App) {
     let file = config.file.clone();
     let flags = config.flags.clone();
+    let paths = config.plugins.iter().map(|plugin| plugin.path.clone());
+    let paths: Vec<_> = paths.collect();
     cx.set_global(config);
     let Some(file) = file else {
         return;
@@ -184,6 +285,30 @@ pub fn follow(config: Config, cx: &mut App) {
         }
     };
     crate::follow::follow(watched, look, tell, cx);
+    if !paths.is_empty() {
+        let watched = paths.clone();
+        let look = move || {
+            paths
+                .iter()
+                .map(|path| read_plugin(path))
+                .collect::<Vec<_>>()
+        };
+        crate::follow::follow(watched, look, follow_plugins, cx);
+    }
+}
+
+/// Follows what the files of the plugins hold, in the order of
+/// [`Config::plugins`].
+fn follow_plugins(reads: Vec<PluginRead>, cx: &mut App) {
+    let mut plugins = cx.global::<Config>().plugins.clone();
+    let mut news = false;
+    for (plugin, read) in plugins.iter_mut().zip(reads) {
+        news |= plugin.follow(read, "the settings before it hold");
+    }
+    if news {
+        // This tells the windows.
+        cx.global_mut::<Config>().plugins = plugins;
+    }
 }
 
 /// Counts the problems after the first one of `count`.
@@ -198,10 +323,12 @@ pub fn more(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::Path;
 
-    use pleat_config::{Reload, Settings};
+    use pleat_config::{Problem, Reload, Settings, read_values};
+    use pleat_plugins::Values;
 
-    use super::{Config, read_with_flags};
+    use super::{Config, PluginConfig, PluginRead, read_with_flags};
 
     fn config(bytes: io::Result<Vec<u8>>, flags: &[&str]) -> Config {
         let flags = flags.iter().map(|&flag| flag.to_owned()).collect();
@@ -260,6 +387,48 @@ mod tests {
                  Warning: --set: unknown key `b`"
             )
         );
+    }
+
+    #[test]
+    fn a_plugin_keeps_its_settings_when_its_file_breaks_or_goes() {
+        let read = |bytes: Option<&str>| PluginRead {
+            bytes: bytes.map(text),
+            values: bytes.map_or_else(
+                || Err(vec!["cannot read it: gone".to_owned()]),
+                |text| {
+                    let problems = |all: Vec<Problem>| all.iter().map(Problem::to_string).collect();
+                    read_values(text.as_bytes()).map_err(problems)
+                },
+            ),
+        };
+        let ids = ["../pleat", "example.upper", "a/b", ""].map(str::to_owned);
+        let mut plugins = PluginConfig::of(ids.into_iter(), Path::new("/pleat/config/plugins"));
+        assert_eq!(plugins.len(), 1);
+        let mut plugin = plugins.remove(0);
+        let path = Path::new("/pleat/config/plugins/example.upper.toml");
+        assert_eq!(plugin.path, path);
+        // Without a file there is nothing to say.
+        assert!(!plugin.follow(read(None), "x") && plugin.notice.is_none());
+        assert!(plugin.follow(read(Some("a = 1")), "x") && plugin.notice.is_none());
+        let values = Values::from([("a".to_owned(), "1".to_owned())]);
+        assert_eq!(*plugin.values, values);
+        assert!(!plugin.follow(read(Some("a = 1")), "x"));
+        for (bytes, reason) in [
+            (
+                Some("\na = inf\nb = nan"),
+                "line 2: `a` is not a finite number (and 1 more)",
+            ),
+            (None, "cannot read it: gone"),
+        ] {
+            assert!(plugin.follow(read(bytes), "the settings before it hold"));
+            assert_eq!(*plugin.values, values);
+            let notice = format!(
+                "Warning: config/plugins/example.upper.toml, {reason}; the settings before it hold"
+            );
+            assert_eq!(plugin.notice, Some(notice));
+        }
+        assert!(plugin.follow(read(Some("")), "x") && plugin.notice.is_none());
+        assert!(plugin.values.is_empty());
     }
 
     #[test]

@@ -116,11 +116,16 @@ at the end of `plugin.c`.
    has to grant each one. The names are in [abi/v1.md](abi/v1.md), section 13.
 3. Register commands and the other contributions in `activate`. The fields of
    the manifest and of each registration are in sections 11.2 and 11.3.
+4. If the plugin needs settings, read them with `settings_get` (section 11.4),
+   in Rust with `Host::setting`, each time it uses them. They come from the file
+   `config/plugins/<identifier>.toml`, which the user writes. Tell the user which
+   keys there are: Pleat does not know them.
 
 ## Samples
 
 Two samples turn the letters of the selection into upper case, and read a long
-selection in several parts: `examples/rust-plugin` and `examples/c-plugin`.
+selection in several parts: `examples/rust-plugin` and `examples/c-plugin`. The
+one in Rust turns them into lower case with the setting `lower = true`.
 
 ```sh
 cd pleat/examples/rust-plugin

@@ -155,9 +155,15 @@ impl Plugin for Points {
         Ok(Node::column(nodes))
     }
 
-    fn service(&mut self, _: &Host, call: &ServiceCall) -> Result<String, Error> {
+    fn service(&mut self, host: &Host, call: &ServiceCall) -> Result<String, Error> {
         match call.method.as_str() {
             "fail" => Err(Error::new(Status::NotFound, "no such \u{e9}".to_owned())),
+            "settings" => {
+                let keys = ["on", "whole", "part", "text \"é\"", "list", "none"];
+                let settings = keys.map(|key| host.setting(key));
+                let settings: Result<Vec<_>, _> = settings.into_iter().collect();
+                Err(Error::new(Status::NotFound, format!("{:?}", settings?)))
+            }
             method => Ok(format!(
                 r#"{{"service":"{}","method":"{method}","params":{},"caller":"{}"}}"#,
                 call.service, call.params, call.caller

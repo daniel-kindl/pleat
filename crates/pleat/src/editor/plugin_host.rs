@@ -90,6 +90,7 @@ impl Editor {
             unreadable: mut problems,
             missing,
         } = plugin_folder::installed(cx.global(), &Config::settings(cx), &quarantine);
+        host.set_values(|id| Config::plugin_values(id, cx));
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         if self.read_only.is_some() {
@@ -135,6 +136,8 @@ impl Editor {
         } else {
             &mut self.buffer
         };
+        // First: a plugin that stops may read them.
+        host.set_values(|id| Config::plugin_values(id, cx));
         host.configure(|id| settings.plugins.get(id), buffer);
         for diagnostic in &host.diagnostics()[known..] {
             eprintln!("pleat: {diagnostic}");

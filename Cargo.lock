@@ -3869,6 +3869,7 @@ name = "pleat-config"
 version = "0.0.0"
 dependencies = [
  "pleat-plugins",
+ "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
 

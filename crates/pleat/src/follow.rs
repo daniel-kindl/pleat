@@ -1,6 +1,6 @@
 //! Follows files that change while Pleat runs (plan increment 12c, spec R-027).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +21,14 @@ const UNWATCHED: Duration = Duration::from_millis(400);
 const _: () =
     assert!(UNWATCHED.as_millis() + SETTLE.as_millis() * (LONGEST_SETTLE as u128) < 1_000);
 
+/// `path`, or the first folder on its way that is not there: that one can be
+/// watched, and has to come before the file.
+fn nearest(path: &Path) -> PathBuf {
+    let missing = path.ancestors().skip(1);
+    let missing = missing.take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists());
+    missing.last().unwrap_or(path).to_path_buf()
+}
+
 /// The watch of files, some of which may be links.
 struct Followed {
     paths: Vec<PathBuf>,
@@ -29,8 +37,8 @@ struct Followed {
     watch: Option<FileWatch>,
     /// Whether the watch misses changes, so that Pleat has to look by itself.
     misses: bool,
-    /// The folders that it misses because they were not there.
-    absent: Vec<PathBuf>,
+    /// What it watches for each path: see [`nearest`].
+    watched: Vec<PathBuf>,
     hint: Sender<()>,
 }
 
@@ -45,7 +53,7 @@ impl Followed {
             paths,
             watch: None,
             misses: false,
-            absent: Vec::new(),
+            watched: Vec::new(),
             hint,
         };
         followed.begin();
@@ -58,10 +66,26 @@ impl Followed {
         self.paths.iter().any(|path| path.is_symlink())
     }
 
+    fn nearest(&self) -> Vec<PathBuf> {
+        self.paths.iter().map(|path| nearest(path)).collect()
+    }
+
     fn begin(&mut self) {
+        // Again if a folder came before its watch began: nothing would say so.
+        // Not without end: the next look tries again.
+        for _ in 0..3 {
+            self.watched = self.nearest();
+            self.watch();
+            if self.watched == self.nearest() {
+                break;
+            }
+        }
+    }
+
+    fn watch(&mut self) {
         self.linked = self.has_link();
         let hint = self.hint.clone();
-        let watch = FileWatch::of_all(&self.paths, move || {
+        let watch = FileWatch::of_all(&self.watched, move || {
             // Full: a look is due already.
             hint.try_send(()).ok();
         });
@@ -80,15 +104,12 @@ impl Followed {
         for (path, error) in &failed {
             eprintln!("pleat: cannot watch {}: {error}", path.display());
         }
-        let absent = failed.into_iter().map(|(path, _)| path);
-        self.absent = absent.filter(|path| !path.is_dir()).collect();
     }
 
-    /// Begins a new watch if a folder came, or a file became a link or is none
+    /// Begins a new watch if a folder came or went, or a file became a link or is none
     /// any more. For before each look, which then sees what no watch saw.
     fn renew(&mut self) {
-        let came = self.absent.iter().any(|folder| folder.is_dir());
-        if came || self.linked != self.has_link() {
+        if self.watched != self.nearest() || self.linked != self.has_link() {
             self.begin();
         }
     }
@@ -147,18 +168,32 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_cannot_be_watched_is_watched_once_it_is_there() -> io::Result<()> {
+    fn folders_that_come_later_are_followed_to_the_file() -> io::Result<()> {
         let root = folder("later")?;
-        let file = root.join("later").join("a.toml");
+        let folders = [root.join("one"), root.join("one").join("two")];
+        let file = folders[1].join("a.toml");
         let (mut followed, hints) = Followed::new(vec![root.join("b.toml"), file.clone()]);
         // One look is due at the start.
         assert!(hints.try_recv().is_ok() && hints.try_recv().is_err());
-        assert!(followed.misses);
-        fs::create_dir(root.join("later"))?;
-        followed.renew();
         assert!(!followed.misses);
+        for folder in &folders {
+            fs::create_dir(folder)?;
+            assert!(hints.recv_blocking().is_ok());
+            followed.renew();
+            assert!(!followed.misses);
+        }
+        // The hints about the folders may be late.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        while hints.try_recv().is_ok() {}
         fs::write(&file, "a")?;
         assert!(hints.recv_blocking().is_ok());
+        // Gone and back, both at once.
+        fs::remove_dir_all(&folders[0])?;
+        followed.renew();
+        fs::create_dir_all(&folders[1])?;
+        assert!(hints.recv_blocking().is_ok());
+        followed.renew();
+        assert_eq!(followed.watched[1], file);
         fs::remove_dir_all(root)
     }
 
