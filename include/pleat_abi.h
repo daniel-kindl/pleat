@@ -97,6 +97,8 @@ typedef uint64_t pleat_handle;
 #define PLEAT_MAX_STYLES 256u
 #define PLEAT_MAX_THEME_TOKENS 1024u
 #define PLEAT_MAX_RENDERER_LANGUAGES 256u
+#define PLEAT_MAX_WORKSPACES 4096u
+#define PLEAT_MAX_WORKSPACE_ROOTS 256u
 #define PLEAT_MAX_FILE_PATTERNS 256u
 #define PLEAT_MAX_FILE_PATTERN_LENGTH 128u
 
@@ -297,6 +299,7 @@ typedef struct pleat_manifest_blob {
 #define PLEAT_INVOKE_TRANSFORM 5u
 #define PLEAT_INVOKE_RENDER 6u
 #define PLEAT_INVOKE_JOB 7u
+#define PLEAT_INVOKE_WORKSPACE 8u
 
 /* Log levels. */
 #define PLEAT_LOG_ERROR 1u

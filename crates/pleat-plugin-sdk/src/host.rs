@@ -267,6 +267,19 @@ impl Host {
         self.register("theme", id, &more).map(drop)
     }
 
+    /// Adds a workspace provider, which keeps named sets of directories. Pleat
+    /// asks it with [`Plugin::workspace`](crate::Plugin::workspace). No trigger
+    /// is for a provider, so its plugin has to start with Pleat. Needs the
+    /// capabilities `workspace.read` and `workspace.write`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_workspace_provider(&self, id: &str, title: &str) -> Result<(), Error> {
+        let more = format!(r#""title":{}"#, string(title));
+        self.register("workspace_provider", id, &more).map(drop)
+    }
+
     /// Adds a panel and returns its handle. Needs the capability `ui.render`.
     ///
     /// # Errors

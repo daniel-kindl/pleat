@@ -45,7 +45,8 @@ fn answer(code: &mut Code, output: &str) -> String {
     let at = TEXTS + code.used;
     code.used += output.len();
     let text = output.replace('\\', "\\\\").replace('"', "\\\"");
-    code.data += &format!("(data (i32.const {at}) \"{text}\")\n");
+    let data = format!("(data (i32.const {at}) \"{text}\")\n");
+    code.data += &data;
     format!(
         "(drop (call $output_write (local.get $call) (i32.const {at}) (i32.const {})))",
         output.len()
@@ -341,7 +342,8 @@ fn a_root_gives_the_plugin_no_access() {
 fn only_a_good_answer_has_effects() {
     for (output, count) in [(r#"{"workspaces":[]}"#, 1), (r#"{"workspaces":{}}"#, 0)] {
         let mut code = answering(output);
-        code.workspace += &code.request(REGISTER, &input("new"));
+        let register = code.request(REGISTER, &input("new"));
+        code.workspace += &register;
         let mut host = started(&[code.build(UPPER)]);
         let result = host.list_workspaces(SPACES, &mut abc());
         let status = result.as_ref().err().and_then(refused);

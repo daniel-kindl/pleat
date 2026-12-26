@@ -60,6 +60,10 @@ pub enum PluginError {
     ViewClosed,
     /// No plugin has registered this panel or surface.
     UnknownSurface(String),
+    /// No plugin has registered this workspace provider.
+    UnknownWorkspaceProvider(String),
+    /// The plugin may not receive this workspace, so its code did not run.
+    Input(Refusal),
     /// The selection is longer than the plugin can receive in one message of
     /// at most this many bytes.
     SelectionTooLong(usize),
@@ -68,7 +72,8 @@ pub enum PluginError {
     /// The plugin's edits could not be made.
     Commit(Refusal),
     /// The output is not what the ABI allows: the JSON object of a service,
-    /// the edit of a transform, the spans of a highlighter, or a render tree.
+    /// the edit of a transform, the spans of a highlighter, a render tree, or
+    /// the answer of a workspace provider.
     Output(Refusal),
 }
 
@@ -119,6 +124,13 @@ impl fmt::Display for PluginError {
             Self::ViewClosed => formatter.write_str("the view is closed"),
             Self::UnknownSurface(id) => {
                 write!(formatter, "no plugin has registered the surface {id:?}")
+            }
+            Self::UnknownWorkspaceProvider(id) => write!(
+                formatter,
+                "no plugin has registered the workspace provider {id:?}"
+            ),
+            Self::Input(refusal) => {
+                write!(formatter, "the plugin cannot get the workspace: {refusal}")
             }
             Self::SelectionTooLong(limit) => write!(
                 formatter,

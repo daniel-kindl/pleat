@@ -9,7 +9,7 @@ use pleat_plugin_api::{
     write_batch,
 };
 
-use crate::{Error, Event, Host, Plugin, Render, ServiceCall, Status};
+use crate::{Error, Event, Host, Plugin, Render, ServiceCall, Status, WorkspaceCall};
 
 /// Exports a plugin: its type, which implements [`Plugin`], and the JSON of
 /// its manifest as a constant string. The manifest names the kind that the
@@ -108,6 +108,10 @@ impl<P: Plugin> Slot<P> {
                     let render = Render::read(&input)?;
                     let root = plugin.render(host, &render)?;
                     host.output(&root.write(render.surface, render.document))
+                }
+                invoke::WORKSPACE => {
+                    let answer = plugin.workspace(host, &WorkspaceCall::read(&input)?)?;
+                    host.output(answer.write().as_bytes())
                 }
                 _ => Err(Error::new(
                     Status::Unsupported,
@@ -257,7 +261,7 @@ mod tests {
     use pleat_plugin_api::HighlightSpan;
 
     use super::*;
-    use crate::Reason;
+    use crate::{Reason, WorkspaceAction};
 
     /// Panics when it is dropped.
     struct Bomb;
@@ -400,6 +404,10 @@ mod tests {
             payload: some(),
             source: some(),
         };
+        let workspaces = WorkspaceCall {
+            provider: some(),
+            action: WorkspaceAction::List,
+        };
         let answers = [
             ("commands", Bare.command(host, &command)),
             ("highlighters", Bare.highlight(host, &request(1)).map(drop)),
@@ -407,6 +415,7 @@ mod tests {
             ("panels", Bare.render(host, &render).map(drop)),
             ("services", Bare.service(host, &call).map(drop)),
             ("events", Bare.event(host, &event)),
+            ("workspaces", Bare.workspace(host, &workspaces).map(drop)),
         ];
         for (what, answer) in answers {
             let message = format!("the plugin has no {what}");

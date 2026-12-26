@@ -8,12 +8,21 @@ use pleat_plugin_api::invoke;
 
 use crate::call::{Call, Document, Transaction, wrapped_room};
 use crate::runtime::{Function, Program, Stop};
+use crate::workspaces::Answer;
 use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange, next};
 
 /// The most event calls after one action of the user. Each has its own fuel,
 /// so without this two plugins that answer each other's events would never
 /// end. Together they get as much as one background job.
 pub const MAX_EVENT_CALLS: usize = 100;
+
+/// What an invocation answered, for the one that asked.
+pub struct Reply {
+    /// The spans of a highlighter.
+    pub spans: Vec<StyledRange>,
+    /// The answer of a workspace provider.
+    pub workspaces: Option<Answer>,
+}
 
 impl PluginHost {
     /// A call of a plugin, which sees what the plugins have registered.
@@ -83,7 +92,7 @@ impl PluginHost {
     }
 
     /// Runs one invocation of a plugin that has started, and commits its
-    /// effects if it succeeded. Returns the spans of a highlighter.
+    /// effects if it succeeded.
     pub(crate) fn invoke(
         &mut self,
         index: usize,
@@ -91,7 +100,7 @@ impl PluginHost {
         input: Vec<u8>,
         transaction: Transaction,
         buffer: &mut Buffer,
-    ) -> Result<Vec<StyledRange>, PluginError> {
+    ) -> Result<Reply, PluginError> {
         let (mut transaction, result) = self.enter(index, kind, input, transaction);
         result?;
         transaction.check_trees().map_err(PluginError::Commit)?;
@@ -99,9 +108,12 @@ impl PluginHost {
         if let Some(document) = transaction.document.take() {
             document.commit(buffer).map_err(PluginError::Commit)?;
         }
-        let spans = std::mem::take(&mut transaction.spans);
+        let reply = Reply {
+            spans: std::mem::take(&mut transaction.spans),
+            workspaces: transaction.workspaces.take(),
+        };
         self.commit(transaction);
-        Ok(spans)
+        Ok(reply)
     }
 
     /// Runs one invocation of a plugin that has started and does not run. It
@@ -179,6 +191,11 @@ impl PluginHost {
                 active.themes.push(theme);
             }
         }
+        for (index, provider) in transaction.workspace_providers {
+            if let Some(active) = self.active_mut(index) {
+                active.workspace_providers.push(provider);
+            }
+        }
         for (index, surface) in transaction.surfaces {
             if let Some(active) = self.active_mut(index) {
                 active.surfaces.push(surface);
@@ -249,6 +266,7 @@ impl PluginHost {
                 let file_types = active.file_types.iter().map(|f| &f.id);
                 let renderers = active.renderers.iter().map(|renderer| &renderer.id);
                 let themes = active.themes.iter().map(|theme| &theme.id);
+                let providers = active.workspace_providers.iter().map(|p| &p.id);
                 let surfaces = active.surfaces.iter().map(|surface| &surface.id);
                 commands
                     .chain(transforms)
@@ -256,6 +274,7 @@ impl PluginHost {
                     .chain(file_types)
                     .chain(renderers)
                     .chain(themes)
+                    .chain(providers)
                     .chain(surfaces)
             })
             .cloned()

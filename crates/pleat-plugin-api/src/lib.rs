@@ -43,6 +43,10 @@ pub const MAX_FILE_PATTERN_LENGTH: usize = 128;
 pub const MAX_THEME_TOKENS: usize = 1_024;
 /// The most languages of one renderer.
 pub const MAX_RENDERER_LANGUAGES: usize = 256;
+/// The most workspaces in one list of a provider.
+pub const MAX_WORKSPACES: usize = 4_096;
+/// The most roots of one workspace.
+pub const MAX_WORKSPACE_ROOTS: usize = 256;
 /// The most nodes in one render tree.
 pub const MAX_RENDER_NODES: usize = 65_536;
 
@@ -86,13 +90,16 @@ pub mod invoke {
     pub const TRANSFORM: u32 = 5;
     /// Renders a panel or a surface.
     pub const RENDER: u32 = 6;
+    /// Asks a provider for its workspaces.
+    pub const WORKSPACE: u32 = 8;
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS,
-        MAX_RENDERER_LANGUAGES, MAX_STYLES, MAX_THEME_TOKENS,
+        MAX_RENDERER_LANGUAGES, MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS, MAX_WORKSPACES,
+        invoke,
     };
 
     /// The C header has the same versions and limits.
@@ -106,6 +113,9 @@ mod tests {
             ("MAX_STYLES", MAX_STYLES as u64),
             ("MAX_THEME_TOKENS", MAX_THEME_TOKENS as u64),
             ("MAX_RENDERER_LANGUAGES", MAX_RENDERER_LANGUAGES as u64),
+            ("MAX_WORKSPACES", MAX_WORKSPACES as u64),
+            ("MAX_WORKSPACE_ROOTS", MAX_WORKSPACE_ROOTS as u64),
+            ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
         ] {

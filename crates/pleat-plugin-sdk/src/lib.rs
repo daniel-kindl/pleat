@@ -52,11 +52,13 @@
 //! # Extension points
 //!
 //! Plugin API 0.2 has commands with an optional shortcut, highlighters, text
-//! transforms, file types, renderers for previews, themes, panels, surfaces, services and events. Each has a method of
-//! [`Host`], and what the plugin has to answer is a method of [`Plugin`].
+//! transforms, file types, renderers for previews, themes, workspace providers,
+//! panels, surfaces, services and events. Each has a method of [`Host`], and
+//! what the plugin has to answer is a method of [`Plugin`].
 //!
-//! Not available yet: jobs, settings, workspace providers. Not planned for the first
-//! release: rendered editing inside the text.
+//! Not available yet: jobs, settings and storage, so a WASM plugin forgets what
+//! it has when Pleat closes. Not planned for the first release: rendered editing
+//! inside the text.
 //!
 //! # Panics
 //!
@@ -75,7 +77,10 @@ mod message;
 mod tree;
 
 pub use host::{Appearance, FileType, Host, Level, Renderer, Service, Text, Theme, View};
-pub use message::{Event, Mode, Reason, Render, RenderView, ServiceCall};
+pub use message::{
+    Event, Mode, Reason, Render, RenderView, ServiceCall, Workspace, WorkspaceAction,
+    WorkspaceAnswer, WorkspaceCall,
+};
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,
     Refusal as Error, Replacement, Status, Transform,
@@ -175,6 +180,17 @@ pub trait Plugin: Send + Sized + 'static {
     fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {
         let _ = (host, event);
         Err(missing("events"))
+    }
+
+    /// Answers for a workspace provider that the plugin registered. For a
+    /// workspace that it does not have, the error is [`Status::NotFound`].
+    ///
+    /// # Errors
+    ///
+    /// Pleat says so, and none of the call's effects happen.
+    fn workspace(&mut self, host: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {
+        let _ = (host, call);
+        Err(missing("workspaces"))
     }
 
     /// Ends the plugin.
