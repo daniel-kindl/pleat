@@ -7,7 +7,8 @@
 //! the token that it adds, for the last line of the panel.
 
 use pleat_plugin_sdk::{
-    Appearance, Change, Command, Error, Host, ImageFolder, Node, Plugin, Range, Render, Theme, Transform, View, plugin,
+    Appearance, Change, Command, Error, Host, ImageFolder, Node, Plugin, Range, Render, Theme,
+    Transform, View, plugin,
 };
 
 #[cfg(target_family = "wasm")]
