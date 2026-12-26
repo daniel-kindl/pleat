@@ -59,8 +59,10 @@
 //!   text in this many pieces.
 //! - `open <path>`: opens the file at `path`, relative to the open file's
 //!   folder, as if the Open dialog had picked it.
-//! - `expect-status <text>`: the status line contains `text`.
+//! - `expect-status <text>`: the status line contains `text`, apart from the
+//!   path in it.
 //! - `expect-status-not <text>`: the status line does not contain `text`.
+//! - `expect-path <text>`: the path in the status line ends with `text`.
 //! - `expect-unmodified`: the text has not changed since it was opened or
 //!   last saved (its revision is the same).
 //! - `expect-modified`: the text has changed since then, as after a failed
@@ -141,6 +143,7 @@ pub enum Step {
     Open(String),
     ExpectStatus(String),
     ExpectStatusNot(String),
+    ExpectPath(String),
     ExpectUnmodified,
     ExpectModified,
     ExpectStart(String),
@@ -208,6 +211,7 @@ impl fmt::Display for Step {
             Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
             Self::ExpectStatus(text) => write!(formatter, "expect-status {text}"),
             Self::ExpectStatusNot(text) => write!(formatter, "expect-status-not {text}"),
+            Self::ExpectPath(name) => write!(formatter, "expect-path {name}"),
             Self::ExpectUnmodified => write!(formatter, "expect-unmodified"),
             Self::ExpectModified => write!(formatter, "expect-modified"),
             Self::ExpectStart(text) => write!(formatter, "expect-start {text}"),
@@ -376,6 +380,7 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "open" => Step::Open,
         "expect-status" => Step::ExpectStatus,
         "expect-status-not" => Step::ExpectStatusNot,
+        "expect-path" => Step::ExpectPath,
         "expect-start" => Step::ExpectStart,
         "write-file" => Step::WriteFile,
         "wait-for-status" => Step::WaitForStatus,
@@ -454,7 +459,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -488,6 +493,7 @@ mod tests {
                 Step::Open("missing/file.txt".to_owned()),
                 Step::ExpectStatus("Read-only: x".to_owned()),
                 Step::ExpectStatusNot("F8".to_owned()),
+                Step::ExpectPath("b.txt".to_owned()),
                 Step::ExpectUnmodified,
                 Step::ExpectModified,
                 Step::ExpectStart("Xline".to_owned()),
