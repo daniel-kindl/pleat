@@ -1,19 +1,98 @@
 //! The installed plugins (plan increment 12b, spec R-024a): the files in
 //! `plugins/` of the installation folder, each run as its table in
-//! `pleat.toml` says.
+//! `pleat.toml` says. Pleat reads them once: a file that is replaced waits for a
+//! restart (plan increment 12c2, R-027).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use gpui::{App, Global};
 use pleat_config::Settings;
+use pleat_files::external::{holds, opens};
 use pleat_plugins::{Mode, PluginFile, PluginHost, Quarantine};
 
 /// Names another folder: see [`crate::data::installed`].
 const FOLDER_ENV: &str = "PLEAT_PLUGIN_FOLDER";
 const NAME: &str = "plugins";
+
+/// The files of the plugins as this process read them, the same for all windows.
+#[derive(Default)]
+pub struct Files {
+    plugins: Arc<Vec<PluginFile>>,
+    /// What cannot be read.
+    unreadable: Vec<String>,
+    /// The names of the ones that are not as they were.
+    changed: Vec<String>,
+}
+
+impl Global for Files {}
+
+/// Reads the plugins, unless a window did before, and follows their files.
+pub fn read_once(cx: &mut App) {
+    if cx.has_global::<Files>() {
+        return;
+    }
+    let (files, unreadable) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
+        Ok(folder) => read(&folder),
+        Err(error) => (
+            Vec::new(),
+            vec![format!("cannot find the plugins: {error}")],
+        ),
+    };
+    let files = Arc::new(files);
+    cx.set_global(Files {
+        plugins: Arc::clone(&files),
+        unreadable,
+        changed: Vec::new(),
+    });
+    if files.is_empty() {
+        return;
+    }
+    let paths = files.iter().map(|file| &file.path);
+    let watched = paths
+        .flat_map(|path| [path.clone(), signature(path)])
+        .collect();
+    let tell = |changed, cx: &mut App| {
+        if cx.global::<Files>().changed != changed {
+            // This tells the windows.
+            cx.global_mut::<Files>().changed = changed;
+        }
+    };
+    crate::follow::follow(watched, move || changed(&files), tell, cx);
+}
+
+/// What every window shows about files that are not as they were.
+pub fn notice(cx: &App) -> Option<String> {
+    let changed = &cx.try_global::<Files>()?.changed;
+    let names = changed.join(", ");
+    (!changed.is_empty())
+        .then(|| format!("Restart Pleat to use the new files in `{NAME}`: {names}"))
+}
+
+/// The names of the plugins whose file or signature is not as it was read.
+fn changed(files: &[PluginFile]) -> Vec<String> {
+    let is_as_before = |file: &&PluginFile| {
+        let signed = signature(&file.path);
+        let same = file
+            .signature
+            .as_ref()
+            .map_or_else(|| !opens(&signed), |signature| holds(&signed, signature));
+        same && holds(&file.path, &file.bytes)
+    };
+    let changed = files.iter().filter(|file| !is_as_before(file));
+    changed.map(|file| file.name.clone()).collect()
+}
+
+/// The path of the signature of the plugin at `path`.
+fn signature(path: &Path) -> PathBuf {
+    let mut signed = path.to_owned().into_os_string();
+    signed.push(".minisig");
+    PathBuf::from(signed)
+}
 
 /// The installed plugins.
 pub struct Installed {
@@ -26,20 +105,18 @@ pub struct Installed {
     pub missing: Vec<String>,
 }
 
-pub fn installed(settings: &Settings, quarantine: &Quarantine) -> Installed {
-    let (files, unreadable) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
-        Ok(folder) => read(&folder),
-        Err(error) => (
-            Vec::new(),
-            vec![format!("cannot find the plugins: {error}")],
-        ),
-    };
+pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) -> Installed {
     let mut missing = Vec::new();
     let installed = RefCell::new(BTreeSet::new());
-    let host = PluginHost::new(files, &settings.policy(), quarantine, |id| {
-        installed.borrow_mut().insert(id.to_owned());
-        settings.plugins.get(id).cloned()
-    });
+    let host = PluginHost::new(
+        files.plugins.to_vec(),
+        &settings.policy(),
+        quarantine,
+        |id| {
+            installed.borrow_mut().insert(id.to_owned());
+            settings.plugins.get(id).cloned()
+        },
+    );
     let installed = installed.into_inner();
     for (id, plugin) in &settings.plugins {
         if plugin.mode != Mode::Disabled && !installed.contains(id) {
@@ -50,7 +127,7 @@ pub fn installed(settings: &Settings, quarantine: &Quarantine) -> Installed {
     }
     Installed {
         host,
-        unreadable,
+        unreadable: files.unreadable.clone(),
         missing,
     }
 }
@@ -59,8 +136,13 @@ pub fn installed(settings: &Settings, quarantine: &Quarantine) -> Installed {
 /// files it cannot read. A folder that does not exist has none.
 fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
     let (mut files, mut problems) = (Vec::new(), Vec::new());
-    let failed =
-        |path: &Path, error: &io::Error| format!("cannot read {}: {error}", path.display());
+    let failed = |path: &Path, error: &io::Error| {
+        // Pleat reads them once.
+        format!(
+            "cannot read {}: {error}; restart Pleat to try again",
+            path.display()
+        )
+    };
     let paths = match fs::read_dir(folder).and_then(Iterator::collect::<io::Result<Vec<_>>>) {
         Ok(entries) => entries.iter().map(fs::DirEntry::path).collect(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -72,17 +154,15 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
     let mut paths: Vec<PathBuf> = paths.into_iter().filter(|path| is_plugin(path)).collect();
     paths.sort();
     for path in paths {
-        let bytes = match fs::read(&path) {
+        let bytes = match read_file(&path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 problems.push(failed(&path, &error));
                 continue;
             }
         };
-        let mut signed = path.clone().into_os_string();
-        signed.push(".minisig");
-        let signed = PathBuf::from(signed);
-        let signature = match fs::read(&signed) {
+        let signed = signature(&path);
+        let signature = match read_file(&signed) {
             Ok(signature) => Some(signature),
             Err(error) => {
                 if error.kind() != io::ErrorKind::NotFound {
@@ -100,6 +180,11 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
         });
     }
     (files, problems)
+}
+
+/// Not of a pipe, which could block.
+fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    pleat_files::external::read(path).map(|(bytes, _)| bytes)
 }
 
 /// Whether the name is one of a WASM module or of a library of this system. The
@@ -120,7 +205,7 @@ mod tests {
 
     use pleat_plugins::Quarantine;
 
-    use super::{installed, read};
+    use super::{Files, changed, installed, read};
 
     struct Folder(PathBuf);
 
@@ -162,6 +247,36 @@ mod tests {
         assert_eq!(files[1].signature, None);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("d.wasm"), "{problems:?}");
+        let advice = "; restart Pleat to try again";
+        assert!(problems[0].ends_with(advice), "{problems:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_replaced_or_deleted_file_is_named_until_it_is_back() -> std::io::Result<()> {
+        let folder = Folder::new("changed");
+        fs::create_dir(&folder.0)?;
+        for name in ["a.wasm", "a.wasm.minisig", "b.wasm"] {
+            fs::write(folder.0.join(name), name)?;
+        }
+        let (files, _) = read(&folder.0);
+        assert_eq!(changed(&files), Vec::<String>::new());
+        // Of the same size, and a file that is new in the folder.
+        fs::write(folder.0.join("a.wasm"), "A.wasm")?;
+        fs::write(folder.0.join("c.wasm"), "c.wasm")?;
+        assert_eq!(changed(&files), ["a.wasm"]);
+        fs::write(folder.0.join("a.wasm"), "a.wasm")?;
+        fs::write(folder.0.join("a.wasm.minisig"), "other")?;
+        fs::remove_file(folder.0.join("b.wasm"))?;
+        assert_eq!(changed(&files), ["a.wasm", "b.wasm"]);
+        fs::remove_file(folder.0.join("a.wasm.minisig"))?;
+        fs::write(folder.0.join("b.wasm"), "b.wasm")?;
+        // A signature that appears counts too.
+        fs::write(folder.0.join("b.wasm.minisig"), "new")?;
+        assert_eq!(changed(&files), ["a.wasm", "b.wasm"]);
+        fs::remove_file(folder.0.join("b.wasm.minisig"))?;
+        fs::write(folder.0.join("a.wasm.minisig"), "a.wasm.minisig")?;
+        assert_eq!(changed(&files), Vec::<String>::new());
         Ok(())
     }
 
@@ -171,8 +286,7 @@ mod tests {
         for flag in ["plugins.a.mode=eager", "plugins.b.mode=disabled"] {
             assert_eq!(settings.set(flag), Ok(None));
         }
-        // The folder of the test program has no `plugins`.
-        let missing = installed(&settings, &Quarantine::default()).missing;
+        let missing = installed(&Files::default(), &settings, &Quarantine::default()).missing;
         assert_eq!(missing.len(), 1);
         assert!(missing[0].starts_with("a: "), "{missing:?}");
     }

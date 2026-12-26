@@ -312,7 +312,8 @@ impl Editor {
         // The user may turn them on later.
         let choice = cx.observe_global_in::<Plugins>(window, Self::start_plugins);
         let config = cx.observe_global_in::<Config>(window, Self::configure);
-        self.subscriptions = vec![blur, activation, focus_lost, choice, config];
+        let plugins = cx.observe_global::<plugin_folder::Files>(|_, cx| cx.notify());
+        self.subscriptions = vec![blur, activation, focus_lost, choice, config, plugins];
     }
 
     /// Follows a changed configuration (R-027).
@@ -772,6 +773,7 @@ impl Editor {
             Plugins::now(cx).notice(),
             Config::notice(cx),
             self.plugin_notice.clone(),
+            plugin_folder::notice(cx),
         ]
         .into_iter()
         .flatten()

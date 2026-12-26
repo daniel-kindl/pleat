@@ -813,6 +813,40 @@ change_plugin() {
   save_settings "$good"
 }
 launches=change_plugin run_case plugin-revoked "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt" "$here/../tests/smoke/plugin-revoked.script"
+printf 'abc\n' >"$work/plugin-replaced.txt"
+cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
+printf 'other\n' >"$work/plugin-replaced-other.txt"
+# Windows lets nobody write to a loaded library, but it can get another name.
+replace_plugin() {
+  local file=$work/plugins-plugin-replaced/$native
+  wait_for_signal "$1" replaced
+  mv "$file" "$file.old"
+  cp "$(dirname "$binary")/uppercase.wasm" "$file"
+  wait_for_signal "$1" 'another window'
+  launch_again 0 "$work/plugin-replaced-other.txt"
+  wait_for_signal "$1" back
+  rm "$file"
+  mv "$file.old" "$file"
+}
+mode=eager launches=replace_plugin plugin=$native trusted=true run_case plugin-replaced "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt" "$here/../tests/smoke/plugin-replaced.script"
+# A plugin that is a link, which then leads elsewhere. Linux only: a link needs a
+# right on Windows.
+if [[ $compositor != Windows ]]; then
+  mkdir "$work/plugins-plugin-linked" "$work/linked-one" "$work/linked-two"
+  printf 'abc\n' >"$work/plugin-linked.txt"
+  cp "$work/plugin-linked.txt" "$work/plugin-linked-expected.txt"
+  cp "$(dirname "$binary")/uppercase.wasm" "$work/linked-one/"
+  cp "$(dirname "$binary")/lines.wasm" "$work/linked-two/uppercase.wasm"
+  ln -s "$work/linked-one/uppercase.wasm" "$work/plugins-plugin-linked/uppercase.wasm"
+  link_plugin() {
+    local link=$work/plugins-plugin-linked/uppercase.wasm
+    wait_for_signal "$1" elsewhere
+    ln -sfn "$work/linked-two/uppercase.wasm" "$link"
+    wait_for_signal "$1" back
+    cp "$work/linked-one/uppercase.wasm" "$work/linked-two/uppercase.wasm"
+  }
+  launches=link_plugin run_case plugin-linked "$work/plugin-linked.txt" "$work/plugin-linked-expected.txt" "$here/../tests/smoke/plugin-linked.script"
+fi
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
   status=0

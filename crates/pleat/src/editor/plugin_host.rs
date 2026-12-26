@@ -84,11 +84,12 @@ impl Editor {
                 return;
             }
         };
+        plugin_folder::read_once(cx);
         let Installed {
             mut host,
             unreadable: mut problems,
             missing,
-        } = plugin_folder::installed(&Config::settings(cx), &quarantine);
+        } = plugin_folder::installed(cx.global(), &Config::settings(cx), &quarantine);
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         if self.read_only.is_some() {

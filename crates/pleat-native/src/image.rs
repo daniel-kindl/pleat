@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -19,8 +19,36 @@ static USED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 /// The number of the next copy.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+/// Whether `file` holds `checked` from here on, and no more. Reads little more
+/// than that, whatever is there.
+///
+/// # Errors
+///
+/// It cannot be read.
+pub fn holds(file: impl Read, checked: &[u8]) -> io::Result<bool> {
+    let most = u64::try_from(checked.len()).unwrap_or(u64::MAX);
+    let mut found = Vec::new();
+    file.take(most.saturating_add(1)).read_to_end(&mut found)?;
+    Ok(found == checked)
+}
+
+/// The path of `file` without links. A file that is gone has its name in its
+/// folder.
+///
+/// # Errors
+///
+/// The folder is gone too.
+pub fn resolved(file: &Path) -> io::Result<PathBuf> {
+    file.canonicalize().or_else(|error| {
+        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+            return Err(error);
+        };
+        Ok(folder.canonicalize()?.join(name))
+    })
+}
+
 /// The file to load the library `file` from, a path without links: itself
-/// the first time, and then a new copy that holds `checked`. The copy is
+/// the first time, if it still holds `checked`, and else a new copy that does. The copy is
 /// beside the file, where the libraries that it needs are too. Nothing
 /// unloads a library, so a copy stays until a later process removes it.
 ///
@@ -38,7 +66,9 @@ pub fn own_file(file: &Path, checked: &[u8]) -> io::Result<(PathBuf, Option<File
         .insert(file.to_owned());
     if first {
         remove_old_copies(file);
-        return Ok((file.to_owned(), None));
+        if File::open(file).is_ok_and(|file| holds(file, checked).unwrap_or(false)) {
+            return Ok((file.to_owned(), None));
+        }
     }
     loop {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -133,8 +163,9 @@ mod tests {
     fn each_load_after_the_first_gets_a_new_copy_beside_the_file() {
         let folder = folder("copies");
         let file = folder.join("a.dll");
-        write(&file, b"on disk");
+        write(&file, b"checked");
         assert_eq!(own(&file), file);
+        write(&file, b"on disk");
         let copies = [own(&file), own(&file)];
         assert_ne!(copies[0], copies[1]);
         for copy in &copies {
@@ -144,6 +175,7 @@ mod tests {
         }
         assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"on disk"[..]));
         // Another library starts with its own file.
+        write(&folder.join("b.dll"), b"checked");
         assert_eq!(own(&folder.join("b.dll")), folder.join("b.dll"));
         assert!(copies.iter().all(|copy| copy.exists()));
         let _ = fs::remove_dir_all(folder);
@@ -225,10 +257,41 @@ mod tests {
         let _ = fs::remove_dir_all(folder);
     }
 
+    /// A file that never ends, as far as this can tell.
+    #[test]
+    fn a_comparison_reads_little_more_than_what_was_checked() {
+        let mut long = io::repeat(b'a').take(1_000);
+        assert!(matches!(holds(&mut long, b"aaa"), Ok(false)));
+        assert_eq!(long.limit(), 996);
+        assert!(matches!(holds(&b"aaa"[..], b"aaa"), Ok(true)));
+        assert!(matches!(holds(&b"aa"[..], b"aaa"), Ok(false)));
+        assert!(matches!(holds(&b"aab"[..], b"aaa"), Ok(false)));
+    }
+
+    /// It loads what was checked, whatever happened to its file (R-027).
+    #[test]
+    fn a_library_whose_file_changed_or_went_gets_a_copy() {
+        let folder = folder("changed");
+        let there = folder.canonicalize().unwrap_or_default();
+        let (changed, gone) = (folder.join("a.dll"), folder.join("b.dll"));
+        write(&changed, b"on disk");
+        for file in [changed, gone] {
+            let resolved = resolved(&file).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(resolved, there.join(file.file_name().unwrap_or_default()));
+            let copy = own(&resolved);
+            assert_ne!(copy, resolved);
+            assert_eq!(copy.parent(), Some(there.as_path()));
+            assert_eq!(fs::read(copy).ok().as_deref(), Some(&b"checked"[..]));
+        }
+        assert!(resolved(&folder.join("none").join("a.dll")).is_err());
+        let _ = fs::remove_dir_all(folder);
+    }
+
     #[test]
     fn a_copy_that_cannot_be_written_is_an_error() {
         let folder = folder("gone");
         let file = folder.join("a.dll");
+        write(&file, b"checked");
         assert_eq!(own(&file), file);
         let _ = fs::remove_dir_all(folder);
         assert!(own_file(&file, b"checked").is_err());

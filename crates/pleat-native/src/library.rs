@@ -117,12 +117,11 @@ pub fn hold(file: &Path, new: Option<std::fs::File>) -> std::io::Result<std::fs:
     held
 }
 
-/// Loads `file`, or a copy if this process loaded it before, so each load
-/// has its own state. An open handle keeps everybody from writing, renaming
+/// Loads `file`, or a copy of `checked` if the file is not that any more or if
+/// this process loaded it before, so each load has its own state. An open handle keeps everybody from writing, renaming
 /// or deleting the loaded file, after another look at its content.
 #[cfg(windows)]
 pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
-    use std::io::Read;
     use std::mem::ManuallyDrop;
 
     use libloading::os::windows::{
@@ -131,13 +130,11 @@ pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
 
     let read_failed = |error: std::io::Error| failed("cannot read the library", &error);
     // Without links, so none can lead elsewhere later.
-    let file = file.canonicalize().map_err(read_failed)?;
+    let file = crate::image::resolved(file).map_err(read_failed)?;
     let (file, new) = crate::image::own_file(&file, checked)
-        .map_err(|error| failed("cannot copy the library for another window", &error))?;
-    let mut held = hold(&file, new).map_err(read_failed)?;
-    let mut content = Vec::new();
-    held.read_to_end(&mut content).map_err(read_failed)?;
-    if content != checked {
+        .map_err(|error| failed("cannot copy the library", &error))?;
+    let held = hold(&file, new).map_err(read_failed)?;
+    if !crate::image::holds(&held, checked).map_err(read_failed)? {
         return Err(LoadError::Load(
             "the library changed on disk after Pleat checked it: restart Pleat".to_owned(),
         ));

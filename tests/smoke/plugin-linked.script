@@ -1,0 +1,12 @@
+# A plugin that is a link (plan increment 12c2, R-027): it leads to another file,
+# and that file then gets the bytes that Pleat read.
+
+wait 1000
+expect-status-not Restart
+signal elsewhere
+wait 1000
+expect-status Restart Pleat to use the new files in `plugins`: uppercase.wasm
+signal back
+wait 1000
+expect-status-not Restart
+close
