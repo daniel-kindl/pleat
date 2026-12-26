@@ -617,6 +617,18 @@ Not in 12f: moving a tab, also to another window; tabs that come back after a re
 Verification: smoke cases on X11, Wayland and Windows; tests of the order of the tabs without a window; screenshots of both themes.
 Needs OK: none.
 
+#### 12g. Panes (R-028, R-039a)
+Depends on: 12f
+
+A document is in one pane at a time: an editor is the text and its view in one, and one path keeps one buffer (R-047). So a split moves the shown tab into a new pane, and the old one keeps the others.
+
+- **12g1: the window draws what it has once.** Nothing changes for the user, and no smoke script changes: the suite is the proof. The panel of a plugin and the status line go from the editor to the view of the window, which draws them for the shown document. The palette stays with its document. A length that depends on the room of a document comes from its bounds, not from the size of the window.
+- **12g2: panes side by side.** Tests first, as smoke cases: `Ctrl+\` moves the shown tab into a new pane on the right, and says so if the pane has no other tab; F3 goes to the next pane, and from the last one to the first; a click into the text of the other pane makes it the one with the focus, and then the title, the status line, the panel and the commands of plugins are the ones of its document; Ctrl+Tab stays in its pane; Ctrl+O and a press in the document list go to the pane that has the document, else a file opens in the pane with the focus; the last tab closes its pane, and the last pane the window; an edited document in each pane is offered after a crash; a reload in the pane without the focus changes neither the title nor the panel. Work: the tabs, the shown one and the first one of the bar go into a pane; the window has a row of panes of equal width, whose layout is plain data that 12i can keep; two commands with their rows in the reference; the tab bar of a pane without the focus, as `DESIGN.md` says. The document list has all documents of the window.
+
+Not in 12g: one document in two panes, which needs a buffer that two views share; panes above each other or inside each other; a border to drag; moving a tab to a pane that exists.
+Verification: smoke cases on X11, Wayland and Windows; tests of the layout without a window; screenshots of both themes.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
