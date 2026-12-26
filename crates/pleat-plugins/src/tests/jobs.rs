@@ -263,13 +263,24 @@ fn a_job_has_the_background_fuel() {
     }
 }
 
+/// Runs the call on a thread and waits until it has begun. The host would take
+/// it back unused before that.
+fn begin(call: JobCall) -> thread::JoinHandle<()> {
+    let has_begun = call.has_begun();
+    let worker = thread::spawn(move || call.run());
+    while !has_begun() {
+        thread::yield_now();
+    }
+    worker
+}
+
 #[test]
 fn a_command_cancels_the_job_of_its_plugin() {
     let mut host = host(&plugin(1, UNTIL_CANCELLED));
     let mut buffer = abc();
     run(&mut host, &mut buffer);
     let call = next(&mut host, &buffer);
-    let worker = thread::spawn(move || call.run());
+    let worker = begin(call);
     // It spawns another one.
     run(&mut host, &mut buffer);
     assert!(worker.join().is_ok());
@@ -291,14 +302,14 @@ fn a_cancelled_job_can_request_and_write_nothing() {
         "(then (return (global.get $status)))",
         "(then (if (i32.eq (global.get $status) (i32.const -12)) (then
            (if (i32.eq (call $output_write (local.get $call) (i32.const 0) (i32.const 1))
-                 (i32.const -12)) (then (return (i32.const 0))))))))",
+                 (i32.const -12)) (then (return (i32.const 0)))))))",
     );
     code.job += "unreachable";
     let mut host = host(&code);
     let mut buffer = abc();
     run(&mut host, &mut buffer);
     let call = next(&mut host, &buffer);
-    let worker = thread::spawn(move || call.run());
+    let worker = begin(call);
     run(&mut host, &mut buffer);
     assert!(worker.join().is_ok());
     assert_eq!(heard(&host), (vec![cancelled()], vec![]));
@@ -310,14 +321,7 @@ fn a_command_does_not_wait_for_a_job_that_never_asks() {
     let mut buffer = abc();
     run(&mut host, &mut buffer);
     let call = next(&mut host, &buffer);
-    let (begun, begins) = std::sync::mpsc::channel();
-    let worker = thread::spawn(move || {
-        let _ = begun.send(());
-        call.run();
-    });
-    assert!(begins.recv().is_ok());
-    // The thread may not have begun the call yet: then the job waits again.
-    thread::sleep(std::time::Duration::from_millis(50));
+    let worker = begin(call);
     run(&mut host, &mut buffer);
     let lost = Problem::JobLost("example.upper.work".to_owned());
     assert_eq!(heard(&host), (vec![cancelled()], vec![&lost]));
@@ -385,7 +389,7 @@ fn a_render_that_nobody_asked_for_waits_for_the_job() {
     let mut buffer = abc();
     run(&mut host, &mut buffer);
     let call = next(&mut host, &buffer);
-    let worker = thread::spawn(move || call.run());
+    let worker = begin(call);
     let mut render = |reason| {
         let id = "example.upper.panel";
         host.render_surface(id, reason, (10, 10), &mut buffer)
@@ -488,7 +492,7 @@ fn a_plugin_that_stops_has_no_jobs() {
     let mut buffer = abc();
     run(&mut host, &mut buffer);
     let call = next(&mut host, &buffer);
-    let worker = thread::spawn(move || call.run());
+    let worker = begin(call);
     host.stop();
     assert!(worker.join().is_ok());
     host.finish_jobs(&mut buffer);

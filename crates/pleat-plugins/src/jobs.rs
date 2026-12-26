@@ -159,6 +159,13 @@ impl JobCall {
         drop(state);
         slot.ended.notify_all();
     }
+
+    /// Whether a thread has begun it, for a test that has given it away.
+    #[cfg(test)]
+    pub(crate) fn has_begun(&self) -> impl Fn() -> bool + use<> {
+        let slot = Arc::clone(&self.0);
+        move || !matches!(*slot.lock(), State::Waiting(..))
+    }
 }
 
 impl fmt::Debug for JobCall {
