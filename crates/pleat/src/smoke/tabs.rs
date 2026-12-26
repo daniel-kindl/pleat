@@ -1,0 +1,240 @@
+//! The steps of a smoke script about the tabs of the window and its document
+//! list. The module [`super::script`] says what each of them does.
+
+use std::fmt;
+
+use gpui::{App, Entity, Pixels, Point, Window, point, px};
+
+use super::click_at;
+use crate::editor::{NAME_LEAST, Shell};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TabStep {
+    ExpectTabs(String),
+    ExpectHiddenTabs(usize),
+    ExpectList(String),
+    ExpectNoList,
+    Click(Target),
+    /// Twice, without a frame between the two clicks.
+    ClickCloseTwice(usize),
+}
+
+/// What a step clicks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Tab(usize),
+    /// The button of a tab.
+    Close(usize),
+    /// A line of the document list.
+    Line(usize),
+    ListButton,
+    MoreTabs,
+}
+
+impl fmt::Display for TabStep {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ExpectTabs(tabs) => write!(formatter, "expect-tabs {tabs}"),
+            Self::ExpectHiddenTabs(count) => write!(formatter, "expect-hidden-tabs {count}"),
+            Self::ExpectList(documents) => write!(formatter, "expect-list {documents}"),
+            Self::ExpectNoList => write!(formatter, "expect-no-list"),
+            Self::Click(Target::Tab(index)) => write!(formatter, "click-tab {index}"),
+            Self::Click(Target::Close(index)) => write!(formatter, "click-close {index}"),
+            Self::Click(Target::Line(index)) => write!(formatter, "click-line {index}"),
+            Self::Click(Target::ListButton) => write!(formatter, "click-list-button"),
+            Self::Click(Target::MoreTabs) => write!(formatter, "click-more-tabs"),
+            Self::ClickCloseTwice(index) => write!(formatter, "click-close-twice {index}"),
+        }
+    }
+}
+
+impl TabStep {
+    /// The step, if `command` names one of these.
+    pub fn parse(command: &str, argument: &str) -> Option<Result<Self, String>> {
+        let bare = match command {
+            "expect-no-list" => Some(Self::ExpectNoList),
+            "click-list-button" => Some(Self::Click(Target::ListButton)),
+            "click-more-tabs" => Some(Self::Click(Target::MoreTabs)),
+            _ => None,
+        };
+        if let Some(bare) = bare {
+            let wrong = || format!("{command} takes no argument, got {argument:?}");
+            return Some(argument.is_empty().then_some(bare).ok_or_else(wrong));
+        }
+        let text: Option<fn(String) -> Self> = match command {
+            "expect-tabs" => Some(Self::ExpectTabs),
+            "expect-list" => Some(Self::ExpectList),
+            _ => None,
+        };
+        if let Some(make) = text {
+            let missing = || format!("{command} needs an argument");
+            let text = (!argument.is_empty()).then(|| make(argument.to_owned()));
+            return Some(text.ok_or_else(missing));
+        }
+        let make: fn(usize) -> Self = match command {
+            "expect-hidden-tabs" => Self::ExpectHiddenTabs,
+            "click-tab" => |index| Self::Click(Target::Tab(index)),
+            "click-close" => |index| Self::Click(Target::Close(index)),
+            "click-line" => |index| Self::Click(Target::Line(index)),
+            "click-close-twice" => Self::ClickCloseTwice,
+            _ => return None,
+        };
+        let number = argument.parse().map(make);
+        Some(number.map_err(|_| format!("{command} needs a number, got {argument:?}")))
+    }
+
+    pub fn perform(
+        &self,
+        shell: &Entity<Shell>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        let shown = shell.read(cx);
+        let (target, clicks) = match self {
+            Self::ExpectTabs(expected) => {
+                is_drawn(shown, false)?;
+                return same("the tabs are", &written(shown, None), expected);
+            }
+            Self::ExpectHiddenTabs(expected) => {
+                let hidden = shown.hidden_tabs();
+                return same("hidden tabs:", &hidden.to_string(), &expected.to_string());
+            }
+            Self::ExpectList(_) if !shown.has_list(cx) => {
+                return Err("the window shows no document list".to_owned());
+            }
+            Self::ExpectList(expected) => {
+                is_drawn(shown, true)?;
+                let focused = shown.focused_line(window);
+                if focused.is_some_and(|line| !shown.is_in_view(line)) {
+                    return Err("the line that the keyboard is on is out of view".to_owned());
+                }
+                let lines = written(shown, focused);
+                return same("the document list has", &lines, expected);
+            }
+            Self::ExpectNoList if shown.has_list(cx) => {
+                return Err("the window shows the document list".to_owned());
+            }
+            Self::ExpectNoList => return Ok(()),
+            Self::Click(target) => (*target, 1),
+            Self::ClickCloseTwice(index) => (Target::Close(*index), 2),
+        };
+        let position = target
+            .drawn(shown)
+            .ok_or("the last frame did not draw it")?;
+        if position.x >= window.viewport_size().width {
+            return Err("it is outside the window".to_owned());
+        }
+        for _ in 0..clicks {
+            click_at(position, window, cx);
+        }
+        Ok(())
+    }
+}
+
+impl Target {
+    /// Where the last frame drew it.
+    fn drawn(self, shell: &Shell) -> Option<Point<Pixels>> {
+        let bounds = match self {
+            Self::Tab(index) | Self::Close(index) => shell.drawn_tab(index),
+            Self::Line(index) => shell.drawn_line(index),
+            Self::ListButton => shell.drawn_list_button(),
+            Self::MoreTabs => shell.drawn_more_button(),
+        }?;
+        Some(if matches!(self, Self::Close(_)) {
+            // In the middle of its button.
+            point(bounds.right() - px(20.), bounds.center().y)
+        } else {
+            bounds.center()
+        })
+    }
+}
+
+/// Checks that the last frame drew what the tabs, or the lines of the document
+/// list, should have: the name, the folder and the dot.
+fn is_drawn(shell: &Shell, in_list: bool) -> Result<(), String> {
+    for (index, (label, folder)) in shell.labels().0.iter().enumerate() {
+        let mut parts = if in_list {
+            shell.drawn_line_parts(index)
+        } else {
+            shell.drawn_tab_parts(index)
+        };
+        // The button of a tab.
+        if !in_list && parts.pop().is_none() {
+            // The bar has no place for this one.
+            continue;
+        }
+        let wanted = 1 + usize::from(folder.is_some()) + usize::from(label.edited);
+        if parts.len() != wanted {
+            return Err(format!(
+                "{} of {wanted} parts of {index} are drawn",
+                parts.len()
+            ));
+        }
+        if parts[0].size.width < px(NAME_LEAST) {
+            return Err(format!("the name of {index} has no room"));
+        }
+    }
+    Ok(())
+}
+
+fn same(what: &str, actual: &str, expected: &str) -> Result<(), String> {
+    let wrong = || format!("{what} {actual}");
+    (actual == expected).then_some(()).ok_or_else(wrong)
+}
+
+/// The documents of the window as `expect-tabs` writes them, with a mark at the
+/// one at `selected`.
+fn written(shell: &Shell, selected: Option<usize>) -> String {
+    let (labels, active) = shell.labels();
+    let tabs = labels.iter().enumerate().map(|(index, (label, folder))| {
+        let folder = folder.as_ref().map(|folder| format!(" in {folder}"));
+        let folder = folder.unwrap_or_default();
+        let dot = if label.edited { " *" } else { "" };
+        let mark = if selected == Some(index) { ">" } else { "" };
+        let tab = format!("{}{folder}{dot}", label.name);
+        if index == active {
+            format!("{mark}[{tab}]")
+        } else {
+            format!("{mark}{tab}")
+        }
+    });
+    tabs.collect::<Vec<_>>().join(" | ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TabStep;
+
+    #[test]
+    fn each_step_is_written_as_it_is_read() {
+        for text in [
+            "expect-tabs [a] | b *",
+            "expect-hidden-tabs 2",
+            "expect-list >[a] | b",
+            "expect-no-list",
+            "click-tab 1",
+            "click-close 0",
+            "click-line 1",
+            "click-list-button",
+            "click-more-tabs",
+            "click-close-twice 1",
+        ] {
+            let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
+            let step = TabStep::parse(command, argument).map(|step| step.map(|s| s.to_string()));
+            assert_eq!(step, Some(Ok(text.to_owned())));
+        }
+    }
+
+    #[test]
+    fn a_wrong_argument_is_an_error() {
+        for (command, argument) in [
+            ("click-tab", "x"),
+            ("click-more-tabs", "1"),
+            ("expect-tabs", ""),
+        ] {
+            let step = TabStep::parse(command, argument);
+            assert!(matches!(step, Some(Err(_))), "{command}");
+        }
+        assert_eq!(TabStep::parse("type", "x"), None);
+    }
+}

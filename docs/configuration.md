@@ -105,6 +105,7 @@ These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands
 | Close tab | `pleat.close` | `ctrl+w` |
 | Next tab | `pleat.next-tab` | `ctrl+tab` |
 | Previous tab | `pleat.previous-tab` | `ctrl+shift+tab` |
+| Show or hide the document list | `pleat.show-document-list` | `ctrl+b` |
 
 Your shortcuts win over the ones of Pleat, and these over the ones that plugins propose. If two commands of plugins want the same shortcut, neither gets it, and the window names both: choose one in `[keys]`. What a plugin proposes holds once it runs. A shortcut for its command in `[keys]` works before that too, and starts it.
 

@@ -225,6 +225,13 @@ impl Editor {
         proposals.collect()
     }
 
+    /// The command of a shortcut where the text has the focus, or an empty text
+    /// if it does nothing. None if nobody wants the shortcut.
+    pub(super) fn command_of<'a>(&self, press: &Press, cx: &'a App) -> Option<&'a str> {
+        let shortcuts = &self.tools.read(cx).shortcuts;
+        shortcuts.command(&press.0, Place::Text)
+    }
+
     /// Runs the command of a shortcut.
     pub(super) fn press(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
         let place = if self.palette().is_some() {

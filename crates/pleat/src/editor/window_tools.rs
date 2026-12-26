@@ -22,6 +22,9 @@ pub struct WindowTools {
     /// The panel of a plugin beside the text, while it is open.
     pub(super) panel: Option<Entity<Panel>>,
     pub(super) shortcuts: Shortcuts,
+    /// Whether the window shows the document list, which leaves a panel less
+    /// room.
+    pub(super) has_list: bool,
     /// The document that the window shows, the only one that the plugins see.
     shown: Option<EntityId>,
 }

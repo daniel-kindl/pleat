@@ -22,6 +22,7 @@ use pleat_plugins::{
     ImageFolder, Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
 };
 
+use super::shell::list_width;
 use super::{Editor, ShowPanel};
 use crate::theme::{color, named};
 
@@ -407,7 +408,11 @@ impl Editor {
         let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
         let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
             let text = self.layout.as_ref().map(|text| text.bounds.size.height);
-            let size = panel_size(window.viewport_size(), text);
+            let mut room = window.viewport_size();
+            if self.tools.read(cx).has_list {
+                room.width -= list_width(room.width);
+            }
+            let size = panel_size(room, text);
             let result = host.render_surface(&id, RenderReason::Open, size, &mut self.buffer);
             result.map(|()| id).map_err(|error| error.to_string())
         } else if let Some(diagnostic) = host.diagnostics()[known..].first() {
@@ -543,11 +548,11 @@ impl Editor {
 }
 
 /// The size of the panel for the plugin, in whole logical pixels: as wide as
-/// it is drawn, and as high as the text beside it, or as the window before
-/// the text is laid out.
-fn panel_size(viewport: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
-    let width = px(f32::from(WIDTH)).min(viewport.width * MOST_OF_WINDOW);
-    let height = text_height.unwrap_or(viewport.height);
+/// it is drawn in the room that the document list leaves, and as high as the
+/// text beside it, or as the window before the text is laid out.
+fn panel_size(room: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
+    let width = px(f32::from(WIDTH)).min(room.width * MOST_OF_WINDOW);
+    let height = text_height.unwrap_or(room.height);
     (whole(width), whole(height))
 }
 
