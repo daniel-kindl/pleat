@@ -629,6 +629,21 @@ Not in 12g: one document in two panes, which needs a buffer that two views share
 Verification: smoke cases on X11, Wayland and Windows; tests of the layout without a window; screenshots of both themes.
 Needs OK: none.
 
+#### 12h. Banners and dialogs (AC-022, R-011, the rest of AC-004)
+Depends on: 12g, `DESIGN.md`
+
+Pleat draws its dialogs itself: a dialog of the system on Windows would block the window, and the smoke driver runs in it. Today a confirmation holds only while its exact text is the status line. Each one becomes a state of its document instead, which an edit, `Esc`, another document or a save ends.
+
+- **12h1: a dialog for unsaved edits.** Today the close button of the window drops them without a word. Tests first, as smoke cases: `Ctrl+W`, the button of a tab and the close button of the window ask with Save, Don't save and Cancel; the keyboard starts on Save, `Tab` and the arrow keys go around the three, `Enter` chooses and `Esc` cancels; keys and clicks do not reach the text behind it. Save closes only what was saved: after a conflict, a text that the encoding cannot hold, a write error or a Save As that the user cancels, the tab stays and says why. A window with several edited documents asks for each of them in turn and shows it; one Cancel keeps the window with all tabs that are left. Whatever shows another document, such as a second launch of its file, cancels the dialog and never answers it. An end of the process from outside, as when the user signs out, asks nothing and keeps the edits for the next start, as today. Work: the dialog as a part of the window; a step of the driver that takes the way of the close button, not the one that removes the window.
+- **12h2: banners of a document.** Tests first: a conflict has Compare, Reload, Save as and Overwrite; a file that changed under a clean document, when `files.reload` asks, has Reload and Compare; a deleted file has Save and Save as; a failed save has its reason, Try again and Save as; a text that the encoding cannot hold has Save as UTF-8; edits of an earlier session have Recover and Discard. Reload over edits asks in a dialog. The banner stands between the tabs and the text of its own document, also in a pane without the focus: a press on its button acts on that document, whatever had the focus. The keyboard reaches the choices through the same commands as today, and the banner names their shortcuts. The panel of a plugin learns its true height. Work: every smoke case that reads such a message in the status line reads it in the banner; no expectation goes away.
+- **12h3: plugins that are off.** Tests first: the offer of safe mode is a banner over all panes, with its two answers; a plugin that Pleat disabled is named in a banner with Enable, and has the command `Enable <plugin>` in the palette, since Pleat has no window for settings (R-022 says "in settings"). An enabled plugin starts with no failures counted, in all windows without a restart, and stays enabled after one; if `data/quarantine.toml` cannot be written, the plugin runs and the banner says that it is off again after a restart.
+
+What is wrong with the configuration, a theme, the shortcuts or the files of the plugins stays in the status line: it asks for no answer.
+
+Not in 12h: a list of all problems, a history of messages, "Save all".
+Verification: smoke cases on X11, Wayland and Windows; tests of the order of the questions without a window; screenshots of both themes.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
