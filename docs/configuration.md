@@ -37,3 +37,13 @@ Pleat reads the file when it starts. A change needs a restart.
 | `files.reload` | `"auto"` or `"prompt"` | `"auto"` | When another program changes the file of a document without edits: show the new text at once, or offer to. |
 | `editor.undo_budget` | whole number of MB, 1 to 4096 | `64` | The most memory for the undo history of one document. The oldest changes go first. |
 | `recovery.cap` | whole number of MB, 1 to 65536 | `256` | The most disk space for the checkpoints of unsaved edits. |
+| `trust.policy` | `"digest"` or `"signed"` | `"digest"` | What makes a plugin trusted: the SHA-256 in its table, or a signature of a publisher. |
+| `trust.publishers` | list of public keys of minisign | `[]` | The publishers whose signature counts with the policy `"signed"`. |
+| `plugins."<id>".mode` | `"disabled"`, `"eager"` or `"lazy"` | `"lazy"` | When it starts: never, with each window, or when something needs it. |
+| `plugins."<id>".digest` | SHA-256, 64 hexadecimal digits | none | The file that you installed. A file with another SHA-256 does not run. It proves that the file did not change, not who made it. |
+| `plugins."<id>".native_trusted` | `true` or `false` | `false` | Let a native plugin with this `digest` run. Its code can do all that Pleat can. A WASM plugin does not need it. |
+| `plugins."<id>".grants` | list of capabilities | `[]` | What it may do, of the capabilities that it asks for. |
+| `plugins."<id>".limits.memory` | whole number of MB, 1 to 4096 | `64` | The memory of a WASM plugin. |
+| `plugins."<id>".limits.table_elements` | whole number of elements, 1 to 1000000 | `4096` | The elements of all tables of a WASM plugin. |
+| `plugins."<id>".limits.fuel` | whole number of units, 1 to 1000000000 | `10000000` | The work of one call of a WASM plugin: about one unit for each instruction. |
+| `plugins."<id>".limits.message` | whole number of MB, 1 to 64 | `1` | One message between Pleat and the plugin. |

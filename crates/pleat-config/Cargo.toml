@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+pleat-plugins = { path = "../pleat-plugins", version = "0.0.0" }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse"] }
 
 [lints]

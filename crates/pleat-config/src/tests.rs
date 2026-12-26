@@ -256,13 +256,21 @@ fn a_wrong_value_of_a_plugin_has_its_line() {
     let memory = "a whole number of MB from 1 to 4096";
     let capabilities = "a list of capabilities";
     for (line, key, expected) in [
-        ("mode = \"on\"", "mode", "`\"disabled\"`, `\"eager\"` or `\"lazy\"`"),
+        (
+            "mode = \"on\"",
+            "mode",
+            "`\"disabled\"`, `\"eager\"` or `\"lazy\"`",
+        ),
         ("digest = \"12\"", "digest", digest),
         ("digest = 12", "digest", digest),
         ("native_trusted = 1", "native_trusted", "`true` or `false`"),
         ("grants = \"ui.render\"", "grants", capabilities),
         ("grants = [1]", "grants", capabilities),
-        ("grants = [\"ui\"]", "grants", "a list of capabilities: there is no \"ui\""),
+        (
+            "grants = [\"ui\"]",
+            "grants",
+            "a list of capabilities: there is no \"ui\"",
+        ),
         ("limits.memory = 4097", "limits.memory", memory),
         ("limits = 1", "limits", "a table"),
     ] {
@@ -274,11 +282,14 @@ fn a_wrong_value_of_a_plugin_has_its_line() {
     assert_eq!(errors("trust.publishers = [\"a\"]"), [(1, publishers)]);
     let policy = "`trust.policy` is not `\"digest\"` or `\"signed\"`".to_owned();
     assert_eq!(errors("trust.policy = \"none\""), [(1, policy)]);
-    assert_eq!(errors("plugins = 1"), [(1, "`plugins` is not a table".to_owned())]);
+    assert_eq!(
+        errors("plugins = 1"),
+        [(1, "`plugins` is not a table".to_owned())]
+    );
     let table = "`plugins.a` is not a table".to_owned();
     assert_eq!(errors("[plugins]\na = 1"), [(2, table)]);
     let read = read(b"[plugins.a]\nmod = 1\n");
-    let warnings = read.map(|read| read.warnings).unwrap_or_default();
+    let warnings = read.map_or_default(|read| read.warnings);
     let warnings: Vec<_> = warnings.iter().map(Problem::to_string).collect();
     assert_eq!(warnings, ["line 2: unknown key `plugins.a.mod`"]);
 }
@@ -286,7 +297,9 @@ fn a_wrong_value_of_a_plugin_has_its_line() {
 fn rows<T>(prefix: &str, keys: &[Key<T>]) -> Vec<String> {
     let row = |key: &Key<T>| {
         let (name, values, meaning) = (key.name, key.values, key.meaning);
-        let default = key.default.map_or("none".to_owned(), |text| format!("`{text}`"));
+        let default = key
+            .default
+            .map_or("none".to_owned(), |text| format!("`{text}`"));
         format!("| `{prefix}{name}` | {values} | {default} | {meaning} |")
     };
     keys.iter().map(row).collect()
@@ -331,7 +344,10 @@ fn each_default_changes_nothing() {
         flags.extend(key.default.map(|text| format!("{}={text}", key.name)));
     }
     for key in PLUGIN_KEYS {
-        flags.extend(key.default.map(|text| format!("plugins.a.{}={text}", key.name)));
+        flags.extend(
+            key.default
+                .map(|text| format!("plugins.a.{}={text}", key.name)),
+        );
     }
     for flag in flags {
         assert_eq!(settings.set(&flag), Ok(None), "{flag}");
