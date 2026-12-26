@@ -481,6 +481,9 @@ Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-
 
 ##### 11f4. A plugin keeps workspaces
 The point `workspace_provider` and the invocation `workspace`: list, open and save, bad identifiers and paths, and no access through a root. The host gives the shell the roots as text, and a test shows that it touches neither the file system nor the network for them.
+Tests first: a provider is registered as written, and needs both capabilities; it receives each action as the document says; each broken rule of an answer is refused with its status and undoes what the call did; the host refuses its own bad input before the plugin runs; the rules of a path for both systems; roots come back as they were written, whatever is there; a root changes no grant. A plugin of the SDK keeps a workspace, as WASM and as native.
+Work: the point `workspace_provider`; the invocation `workspace`; `PluginHost::{workspace_providers, list_workspaces, open_workspace, save_workspace}`; the SDK.
+Not in 11f4: asking the user about a root and remembering the answer (12); keeping workspaces when Pleat closes, which needs a request for storage (before 13).
 
 ## Phase D: shell and bundled plugins (detail after increment 5)
 

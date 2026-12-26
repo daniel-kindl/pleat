@@ -5,7 +5,8 @@
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan,
     Host, ImageFolder, Level, Mode, Node, Plugin, Range, Render, Renderer, Replacement,
-    ServiceCall, Status, Theme, Transform, View, plugin,
+    ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction, WorkspaceAnswer,
+    WorkspaceCall, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -19,6 +20,8 @@ const OTHER: &str = "example.aaaaa.echo";
 struct Points {
     /// The surface that shows what the plugin received last.
     log: u64,
+    /// The workspace `kept`: its title and roots.
+    kept: Option<(String, Vec<String>)>,
 }
 
 impl Plugin for Points {
@@ -48,6 +51,7 @@ impl Plugin for Points {
             tokens: &[("text", "#e8e6e3"), ("example.points.own", "#3A4a5e80")],
         };
         host.register_theme("example.points.dusk", &theme)?;
+        host.register_workspace_provider("example.points.spaces", "Spaces")?;
         let panel = View {
             title: "Panel",
             styles: &["text", "code"],
@@ -62,7 +66,7 @@ impl Plugin for Points {
         let log = host.register_surface("example.points.log", &log)?;
         host.register_service("example.points.echo", "1.2.0")?;
         host.subscribe("example.upper.said")?;
-        Ok(Self { log })
+        Ok(Self { log, kept: None })
     }
 
     /// Calls the other plugin's service and puts what it answers in front of
@@ -158,6 +162,35 @@ impl Plugin for Points {
                 r#"{{"service":"{}","method":"{method}","params":{},"caller":"{}"}}"#,
                 call.service, call.params, call.caller
             )),
+        }
+    }
+
+    /// Keeps one workspace, until the plugin ends.
+    fn workspace(&mut self, _: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {
+        let missing = || Error::new(Status::NotFound, format!("{call:?}"));
+        match &call.action {
+            WorkspaceAction::List => {
+                let kept = self.kept.iter().map(|(title, _)| Workspace {
+                    id: "kept".to_owned(),
+                    title: title.clone(),
+                });
+                Ok(WorkspaceAnswer::List(kept.collect()))
+            }
+            WorkspaceAction::Open { workspace } if workspace == "kept" => {
+                let (title, roots) = self.kept.clone().ok_or_else(missing)?;
+                Ok(WorkspaceAnswer::Opened { title, roots })
+            }
+            WorkspaceAction::Save {
+                workspace: None,
+                title,
+                roots,
+            } => {
+                self.kept = Some((title.clone(), roots.clone()));
+                Ok(WorkspaceAnswer::Saved {
+                    workspace: "kept".to_owned(),
+                })
+            }
+            _ => Err(missing()),
         }
     }
 

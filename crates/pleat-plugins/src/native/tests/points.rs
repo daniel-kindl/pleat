@@ -11,7 +11,7 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile,
     PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Status, SurfaceKind,
-    Theme, Transform, Trigger, ViewMode,
+    Theme, Transform, Trigger, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -19,6 +19,7 @@ const POINTS: &str = "example.points";
 const COMMAND: &str = "example.points.run";
 const SERVICE: &str = "example.points.echo";
 const PANEL: &str = "example.points.panel";
+const SPACES: &str = "example.points.spaces";
 const LOG: &str = "example.points.log";
 
 /// The plugin, as a WASM module and as a native library.
@@ -58,6 +59,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         transforms(&mut host(file.clone(), &[]), kind);
         renders(&mut host(file.clone(), &[]), kind);
         shows_a_view(&mut host(file.clone(), &[]), kind);
+        keeps_a_workspace(&mut host(file.clone(), &[]), kind);
         provides_a_service(file.clone(), kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file, kind);
@@ -117,6 +119,11 @@ fn registers(host: &mut PluginHost, kind: &str) {
         ],
     };
     assert_eq!(host.themes(), [&theme], "{kind}");
+    let provider = WorkspaceProvider {
+        id: SPACES.to_owned(),
+        title: "Spaces".to_owned(),
+    };
+    assert_eq!(host.workspace_providers(), [&provider], "{kind}");
     let surfaces = host.surfaces();
     let surfaces: Vec<_> = surfaces
         .iter()
@@ -241,6 +248,41 @@ fn shows_a_view(host: &mut PluginHost, kind: &str) {
     let text = "Open 320x200 RenderView { renderer: \"example.points.view\", mode: Split, \
                 language: \"rust\" }";
     assert_eq!(shown, Some((Some(0), text)), "{kind}");
+}
+
+/// It gets back what it was given, and the plugin sees each part of a call.
+fn keeps_a_workspace(host: &mut PluginHost, kind: &str) {
+    let buffer = &mut abc();
+    assert_eq!(
+        host.list_workspaces(SPACES, buffer),
+        Ok(Vec::new()),
+        "{kind}"
+    );
+    let roots = if cfg!(windows) {
+        ["C:\\a \u{e9}", "\\\\server\\share"]
+    } else {
+        ["/a \u{e9}", "/\"b\"\\,]"]
+    };
+    let title = "My \"work\"\n";
+    let paths = roots.map(std::path::PathBuf::from);
+    let saved = host.save_workspace(SPACES, None, title, &paths, buffer);
+    assert_eq!(saved, Ok("kept".to_owned()), "{kind}");
+    let kept = Workspace {
+        id: "kept".to_owned(),
+        title: title.to_owned(),
+    };
+    let listed = host.list_workspaces(SPACES, buffer);
+    assert_eq!(listed, Ok(vec![kept]), "{kind}");
+    let content = WorkspaceContent {
+        title: title.to_owned(),
+        roots: roots.map(str::to_owned).to_vec(),
+    };
+    let opened = host.open_workspace(SPACES, "kept", buffer);
+    assert_eq!(opened, Ok(content), "{kind}");
+    let result = host.save_workspace(SPACES, Some("other"), "t", &[], buffer);
+    let call = "WorkspaceCall { provider: \"example.points.spaces\", action: Save { \
+                workspace: Some(\"other\"), title: \"t\", roots: [] } }";
+    assert_eq!(result, Err(failed(Status::NotFound, call)), "{kind}");
 }
 
 /// A caller in WAT: the answer, and an error with its message.
