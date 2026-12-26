@@ -4,31 +4,32 @@
 use gpui::{App, Context, Window};
 use pleat_config::Settings;
 use pleat_kernel::Buffer;
-use pleat_plugins::{Diagnostic, PluginHost, Problem};
+use pleat_plugins::{Diagnostic, PluginError, PluginHost, Problem};
 
 use super::plugin_folder::{self, Installed};
-use super::{Editor, Plugins, RunPlugin, quarantine};
+use super::{Editor, Plugins, quarantine};
 use crate::config::{Config, more};
 
-/// The command that F5 runs, until the palette has them all (plan increment
-/// 12d).
-const SAMPLE_COMMAND: &str = "example.upper.run";
-
 impl Editor {
-    /// Runs the sample plugin on the selection. Without a selection, or when
-    /// the plugin fails, the text stays as it is and the status line says
-    /// why.
-    pub(super) fn run_plugin(
+    /// Runs the command `id` of a plugin. When it fails, the status line says
+    /// why, and it has changed nothing.
+    pub fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_in_host(id, PluginHost::run_command, window, cx);
+    }
+
+    /// Runs the text transform `id` of a plugin on the selection, likewise.
+    pub(super) fn run_transform(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_in_host(id, PluginHost::run_transform, window, cx);
+    }
+
+    fn run_in_host(
         &mut self,
-        _: &RunPlugin,
+        id: &str,
+        run: fn(&mut PluginHost, &str, &mut Buffer) -> Result<(), PluginError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.refuse_read_only(cx) {
-            return;
-        }
-        if self.buffer.selection().is_empty() {
-            self.report("Select text to run the plugin".to_owned(), cx);
             return;
         }
         let Some(mut host) = self.plugin_host("The plugin did not run", window, cx) else {
@@ -36,16 +37,16 @@ impl Editor {
         };
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
-        let result = host.run_command(SAMPLE_COMMAND, &mut self.buffer);
+        let result = run(&mut host, id, &mut self.buffer);
         self.plugins = Some(host);
         let said = result.as_ref().err().map(ToString::to_string);
         let said = said.unwrap_or_default();
         let failure = self.after_plugins(known, revision, &said, window, cx);
-        if result.is_ok() {
-            self.text_changed(window, cx);
-            self.status = "Ran the sample plugin".into();
-        } else {
-            self.report(format!("The sample plugin failed: {said}{failure}"), cx);
+        if result.is_err() {
+            self.report(format!("{id} failed: {said}{failure}"), cx);
+        } else if !failure.is_empty() {
+            // An event after the command.
+            self.report(format!("A plugin failed{failure}"), cx);
         }
     }
 
@@ -171,6 +172,7 @@ impl Editor {
             self.text_changed(window, cx);
         }
         self.sync_panel(window, cx);
+        self.sync_palette(cx);
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| {

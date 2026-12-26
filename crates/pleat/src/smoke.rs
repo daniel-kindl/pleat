@@ -285,6 +285,10 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::WaitForOtherStatus(_)
         | Step::TypeOther(_)
         | Step::SaveAs(_)
+        | Step::Run(_)
+        | Step::ExpectPalette(_)
+        | Step::ExpectPaletteNot(_)
+        | Step::ExpectNoPalette
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
         }
@@ -295,6 +299,32 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+/// Checks what the palette lists, or that it is closed.
+fn expect_palette(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
+    let palette = run.editor.read(cx).palette();
+    let Some((titles, selected)) = palette.map(|palette| palette.read(cx).listed()) else {
+        return match step {
+            Step::ExpectNoPalette => Ok(()),
+            _ => Err("the palette is closed".to_owned()),
+        };
+    };
+    let passed = match step {
+        Step::ExpectPalette(expected) if expected.contains(" | ") => {
+            titles.join(" | ") == *expected
+        }
+        Step::ExpectPalette(expected) => titles.get(selected) == Some(expected),
+        Step::ExpectPaletteNot(text) => !titles.iter().any(|title| title.contains(text.as_str())),
+        _ => false,
+    };
+    if passed {
+        Ok(())
+    } else {
+        Err(format!(
+            "the palette lists {titles:?} and line {selected} is selected"
+        ))
+    }
 }
 
 /// Checks what the last frame painted of a plugin's panel: one text of it, or
@@ -567,6 +597,12 @@ fn perform_window_step(
                 });
             })
             .map_err(|error| format!("cannot type in the other window: {error:#}"))?,
+        Step::Run(command) => run
+            .editor
+            .update(cx, |editor, cx| editor.run_command(command, window, cx)),
+        Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
+            expect_palette(run, step, cx)?;
+        }
         Step::SaveAs(path) => run.editor.update(cx, |editor, cx| {
             let path = beside(editor, path);
             editor.save_as_path(path, window, cx);

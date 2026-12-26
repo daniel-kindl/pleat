@@ -1,9 +1,9 @@
-# F5 with a sample plugin that is not the one whose SHA-256 is recorded (plan
+# The command of a sample plugin that is not the one whose SHA-256 is recorded (plan
 # increment 9c, R-025): it does not load, and the window says why.
 # scripts/smoke.sh changes the plugin next to a copy of the program.
 
 key shift-end
-key f5
+run example.upper.run
 expect-status example.upper: the plugin does not load: the file is not the one that was installed: its SHA-256 differs
 expect-start abc
 expect-unmodified

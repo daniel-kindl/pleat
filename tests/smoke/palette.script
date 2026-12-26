@@ -1,0 +1,81 @@
+# The palette with real keys (plan increment 12d1, R-030). scripts/smoke.sh
+# installs the sample plugin, which starts with its command, and the plugin
+# `pictures`, which starts with the window and has a text transform. At the
+# signals, it revokes a grant and then disables the sample plugin.
+
+key shift-end
+key ctrl-shift-p
+expect-palette Undo
+# The command starts the plugin, and the text has the focus and the selection.
+type UPPER sel
+expect-palette Upper case selection
+key enter
+expect-no-palette
+expect-start ABC
+expect-selection 0 3
+key ctrl-z
+expect-start abc
+# A transform is one undo step.
+key ctrl-shift-p
+type reverse
+key enter
+expect-start cba
+key ctrl-z
+expect-start abc
+expect-selection 0 3
+# The arrows select, and stop at the ends.
+key ctrl-shift-p
+type xselect
+key home
+key delete
+key end
+expect-palette Select all | Upper case selection | Reverse selection
+key up
+expect-palette Select all
+key down
+expect-palette Upper case selection
+key down
+key down
+expect-palette Reverse selection
+key backspace
+expect-palette Select all
+# Escape changes nothing, and neither does a key for the text.
+key ctrl-shift-p
+expect-no-palette
+key ctrl-shift-p
+type nothing has this
+key enter
+expect-palette-not a
+key escape
+expect-no-palette
+expect-start abc
+expect-selection 0 3
+# A command that fails says so.
+signal revoked
+wait 1000
+key ctrl-shift-p
+type upper
+key enter
+expect-status example.upper.run failed: the plugin returned error -8: configuration does not grant `document.edit`
+expect-start abc
+# A plugin that stops leaves the open palette.
+key ctrl-shift-p
+type selection
+expect-palette Upper case selection | Reverse selection
+key down
+signal disabled
+wait 1000
+# The same command is still selected.
+expect-palette Reverse selection
+expect-palette-not Upper
+key escape
+# The own commands: the caret goes to the end of the selection, then Save.
+key left
+type X
+expect-start Xabc
+key ctrl-shift-p
+type save
+key enter
+expect-status Saved
+expect-unmodified
+close

@@ -17,7 +17,7 @@ commit
 key shift-right
 key ctrl-x
 expect-unmodified
-key f5
+run example.upper.run
 expect-unmodified
 key f4
 expect-status Read-only

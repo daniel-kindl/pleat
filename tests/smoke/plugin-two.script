@@ -1,7 +1,7 @@
 # Two plugins of one folder run in one window (plan increment 12b).
 
 key shift-end
-key f5
+run example.upper.run
 expect-start ABC
 key f4
 expect-panel Lines

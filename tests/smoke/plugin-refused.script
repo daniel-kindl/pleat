@@ -1,9 +1,9 @@
-# F5 with a sample plugin for another plugin API (plan increment 9a, R-015,
+# The command of a sample plugin for another plugin API (plan increment 9a, R-015,
 # R-020): Pleat refuses it from its manifest and says why. scripts/smoke.sh
 # puts that plugin next to a copy of the program.
 
 key shift-end
-key f5
+run example.upper.run
 expect-status uppercase.wasm: the plugin was refused: it needs plugin API 0.9, but this Pleat has 0.2
 expect-start abc
 expect-unmodified

@@ -35,7 +35,7 @@ and Windows:
 | Ctrl+O | Open a file through the platform's open dialog |
 | Ctrl+S | Save; without a file name, as Ctrl+Shift+S |
 | Ctrl+Shift+S | Save as, through the platform's save dialog |
-| F5 | Run the sample plugin on the selection (item 10) |
+| Ctrl+Shift+P | The palette: all commands, also those of plugins. Type to narrow the list, Up and Down select, Enter runs, Esc closes |
 | F6 | Reopen the file with the next encoding (UTF-8, UTF-16LE, UTF-16BE, Windows-1252, Shift_JIS, GB18030, EUC-KR); refused with unsaved edits |
 | F7, Shift+F7 | After two failed starts, when Pleat offers safe mode: keep plugins off, or turn them on |
 | F8 | After a save the file's encoding cannot represent: save there as UTF-8 without a BOM. Does nothing once another message replaced the offer |
@@ -322,29 +322,28 @@ audit is not part of this checklist; it belongs to AC-001 (increment 15).
 
 The sample plugin (`crates/pleat-plugins/samples/uppercase.wat`) turns the
 ASCII letters `a`–`z` of its input into `A`–`Z` and keeps every other byte.
-F5 runs it on the selection. Compile it with
+`Upper case selection` in the palette (Ctrl+Shift+P) runs it on the selection. Compile it with
 `cargo run -p pleat-plugins --example sample-wasm -- target/release/uppercase.wasm`
 and install it as "Run it" in [plugin-guide.md](plugin-guide.md) says. The smoke
 suite covers the same sample as a native library (plan increment 9d).
 Run on Bazzite in 4c, and everywhere in increment 5.
 
 Steps:
-1. In a fresh `ascii.txt`, type `abc`, select it, and press F5.
+1. In a fresh `ascii.txt`, type `abc`, select it, and run the command.
 2. Undo.
-3. Press End, so nothing is selected (undo restores the selection), and press
-   F5.
+3. Press End, so nothing is selected (undo restores the selection), and run the
+   command.
 4. Open `unicode.txt`, click on line 3 (`abc مرحبا def`), press Home, then
-   Shift+End, and press F5.
-5. Move `uppercase.wasm` out of `plugins`, restart the prototype, select text and press
-   F5. Put it back.
+   Shift+End, and run the command.
+5. Move `uppercase.wasm` out of `plugins`, restart the prototype and open the palette. Put
+   it back.
 
 Required:
 - Step 1 turns the selection into `ABC`; undo restores `abc`.
-- Step 3 leaves the text and the caret as they are; the status line says
-  `Select text to run the plugin`.
+- Step 3 leaves the text and the caret as they are.
 - Step 4 gives `ABC مرحبا DEF`: the Arabic word is unchanged and still drawn
   right to left.
-- Step 5 leaves the text as it is; the status line names the missing file.
+- Step 5 leaves the text as it is; the palette does not list the command.
 - No step crashes, hangs or leaves a partial edit.
 
 ## Run record

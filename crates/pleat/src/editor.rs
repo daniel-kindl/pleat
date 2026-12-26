@@ -7,10 +7,12 @@
 //! visible lines and keeps the scroll position.
 
 mod autosave;
+mod commands;
 mod document;
 mod external;
 mod files;
 mod input;
+mod palette;
 mod panel;
 mod plugin_folder;
 mod plugin_host;
@@ -25,9 +27,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, SharedString, Size, Subscription, Window, actions, div, prelude::*, px, rgb,
+    App, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    SharedString, Size, Subscription, Window, actions, div, prelude::*, px, rgb,
 };
 use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
@@ -38,9 +40,11 @@ use crate::save_target::SaveTarget;
 use autosave::AutosaveState;
 use document::{format_name, read_only_warning};
 use external::External;
+use palette::Palette;
 use panel::Panel;
 use text::{Layout, TextElement, floor_to_line, line_to_f32};
 
+pub use commands::bind_keys;
 pub use document::{Document, load, read_file};
 pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
@@ -89,65 +93,13 @@ actions!(
         Copy,
         Cut,
         Paste,
-        RunPlugin,
+        ShowPalette,
         ShowPanel,
         KeepPluginsOff,
         TurnPluginsOn,
         Close,
     ]
 );
-
-/// The key bindings of the prototype (Linux and Windows).
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, None),
-        KeyBinding::new("delete", Delete, None),
-        KeyBinding::new("left", Left, None),
-        KeyBinding::new("right", Right, None),
-        KeyBinding::new("shift-left", SelectLeft, None),
-        KeyBinding::new("shift-right", SelectRight, None),
-        KeyBinding::new("home", Home, None),
-        KeyBinding::new("end", End, None),
-        KeyBinding::new("shift-home", SelectHome, None),
-        KeyBinding::new("shift-end", SelectEnd, None),
-        KeyBinding::new("ctrl-left", WordLeft, None),
-        KeyBinding::new("ctrl-right", WordRight, None),
-        KeyBinding::new("ctrl-shift-left", SelectWordLeft, None),
-        KeyBinding::new("ctrl-shift-right", SelectWordRight, None),
-        KeyBinding::new("up", Up, None),
-        KeyBinding::new("down", Down, None),
-        KeyBinding::new("shift-up", SelectUp, None),
-        KeyBinding::new("shift-down", SelectDown, None),
-        KeyBinding::new("pageup", PageUp, None),
-        KeyBinding::new("pagedown", PageDown, None),
-        KeyBinding::new("shift-pageup", SelectPageUp, None),
-        KeyBinding::new("shift-pagedown", SelectPageDown, None),
-        KeyBinding::new("ctrl-a", SelectAll, None),
-        KeyBinding::new("enter", Newline, None),
-        KeyBinding::new("ctrl-z", Undo, None),
-        KeyBinding::new("ctrl-shift-z", Redo, None),
-        KeyBinding::new("ctrl-y", Redo, None),
-        KeyBinding::new("ctrl-s", Save, None),
-        KeyBinding::new("ctrl-shift-s", SaveAs, None),
-        KeyBinding::new("f6", ReopenWithNextEncoding, None),
-        KeyBinding::new("f8", SaveAsUtf8, None),
-        KeyBinding::new("escape", Dismiss, None),
-        KeyBinding::new("f9", Recover, None),
-        KeyBinding::new("shift-f9", DiscardRecovery, None),
-        KeyBinding::new("alt-r", ReloadFromDisk, None),
-        KeyBinding::new("alt-o", Overwrite, None),
-        KeyBinding::new("alt-c", CompareWithDisk, None),
-        KeyBinding::new("ctrl-o", Open, None),
-        KeyBinding::new("ctrl-c", Copy, None),
-        KeyBinding::new("ctrl-x", Cut, None),
-        KeyBinding::new("ctrl-v", Paste, None),
-        KeyBinding::new("f4", ShowPanel, None),
-        KeyBinding::new("f5", RunPlugin, None),
-        KeyBinding::new("f7", KeepPluginsOff, None),
-        KeyBinding::new("shift-f7", TurnPluginsOn, None),
-        KeyBinding::new("ctrl-w", Close, None),
-    ]);
-}
 
 /// The platform clipboard as the kernel's clipboard port.
 struct AppClipboard<'a>(&'a mut App);
@@ -201,6 +153,8 @@ pub struct Editor {
     plugin_notice: Option<String>,
     /// The panel of a plugin beside the text, while it is open.
     panel: Option<Entity<Panel>>,
+    /// The list of all commands, while it is open.
+    palette: Option<Entity<Palette>>,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
@@ -264,6 +218,7 @@ impl Editor {
             plugins: None,
             plugin_notice: None,
             panel: None,
+            palette: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
@@ -679,6 +634,7 @@ impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(0x00ff_ffff))
@@ -701,6 +657,7 @@ impl Render for Editor {
                     .text_size(px(13.))
                     .child(self.status_line(cx)),
             )
+            .children(self.palette.clone())
     }
 }
 
@@ -740,7 +697,7 @@ impl Editor {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::run_plugin))
+            .on_action(cx.listener(Self::show_palette))
             .on_action(cx.listener(Self::show_panel))
             .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
             .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
