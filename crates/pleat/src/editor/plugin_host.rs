@@ -2,6 +2,7 @@
 //! 4c and 12b).
 
 use gpui::{App, Context, Window};
+use pleat_config::Settings;
 use pleat_kernel::Buffer;
 use pleat_plugins::{Diagnostic, PluginHost, Problem};
 
@@ -111,6 +112,37 @@ impl Editor {
         let state = self.after_plugins(known, revision, said.as_deref().unwrap_or(""), window, cx);
         self.plugin_notice = said.map(|said| said + &state);
         cx.notify();
+    }
+
+    /// Follows a changed configuration: grants hold from the next call, and a
+    /// disabled plugin stops. The rest waits for a restart.
+    pub(super) fn configure_plugins(
+        &mut self,
+        settings: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut host) = self.plugins.take() else {
+            return;
+        };
+        let known = host.diagnostics().len();
+        let revision = self.buffer.revision();
+        // As in `start_plugins`: no plugin knows a read-only text.
+        let mut other = Buffer::new();
+        let buffer = if self.read_only.is_some() {
+            &mut other
+        } else {
+            &mut self.buffer
+        };
+        host.configure(|id| settings.plugins.get(id), buffer);
+        for diagnostic in &host.diagnostics()[known..] {
+            eprintln!("pleat: {diagnostic}");
+        }
+        self.plugins = Some(host);
+        let failure = self.after_plugins(known, revision, "", window, cx);
+        if !failure.is_empty() {
+            self.report(format!("A plugin failed{failure}"), cx);
+        }
     }
 
     /// Follows a call of the host, which had `known` diagnostics before it,

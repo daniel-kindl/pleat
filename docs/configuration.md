@@ -31,7 +31,7 @@ For a plugin without a table, the window shows the identifier and the SHA-256 th
 
 With `trust.policy = "signed"`, the file needs a signature of one of `trust.publishers`, made with [minisign](https://jedisct1.github.io/minisign/), next to it: `<file>.minisig`. A native plugin also needs its `digest` and `native_trusted = true`.
 
-Copy a plugin and change its table while Pleat is closed.
+Copy a plugin into the folder while Pleat is closed.
 
 ## Mistakes in the file
 
@@ -40,7 +40,15 @@ Copy a plugin and change its table while Pleat is closed.
 
 A wrong value in a flag ends the start with a message.
 
-Pleat reads the file when it starts. A change needs a restart.
+## A change while Pleat runs
+
+Pleat reads the file again when you save it, and what you changed applies within a second. When the file has a mistake or is gone, the settings before it go on holding, and the window says what is wrong.
+
+These wait for the next start, and the window names them:
+
+- `recovery.cap`, `trust.policy` and `trust.publishers`.
+- A plugin that is new or enabled again.
+- Each key of a plugin but `grants`. The mode `"disabled"` applies at once too: the plugin stops, and so it does when its table is gone.
 
 ## Keys
 

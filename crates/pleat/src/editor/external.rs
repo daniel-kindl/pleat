@@ -95,6 +95,11 @@ impl External {
             ..Self::default()
         }
     }
+
+    /// From the next change of the file on.
+    pub fn set_reload(&mut self, reload: Reload) {
+        self.prompt = reload == Reload::Prompt;
+    }
 }
 
 impl Editor {

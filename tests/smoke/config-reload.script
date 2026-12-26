@@ -1,0 +1,42 @@
+# A saved pleat.toml applies while Pleat runs (plan increment 12c1, R-026,
+# R-027): scripts/smoke.sh writes the file at each signal. A broken or missing
+# one changes nothing. The autosave that waits for an hour comes at once.
+
+type mine 
+expect-modified
+wait 1000
+expect-modified
+signal prompt and autosave
+wait 1000
+expect-status Autosaved
+expect-start mine original
+write-file theirs
+wait-for-status changed on disk: Alt+R reload
+expect-start mine original
+signal broken
+wait 1000
+expect-status config-reload.toml, line 2: `files.autosave` is not `true` or `false`; the settings before it hold
+key alt-r
+expect-start theirs
+write-file more
+wait-for-status changed on disk: Alt+R reload
+expect-status line 2: `files.autosave`
+signal gone
+wait 1000
+expect-status config-reload.toml, cannot read it
+key alt-r
+expect-start more
+signal good
+wait 1000
+expect-status-not config-reload.toml
+expect-status-not Restart
+write-file last
+wait-for-status it changed on disk
+expect-start last
+signal another window
+wait-for-windows 2
+signal cap
+wait 1000
+expect-status Restart Pleat to apply: recovery.cap
+wait-for-other-status Restart Pleat to apply: recovery.cap
+close

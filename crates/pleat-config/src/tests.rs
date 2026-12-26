@@ -298,6 +298,79 @@ fn a_wrong_value_of_a_plugin_has_its_line() {
     assert_eq!(warnings, ["line 2: unknown key `plugins.a.mod`"]);
 }
 
+/// What holds after `old` was replaced by `new`, and what waits.
+fn reloaded(old: &str, new: &str) -> (Settings, Vec<String>) {
+    settings(old).reloaded(&settings(new))
+}
+
+#[test]
+fn a_change_applies_at_once_or_waits_for_a_restart() {
+    let new = "files = { autosave = true, autosave_delay = 1, reload = 'prompt' }\n\
+        editor.undo_budget = 1\n";
+    let (now, waiting) = reloaded("", new);
+    assert_eq!((now, waiting), (settings(new), Vec::new()));
+    let keys = format!("trust.policy = 'signed'\ntrust.publishers = ['{PUBLISHER}']\n");
+    let new = format!("{keys}recovery.cap = 1\nfiles.autosave = true");
+    let (now, waiting) = reloaded("", &new);
+    assert_eq!(now, settings("files.autosave = true"));
+    let expected = ["recovery.cap", "trust.policy", "trust.publishers"];
+    assert_eq!(waiting, expected);
+    // Back as it was: nothing waits.
+    assert_eq!(now.reloaded(&settings("")).1, Vec::<String>::new());
+}
+
+#[test]
+fn a_grant_applies_at_once_and_the_rest_of_a_plugin_waits() {
+    let old = "[plugins.a]\ngrants = ['ui.render', 'document.read']\n";
+    let (now, waiting) = reloaded(old, "[plugins.a]\ngrants = ['document.read']\n");
+    let expected = Grants::new(["document.read"]).unwrap_or_default();
+    assert_eq!(now.plugins["a"].grants, expected);
+    assert_eq!(waiting, Vec::<String>::new());
+    let digest = format!("digest = '{DIGEST}'");
+    for line in [
+        "mode = 'eager'",
+        &digest,
+        "native_trusted = true",
+        "limits.fuel = 1",
+    ] {
+        let (now, waiting) = reloaded(old, &format!("[plugins.a]\n{line}\n"));
+        // The grants went, and the rest is as it was.
+        assert_eq!(
+            now.plugins["a"],
+            settings("[plugins.a]").plugins["a"],
+            "{line}"
+        );
+        assert_eq!(waiting, ["plugins.a"], "{line}");
+    }
+}
+
+#[test]
+fn a_disabled_plugin_stops_at_once_and_starts_after_a_restart() {
+    let on = "[plugins.'a.b']\n[plugins.c]\n";
+    let off = "[plugins.'a.b']\nmode = 'disabled'\n[plugins.c]\n";
+    for new in [off, "[plugins.c]\n"] {
+        let (now, waiting) = reloaded(on, new);
+        assert_eq!(now.plugins["a.b"].mode, Mode::Disabled);
+        assert_eq!(now.plugins["c"].mode, Mode::Lazy);
+        assert_eq!(waiting, Vec::<String>::new());
+        // On again: this process has stopped it.
+        let (now, waiting) = now.reloaded(&settings(on));
+        assert_eq!(now.plugins["a.b"].mode, Mode::Disabled);
+        assert_eq!(waiting, ["plugins.\"a.b\""]);
+    }
+    // It stops with the grants of the new file.
+    let on = "[plugins.a]\ngrants = ['document.read', 'document.edit']\n";
+    let grants = "grants = ['document.read']";
+    let (now, _) = reloaded(on, &format!("[plugins.a]\nmode = 'disabled'\n{grants}\n"));
+    let expected = Grants::new(["document.read"]).unwrap_or_default();
+    assert_eq!(now.plugins["a"].grants, expected);
+    assert_eq!(reloaded(on, "").0.plugins["a"].grants, Grants::default());
+    // A new one waits too.
+    let (now, waiting) = reloaded("", "[plugins.c]\n");
+    assert_eq!(now.plugins["c"].mode, Mode::Disabled);
+    assert_eq!(waiting, ["plugins.c"]);
+}
+
 fn rows<T>(prefix: &str, keys: &[Key<T>]) -> Vec<String> {
     let row = |key: &Key<T>| {
         let (name, values, meaning) = (key.name, key.values, key.meaning);

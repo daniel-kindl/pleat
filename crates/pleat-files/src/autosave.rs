@@ -27,6 +27,12 @@ impl Autosave {
         }
     }
 
+    /// Turns autosave on with `delay`, or off without one. An edit that waits
+    /// goes on waiting, from its own time.
+    pub const fn set_delay(&mut self, delay: Option<Duration>) {
+        self.delay = delay;
+    }
+
     /// The text changed at `now`.
     pub const fn edited(&mut self, now: Instant) {
         self.last = Some(now);
@@ -56,6 +62,19 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{Autosave, DEFAULT_DELAY};
+
+    #[test]
+    fn a_new_delay_holds_for_the_edit_that_waits() {
+        let start = Instant::now();
+        let mut autosave = Autosave::default();
+        autosave.edited(start);
+        assert_eq!(autosave.deadline(), None);
+        let delay = Duration::from_secs(2);
+        autosave.set_delay(Some(delay));
+        assert_eq!(autosave.deadline(), Some(start + delay));
+        autosave.set_delay(None);
+        assert_eq!(autosave.deadline(), None);
+    }
 
     #[test]
     fn autosave_is_off_by_default() {

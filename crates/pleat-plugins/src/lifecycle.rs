@@ -1,6 +1,7 @@
 //! When a plugin starts, stops and starts anew (R-015, R-019, R-022).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use pleat_kernel::Buffer;
 
@@ -8,7 +9,7 @@ use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
     Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
-    Restart, Source, State, Trigger, Unavailable, native,
+    Restart, Settings, Source, State, Trigger, Unavailable, native,
 };
 
 impl PluginHost {
@@ -137,7 +138,7 @@ impl PluginHost {
             !stopped && self.quarantine.contains(&plugin.manifest.id)
         }) {
             self.report(index, Problem::Quarantined);
-            self.turn_off(index, &Unavailable::Quarantined);
+            self.turn_off(&[index], &Unavailable::Quarantined);
         }
     }
 
@@ -240,7 +241,7 @@ impl PluginHost {
     /// with everything it registered: its memory may be half changed, so it
     /// is not deactivated either. Only the plugins that require it stay. A
     /// new instance starts when the plugin is needed or in
-    /// [`settle`](Self::settle).
+    /// [`settle`](Self::settle), but not if it is to stop for good.
     pub(crate) fn drop_instance(&mut self, index: usize, transaction: &mut Transaction) {
         let plugin = &mut self.plugins[index];
         if let State::Active(active) = &mut plugin.state {
@@ -250,6 +251,10 @@ impl PluginHost {
             plugin.stopped_services = std::mem::take(&mut active.services);
             plugin.state = State::Ready(Source::Code(code));
             plugin.restart = Restart::Now;
+        }
+        if plugin.leaving {
+            plugin.state = State::Off;
+            plugin.restart = Restart::No;
         }
         self.drop_service_handles(index);
         self.leave_views(index);
@@ -263,35 +268,67 @@ impl PluginHost {
             .retain(|h| h.holder != index && h.provider != index);
     }
 
+    /// Follows what configuration says now (R-027). `settings` gives it for the
+    /// plugin with an identifier, and nothing for one that it does not change.
+    /// The grants hold from the next call; what a plugin registered with older
+    /// ones stays. A disabled plugin stops, as in [`disable`](Self::disable).
+    /// The rest holds only in a new host.
+    pub fn configure<'a>(
+        &mut self,
+        settings: impl Fn(&str) -> Option<&'a Settings>,
+        buffer: &mut Buffer,
+    ) {
+        let mut disabled = Vec::new();
+        // First all the grants: a plugin that stops may call another one.
+        for (index, plugin) in self.plugins.iter_mut().enumerate() {
+            if let Some(settings) = settings(&plugin.manifest.id) {
+                plugin.grants = Arc::new(settings.grants.clone());
+                if settings.mode == Mode::Disabled {
+                    disabled.push(index);
+                }
+            }
+        }
+        self.disable_all(&disabled, buffer);
+    }
+
     /// Stops the plugin `id`, if it is there, after the plugins that require
     /// it. Their commands are gone, and they do not start again in this
     /// host (R-027).
     pub fn disable(&mut self, id: &str, buffer: &mut Buffer) {
-        let found = |&&index: &&usize| self.plugins[index].manifest.id == id;
-        let Some(&disabled) = self.order.iter().find(found) else {
-            return;
-        };
-        if matches!(self.plugins[disabled].state, State::Off) {
+        let found = |plugin: &Plugin| plugin.manifest.id == id;
+        let disabled = self.plugins.iter().position(found);
+        self.disable_all(disabled.as_slice(), buffer);
+    }
+
+    /// Stops these plugins, and only then delivers what they published.
+    fn disable_all(&mut self, disabled: &[usize], buffer: &mut Buffer) {
+        let runs = |&index: &usize| !matches!(self.plugins[index].state, State::Off);
+        let disabled: Vec<_> = disabled.iter().copied().filter(runs).collect();
+        if disabled.is_empty() {
             return;
         }
-        self.turn_off(disabled, &Unavailable::Disabled);
+        self.turn_off(&disabled, &Unavailable::Disabled);
         // One that stopped may have called a service that failed too often.
         self.stop_quarantined();
         self.deliver_events(buffer);
     }
 
-    /// Stops a plugin after the ones that require it, and tells those why.
-    fn turn_off(&mut self, disabled: usize, why: &Unavailable) {
+    /// Stops plugins after the ones that require them, and tells those why.
+    fn turn_off(&mut self, disabled: &[usize], why: &Unavailable) {
         // Each plugin comes after the ones it requires.
-        let mut stopping = vec![disabled];
+        let mut stopping = Vec::new();
         for &index in &self.order {
             if matches!(self.plugins[index].state, State::Off) {
+                continue;
+            }
+            if disabled.contains(&index) {
+                stopping.push(index);
                 continue;
             }
             let requires = &self.requires[index];
             if let Some(&required) = requires.iter().find(|other| stopping.contains(other)) {
                 stopping.push(index);
-                let reason = if required == disabled {
+                let reason = if disabled.contains(&required) {
                     why.clone()
                 } else {
                     Unavailable::Blocked
@@ -303,6 +340,16 @@ impl PluginHost {
                         reason,
                     }),
                 });
+            }
+        }
+        // One that stops may call a service: that must not start any of these.
+        for &index in &stopping {
+            let plugin = &mut self.plugins[index];
+            plugin.leaving = true;
+            if plugin.is_waiting() {
+                plugin.state = State::Off;
+                plugin.restart = Restart::No;
+                self.drop_service_handles(index);
             }
         }
         for index in stopping.into_iter().rev() {

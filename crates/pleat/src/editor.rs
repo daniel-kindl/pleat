@@ -311,7 +311,18 @@ impl Editor {
         self.start_plugins(window, cx);
         // The user may turn them on later.
         let choice = cx.observe_global_in::<Plugins>(window, Self::start_plugins);
-        self.subscriptions = vec![blur, activation, focus_lost, choice];
+        let config = cx.observe_global_in::<Config>(window, Self::configure);
+        self.subscriptions = vec![blur, activation, focus_lost, choice, config];
+    }
+
+    /// Follows a changed configuration (R-027).
+    fn configure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Config::settings(cx);
+        self.buffer.set_undo_budget(settings.undo_budget);
+        self.external.set_reload(settings.reload);
+        self.configure_autosave(&settings, window, cx);
+        self.configure_plugins(&settings, window, cx);
+        cx.notify();
     }
 
     /// The document's name in messages: its file, or "untitled".
