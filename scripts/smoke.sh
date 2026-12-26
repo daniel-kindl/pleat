@@ -1261,7 +1261,7 @@ done
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"
 printf '2 lines\nxa\nb\n' >"$work/plugin-job-expected.txt"
-plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case plugin-job "$work/plugin-job.txt" "$work/plugin-job-expected.txt" "$here/../tests/smoke/plugin-job.script"
+mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case plugin-job "$work/plugin-job.txt" "$work/plugin-job-expected.txt" "$here/../tests/smoke/plugin-job.script"
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).
