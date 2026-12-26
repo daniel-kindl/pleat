@@ -1,0 +1,22 @@
+# With an undo budget of 1 MB, the deletion of 1.8 MB cannot be undone (R-010a,
+# R-026), also in the text that a reload put in place of the first one.
+
+key ctrl-a
+key delete
+key ctrl-z
+type X
+expect-start X
+expect-modified
+key ctrl-z
+key ctrl-s
+expect-status Saved
+write-file @LONG@
+wait-for-status Reloaded
+expect-start words
+key ctrl-a
+key delete
+key ctrl-z
+type Y
+expect-start Y
+key ctrl-s
+close

@@ -1,19 +1,19 @@
 # A recovery store with no room for a checkpoint (plan increment 8d, R-009,
-# AC-009): scripts/smoke.sh fills the 256 MB with what a crash left, which
+# AC-009): scripts/smoke.sh fills it with what a crash left, which
 # may not go. The warning names the document and stays; checkpoints resume
 # once the user discards those edits.
 
-expect-status storage-full-crashed.txt from an earlier session: F9 recover, Shift+F9 discard
+expect-status @NAME@-crashed.txt from an earlier session: F9 recover, Shift+F9 discard
 type mine 
-wait-for-status Warning: the recovery storage is full (256 MB); the latest edits of
-expect-status storage-full.txt are not protected
+wait-for-status Warning: the recovery storage is full (@CAP@ MB); the latest edits of
+expect-status @NAME@.txt are not protected
 expect-checkpoints 0
 key alt-o
 expect-status there is none
-expect-status storage-full.txt are not protected
+expect-status @NAME@.txt are not protected
 type more 
 wait 3000
-expect-status storage-full.txt are not protected
+expect-status @NAME@.txt are not protected
 expect-checkpoints 0
 expect-start mine more base
 key shift-f9

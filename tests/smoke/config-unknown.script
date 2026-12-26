@@ -1,0 +1,10 @@
+# A key that Pleat does not know gives a warning with its line, which stays,
+# and the other keys hold (R-026).
+
+expect-status config-unknown.toml, line 3: unknown key `files.autosav`
+write-file theirs
+wait-for-status changed on disk: Alt+R reload
+expect-status unknown key `files.autosav`
+key alt-r
+expect-start theirs
+close
