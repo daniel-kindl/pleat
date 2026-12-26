@@ -271,7 +271,8 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             steps.push(step);
             continue;
         }
-        if let Some(step) = number_step(command, argument) {
+        let step = number_step(command, argument).or_else(|| click_step(command, argument));
+        if let Some(step) = step {
             steps.push(step.map_err(error)?);
             continue;
         }
@@ -286,9 +287,6 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
                     .parse()
                     .map_err(|_| error(format!("scroll needs a line count, got {argument:?}")))?,
             ),
-            "click-tab" | "click-close" | "click-close-twice" => {
-                click_step(command, argument).map_err(error)?
-            }
             "expect-top-line" => {
                 Step::ExpectTopLine(argument.parse().map_err(|_| {
                     error(format!("expect-top-line needs a line, got {argument:?}"))
@@ -357,16 +355,16 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     Ok(steps)
 }
 
-/// A step that clicks something of a tab.
-fn click_step(command: &str, argument: &str) -> Result<Step, String> {
-    let index = argument
-        .parse()
-        .map_err(|_| format!("{command} needs an index, got {argument:?}"))?;
-    Ok(match command {
-        "click-tab" => Step::ClickTab(index),
-        "click-close-twice" => Step::ClickCloseTwice(index),
-        _ => Step::ClickClose(index),
-    })
+/// A step that clicks something of a tab, if `command` names one.
+fn click_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
+    let make = match command {
+        "click-tab" => Step::ClickTab,
+        "click-close" => Step::ClickClose,
+        "click-close-twice" => Step::ClickCloseTwice,
+        _ => return None,
+    };
+    let index = argument.parse().map(make);
+    Some(index.map_err(|_| format!("{command} needs an index, got {argument:?}")))
 }
 
 /// A step whose argument is any text, if `command` names one and the text is

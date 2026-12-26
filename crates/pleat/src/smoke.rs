@@ -569,6 +569,29 @@ fn other_editor<'a>(window: &Window, cx: &'a App) -> Result<&'a Editor, String> 
     Ok(shell.editor().read(cx))
 }
 
+/// Types or presses a key in the one window besides `window`.
+fn act_in_other(run: &Run, step: &Step, window: &Window, cx: &mut App) -> Result<(), String> {
+    let step = step.clone();
+    let outcome = Rc::clone(&run.outcome);
+    let deferred = other_window(window, cx)?.update(cx, |_, window, cx| {
+        // The window draws the editor, so it cannot be held here.
+        window.defer(cx, move |window, cx| {
+            let done = match &step {
+                Step::TypeOther(text) => type_text(text, window, cx),
+                Step::KeyOther(source) => press(source, window, cx).and_then(|handled| {
+                    let missing = || "no key binding handled it".to_owned();
+                    handled.then_some(()).ok_or_else(missing)
+                }),
+                _ => unreachable!("not a step of the other window: {step}"),
+            };
+            if let Err(error) = done {
+                fail(&outcome, format!("step {step}: {error}"), cx);
+            }
+        });
+    });
+    deferred.map_err(|error| format!("cannot reach the other window: {error:#}"))
+}
+
 /// Waits for one real click on the text: a press and its release.
 fn wait_for_click(run: &Run, cx: &App) -> Flow {
     let (downs, ups) = run.editor(cx).read(cx).mouse_clicks();
@@ -691,27 +714,7 @@ fn perform_window_step(
                 return Ok(Flow::Again);
             }
         }
-        Step::TypeOther(_) | Step::KeyOther(_) => other_window(window, cx)?
-            .update(cx, |_, window, cx| {
-                // The window draws the editor, so it cannot be held here.
-                let step = step.clone();
-                let outcome = Rc::clone(&run.outcome);
-                window.defer(cx, move |window, cx| {
-                    let done = match &step {
-                        Step::TypeOther(text) => type_text(text, window, cx),
-                        Step::KeyOther(source) => match press(source, window, cx) {
-                            Ok(true) => Ok(()),
-                            Ok(false) => Err("no key binding handled it".to_owned()),
-                            Err(error) => Err(error),
-                        },
-                        _ => unreachable!("not a step of the other window: {step}"),
-                    };
-                    if let Err(error) = done {
-                        fail(&outcome, format!("step {step}: {error}"), cx);
-                    }
-                });
-            })
-            .map_err(|error| format!("cannot type in the other window: {error:#}"))?,
+        Step::TypeOther(_) | Step::KeyOther(_) => act_in_other(run, step, window, cx)?,
         Step::ExpectUnbound(source) => {
             if press(source, window, cx)? {
                 return Err("a key binding handled it".to_owned());
