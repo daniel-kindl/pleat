@@ -17,6 +17,11 @@ cargo build --workspace --release --locked
 
 The binary is `target/release/pleat` (`pleat.exe` on Windows).
 
+## Configuration
+
+[docs/configuration.md](docs/configuration.md) lists the settings of `pleat.toml`
+and the flag `--set`.
+
 ## Plugins
 
 [docs/plugin-guide.md](docs/plugin-guide.md) shows how to write a plugin in Rust

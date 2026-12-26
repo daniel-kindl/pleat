@@ -87,8 +87,7 @@ impl Config {
     /// The settings that hold now.
     pub fn settings(cx: &App) -> Settings {
         cx.try_global::<Self>()
-            .map(|config| config.settings.clone())
-            .unwrap_or_default()
+            .map_or_default(|config| config.settings.clone())
     }
 
     /// What every window shows about the configuration.
