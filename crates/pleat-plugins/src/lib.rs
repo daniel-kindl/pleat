@@ -67,7 +67,6 @@ mod workspaces;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use call::Event;
@@ -230,7 +229,7 @@ enum Source {
     File(Vec<u8>),
     /// Compiled, once a WASM plugin was to start. The runtime keeps all that
     /// it compiles, so it compiles a file only once.
-    Code(Rc<dyn Code>),
+    Code(Arc<dyn Code>),
 }
 
 /// A plugin that has started.
@@ -238,7 +237,7 @@ struct Active {
     /// `None` while it runs.
     program: Option<Box<dyn Program>>,
     /// To start it anew; none for a native plugin.
-    code: Option<Rc<dyn Code>>,
+    code: Option<Arc<dyn Code>>,
     commands: Vec<Command>,
     /// The text transforms it registered.
     transforms: Vec<Transform>,

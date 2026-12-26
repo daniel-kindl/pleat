@@ -1,6 +1,5 @@
 //! When a plugin starts, stops and starts anew (R-015, R-019, R-022).
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use pleat_kernel::Buffer;
@@ -198,7 +197,7 @@ impl PluginHost {
             }
             Source::File(file) => {
                 let code = self.wasm.compile(file)?;
-                *source = Source::Code(Rc::clone(&code));
+                *source = Source::Code(Arc::clone(&code));
                 code.load(plugin.limits)?
             }
             Source::Code(code) => code.load(plugin.limits)?,
