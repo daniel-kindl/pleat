@@ -493,7 +493,9 @@ impl Shell {
             })
             .when(has_button, |bar| bar.child(Self::list_button(cx)))
             .children(tabs)
-            .when(hidden > 0, |bar| bar.child(Self::more_button(hidden, cx)))
+            .when(hidden > 0, |bar| {
+                bar.child(Self::more_button(pane, hidden, cx))
+            })
     }
 
     fn tab(

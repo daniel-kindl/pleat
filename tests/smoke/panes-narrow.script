@@ -1,0 +1,19 @@
+# Two panes with more tabs than their bars have a place for: the button of each
+# one opens the document list (plan increment 12g2).
+
+open panes-narrow-two.txt
+open panes-narrow-three.txt
+key ctrl-\
+open panes-narrow-four.txt
+expect-tabs panes-narrow.txt | (panes-narrow-two.txt) || panes-narrow-three.txt | [panes-narrow-four.txt]
+resize 400 400
+expect-hidden-tabs 1
+click-more-tabs
+expect-list panes-narrow.txt | panes-narrow-two.txt | panes-narrow-three.txt | >[panes-narrow-four.txt]
+key ctrl-b
+expect-no-list
+key alt-left
+expect-hidden-tabs 1
+click-more-tabs
+expect-list panes-narrow.txt | >[panes-narrow-two.txt] | panes-narrow-three.txt | panes-narrow-four.txt
+close

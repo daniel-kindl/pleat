@@ -18,6 +18,11 @@ expect-path panes.txt
 expect-panel Nothing to show
 key f4
 expect-no-panel
+# The command of the plugin reads the document of this pane now.
+key f4
+expect-panel Lines | Line breaks | 1
+key f4
+expect-no-panel
 type 1
 expect-tabs [panes.txt *] || (panes-other.txt)
 # A new tab comes into the pane with the focus, and Ctrl+Tab stays in it.

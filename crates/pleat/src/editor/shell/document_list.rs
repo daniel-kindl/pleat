@@ -131,10 +131,11 @@ impl Shell {
             )
     }
 
-    /// The button for the tabs that do not fit, with their number.
-    pub(super) fn more_button(hidden: usize, cx: &Context<Self>) -> Stateful<Div> {
+    /// The button of `pane` for the tabs that do not fit, with their number.
+    pub(super) fn more_button(pane: usize, hidden: usize, cx: &Context<Self>) -> Stateful<Div> {
         div()
-            .id("more-tabs")
+            // Two with one name share the state of a click.
+            .id(("more-tabs", pane))
             .flex_none()
             .w(super::MORE_WIDTH)
             .h_full()
