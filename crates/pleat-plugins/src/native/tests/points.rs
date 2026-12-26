@@ -66,7 +66,8 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         reads_its_settings(file.clone(), kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file.clone(), kind);
-        runs_a_job(&mut host(file, &[]), kind);
+        runs_a_job(&mut host(file.clone(), &[]), kind);
+        loses_a_job(&mut host(file, &[]), kind);
     }
 }
 
@@ -396,6 +397,26 @@ fn runs_a_job(host: &mut PluginHost, kind: &str) {
     let (_, text) = shown(host).unwrap_or_default();
     let start = r#"Ok("{\"name\":\"example.points.job\",\"params\":{\"document\":\""#;
     assert!(text.starts_with(start), "{kind}: {text}");
+}
+
+/// The host panicked in the call of a job. That ends a native plugin.
+fn loses_a_job(host: &mut PluginHost, kind: &str) {
+    let mut buffer = abc();
+    let ran = host.run_command("example.points.short", &mut buffer);
+    assert_eq!(ran, Ok(()), "{kind}");
+    let call = host.start_job(&buffer);
+    call.unwrap_or_else(|| panic!("{kind}: no job")).lose();
+    host.finish_jobs(&mut buffer);
+    let problems = host.diagnostics().iter().map(|d| &d.problem);
+    let lost = Problem::JobLost("example.points.job".to_owned());
+    assert_eq!(problems.collect::<Vec<_>>(), [&lost], "{kind}");
+    let ran = host.run_command("example.points.short", &mut buffer);
+    if kind == "native" {
+        let gone = matches!(ran, Err(PluginError::UnknownCommand(_)));
+        assert!(gone, "{kind}: {ran:?}");
+    } else {
+        assert_eq!(ran, Ok(()), "{kind}");
+    }
 }
 
 /// The text of the first surface that shows one, with its revision.

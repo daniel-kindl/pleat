@@ -397,6 +397,11 @@ impl PluginHost {
                 self.cancel_queued(index, &running.slot.cancelled_jobs.take());
                 if let (Some(program), Some(active)) = (program, self.active_mut(index)) {
                     active.program = Some(program);
+                } else if self.plugins[index].manifest.kind == Kind::Native {
+                    // A panic of the host lost its only instance.
+                    self.report(index, Problem::JobLost(running.job.name));
+                    self.stop_one(index);
+                    return;
                 } else {
                     self.drop_instance(index, &mut Transaction::default());
                 }
