@@ -89,15 +89,26 @@ impl Followed {
     }
 
     fn begin(&mut self) {
-        // Again if a folder came before its watch began: nothing would say so.
-        // Not without end: the next look tries again.
+        self.begin_with(|| {});
+    }
+
+    /// Calls `registered` after each watch began, for the tests.
+    fn begin_with(&mut self, mut registered: impl FnMut()) {
+        // Again if a folder or a link came before the watch began: nothing
+        // would say so. Not without end: the next look tries again.
         for _ in 0..3 {
             self.watched = self.reachable();
             self.watch();
-            if self.watched == self.reachable() {
+            registered();
+            if self.is_current() {
                 break;
             }
         }
+    }
+
+    /// Whether the way to the files is as it was when the watch began.
+    fn is_current(&self) -> bool {
+        self.watched == self.reachable() && self.linked == self.has_link()
     }
 
     fn watch(&mut self) {
@@ -130,7 +141,7 @@ impl Followed {
     /// name. But if Pleat looks by itself, only if that may end, since an error
     /// would be written each time.
     fn renew(&mut self) {
-        if !self.misses || self.watched != self.reachable() || self.linked != self.has_link() {
+        if !self.misses || !self.is_current() {
             self.begin();
         }
     }
@@ -250,6 +261,24 @@ mod tests {
             fs::write(&file, "c")?;
             assert!(hinted());
         }
+        fs::remove_dir_all(root)
+    }
+
+    /// The watch that begins does not see it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_comes_while_the_watch_begins_is_looked_at() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let root = folder("begins")?;
+        let file = root.join("plugins").join("a.toml");
+        fs::create_dir(root.join("plugins"))?;
+        let (mut followed, _hints) = Followed::new(vec![file.clone()], root.clone());
+        assert!(!followed.misses);
+        followed.begin_with(|| {
+            symlink("../elsewhere/a.toml", &file).ok();
+        });
+        assert!(followed.misses);
         fs::remove_dir_all(root)
     }
 
