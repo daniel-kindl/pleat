@@ -2,7 +2,7 @@
 
 Issue: none
 Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
-Repository state: increments 1 to 10 without 9f, 11a to 11f1 with 11c2 and 11c3 are merged. Open: 9f, the rest of 11f (11f2 to 11f4) and 12 to 15.
+Repository state: increments 1 to 10 without 9f, 11a to 11f2 with 11c2 and 11c3 are merged. Open: 9f, the rest of 11f (11f3 and 11f4) and 12 to 15.
 Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
