@@ -5,11 +5,12 @@ use gpui::{Action, App, KeyBinding};
 
 use super::{
     Backspace, Close, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss, Down, End,
-    Home, KeepPluginsOff, Left, Newline, NextTab, Open, Overwrite, PageDown, PageUp, Paste,
-    PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs,
-    SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
-    SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShowDocumentList,
-    ShowPalette, ShowPanel, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
+    Home, KeepPluginsOff, Left, Newline, NextPane, NextTab, Open, Overwrite, PageDown, PageUp,
+    Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right,
+    Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft,
+    SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
+    ShowDocumentList, ShowPalette, ShowPanel, SplitPane, TurnPluginsOn, Undo, Up, WordLeft,
+    WordRight,
 };
 
 /// A command that the palette lists.
@@ -173,6 +174,24 @@ pub const COMMANDS: &[Command] = &[
         title: "Show or hide the document list",
         keys: &["ctrl+b"],
         action: || Box::new(ShowDocumentList),
+    },
+    Command {
+        id: "pleat.split-pane",
+        title: "Move the tab to a new pane",
+        keys: &["ctrl+\\"],
+        action: || Box::new(SplitPane),
+    },
+    Command {
+        id: "pleat.next-pane",
+        title: "Next pane",
+        keys: &["alt+right"],
+        action: || Box::new(NextPane),
+    },
+    Command {
+        id: "pleat.previous-pane",
+        title: "Previous pane",
+        keys: &["alt+left"],
+        action: || Box::new(PreviousPane),
     },
 ];
 

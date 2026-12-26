@@ -2,6 +2,7 @@
 //! list. The module [`super::script`] says what each of them does.
 
 use std::fmt;
+use std::ops::Range;
 
 use gpui::{App, Entity, Pixels, Point, Window, point, px};
 
@@ -29,6 +30,8 @@ pub enum Target {
     Line(usize),
     ListButton,
     MoreTabs,
+    /// The text of a pane.
+    Text(usize),
 }
 
 impl fmt::Display for TabStep {
@@ -43,6 +46,7 @@ impl fmt::Display for TabStep {
             Self::Click(Target::Line(index)) => write!(formatter, "click-line {index}"),
             Self::Click(Target::ListButton) => write!(formatter, "click-list-button"),
             Self::Click(Target::MoreTabs) => write!(formatter, "click-more-tabs"),
+            Self::Click(Target::Text(pane)) => write!(formatter, "click-pane {pane}"),
             Self::ClickCloseTwice(index) => write!(formatter, "click-close-twice {index}"),
         }
     }
@@ -76,6 +80,7 @@ impl TabStep {
             "click-tab" => |index| Self::Click(Target::Tab(index)),
             "click-close" => |index| Self::Click(Target::Close(index)),
             "click-line" => |index| Self::Click(Target::Line(index)),
+            "click-pane" => |pane| Self::Click(Target::Text(pane)),
             "click-close-twice" => Self::ClickCloseTwice,
             _ => return None,
         };
@@ -93,7 +98,7 @@ impl TabStep {
         let (target, clicks) = match self {
             Self::ExpectTabs(expected) => {
                 is_drawn(shown, false)?;
-                return same("the tabs are", &written(shown, None), expected);
+                return same("the tabs are", &panes(shown), expected);
             }
             Self::ExpectHiddenTabs(expected) => {
                 let hidden = shown.hidden_tabs();
@@ -108,7 +113,9 @@ impl TabStep {
                 if focused.is_some_and(|line| !shown.is_in_view(line)) {
                     return Err("the line that the keyboard is on is out of view".to_owned());
                 }
-                let lines = written(shown, focused);
+                let (labels, layout) = shown.labels();
+                let active = Some((layout.active(), ['[', ']']));
+                let lines = written(shown, 0..labels.len(), focused, active);
                 return same("the document list has", &lines, expected);
             }
             Self::ExpectNoList if shown.has_list(cx) => {
@@ -119,7 +126,7 @@ impl TabStep {
             Self::ClickCloseTwice(index) => (Target::Close(*index), 2),
         };
         let position = target
-            .drawn(shown)
+            .drawn(shown, cx)
             .ok_or("the last frame did not draw it")?;
         if position.x >= window.viewport_size().width {
             return Err("it is outside the window".to_owned());
@@ -133,12 +140,13 @@ impl TabStep {
 
 impl Target {
     /// Where the last frame drew it.
-    fn drawn(self, shell: &Shell) -> Option<Point<Pixels>> {
+    fn drawn(self, shell: &Shell, cx: &App) -> Option<Point<Pixels>> {
         let bounds = match self {
             Self::Tab(index) | Self::Close(index) => shell.drawn_tab(index),
             Self::Line(index) => shell.drawn_line(index),
             Self::ListButton => shell.drawn_list_button(),
             Self::MoreTabs => shell.drawn_more_button(),
+            Self::Text(pane) => shell.drawn_text(pane, cx),
         }?;
         Some(if matches!(self, Self::Close(_)) {
             // In the middle of its button.
@@ -182,23 +190,43 @@ fn same(what: &str, actual: &str, expected: &str) -> Result<(), String> {
     (actual == expected).then_some(()).ok_or_else(wrong)
 }
 
-/// The documents of the window as `expect-tabs` writes them, with a mark at the
-/// one at `selected`.
-fn written(shell: &Shell, selected: Option<usize>) -> String {
-    let (labels, active) = shell.labels();
-    let tabs = labels.iter().enumerate().map(|(index, (label, folder))| {
+/// The documents of `tabs` as `expect-tabs` writes them, with a mark at the one
+/// at `selected`, and the ones in `shown` with the brackets there.
+fn written(
+    shell: &Shell,
+    tabs: Range<usize>,
+    selected: Option<usize>,
+    shown: Option<(usize, [char; 2])>,
+) -> String {
+    let (labels, _) = shell.labels();
+    let tabs = labels.iter().enumerate().skip(tabs.start).take(tabs.len());
+    let tabs = tabs.map(|(index, (label, folder))| {
         let folder = folder.as_ref().map(|folder| format!(" in {folder}"));
         let folder = folder.unwrap_or_default();
         let dot = if label.edited { " *" } else { "" };
         let mark = if selected == Some(index) { ">" } else { "" };
         let tab = format!("{}{folder}{dot}", label.name);
-        if index == active {
-            format!("{mark}[{tab}]")
-        } else {
-            format!("{mark}{tab}")
+        match shown {
+            Some((shown, [open, close])) if shown == index => format!("{mark}{open}{tab}{close}"),
+            _ => format!("{mark}{tab}"),
         }
     });
     tabs.collect::<Vec<_>>().join(" | ")
+}
+
+/// The panes with their tabs.
+fn panes(shell: &Shell) -> String {
+    let (_, layout) = shell.labels();
+    let panes = (0..layout.panes()).map(|pane| {
+        let brackets = if pane == layout.focused() {
+            ['[', ']']
+        } else {
+            ['(', ')']
+        };
+        let shown = Some((layout.shown(pane), brackets));
+        written(shell, layout.tabs(pane), None, shown)
+    });
+    panes.collect::<Vec<_>>().join(" || ")
 }
 
 #[cfg(test)]
@@ -218,6 +246,7 @@ mod tests {
             "click-list-button",
             "click-more-tabs",
             "click-close-twice 1",
+            "click-pane 1",
         ] {
             let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
             let step = TabStep::parse(command, argument).map(|step| step.map(|s| s.to_string()));

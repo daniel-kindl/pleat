@@ -369,10 +369,14 @@ fn expect_palette(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
 
 /// Checks what the last frame painted of a plugin's panel: one text of it, or
 /// several that follow each other, with ` | ` between them; or that it is gone. The
-/// panel is in the right half of the window, and the text beside it.
+/// panel is in the right half of the window, and the text of the last pane beside it.
 fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
     let editor = run.editor(cx).read(cx);
-    let text = editor.text_bounds().ok_or("the text is not laid out yet")?;
+    let shell = run.shell.read(cx);
+    let last = shell.labels().1.panes() - 1;
+    let text = shell
+        .drawn_text(last, cx)
+        .ok_or("the text is not laid out yet")?;
     let width = window.viewport_size().width;
     match (step, editor.painted_panel(cx)) {
         (Step::ExpectPanel(expected), Some(painted)) => {

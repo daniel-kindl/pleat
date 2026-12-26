@@ -106,6 +106,9 @@ actions!(
         NextTab,
         PreviousTab,
         ShowDocumentList,
+        SplitPane,
+        NextPane,
+        PreviousPane,
     ]
 );
 

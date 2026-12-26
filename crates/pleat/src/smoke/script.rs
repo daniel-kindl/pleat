@@ -18,13 +18,15 @@
 //!   panel in this color.
 //! - `expect-tabs <tabs>`: the names of the tabs, with ` | ` between them: the
 //!   shown one in brackets, ` in ` and the folder after a name that needs it,
-//!   and ` *` after one with unsaved edits.
+//!   and ` *` after one with unsaved edits. ` || ` is between two panes, and the
+//!   shown one of a pane without the focus is in parentheses.
 //! - `expect-list <documents>`: the document list shows them, written as the
 //!   tabs, with `>` before the line that the keyboard is on. That one is in
 //!   view. Both steps check that the last frame drew each part.
 //! - `expect-no-list`: the window shows no document list.
 //! - `expect-hidden-tabs <count>`: the last frame had no place for this many.
 //! - `click-line <index>`: clicks a line of the document list.
+//! - `click-pane <index>`: clicks the middle of the text of a pane.
 //! - `click-list-button`, `click-more-tabs`: clicks the button that shows and
 //!   hides the list, or the one for the tabs that do not fit.
 //! - `click-tab <index>`, `click-close <index>`: clicks a tab or its button to

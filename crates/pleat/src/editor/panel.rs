@@ -531,11 +531,7 @@ impl Editor {
     /// The panel beside the text, if one is open.
     pub(super) fn panel_element(&self, cx: &App) -> Option<AnyElement> {
         let panel = self.tools.read(cx).panel.clone()?;
-        let style = StyleRefinement::default()
-            .w(px(f32::from(WIDTH)))
-            .max_w(relative(MOST_OF_WINDOW))
-            .h_full()
-            .flex_none();
+        let style = StyleRefinement::default().size_full();
         Some(panel.cached(style).into_any_element())
     }
 
@@ -547,13 +543,17 @@ impl Editor {
     }
 }
 
+/// The width of the panel in the room that the document list leaves.
+pub(super) fn panel_width(room: Pixels) -> Pixels {
+    px(f32::from(WIDTH)).min(room * MOST_OF_WINDOW)
+}
+
 /// The size of the panel for the plugin, in whole logical pixels: as wide as
 /// it is drawn in the room that the document list leaves, and as high as the
 /// text beside it, or as the window before the text is laid out.
 fn panel_size(room: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
-    let width = px(f32::from(WIDTH)).min(room.width * MOST_OF_WINDOW);
     let height = text_height.unwrap_or(room.height);
-    (whole(width), whole(height))
+    (whole(panel_width(room.width)), whole(height))
 }
 
 /// A length in whole logical pixels.
