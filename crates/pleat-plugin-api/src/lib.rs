@@ -117,6 +117,7 @@ mod tests {
             ("MAX_RENDERER_LANGUAGES", MAX_RENDERER_LANGUAGES as u64),
             ("MAX_WORKSPACES", MAX_WORKSPACES as u64),
             ("MAX_WORKSPACE_ROOTS", MAX_WORKSPACE_ROOTS as u64),
+            ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
