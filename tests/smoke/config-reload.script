@@ -29,7 +29,7 @@ wait 1000
 expect-status-not config-reload.toml
 expect-status-not Restart
 write-file last
-wait-for-status Reloaded
+wait-for-status it changed on disk
 expect-start last
 signal cap
 wait 1000
