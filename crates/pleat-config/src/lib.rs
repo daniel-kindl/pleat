@@ -481,7 +481,7 @@ impl Settings {
             return Err(wrong());
         }
         *self = settings;
-        Ok(reader.warnings.pop().map(|_| unknown(name.trim())))
+        Ok(reader.warnings.pop().map(|warning| warning.reason))
     }
 
     /// What makes the file of a plugin trusted.

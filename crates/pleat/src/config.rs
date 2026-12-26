@@ -172,7 +172,7 @@ mod tests {
             config.notice.as_deref(),
             Some(
                 "Warning: pleat.toml, line 1: unknown key `a`  ·  \
-                 Warning: --set: unknown key `b.c`"
+                 Warning: --set: unknown key `b`"
             )
         );
         assert_eq!(problems.len(), 2);

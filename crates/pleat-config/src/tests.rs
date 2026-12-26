@@ -185,6 +185,10 @@ fn a_wrong_flag_changes_nothing() {
     let mut settings = Settings::default();
     let unknown = Some("unknown key `files.auto_save`".to_owned());
     assert_eq!(settings.set("files.auto_save=true"), Ok(unknown));
+    // The key that is wrong, not the one of the flag.
+    let unknown = Some("unknown key `files.bad`".to_owned());
+    let flag = "files={ autosave = false, bad = 1 }";
+    assert_eq!(settings.set(flag), Ok(unknown));
     for flag in [
         "files.autosave",
         "",

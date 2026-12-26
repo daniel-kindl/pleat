@@ -542,7 +542,7 @@ Needs OK: none.
 #### 12b. Plugins come from `plugins/` by configuration (R-015, R-024a, R-025)
 Depends on: 12a
 Tests first: each plugin in `plugins/` next to the program loads as its table says; one without a table does not run, and the window gives its identifier and SHA-256, which the user can record. A table without a plugin gives a warning. A wrong mode, digest, capability, publisher or limit gives its line, as in 12a. An eager plugin starts with the window, a lazy one on its trigger, a disabled one never. Under `signed`, the `.minisig` next to the file counts. A file that cannot be read stops no other plugin. In safe mode, nothing in the folder is read.
-Work: the keys below in `pleat-config`, which takes their types from `pleat-plugins`; a module of the app that reads the folder; the host of a window gets all plugins, and starts the eager ones once the window is there. The environment variables of the sample plugin go, and the smoke suite and the plugin guide install by copy and configuration. F5 and F8 still use the command and the first panel of the sample plugin, until the palette (12d).
+Work: the keys below in `pleat-config`, which takes their types from `pleat-plugins`; a module of the app that reads the folder; the host of a window gets all plugins, and starts the eager ones once the window is there. The environment variables of the sample plugin go, and the smoke suite and the plugin guide install by copy and configuration. F5 and F4 still use the command and the first panel of the sample plugin, until the palette (12d).
 Keys:
 
 | Key | Type | Default |
