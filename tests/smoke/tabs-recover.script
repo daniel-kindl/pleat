@@ -1,0 +1,15 @@
+# The edits of each tab are offered after a crash (plan increment 12f2, R-009):
+# scripts/smoke.sh crashed a window with two edited documents.
+
+expect-status from an earlier session: F9 recover, Shift+F9 discard
+key f9
+expect-status Recovered
+expect-start edited
+key ctrl-s
+expect-status Saved
+key f9
+expect-status Recovered
+expect-start edited
+key ctrl-s
+expect-status Saved
+close

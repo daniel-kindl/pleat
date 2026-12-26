@@ -54,7 +54,7 @@ pub use panel::PaintedText;
 pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
 pub use shell::Shell;
-pub use windows::window_showing;
+pub use windows::{document_showing, show_in};
 
 actions!(
     editor,
@@ -104,6 +104,8 @@ actions!(
         KeepPluginsOff,
         TurnPluginsOn,
         Close,
+        NextTab,
+        PreviousTab,
     ]
 );
 
@@ -171,6 +173,9 @@ pub struct Editor {
     /// Set in the window that shows the file as it is on disk, for Compare:
     /// edits and saves are refused.
     comparison: bool,
+    /// The status that asks whether to close without saving: it holds as long
+    /// as the user sees it.
+    close_confirmation: Option<SharedString>,
 }
 
 /// The status line: the position, then the recovery notice, which stays
@@ -225,6 +230,7 @@ impl Editor {
             external: External::new(settings.reload),
             autosave: AutosaveState::new(&settings),
             comparison: false,
+            close_confirmation: None,
         };
         editor.sync_shortcuts(cx);
         editor
@@ -298,17 +304,22 @@ impl Editor {
         )
     }
 
-    /// The window title: the file name, or "untitled".
+    /// The window title: the name of the document and of the program.
     pub fn title(&self) -> String {
+        format!("{} - pleat", self.name())
+    }
+
+    /// The file name, or "untitled".
+    fn name(&self) -> String {
         let name = self
             .target
             .path()
             .and_then(Path::file_name)
             .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
         if self.comparison {
-            format!("{name} on disk - pleat")
+            format!("{name} on disk")
         } else {
-            format!("{name} - pleat")
+            name.into_owned()
         }
     }
 
@@ -703,7 +714,6 @@ impl Editor {
             .on_action(cx.listener(Self::reload_from_disk))
             .on_action(cx.listener(Self::overwrite))
             .on_action(cx.listener(Self::compare_with_disk))
-            .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
@@ -711,7 +721,6 @@ impl Editor {
             .on_action(cx.listener(Self::show_panel))
             .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
             .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
-            .on_action(|_: &Close, window, _| window.remove_window())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))

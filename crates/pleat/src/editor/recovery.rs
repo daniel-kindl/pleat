@@ -15,7 +15,8 @@ use gpui::{App, Context, Global, Window};
 use pleat_files::recovery::{Checkpoint, DocumentId, Orphan, Outcome, Schedule, Store};
 use pleat_kernel::Buffer;
 
-use super::{DiscardRecovery, Editor, Recover, Shell};
+use super::windows::documents;
+use super::{DiscardRecovery, Editor, Recover};
 
 /// Names the store's folder in place of `data/recovery` in the installation
 /// directory, for the smoke suite and the benchmark harness, whose runs must
@@ -127,17 +128,8 @@ impl Kept {
 pub fn end_at_quit(cx: &App) {
     cx.on_app_quit(|cx| {
         let mut kept = Vec::new();
-        for window in cx.windows() {
-            let Some(window) = window.downcast::<Shell>() else {
-                continue;
-            };
-            match window.update(cx, |shell, _, cx| {
-                let editor = shell.editor().clone();
-                editor.update(cx, |editor, _| editor.keep_edits())
-            }) {
-                Ok(edits) => kept.extend(edits),
-                Err(error) => eprintln!("pleat: cannot keep the edits of a window: {error:#}"),
-            }
+        for (_, editor) in documents(cx) {
+            kept.extend(editor.update(cx, |editor, _| editor.keep_edits()));
         }
         if !std::mem::take(cx.default_global::<Sessions>()).end(kept, CLOSE_LIMIT) {
             eprintln!(
@@ -565,12 +557,12 @@ impl Editor {
             return;
         }
         if let Ok(Some(path)) = self.recovery.offers[0].0.path()
-            && Self::other_window_showing(&path, window, cx).is_some()
+            && let Some(place) = Self::open_elsewhere(&path, window, cx)
         {
             // A second buffer of the file could overwrite the first.
             self.report(
                 format!(
-                    "Cannot recover: {} is open in another window. Close it first",
+                    "Cannot recover: {} is open in {place}. Close it first",
                     path.display()
                 ),
                 cx,

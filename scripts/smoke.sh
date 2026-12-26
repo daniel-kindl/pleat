@@ -854,6 +854,34 @@ launches=change_shortcuts mode=eager config=$(
   plugin_table pictures.wasm "$(plugin_digest "$(dirname "$binary")" pictures.wasm)" document.read,document.edit,commands.register,ui.render
   printf 'mode = "eager"\n'
 ) run_case shortcuts "$work/shortcuts.txt" "$work/shortcuts-expected.txt" "$here/../tests/smoke/shortcuts.script"
+# Several documents in one window (plan increment 12f2, R-028).
+printf 'text\n' >"$work/tabs.txt"
+printf '1text\n' >"$work/tabs-expected.txt"
+printf 'other\n' >"$work/tabs-other.txt"
+run_case tabs "$work/tabs.txt" "$work/tabs-expected.txt" "$here/../tests/smoke/tabs.script"
+if [[ $(<"$work/tabs-other.txt") != other ]]; then
+  echo "smoke: FAIL (tabs): the edits of the other tab were saved" >&2
+  exit 1
+fi
+for name in one two; do printf '%s\n' "$name" >"$work/tabs-crash-$name.txt"; done
+crash_run tabs-crash "$work/recovery-tabs" "$work/tabs-crash-one.txt" 'type edited \nopen tabs-crash-two.txt\ntype edited \nwait 6000\ncrash\n'
+printf 'text\n' >"$work/tabs-recover.txt"
+cp "$work/tabs-recover.txt" "$work/tabs-recover-expected.txt"
+store=$work/recovery-tabs run_case tabs-recover "$work/tabs-recover.txt" "$work/tabs-recover-expected.txt" "$here/../tests/smoke/tabs-recover.script"
+for name in one two; do
+  if [[ $(<"$work/tabs-crash-$name.txt") != "edited $name" ]]; then
+    echo "smoke: FAIL (tabs-recover): the edits of tab $name are lost" >&2
+    exit 1
+  fi
+done
+printf 'mine\n' >"$work/tabs-hidden.txt"
+printf 'theirs\n' >"$work/tabs-hidden-expected.txt"
+printf '1\n2\n3\n' >"$work/tabs-hidden-other.txt"
+change_hidden() {
+  wait_for_signal "$1" shown
+  printf 'theirs\n' >"$work/tabs-hidden.txt"
+}
+launches=change_hidden plugin=lines.wasm grants=document.read,ui.render run_case tabs-hidden "$work/tabs-hidden.txt" "$work/tabs-hidden-expected.txt" "$here/../tests/smoke/tabs-hidden.script"
 # Themes (plan increment 12e1, R-031): the ones of Pleat and a file, which
 # changes while pleat runs.
 printf 'text\n' >"$work/theme.txt"

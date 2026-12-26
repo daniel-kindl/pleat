@@ -1,0 +1,61 @@
+# Several documents in one window (plan increment 12f2, R-028, R-047). Each
+# keeps its text, its undo history and its caret while another one shows.
+
+expect-tabs [tabs.txt]
+type 1
+expect-tabs [tabs.txt *]
+open tabs-other.txt
+expect-status Opened
+expect-tabs tabs.txt * | [tabs-other.txt]
+expect-window tabs-other.txt - pleat
+expect-windows 1
+expect-start other
+key end
+type 2
+expect-tabs tabs.txt * | [tabs-other.txt *]
+key ctrl-tab
+expect-tabs [tabs.txt *] | tabs-other.txt *
+expect-start 1text
+expect-selection 1 1
+key ctrl-z
+expect-start text
+key ctrl-shift-z
+expect-start 1text
+key ctrl-shift-tab
+expect-start other2
+expect-selection 6 6
+# A file that is open has its tab shown, with its edits.
+open tabs.txt
+expect-tabs [tabs.txt *] | tabs-other.txt *
+expect-start 1text
+# One path keeps one buffer.
+save-as tabs-other.txt
+expect-status tabs-other.txt is open in another tab
+expect-tabs [tabs.txt *] | tabs-other.txt *
+# The palette goes with the document that it was opened over.
+key ctrl-shift-p
+expect-palette Show all commands
+click-tab 1
+expect-no-palette
+expect-tabs tabs.txt * | [tabs-other.txt *]
+# Edits that no file has: the first time it only says so.
+key ctrl-w
+expect-status tabs-other.txt has unsaved edits. Ctrl+W again: close without saving
+key left
+key escape
+key ctrl-w
+expect-status has unsaved edits
+key ctrl-w
+expect-tabs [tabs.txt *]
+expect-window tabs.txt - pleat
+open tabs-other.txt
+expect-start other
+expect-unmodified
+click-close 0
+expect-tabs [tabs.txt *] | tabs-other.txt
+expect-status has unsaved edits
+key ctrl-s
+expect-tabs [tabs.txt] | tabs-other.txt
+click-close 1
+expect-tabs [tabs.txt]
+close

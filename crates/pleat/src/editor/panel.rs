@@ -467,6 +467,9 @@ impl Editor {
         let Some(panel) = tools.panel.clone() else {
             return;
         };
+        if !tools.shows(cx.entity_id()) {
+            return;
+        }
         let surfaces = tools.plugins.as_ref().map(|host| host.surfaces());
         let mut surfaces = surfaces.into_iter().flatten();
         let id = &panel.read(cx).id;
@@ -503,9 +506,13 @@ impl Editor {
 
     /// Says on the panel whether its tree is of an older text.
     pub(super) fn mark_panel(&self, cx: &mut Context<Self>) {
-        let Some(panel) = self.tools.read(cx).panel.clone() else {
+        let tools = self.tools.read(cx);
+        let Some(panel) = tools.panel.clone() else {
             return;
         };
+        if !tools.shows(cx.entity_id()) {
+            return;
+        }
         let revision = panel.read(cx).tree.as_ref().and_then(|tree| tree.revision);
         let outdated = revision.is_some_and(|revision| revision != self.buffer.revision());
         if panel.read(cx).outdated != outdated {

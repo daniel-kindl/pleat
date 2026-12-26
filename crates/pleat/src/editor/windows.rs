@@ -1,47 +1,84 @@
-//! The editor's windows in one process (plan increment 8f, spec R-047): a
-//! file has one window, and so one buffer, whichever way it is opened. Two
-//! buffers of one file would overwrite each other's edits.
+//! The documents that are open in this process (plan increments 8f and 12f2,
+//! spec R-047): a file has one tab, and so one buffer, whichever way it is
+//! opened. Two buffers of one file would overwrite each other's edits.
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyWindowHandle, App, Context, Window, WindowHandle};
+use gpui::{AnyWindowHandle, App, Context, Entity, EntityId, Global, WeakEntity, Window};
 use pleat_files::external::canonical;
 
 use super::{Editor, Shell};
 
-/// The window whose document is the file at `path`, whatever its spelling,
-/// other than `except`. A Compare window does not count: it shows the file
-/// as it is on disk and saves nothing.
-pub fn window_showing(
+/// The documents of all windows. A window cannot be read while it is updated,
+/// so a document would not find its neighbors through it.
+#[derive(Default)]
+struct Open(Vec<(AnyWindowHandle, WeakEntity<Editor>)>);
+
+impl Global for Open {}
+
+/// Notes a new document of `window`.
+pub(super) fn register(editor: &Entity<Editor>, window: &Window, cx: &mut App) {
+    let open = &mut cx.default_global::<Open>().0;
+    open.retain(|(_, editor)| editor.upgrade().is_some());
+    open.push((window.window_handle(), editor.downgrade()));
+}
+
+/// All open documents with their windows.
+pub(super) fn documents(cx: &App) -> Vec<(AnyWindowHandle, Entity<Editor>)> {
+    let open = cx.try_global::<Open>().into_iter().flat_map(|open| &open.0);
+    open.filter_map(|(window, editor)| Some((*window, editor.upgrade()?)))
+        .collect()
+}
+
+/// The document of the file at `path`, whatever its spelling, other than
+/// `except`, and its window. One of a Compare window does not count: it shows
+/// the file as it is on disk and saves nothing.
+pub fn document_showing(
     path: &Path,
-    except: Option<AnyWindowHandle>,
+    except: Option<EntityId>,
     cx: &App,
-) -> Option<WindowHandle<Shell>> {
+) -> Option<(AnyWindowHandle, EntityId)> {
     let wanted = canonical(path);
-    cx.windows()
-        .into_iter()
-        .filter(|&handle| Some(handle) != except)
-        .filter_map(|handle| handle.downcast::<Shell>())
-        .find(|handle| {
-            handle.read(cx).is_ok_and(|shell| {
-                let editor = shell.editor().read(cx);
-                !editor.comparison && editor.path().is_some_and(|path| canonical(path) == wanted)
-            })
-        })
+    let others = documents(cx).into_iter();
+    let mut others = others.filter(|(_, editor)| Some(editor.entity_id()) != except);
+    others.find_map(|(window, editor)| {
+        let document = editor.read(cx);
+        let is_shown = !document.comparison
+            && document
+                .path()
+                .is_some_and(|path| canonical(path) == wanted);
+        is_shown.then(|| (window, editor.entity_id()))
+    })
+}
+
+/// Brings `window` to the front with the tab of `document`.
+pub fn show_in(window: AnyWindowHandle, document: EntityId, cx: &mut App) -> bool {
+    let shown = window.update(cx, |root, window, cx| {
+        window.activate_window();
+        let shell = root.downcast::<Shell>().ok()?;
+        Some(shell.update(cx, |shell, cx| shell.show_document(document, window, cx)))
+    });
+    shown.is_ok_and(|shown| shown == Some(true))
 }
 
 impl Editor {
-    /// The other window that shows the file at `path`, if any.
-    pub(super) fn other_window_showing(
+    /// Where the file at `path` is open besides here, for a message: in another
+    /// tab or in another window.
+    pub(super) fn open_elsewhere(
         path: &Path,
         window: &Window,
-        cx: &App,
-    ) -> Option<WindowHandle<Shell>> {
-        window_showing(path, Some(window.window_handle()), cx)
+        cx: &Context<Self>,
+    ) -> Option<&'static str> {
+        let (other, _) = document_showing(path, Some(cx.entity_id()), cx)?;
+        Some(if other == window.window_handle() {
+            "another tab"
+        } else {
+            "another window"
+        })
     }
 
-    /// Whether the text may be saved to `path`: not over a file that another
-    /// window has open. Says so if not.
+    /// Whether the text may be saved to `path`: not over a file that is open
+    /// elsewhere. Says so if not.
     pub(super) fn refuse_open_elsewhere(
         &mut self,
         path: &Path,
@@ -49,13 +86,13 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> bool {
         // Also for the document's own path, which a link or a new folder may
-        // have led to the other window's file since it was opened.
-        if Self::other_window_showing(path, window, cx).is_none() {
+        // have led to the other document's file since it was opened.
+        let Some(place) = Self::open_elsewhere(path, window, cx) else {
             return false;
-        }
+        };
         self.report(
             format!(
-                "Not saved: {} is open in another window. Ctrl+Shift+S: save as",
+                "Not saved: {} is open in {place}. Ctrl+Shift+S: save as",
                 path.display()
             ),
             cx,

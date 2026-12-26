@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Rgba, ScrollDelta, ScrollEvent, Size,
-    Window, WindowHandle, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Rgba, ScrollDelta, ScrollEvent,
+    Size, Window, WindowHandle, point, px, size,
 };
 
 use pleat_plugins::Color;
@@ -54,10 +54,10 @@ pub fn start_watchdog() {
 }
 
 /// Runs `steps` on `window`, one per frame, starting after the next frame.
-pub fn start(steps: Vec<Step>, editor: Entity<Editor>, outcome: Outcome, window: &Window) {
+pub fn start(steps: Vec<Step>, shell: Entity<Shell>, outcome: Outcome, window: &Window) {
     let run = Rc::new(Run {
         steps,
-        editor,
+        shell,
         outcome,
         compositor: RefCell::new(None),
         carets: RefCell::new(HashMap::new()),
@@ -70,7 +70,7 @@ pub fn start(steps: Vec<Step>, editor: Entity<Editor>, outcome: Outcome, window:
 
 struct Run {
     steps: Vec<Step>,
-    editor: Entity<Editor>,
+    shell: Entity<Shell>,
     outcome: Outcome,
     compositor: RefCell<Option<String>>,
     /// Where the `caret` steps saw the caret drawn, by name.
@@ -84,6 +84,13 @@ struct Run {
     /// When a `wait` or `wait-for-panel` step ends, or the checkpoint count when a
     /// `wait-for-checkpoint` step started.
     waiting: RefCell<Option<Waiting>>,
+}
+
+impl Run {
+    /// The document that the window shows now.
+    fn editor(&self, cx: &App) -> Entity<Editor> {
+        self.shell.read(cx).editor().clone()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -148,9 +155,9 @@ fn fail(outcome: &Outcome, message: String, cx: &App) {
 /// Opens `path` inside the open file's folder, so the step never touches a
 /// file elsewhere.
 fn open_beside(run: &Run, path: &str, window: &mut Window, cx: &mut App) {
-    run.editor.update(cx, |editor, cx| {
-        let path = beside(editor, path);
-        editor.open_path(path, window, cx);
+    run.shell.update(cx, |shell, cx| {
+        let path = beside(shell.editor().read(cx), path);
+        shell.open_path(path, window, cx);
     });
 }
 
@@ -176,7 +183,7 @@ fn expect_top_line(run: &Run, expected: usize, cx: &App) -> Result<(), String> {
 
 /// Checks the status line or whether the text changed.
 fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
-    let editor = run.editor.read(cx);
+    let editor = run.editor(cx).read(cx);
     let status = editor.status(cx);
     let passed = match step {
         Step::ExpectStatus(text) => status.contains(text.as_str()),
@@ -217,7 +224,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
         Step::ExpectCaretVisible => {
-            if !run.editor.read(cx).caret_drawn_inside() {
+            if !run.editor(cx).read(cx).caret_drawn_inside() {
                 return Err("the caret was not drawn inside the text".to_owned());
             }
         }
@@ -227,7 +234,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectCaretAtRightEdge
         | Step::Click(_) => perform_caret_step(run, step, window, cx)?,
         Step::ExpectSelection(anchor, head) => {
-            let actual = run.editor.read(cx).selection();
+            let actual = run.editor(cx).read(cx).selection();
             if actual != (*anchor, *head) {
                 return Err(format!(
                     "the selection is anchor {}, head {}",
@@ -236,18 +243,18 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             }
         }
         Step::ExpectSelectionPieces(expected) => {
-            let actual = run.editor.read(cx).painted_selection_pieces();
+            let actual = run.editor(cx).read(cx).painted_selection_pieces();
             if actual != *expected {
                 return Err(format!("the selection was drawn as {actual} pieces"));
             }
         }
         Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
-        Step::Compose(text) => run.editor.update(cx, |editor, cx| {
+        Step::Compose(text) => run.editor(cx).update(cx, |editor, cx| {
             editor.replace_and_mark_text_in_range(None, text, None, window, cx);
         }),
         Step::WaitForClick => return Ok(wait_for_click(run, cx)),
         Step::Commit => run
-            .editor
+            .editor(cx)
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
@@ -284,6 +291,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPaletteKeys(_)
         | Step::ExpectColor(_)
         | Step::ExpectPanelColor(_)
+        | Step::ExpectTabs(_)
+        | Step::ClickTab(_)
+        | Step::ClickClose(_)
         | Step::ExpectMarkedPieces(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
@@ -298,6 +308,28 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
     Ok(Flow::Next)
 }
 
+/// Presses and releases the left mouse button.
+fn click_at(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        }),
+        cx,
+    );
+}
+
 /// Presses a key, and says whether something handled it.
 fn press(source: &str, window: &mut Window, cx: &mut App) -> Result<bool, String> {
     let keystroke = Keystroke::parse_with_os(source, cx.platform_info().os)
@@ -307,7 +339,7 @@ fn press(source: &str, window: &mut Window, cx: &mut App) -> Result<bool, String
 
 /// Checks what the palette lists, or that it is closed.
 fn expect_palette(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
-    let palette = run.editor.read(cx).palette();
+    let palette = run.editor(cx).read(cx).palette();
     let Some((titles, selected)) = palette.map(|palette| palette.read(cx).listed()) else {
         return match step {
             Step::ExpectNoPalette => Ok(()),
@@ -335,7 +367,7 @@ fn expect_palette(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
 /// several that follow each other, with ` | ` between them; or that it is gone. The
 /// panel is in the right half of the window, and the text beside it.
 fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
-    let editor = run.editor.read(cx);
+    let editor = run.editor(cx).read(cx);
     let text = editor.text_bounds().ok_or("the text is not laid out yet")?;
     let width = window.viewport_size().width;
     match (step, editor.painted_panel(cx)) {
@@ -436,7 +468,7 @@ fn perform_recovery_step(
 ) -> Result<Flow, String> {
     match step {
         Step::ExpectCheckpoints(expected) => {
-            let actual = run.editor.read(cx).checkpoints_written();
+            let actual = run.editor(cx).read(cx).checkpoints_written();
             if actual != *expected {
                 return Err(format!("{actual} checkpoints were written"));
             }
@@ -494,7 +526,7 @@ fn other_editor<'a>(window: &Window, cx: &'a App) -> Result<&'a Editor, String> 
 
 /// Waits for one real click on the text: a press and its release.
 fn wait_for_click(run: &Run, cx: &App) -> Flow {
-    let (downs, ups) = run.editor.read(cx).mouse_clicks();
+    let (downs, ups) = run.editor(cx).read(cx).mouse_clicks();
     let mut before = run.clicks_before.borrow_mut();
     match *before {
         None => {
@@ -555,12 +587,12 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
                 .map_err(|error| format!("cannot delete {}: {error}", file.display()))?;
         }
         Step::WaitForStatus(text) => {
-            if !run.editor.read(cx).status(cx).contains(text.as_str()) {
+            if !run.editor(cx).read(cx).status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);
             }
         }
         Step::WaitForStatusNot(text) => {
-            if run.editor.read(cx).status(cx).contains(text.as_str()) {
+            if run.editor(cx).read(cx).status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);
             }
         }
@@ -589,7 +621,7 @@ fn perform_window_step(
             }
         }
         Step::ExpectWindow(expected) => {
-            let mut titles = vec![run.editor.read(cx).title()];
+            let mut titles = vec![run.editor(cx).read(cx).title()];
             // This window is being updated, so it cannot be read here.
             titles.extend(cx.windows().into_iter().filter_map(|handle| {
                 let shell = handle.downcast::<Shell>()?.read(cx).ok()?;
@@ -632,10 +664,10 @@ fn perform_window_step(
             }
         }
         Step::Run(command) => run
-            .editor
+            .editor(cx)
             .update(cx, |editor, cx| editor.run_command(command, window, cx)),
         Step::ExpectMarkedPieces(expected) => {
-            let actual = run.editor.read(cx).painted_marked_pieces();
+            let actual = run.editor(cx).read(cx).painted_marked_pieces();
             if actual != *expected {
                 return Err(format!(
                     "the composed text's underline was drawn as {actual} pieces"
@@ -649,14 +681,14 @@ fn perform_window_step(
         }
         Step::ExpectPanelColor(expected) => {
             let (expected, text) = expected.split_once(' ').ok_or("no text")?;
-            let painted = run.editor.read(cx).painted_panel(cx);
+            let painted = run.editor(cx).read(cx).painted_panel(cx);
             let painted = painted.ok_or("there is no panel")?;
             let mut painted = painted.iter();
             let shown = painted.find(|shown| shown.text == text);
             is_color(shown.ok_or("the panel does not show it")?.color, expected)?;
         }
         Step::ExpectPaletteKeys(keys) => {
-            let palette = run.editor.read(cx).palette();
+            let palette = run.editor(cx).read(cx).palette();
             let shown = palette.map(|palette| palette.read(cx).selected_keys());
             let shown = shown.ok_or("the palette is closed")?;
             if shown != keys.strip_prefix("none").unwrap_or(keys) {
@@ -666,7 +698,34 @@ fn perform_window_step(
         Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
             expect_palette(run, step, cx)?;
         }
-        Step::SaveAs(path) => run.editor.update(cx, |editor, cx| {
+        Step::ExpectTabs(expected) => {
+            let (labels, active) = run.shell.read(cx).labels();
+            let tabs = labels.iter().enumerate().map(|(index, label)| {
+                let dot = if label.edited { " *" } else { "" };
+                let tab = format!("{}{dot}", label.name);
+                if index == active {
+                    format!("[{tab}]")
+                } else {
+                    tab
+                }
+            });
+            let tabs = tabs.collect::<Vec<_>>().join(" | ");
+            if tabs != *expected {
+                return Err(format!("the tabs are {tabs}"));
+            }
+        }
+        Step::ClickTab(number) | Step::ClickClose(number) => {
+            let tab = run.shell.read(cx).drawn_tab(*number);
+            let tab = tab.ok_or("the last frame drew no such tab")?;
+            let position = if matches!(step, Step::ClickTab(_)) {
+                tab.center()
+            } else {
+                // In the middle of its button.
+                point(tab.right() - px(20.), tab.center().y)
+            };
+            click_at(position, window, cx);
+        }
+        Step::SaveAs(path) => run.editor(cx).update(cx, |editor, cx| {
             let path = beside(editor, path);
             editor.save_as_path(path, window, cx);
         }),
@@ -679,7 +738,7 @@ fn perform_window_step(
 /// Waits for the time a `wait` step names, or for the next recovery
 /// checkpoint; the watchdog ends a wait that never ends.
 fn wait(run: &Run, step: &Step, cx: &App) -> Flow {
-    let checkpoints = run.editor.read(cx).checkpoints_written();
+    let checkpoints = run.editor(cx).read(cx).checkpoints_written();
     let mut waiting = run.waiting.borrow_mut();
     let state = *waiting.get_or_insert(match step {
         Step::Wait(milliseconds) => {
@@ -781,25 +840,7 @@ fn perform_caret_step(
                 .borrow()
                 .get(name)
                 .ok_or_else(|| format!("no caret named {name}"))?;
-            let position = point(caret.left(), caret.center().y);
-            window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position,
-                    click_count: 1,
-                    ..MouseDownEvent::default()
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position,
-                    click_count: 1,
-                    ..MouseUpEvent::default()
-                }),
-                cx,
-            );
+            click_at(point(caret.left(), caret.center().y), window, cx);
         }
         _ => unreachable!("not a caret step: {step}"),
     }
@@ -809,7 +850,7 @@ fn perform_caret_step(
 /// Asks for the new size once, then waits until the editor painted a frame,
 /// after the request, with the window at that size.
 fn resize(run: &Run, width: u32, height: u32, window: &mut Window, cx: &App) -> Flow {
-    let editor = run.editor.read(cx);
+    let editor = run.editor(cx).read(cx);
     let painted = editor.paint_count();
     let mut resizing = run.resizing.borrow_mut();
     let Some((target, asked_at)) = *resizing else {

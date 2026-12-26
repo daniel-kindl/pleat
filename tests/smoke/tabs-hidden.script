@@ -1,0 +1,18 @@
+# A file that changes while its tab is hidden changes neither the title nor the
+# panel of the shown document (plan increment 12f2). scripts/smoke.sh writes the
+# file at the signal.
+
+open tabs-hidden-other.txt
+key f4
+expect-panel Lines | Line breaks | 3
+signal shown
+wait 1000
+expect-window tabs-hidden-other.txt - pleat
+expect-panel Lines | Line breaks | 3
+expect-start 1
+key ctrl-tab
+expect-start theirs
+expect-status Reloaded
+# The plugins know only the shown document.
+expect-panel Nothing to show
+close

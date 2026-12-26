@@ -5,11 +5,11 @@ use gpui::{Action, App, KeyBinding};
 
 use super::{
     Backspace, Close, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss, Down, End,
-    Home, KeepPluginsOff, Left, Newline, Open, Overwrite, PageDown, PageUp, Paste, Recover, Redo,
-    ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown,
-    SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight, SelectUp,
-    SelectWordLeft, SelectWordRight, ShowPalette, ShowPanel, TurnPluginsOn, Undo, Up, WordLeft,
-    WordRight,
+    Home, KeepPluginsOff, Left, Newline, NextTab, Open, Overwrite, PageDown, PageUp, Paste,
+    PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs,
+    SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
+    SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShowPalette, ShowPanel,
+    TurnPluginsOn, Undo, Up, WordLeft, WordRight,
 };
 
 /// A command that the palette lists.
@@ -148,9 +148,21 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "pleat.close",
-        title: "Close window",
+        title: "Close tab",
         keys: &["ctrl+w"],
         action: || Box::new(Close),
+    },
+    Command {
+        id: "pleat.next-tab",
+        title: "Next tab",
+        keys: &["ctrl+tab"],
+        action: || Box::new(NextTab),
+    },
+    Command {
+        id: "pleat.previous-tab",
+        title: "Previous tab",
+        keys: &["ctrl+shift+tab"],
+        action: || Box::new(PreviousTab),
     },
 ];
 
