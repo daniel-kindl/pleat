@@ -190,7 +190,7 @@ pub fn bind_keys(cx: &mut App) {
 mod tests {
     use std::collections::BTreeSet;
 
-    use gpui::Keystroke;
+    use gpui::{Keystroke, OperatingSystem};
     use pleat_config::Shortcut;
 
     use super::COMMANDS;
@@ -208,7 +208,10 @@ mod tests {
         let keys: BTreeSet<_> = all().map(|keys| shortcut(keys)).collect();
         assert_eq!(keys.len(), all().count());
         for keys in keys {
-            assert!(Keystroke::parse(&keys.keystroke()).is_ok(), "{keys}");
+            assert!(
+                Keystroke::parse_with_os(&keys.keystroke(), OperatingSystem::Linux).is_ok(),
+                "{keys}"
+            );
         }
     }
 

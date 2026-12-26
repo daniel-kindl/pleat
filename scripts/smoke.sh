@@ -823,7 +823,8 @@ stop_plugins() {
   local good
   good=$(<"$settings")
   wait_for_signal "$1" revoked
-  save_settings "${good/\"document.edit\", \"commands/\"commands}"
+  # Of the last table only.
+  save_settings "${good%\"document.edit\"*}${good##*\"document.edit\", }"
   wait_for_signal "$1" disabled
   save_settings "${good/lazy/disabled}"
 }

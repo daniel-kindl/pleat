@@ -37,18 +37,20 @@ struct Binding {
     shortcut: Shortcut,
     place: Place,
     source: Source,
-    /// Nothing, if the user wants no command there.
-    command: Option<String>,
+    /// Empty if the user wants no command there, as in the file.
+    command: String,
 }
 
 /// A shortcut that some commands of plugins propose.
 type Tie = (Shortcut, Vec<String>);
+/// The command of each shortcut in each place, or an empty text for none.
+type Winners = BTreeMap<(Shortcut, Place), String>;
 
 /// The shortcuts of a window.
 #[derive(Debug, Default)]
 pub struct Shortcuts {
     bindings: Vec<Binding>,
-    winners: BTreeMap<(Shortcut, Place), Option<String>>,
+    winners: Winners,
     /// What the plugins of the window propose: a command, and its shortcut.
     proposals: Vec<(String, String)>,
     /// What a window says about them.
@@ -57,7 +59,7 @@ pub struct Shortcuts {
 
 /// The winner for each shortcut in each place. If only plugins want it, and
 /// more than one command, none gets it.
-fn resolve(bindings: &[Binding]) -> (BTreeMap<(Shortcut, Place), Option<String>>, Vec<Tie>) {
+fn resolve(bindings: &[Binding]) -> (Winners, Vec<Tie>) {
     let mut wanted: BTreeMap<(Shortcut, Place), Vec<&Binding>> = BTreeMap::new();
     for binding in bindings {
         let key = (binding.shortcut.clone(), binding.place);
@@ -76,7 +78,7 @@ fn resolve(bindings: &[Binding]) -> (BTreeMap<(Shortcut, Place), Option<String>>
             winners.insert(key, winner.command.clone());
         } else {
             let commands = [winner].into_iter().chain(others);
-            let commands = commands.filter_map(|binding| binding.command.clone());
+            let commands = commands.map(|binding| binding.command.clone());
             ties.push((key.0, commands.collect()));
         }
     }
@@ -84,10 +86,11 @@ fn resolve(bindings: &[Binding]) -> (BTreeMap<(Shortcut, Place), Option<String>>
 }
 
 /// Where the command `id` works, or a shortcut without one.
-fn places(id: Option<&str>) -> &'static [Place] {
-    match id {
-        Some(id) if id != PALETTE => &[Place::Text],
-        _ => &[Place::Text, Place::Window],
+fn places(id: &str) -> &'static [Place] {
+    if id.is_empty() || id == PALETTE {
+        &[Place::Text, Place::Window]
+    } else {
+        &[Place::Text]
     }
 }
 
@@ -96,10 +99,11 @@ impl Shortcuts {
     fn new(settings: &Settings, proposals: Vec<(String, String)>) -> Self {
         let user = settings.keys.iter().flat_map(|(shortcut, command)| {
             // Wherever the command works: there, the user wins over the others.
-            let places = places(command.as_deref()).iter();
-            places.map(|place| Binding {
+            let command = command.clone().unwrap_or_default();
+            let places = places(&command).to_vec().into_iter();
+            places.map(move |place| Binding {
                 shortcut: shortcut.clone(),
-                place: *place,
+                place,
                 source: Source::User,
                 command: command.clone(),
             })
@@ -115,7 +119,7 @@ impl Shortcuts {
                 shortcut,
                 place,
                 source: Source::Pleat,
-                command: Some(command.id.to_owned()),
+                command: command.id.to_owned(),
             })
         });
         let mut bindings: Vec<_> = user.chain(own).collect();
@@ -126,10 +130,10 @@ impl Shortcuts {
                     shortcut,
                     place: Place::Text,
                     source: Source::Plugin,
-                    command: Some(command.clone()),
+                    command: command.clone(),
                 }),
                 Err(expected) => {
-                    problems.push(format!("{command}: {proposal:?} is not {expected}"))
+                    problems.push(format!("{command}: {proposal:?} is not {expected}"));
                 }
             }
         }
@@ -148,21 +152,20 @@ impl Shortcuts {
         }
     }
 
-    /// The command of `shortcut` in `place`: nothing if nobody wants it, and
-    /// `Some(None)` if the user wants it to do nothing.
-    fn command(&self, shortcut: &Shortcut, place: Place) -> Option<Option<&str>> {
+    /// The command of `shortcut` in `place`, if somebody wants it. It is empty
+    /// if the user wants the shortcut to do nothing.
+    fn command(&self, shortcut: &Shortcut, place: Place) -> Option<&str> {
         let places = [Place::Text, Place::Window].into_iter();
         let mut places = places.filter(|outer| *outer <= place);
         let winner = places.find_map(|place| self.winners.get(&(shortcut.clone(), place)));
-        winner.map(Option::as_deref)
+        winner.map(String::as_str)
     }
 
     /// The shortcut that the palette shows for the command `id`: one of the
     /// user before the others.
     pub fn of(&self, id: &str) -> Option<&Shortcut> {
         let mut shortcuts = self.bindings.iter().filter(|binding| {
-            binding.command.as_deref() == Some(id)
-                && self.command(&binding.shortcut, Place::Text) == Some(Some(id))
+            binding.command == id && self.command(&binding.shortcut, Place::Text) == Some(id)
         });
         shortcuts.next().map(|binding| &binding.shortcut)
     }
@@ -227,11 +230,11 @@ impl Editor {
             Place::Text
         };
         let command = self.shortcuts.command(&press.0, place);
-        match command.map(|id| id.map(str::to_owned)) {
+        match command.map(str::to_owned) {
             // Another binding of the key, such as one that moves the caret.
             None => cx.propagate(),
-            Some(None) => {}
-            Some(Some(id)) => self.run_by_id(&id, window, cx),
+            Some(id) if id.is_empty() => {}
+            Some(id) => self.run_by_id(&id, window, cx),
         }
     }
 
@@ -270,7 +273,7 @@ mod tests {
             shortcut: shortcut("ctrl+u"),
             place,
             source,
-            command: Some(command.to_owned()),
+            command: command.to_owned(),
         }
     }
 
@@ -284,7 +287,7 @@ mod tests {
         };
         [Place::Text, Place::Window].map(|place| {
             let command = shortcuts.command(&shortcut("ctrl+u"), place);
-            command.flatten().map(str::to_owned)
+            command.map(str::to_owned)
         })
     }
 
@@ -348,16 +351,10 @@ mod tests {
         // The user decides, and so does Pleat.
         let chosen = shortcuts(&[("ctrl+u", "c.d.run")], &both);
         let command = chosen.command(&shortcut("ctrl+u"), Place::Text);
-        assert_eq!(
-            (command, chosen.notice.as_ref()),
-            (Some(Some("c.d.run")), None)
-        );
+        assert_eq!((command, chosen.notice.as_ref()), (Some("c.d.run"), None));
         let taken = shortcuts(&[], &[("a.b.run", "ctrl+s"), ("c.d.run", "ctrl+s")]);
         let command = taken.command(&shortcut("ctrl+s"), Place::Text);
-        assert_eq!(
-            (command, taken.notice.as_ref()),
-            (Some(Some("pleat.save")), None)
-        );
+        assert_eq!((command, taken.notice.as_ref()), (Some("pleat.save"), None));
     }
 
     #[test]
@@ -373,11 +370,11 @@ mod tests {
         assert_eq!(moved.of("pleat.redo"), Some(&shortcut("ctrl+r")));
         assert_eq!(moved.of("pleat.save"), None);
         // Nobody else gets the key then.
-        assert_eq!(moved.command(&shortcut("ctrl+s"), Place::Text), Some(None));
+        assert_eq!(moved.command(&shortcut("ctrl+s"), Place::Text), Some(""));
         // Also in the palette, where the others do nothing.
         for (keys, expected) in [
-            ("f1", Some(Some("pleat.palette"))),
-            ("ctrl+shift+p", Some(Some("pleat.palette"))),
+            ("f1", Some("pleat.palette")),
+            ("ctrl+shift+p", Some("pleat.palette")),
             ("ctrl+r", None),
         ] {
             assert_eq!(
