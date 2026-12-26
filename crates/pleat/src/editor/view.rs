@@ -11,7 +11,7 @@ use gpui::{
     StyleRefinement, Window, canvas, div, point, prelude::*, px, size,
 };
 use pleat_config::Token;
-use pleat_plugins::{PluginError, RenderReason, Rendered, ViewId, ViewMode};
+use pleat_plugins::{PluginError, PluginHost, RenderReason, Rendered, ViewId, ViewMode};
 
 use super::panel::{PaintedText, Panel, whole};
 use super::{Down, Editor, End, Home, PageDown, PageUp, ShowPreview, ShowSplitView, Up};
@@ -406,7 +406,7 @@ impl Editor {
         let tools = self.tools.read(cx);
         let is_own = tools.offer().is_some_and(|offer| offer.host == open.host);
         let host = tools.plugins.as_ref().filter(|_| is_own);
-        let mut views = host.into_iter().flat_map(|host| host.views());
+        let mut views = host.into_iter().flat_map(PluginHost::views);
         let Some(known) = views.find(|known| known.id == open.id) else {
             return;
         };

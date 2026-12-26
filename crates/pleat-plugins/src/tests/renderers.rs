@@ -758,7 +758,7 @@ fn a_renderer_that_fails_beside_the_user_is_named_once() {
 #[test]
 fn a_render_beside_the_user_cannot_edit() {
     let length = word("hello").len();
-    let render = EDIT.to_owned() + &of_view(TREE, FIRST, 2) + &write(TREE, length);
+    let render = EDIT.to_owned() + &of_view(TREE, FIRST, 1) + &write(TREE, length);
     let mut code = renders(BOTH, &render);
     code.bytes(TREE, &word("hello"));
     let mut host = started(&[code.build(UPPER)]);
