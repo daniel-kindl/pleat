@@ -122,7 +122,6 @@ pub fn hold(file: &Path, new: Option<std::fs::File>) -> std::io::Result<std::fs:
 /// or deleting the loaded file, after another look at its content.
 #[cfg(windows)]
 pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
-    use std::io::Read;
     use std::mem::ManuallyDrop;
 
     use libloading::os::windows::{
@@ -134,10 +133,8 @@ pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     let file = crate::image::resolved(file).map_err(read_failed)?;
     let (file, new) = crate::image::own_file(&file, checked)
         .map_err(|error| failed("cannot copy the library", &error))?;
-    let mut held = hold(&file, new).map_err(read_failed)?;
-    let mut content = Vec::new();
-    held.read_to_end(&mut content).map_err(read_failed)?;
-    if content != checked {
+    let held = hold(&file, new).map_err(read_failed)?;
+    if !crate::image::holds(&held, checked).map_err(read_failed)? {
         return Err(LoadError::Load(
             "the library changed on disk after Pleat checked it: restart Pleat".to_owned(),
         ));

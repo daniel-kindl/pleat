@@ -53,7 +53,7 @@ pub fn read_once(cx: &mut App) {
         return;
     }
     let paths = files.iter().map(|file| &file.path);
-    let watched: Vec<_> = paths
+    let watched = paths
         .flat_map(|path| [path.clone(), signature(path)])
         .collect();
     let tell = |changed, cx: &mut App| {
@@ -62,7 +62,7 @@ pub fn read_once(cx: &mut App) {
             cx.global_mut::<Files>().changed = changed;
         }
     };
-    crate::follow::follow(&watched, move || changed(&files), tell, cx);
+    crate::follow::follow(watched, move || changed(&files), tell, cx);
 }
 
 /// What every window shows about files that are not as they were.

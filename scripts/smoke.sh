@@ -829,6 +829,24 @@ replace_plugin() {
   mv "$file.old" "$file"
 }
 mode=eager launches=replace_plugin plugin=$native trusted=true run_case plugin-replaced "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt" "$here/../tests/smoke/plugin-replaced.script"
+# A plugin that is a link, which then leads elsewhere. Linux only: a link needs a
+# right on Windows.
+if [[ $compositor != Windows ]]; then
+  mkdir "$work/plugins-plugin-linked" "$work/linked-one" "$work/linked-two"
+  printf 'abc\n' >"$work/plugin-linked.txt"
+  cp "$work/plugin-linked.txt" "$work/plugin-linked-expected.txt"
+  cp "$(dirname "$binary")/uppercase.wasm" "$work/linked-one/"
+  cp "$(dirname "$binary")/lines.wasm" "$work/linked-two/uppercase.wasm"
+  ln -s "$work/linked-one/uppercase.wasm" "$work/plugins-plugin-linked/uppercase.wasm"
+  link_plugin() {
+    local link=$work/plugins-plugin-linked/uppercase.wasm
+    wait_for_signal "$1" elsewhere
+    ln -sfn "$work/linked-two/uppercase.wasm" "$link"
+    wait_for_signal "$1" back
+    cp "$work/linked-one/uppercase.wasm" "$work/linked-two/uppercase.wasm"
+  }
+  launches=link_plugin run_case plugin-linked "$work/plugin-linked.txt" "$work/plugin-linked-expected.txt" "$here/../tests/smoke/plugin-linked.script"
+fi
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
   status=0

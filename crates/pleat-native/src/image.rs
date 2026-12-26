@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -18,6 +18,19 @@ static USED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 
 /// The number of the next copy.
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Whether `file` holds `checked` from here on, and no more. Reads little more
+/// than that, whatever is there.
+///
+/// # Errors
+///
+/// It cannot be read.
+pub fn holds(file: impl Read, checked: &[u8]) -> io::Result<bool> {
+    let most = u64::try_from(checked.len()).unwrap_or(u64::MAX);
+    let mut found = Vec::new();
+    file.take(most.saturating_add(1)).read_to_end(&mut found)?;
+    Ok(found == checked)
+}
 
 /// The path of `file` without links. A file that is gone has its name in its
 /// folder.
@@ -53,7 +66,7 @@ pub fn own_file(file: &Path, checked: &[u8]) -> io::Result<(PathBuf, Option<File
         .insert(file.to_owned());
     if first {
         remove_old_copies(file);
-        if std::fs::read(file).is_ok_and(|bytes| bytes == checked) {
+        if File::open(file).is_ok_and(|file| holds(file, checked).unwrap_or(false)) {
             return Ok((file.to_owned(), None));
         }
     }
@@ -242,6 +255,17 @@ mod tests {
         drop(held);
         assert!(fs::remove_file(&copy).is_ok());
         let _ = fs::remove_dir_all(folder);
+    }
+
+    /// A file that never ends, as far as this can tell.
+    #[test]
+    fn a_comparison_reads_little_more_than_what_was_checked() {
+        let mut long = io::repeat(b'a').take(1_000);
+        assert!(matches!(holds(&mut long, b"aaa"), Ok(false)));
+        assert_eq!(long.limit(), 996);
+        assert!(matches!(holds(&b"aaa"[..], b"aaa"), Ok(true)));
+        assert!(matches!(holds(&b"aa"[..], b"aaa"), Ok(false)));
+        assert!(matches!(holds(&b"aab"[..], b"aaa"), Ok(false)));
     }
 
     /// It loads what was checked, whatever happened to its file (R-027).

@@ -175,7 +175,7 @@ pub fn follow(config: Config, cx: &mut App) {
     let Some(file) = file else {
         return;
     };
-    let watched = [file.clone()];
+    let watched = vec![file.clone()];
     let look = move || read_with_flags(read_file(&file), &flags);
     let tell = |read, cx: &mut App| {
         if cx.global::<Config>().is_news(&read) {
@@ -183,7 +183,7 @@ pub fn follow(config: Config, cx: &mut App) {
             cx.global_mut::<Config>().reload(read);
         }
     };
-    crate::follow::follow(&watched, look, tell, cx);
+    crate::follow::follow(watched, look, tell, cx);
 }
 
 /// Counts the problems after the first one of `count`.
