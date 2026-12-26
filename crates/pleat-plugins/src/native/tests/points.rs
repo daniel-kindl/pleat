@@ -9,9 +9,9 @@ use crate::tests::events::{self, Code, grants, problems};
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Status, SurfaceKind, Transform,
-    Trigger, ViewMode,
+    Appearance, Color, FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile,
+    PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Status, SurfaceKind,
+    Theme, Transform, Trigger, ViewMode,
 };
 
 const A: &str = "example.aaaaa";
@@ -98,6 +98,25 @@ fn registers(host: &mut PluginHost, kind: &str) {
         styles: vec!["text".to_owned(), "code".to_owned()],
     };
     assert_eq!(host.renderers(), [&renderer], "{kind}");
+    let color = |[red, green, blue, alpha]: [u8; 4]| Color {
+        red,
+        green,
+        blue,
+        alpha,
+    };
+    let theme = Theme {
+        id: "example.points.dusk".to_owned(),
+        title: "Dusk".to_owned(),
+        appearance: Appearance::Dark,
+        tokens: vec![
+            ("text".to_owned(), color([0xe8, 0xe6, 0xe3, 0xff])),
+            (
+                "example.points.own".to_owned(),
+                color([0x3a, 0x4a, 0x5e, 0x80]),
+            ),
+        ],
+    };
+    assert_eq!(host.themes(), [&theme], "{kind}");
     let surfaces = host.surfaces();
     let surfaces: Vec<_> = surfaces
         .iter()

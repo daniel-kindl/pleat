@@ -327,7 +327,7 @@ fn a_command_is_registered_once_and_under_the_plugins_name() {
         (point("transform"), Status::BadJson),
         // It has no title.
         (point("highlighter"), Status::BadJson),
-        (point("theme"), Status::Unsupported),
+        (point("workspace_provider"), Status::Unsupported),
         (point("nothing"), Status::Unsupported),
     ] {
         assert_eq!(

@@ -474,6 +474,10 @@ Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-
 
 ##### 11f3. A plugin brings a theme
 The point `theme`: colors, missing tokens and tokens that nobody knows.
+Tests first: a theme is registered as written, with and without alpha, in either case of the digits; a token that nobody knows is kept, and a missing one has no color; each broken rule is refused with its status; the capability; the name is taken once; the tokens count towards what a plugin keeps.
+Work: the point `theme`; `PluginHost::themes`; the SDK.
+Not in 11f3: Pleat's own themes, which give the missing tokens their colors, and the choice of a theme (12).
+Verification: `cargo test -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-sdk.sh`; CI.
 
 ##### 11f4. A plugin keeps workspaces
 The point `workspace_provider` and the invocation `workspace`: list, open and save, bad identifiers and paths, and no access through a root. The host gives the shell the roots as text, and a test shows that it touches neither the file system nor the network for them.
