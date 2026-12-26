@@ -57,6 +57,15 @@ type 2
 click-tab 1
 key ctrl-\
 expect-tabs (panes.txt *) || [panes-third.txt] || (panes-other.txt)
+# With three panes, the next one is not the previous one.
+key alt-right
+expect-tabs (panes.txt *) || (panes-third.txt) || [panes-other.txt]
+key alt-right
+expect-tabs [panes.txt *] || (panes-third.txt) || (panes-other.txt)
+key alt-left
+expect-tabs (panes.txt *) || (panes-third.txt) || [panes-other.txt]
+key alt-left
+expect-tabs (panes.txt *) || [panes-third.txt] || (panes-other.txt)
 click-close 2
 expect-tabs (panes.txt *) || [panes-third.txt]
 # The last tab closes its pane.
