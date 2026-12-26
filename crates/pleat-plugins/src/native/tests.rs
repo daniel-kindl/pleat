@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use pleat_kernel::{Buffer, Selection};
 
+use crate::section::{Target, manifest_json};
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
@@ -919,12 +920,25 @@ fn a_library_that_the_system_refuses_gives_its_reason() {
 
 #[test]
 fn the_golden_manifest_is_the_samples() {
-    // The preprocessor of C joins the lines of the manifest.
-    let dense = |bytes: &[u8]| -> Vec<u8> {
-        let bytes = bytes.iter().copied();
-        bytes.filter(|byte| !byte.is_ascii_whitespace()).collect()
+    // The preprocessor of C joins the lines of the manifest, so whitespace
+    // between the parts of the JSON does not count. Inside a string it does.
+    let compact = |json: &str| -> String {
+        let (mut in_string, mut escaped) = (false, false);
+        let kept = json.chars().filter(|&char| {
+            let keep = in_string || !char.is_ascii_whitespace();
+            if char == '"' && !escaped {
+                in_string = !in_string;
+            }
+            escaped = in_string && char == '\\' && !escaped;
+            keep
+        });
+        kept.collect()
     };
-    let json = dense(MANIFEST.replace("\"wasm\"", "\"native\"").as_bytes());
-    let library = dense(&c_sample());
-    assert!(library.windows(json.len()).any(|part| part == json));
+    assert_eq!(compact(r#"{ "a b": "\" c" }"#), r#"{"a b":"\" c"}"#);
+    let library = c_sample();
+    let (kind, json) =
+        manifest_json(&library, &Target::HOST).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(kind, Kind::Native);
+    let golden = MANIFEST.replace("\"wasm\"", "\"native\"");
+    assert_eq!(compact(json), compact(&golden));
 }
