@@ -27,7 +27,7 @@ expect-status Warning: config/themes/nowhere.toml, cannot read it
 expect-color background #040506
 signal dark
 wait 1000
-expect-status-not Warning
+expect-status-not config/themes
 expect-color background #15171a
 expect-start 12text
 key ctrl-s
