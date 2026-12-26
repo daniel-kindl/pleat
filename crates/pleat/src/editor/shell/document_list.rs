@@ -30,7 +30,21 @@ impl Shell {
         self.tools.read(cx).has_list
     }
 
-    /// The place of the line that the keyboard is on.
+    /// The place of the line that the keyboard is on, if it is in the list.
+    pub fn focused_line(&self, window: &Window) -> Option<usize> {
+        let has_focus = self.list_focus.is_focused(window);
+        has_focus.then(|| self.selected())
+    }
+
+    /// Whether the last frame showed the whole line at `index`, for the smoke
+    /// driver.
+    pub fn is_in_view(&self, index: usize) -> bool {
+        let view = self.list_scroll.bounds();
+        let line = self.drawn_line(index);
+        line.is_some_and(|line| line.top() >= view.top() && line.bottom() <= view.bottom())
+    }
+
+    /// The place of the line that the keyboard was on last.
     pub fn selected(&self) -> usize {
         self.index_of(self.selected).unwrap_or(self.active)
     }
@@ -63,7 +77,7 @@ impl Shell {
         window.focus(&self.focus_handle(cx), cx);
     }
 
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         let index = index.min(self.tabs.len() - 1);
         self.selected = self.tabs[index].editor.entity_id();
         self.list_scroll.scroll_to_item(index);
@@ -138,12 +152,12 @@ impl Shell {
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let has_focus = self.list_focus.is_focused(window);
-        let (selected, last) = (self.selected(), self.tabs.len() - 1);
+        let focused = self.focused_line(window);
+        let last = self.tabs.len() - 1;
+        self.drawn.borrow_mut().line_parts = vec![Vec::new(); self.tabs.len()];
         let lines = self.tabs.iter().zip(folders).enumerate();
         let lines = lines.map(|(index, (tab, folder))| {
-            let is_selected = has_focus && index == selected;
-            self.line(index, tab, folder.clone(), is_selected, cx)
+            self.line(index, tab, folder.clone(), focused == Some(index), cx)
         });
         let drawn = self.drawn.clone();
         div()
@@ -198,7 +212,11 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let document = tab.editor.entity_id();
         let accent = color(Token::Accent, cx);
+        let drawn = self.drawn.clone();
         div()
+            .on_children_prepainted(move |bounds, _, _| {
+                drawn.borrow_mut().line_parts[index] = bounds;
+            })
             .id(("document", index))
             .flex_none()
             .h(px(28.))

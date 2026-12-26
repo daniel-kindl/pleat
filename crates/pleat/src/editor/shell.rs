@@ -15,8 +15,8 @@ use std::rc::Rc;
 pub use document_list::width as list_width;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    PathPromptOptions, Pixels, ScrollHandle, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    PathPromptOptions, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
+    prelude::*, px, relative,
 };
 pub use label::{Label, folders};
 use pleat_config::Token;
@@ -35,6 +35,12 @@ const TAB_WIDTH: f32 = 220.;
 
 /// The narrowest one, unless the window has no place for a single one.
 const TAB_LEAST: f32 = 120.;
+
+/// The least of the name of a document that a tab or a line shows.
+pub const NAME_LEAST: f32 = 24.;
+
+/// The most of a tab or a line that the folder takes.
+const FOLDER_MOST: f32 = 0.4;
 
 /// The button for the tabs that do not fit.
 const MORE_WIDTH: Pixels = px(48.);
@@ -73,6 +79,10 @@ struct Drawn {
     tabs: Vec<Bounds<Pixels>>,
     /// The one for the tabs that do not fit.
     more: Option<Bounds<Pixels>>,
+    /// The parts of each tab and of each line of the document list; none of one
+    /// that the frame left out.
+    tab_parts: Vec<Vec<Bounds<Pixels>>>,
+    line_parts: Vec<Vec<Bounds<Pixels>>>,
 }
 
 /// The tabs that a bar of this width shows, of `count`: `active` is one of
@@ -190,6 +200,7 @@ impl Shell {
         let editor = self.editor().clone();
         let shown = editor.entity_id();
         self.selected = shown;
+        self.list_scroll.scroll_to_item(index);
         let is_new = self.tools.update(cx, |tools, _| tools.show(shown));
         if is_new {
             editor.update(cx, |editor, cx| editor.sync_panel(window, cx));
@@ -344,10 +355,14 @@ impl Shell {
         }
         let next = after_close(index, self.active, self.tabs.len());
         let was_active = index == self.active;
+        let was_selected = index == self.selected();
         self.tabs.remove(index);
         self.active = next;
         if was_active {
             self.show(next, window, cx);
+        } else if was_selected {
+            // The next line takes its place, in view.
+            self.select(index, cx);
         }
         cx.notify();
     }
@@ -390,6 +405,19 @@ impl Shell {
         self.drawn.borrow().more
     }
 
+    /// Where it drew the parts of the tab at `index`; none if it left the tab
+    /// out.
+    pub fn drawn_tab_parts(&self, index: usize) -> Vec<Bounds<Pixels>> {
+        let drawn = self.drawn.borrow();
+        drawn.tab_parts.get(index).cloned().unwrap_or_default()
+    }
+
+    /// Where it drew the parts of the line at `index`.
+    pub fn drawn_line_parts(&self, index: usize) -> Vec<Bounds<Pixels>> {
+        let drawn = self.drawn.borrow();
+        drawn.line_parts.get(index).cloned().unwrap_or_default()
+    }
+
     /// How many tabs the last frame left out, for the smoke driver.
     pub fn hidden_tabs(&self) -> usize {
         self.tabs.len() - self.drawn.borrow().tabs.len()
@@ -408,8 +436,14 @@ impl Shell {
         let shown = fitting(self.first, self.active, count, width - taken);
         self.first = shown.start;
         let hidden = count - shown.len();
+        self.drawn.borrow_mut().tab_parts = vec![Vec::new(); count];
         let drawn = Rc::clone(&self.drawn);
-        let tabs = shown.map(|index| self.tab(index, folders[index].clone(), cx));
+        // A single one shrinks: the buttons stay in the window.
+        let least = if shown.len() == 1 { 0. } else { TAB_LEAST };
+        let tabs = shown.map(|index| {
+            let tab = self.tab(index, folders[index].clone(), cx);
+            tab.min_w(px(least))
+        });
         div()
             .flex_none()
             .h(px(36.))
@@ -433,12 +467,7 @@ impl Shell {
             .when(hidden > 0, |bar| bar.child(Self::more_button(hidden, cx)))
     }
 
-    fn tab(
-        &self,
-        index: usize,
-        folder: Option<SharedString>,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn tab(&self, index: usize, folder: Option<SharedString>, cx: &Context<Self>) -> Stateful<Div> {
         let tab = &self.tabs[index];
         let is_active = index == self.active;
         let document = tab.editor.entity_id();
@@ -450,9 +479,12 @@ impl Shell {
             cx.stop_propagation();
             shell.close(document, window, cx);
         });
+        let drawn = Rc::clone(&self.drawn);
         div()
+            .on_children_prepainted(move |bounds, _, _| {
+                drawn.borrow_mut().tab_parts[index] = bounds;
+            })
             .id(("tab", index))
-            .min_w(px(TAB_LEAST))
             .max_w(px(TAB_WIDTH))
             .h_full()
             .flex()
@@ -492,11 +524,13 @@ impl Tab {
     /// The name of the document, its folder if it needs one, and the dot of
     /// unsaved edits.
     fn parts(&self, folder: Option<SharedString>, cx: &App) -> impl Iterator<Item = Div> + use<> {
-        let name = div().flex_1().min_w_0().truncate();
+        // The name keeps some room beside a long folder.
+        let name = div().flex_1().min_w(px(NAME_LEAST)).truncate();
         let name = name.child(self.label.name.clone());
         let folder = folder.map(|folder| {
             let muted = color(Token::Muted, cx);
-            let part = div().min_w_0().truncate().text_color(muted);
+            let part = div().min_w_0().max_w(relative(FOLDER_MOST));
+            let part = part.truncate().text_color(muted);
             part.child(folder)
         });
         let accent = color(Token::Accent, cx);

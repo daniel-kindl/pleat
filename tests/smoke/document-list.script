@@ -8,29 +8,30 @@ expect-list >[list.txt]
 expect-unbound x
 expect-unmodified
 key escape
+expect-list [list.txt]
 type 1
-expect-list >[list.txt *]
+expect-list [list.txt *]
 # Two documents with one name show their folders, in the tabs too.
-open list-one/same.txt
+open list-one-in-a-folder-with-a-name-that-fills-the-line/same.txt
 open ../list-two/same.txt
-expect-list list.txt * | same.txt in list-one | >[same.txt in list-two]
-expect-tabs list.txt * | same.txt in list-one | [same.txt in list-two]
+expect-list list.txt * | same.txt in list-one-in-a-folder-with-a-name-that-fills-the-line | [same.txt in list-two]
+expect-tabs list.txt * | same.txt in list-one-in-a-folder-with-a-name-that-fills-the-line | [same.txt in list-two]
 expect-start two
 # Arrow keys choose a document, and Enter shows it with the keyboard in it.
 key ctrl-b
 expect-no-list
 key ctrl-b
 key up
-expect-list list.txt * | >same.txt in list-one | [same.txt in list-two]
+expect-list list.txt * | >same.txt in list-one-in-a-folder-with-a-name-that-fills-the-line | [same.txt in list-two]
 expect-start two
 key enter
-expect-list list.txt * | >[same.txt in list-one] | same.txt in list-two
+expect-list list.txt * | [same.txt in list-one-in-a-folder-with-a-name-that-fills-the-line] | same.txt in list-two
 expect-start one
 key end
 expect-selection 3 3
 # So does a press on a line.
 click-line 0
-expect-list >[list.txt *] | same.txt in list-one | same.txt in list-two
+expect-list [list.txt *] | same.txt in list-one-in-a-folder-with-a-name-that-fills-the-line | same.txt in list-two
 type 2
 expect-start 12text
 # A shortcut in the list is for the text, but Ctrl+W closes the chosen document.
@@ -39,11 +40,11 @@ expect-no-list
 click-list-button
 key end
 key ctrl-w
-expect-list >[list.txt *] | same.txt
+expect-list [list.txt *] | >same.txt
 key home
 key ctrl-s
 expect-status Saved
-expect-list >[list.txt] | same.txt
+expect-list [list.txt] | same.txt
 # The palette lists the command, and closes the list too.
 key ctrl-shift-p
 type document list
@@ -59,7 +60,28 @@ expect-tabs list.txt | [same.txt]
 expect-hidden-tabs 1
 click-more-tabs
 expect-list list.txt | >[same.txt]
-key up
+# The button stays in a window that the list takes the half of.
+expect-tabs list.txt | [same.txt]
+click-more-tabs
+# A line that closes gives its place to the next one, in view.
+open ../list-1.txt
+open list-2.txt
+open list-3.txt
+open list-4.txt
+open list-5.txt
+resize 800 160
+key ctrl-b
+key ctrl-b
+key home
+key enter
+key ctrl-b
+key ctrl-b
+key end
+key ctrl-w
+expect-list [list.txt] | same.txt | list-1.txt | list-2.txt | list-3.txt | >list-4.txt
+key ctrl-w
+expect-list [list.txt] | same.txt | list-1.txt | list-2.txt | >list-3.txt
+key home
 key enter
 expect-start 12text
 close

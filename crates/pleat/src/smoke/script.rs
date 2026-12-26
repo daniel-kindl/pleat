@@ -20,7 +20,8 @@
 //!   shown one in brackets, ` in ` and the folder after a name that needs it,
 //!   and ` *` after one with unsaved edits.
 //! - `expect-list <documents>`: the document list shows them, written as the
-//!   tabs, with `>` before the line that the keyboard is on.
+//!   tabs, with `>` before the line that the keyboard is on. That one is in
+//!   view. Both steps check that the last frame drew each part.
 //! - `expect-no-list`: the window shows no document list.
 //! - `expect-hidden-tabs <count>`: the last frame had no place for this many.
 //! - `click-line <index>`: clicks a line of the document list.

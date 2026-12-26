@@ -6,7 +6,7 @@ use std::fmt;
 use gpui::{App, Entity, Pixels, Point, Window, point, px};
 
 use super::click_at;
-use crate::editor::Shell;
+use crate::editor::{NAME_LEAST, Shell};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabStep {
@@ -92,6 +92,7 @@ impl TabStep {
         let shown = shell.read(cx);
         let (target, clicks) = match self {
             Self::ExpectTabs(expected) => {
+                is_drawn(shown, false)?;
                 return same("the tabs are", &written(shown, None), expected);
             }
             Self::ExpectHiddenTabs(expected) => {
@@ -102,7 +103,12 @@ impl TabStep {
                 return Err("the window shows no document list".to_owned());
             }
             Self::ExpectList(expected) => {
-                let lines = written(shown, Some(shown.selected()));
+                is_drawn(shown, true)?;
+                let focused = shown.focused_line(window);
+                if focused.is_some_and(|line| !shown.is_in_view(line)) {
+                    return Err("the line that the keyboard is on is out of view".to_owned());
+                }
+                let lines = written(shown, focused);
                 return same("the document list has", &lines, expected);
             }
             Self::ExpectNoList if shown.has_list(cx) => {
@@ -115,6 +121,9 @@ impl TabStep {
         let position = target
             .drawn(shown)
             .ok_or("the last frame did not draw it")?;
+        if position.x >= window.viewport_size().width {
+            return Err("it is outside the window".to_owned());
+        }
         for _ in 0..clicks {
             click_at(position, window, cx);
         }
@@ -138,6 +147,34 @@ impl Target {
             bounds.center()
         })
     }
+}
+
+/// Checks that the last frame drew what the tabs, or the lines of the document
+/// list, should have: the name, the folder and the dot.
+fn is_drawn(shell: &Shell, in_list: bool) -> Result<(), String> {
+    for (index, (label, folder)) in shell.labels().0.iter().enumerate() {
+        let mut parts = if in_list {
+            shell.drawn_line_parts(index)
+        } else {
+            shell.drawn_tab_parts(index)
+        };
+        // The button of a tab.
+        if !in_list && parts.pop().is_none() {
+            // The bar has no place for this one.
+            continue;
+        }
+        let wanted = 1 + usize::from(folder.is_some()) + usize::from(label.edited);
+        if parts.len() != wanted {
+            return Err(format!(
+                "{} of {wanted} parts of {index} are drawn",
+                parts.len()
+            ));
+        }
+        if parts[0].size.width < px(NAME_LEAST) {
+            return Err(format!("the name of {index} has no room"));
+        }
+    }
+    Ok(())
 }
 
 fn same(what: &str, actual: &str, expected: &str) -> Result<(), String> {
