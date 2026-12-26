@@ -1,0 +1,31 @@
+# A plugin reads its settings from config/plugins/<id>.toml (plan increment
+# 12c3, R-026): scripts/smoke.sh writes the file at each signal. A broken one
+# changes nothing.
+
+key shift-end
+key f5
+expect-start ABC
+key ctrl-z
+expect-start Abc
+signal lower
+wait 1000
+expect-status-not Warning
+key f5
+expect-start abc
+key ctrl-z
+signal broken
+wait 1000
+expect-status config/plugins/example.upper.toml, line 2: `other` is not a finite number; the settings before it hold
+key f5
+expect-start abc
+key ctrl-z
+signal another folder
+wait 1000
+signal upper
+wait 1000
+expect-status-not Warning
+key f5
+expect-start ABC
+key ctrl-z
+expect-start Abc
+close

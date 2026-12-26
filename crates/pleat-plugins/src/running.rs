@@ -34,7 +34,8 @@ impl PluginHost {
             .continuing(index, transaction)
             .with_api(self.api)
             .with_message_limit(plugin.limits.message)
-            .with_grants(Arc::clone(&plugin.grants));
+            .with_grants(Arc::clone(&plugin.grants))
+            .with_values(Arc::clone(&plugin.values));
         match plugin.active() {
             Some(active) => call.with_own(active, &self.views),
             None => call,

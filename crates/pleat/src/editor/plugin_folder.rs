@@ -36,8 +36,9 @@ pub fn read_once(cx: &mut App) {
     if cx.has_global::<Files>() {
         return;
     }
-    let (files, unreadable) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
-        Ok(folder) => read(&folder),
+    let folder = crate::data::installed(FOLDER_ENV, Path::new(NAME));
+    let (files, unreadable) = match &folder {
+        Ok(folder) => read(folder),
         Err(error) => (
             Vec::new(),
             vec![format!("cannot find the plugins: {error}")],
@@ -49,6 +50,14 @@ pub fn read_once(cx: &mut App) {
         unreadable,
         changed: Vec::new(),
     });
+    let Some(root) = folder
+        .ok()
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_owned)
+    else {
+        return;
+    };
     if files.is_empty() {
         return;
     }
@@ -62,7 +71,7 @@ pub fn read_once(cx: &mut App) {
             cx.global_mut::<Files>().changed = changed;
         }
     };
-    crate::follow::follow(watched, move || changed(&files), tell, cx);
+    crate::follow::follow(watched, root, move || changed(&files), tell, cx);
 }
 
 /// What every window shows about files that are not as they were.

@@ -64,7 +64,7 @@ mod views;
 mod wasm;
 mod workspaces;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -78,6 +78,7 @@ use services::ServiceHandle;
 use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
+pub use call::MAX_VALUE_DEPTH;
 pub use contributions::{Highlights, StyledRange};
 pub use diagnostics::{Diagnostic, PluginError, Problem};
 pub use file_types::FilePattern;
@@ -86,6 +87,7 @@ pub use graph::{DependencyProblem, Unavailable};
 pub use limits::{Limit, Limits};
 pub use manifest::{
     Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,
+    is_identifier,
 };
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
 pub use quarantine::Quarantine;
@@ -125,6 +127,10 @@ pub struct Settings {
     /// its code can do anything that Pleat can.
     pub grants: Grants,
 }
+
+/// The settings of a plugin's own, which only it understands: each key with
+/// its value as JSON of at most [`MAX_VALUE_DEPTH`] levels and without U+0000.
+pub type Values = BTreeMap<String, String>;
 
 /// Something that starts the lazy plugins whose manifest names it (R-015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +181,7 @@ struct Plugin {
     mode: Mode,
     limits: Limits,
     grants: Arc<Grants>,
+    values: Arc<Values>,
     state: State,
     /// Whether the host stopped it in a call and it has not started anew yet.
     restart: Restart,
@@ -419,6 +426,7 @@ impl PluginHost {
                 mode,
                 limits,
                 grants: Arc::new(grants),
+                values: Arc::default(),
                 manifest: Arc::new(manifest),
                 path: file.path,
                 state: State::Ready(Source::File(file.bytes)),

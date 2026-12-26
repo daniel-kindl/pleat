@@ -105,6 +105,21 @@ pub enum Appearance {
     Dark,
 }
 
+/// The value of a setting.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    /// `true` or `false`.
+    Bool(bool),
+    /// A whole number.
+    Integer(i64),
+    /// Another number.
+    Number(f64),
+    /// A text, also a date or a time.
+    Text(String),
+    /// A list or a table, as JSON.
+    Json(String),
+}
+
 /// A service of another plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
@@ -362,6 +377,36 @@ impl Host {
     ) -> Result<(), Error> {
         let tree = root.write(surface, document);
         self.request(request::SURFACE_UPDATE, &tree).map(drop)
+    }
+
+    /// The value of `key` in the file with the plugin's settings,
+    /// `config/plugins/<id>.toml`, or nothing without one. Ask for it when it
+    /// is needed: the user can change the file while Pleat runs.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::LimitExceeded`] if the value is longer than one message.
+    pub fn setting(&self, key: &str) -> Result<Option<Setting>, Error> {
+        let input = format!(r#"{{"keys":{}}}"#, strings(&[key]));
+        let found = self.request(request::SETTINGS_GET, input.as_bytes())?;
+        let values = Fields::read(&found)?.raw("values")?;
+        let values = Fields::read(values.as_bytes())?;
+        if !values.has(key) {
+            return Ok(None);
+        }
+        let json = values.raw(key)?;
+        let setting = match json {
+            "true" => Setting::Bool(true),
+            "false" => Setting::Bool(false),
+            _ if json.starts_with('"') => Setting::Text(values.string(key)?),
+            _ if json.starts_with(['{', '[']) => Setting::Json(json.to_owned()),
+            _ => {
+                let number = json.parse().map(Setting::Integer);
+                let number = number.or_else(|_| json.parse().map(Setting::Number));
+                number.map_err(|_| broken("a setting is no value"))?
+            }
+        };
+        Ok(Some(setting))
     }
 
     /// Finds a service of another plugin. `version` is a requirement as Cargo

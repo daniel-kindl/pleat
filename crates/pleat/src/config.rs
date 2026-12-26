@@ -1,17 +1,22 @@
 //! The settings of this process (plan increments 12a and 12c, spec R-026 and
 //! R-027): the defaults, `pleat.toml` over them, and the flags of the launch
-//! over both. A saved file applies while Pleat runs.
+//! over both; and the settings of each plugin's own from `config/plugins`. A
+//! saved file applies while Pleat runs.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{App, Global};
-use pleat_config::{Reading, Settings, read};
+use pleat_config::{Reading, Settings, read, read_values};
+use pleat_plugins::{Values, is_identifier};
 
 /// Names another file than the one of the installation: see
 /// [`crate::data::installed`].
 const FILE_ENV: &str = "PLEAT_CONFIG_FILE";
 const NAME: &str = "pleat.toml";
+/// The folder with the files of the plugins, next to that file.
+const PLUGINS: &str = "config/plugins";
 
 /// The same in all windows, which observe it.
 #[derive(Debug, Default)]
@@ -20,20 +25,53 @@ pub struct Config {
     file: Option<PathBuf>,
     /// The flags of the launch.
     flags: Vec<String>,
-    /// What the file held when it was last read; None without a file.
-    bytes: Option<Vec<u8>>,
+    /// What the file held when it was last read.
+    held: Held,
     settings: Settings,
     /// The keys whose new values wait for a restart.
     waiting: Vec<String>,
+    notice: Option<String>,
+    /// Those of the plugins that had a table at the start: another one does
+    /// not run before the next start.
+    plugins: Vec<PluginConfig>,
+}
+
+/// The file with the settings of a plugin's own.
+#[derive(Clone, Debug, Default)]
+struct PluginConfig {
+    id: String,
+    path: PathBuf,
+    /// What it held when it was last read.
+    held: Held,
+    values: Arc<Values>,
     notice: Option<String>,
 }
 
 impl Global for Config {}
 
+/// What a file held: the same again is no news.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Held {
+    #[default]
+    Missing,
+    /// Why it cannot be read.
+    Unreadable(String),
+    Bytes(Vec<u8>),
+}
+
+impl From<io::Result<Vec<u8>>> for Held {
+    fn from(bytes: io::Result<Vec<u8>>) -> Self {
+        match bytes {
+            Ok(bytes) => Self::Bytes(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Missing,
+            Err(error) => Self::Unreadable(error.to_string()),
+        }
+    }
+}
+
 /// What a file with the flags over it says.
 struct Read {
-    /// What the file holds; None if it cannot be read.
-    bytes: Option<Vec<u8>>,
+    held: Held,
     /// The defaults and the flags if the file is broken.
     settings: Settings,
     broken: bool,
@@ -72,11 +110,69 @@ fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
     });
     let flags = warnings.collect();
     Read {
-        bytes: bytes.ok(),
+        held: bytes.into(),
         settings,
         broken,
         file,
         flags,
+    }
+}
+
+/// The settings that the file of a plugin holds.
+struct PluginRead {
+    held: Held,
+    values: Result<Values, Vec<String>>,
+}
+
+fn read_plugin(bytes: io::Result<Vec<u8>>) -> PluginRead {
+    let values = match &bytes {
+        Ok(bytes) => read_values(bytes)
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect()),
+        Err(error) => Err(vec![format!("cannot read it: {error}")]),
+    };
+    PluginRead {
+        held: bytes.into(),
+        values,
+    }
+}
+
+impl PluginConfig {
+    /// The files of `ids` in `folder`, without what they hold.
+    fn of(ids: impl Iterator<Item = String>, folder: &Path) -> Vec<Self> {
+        // Another text names no plugin, and could name a file elsewhere.
+        let ids = ids.filter(|id| is_identifier(id));
+        let files = ids.map(|id| Self {
+            path: folder.join(format!("{id}.toml")),
+            id,
+            ..Self::default()
+        });
+        files.collect()
+    }
+
+    /// Follows what the file holds, and says whether it is news. `consequence`
+    /// is the one of a broken or missing file.
+    fn follow(&mut self, read: PluginRead, consequence: &str) -> bool {
+        if read.held == self.held {
+            return false;
+        }
+        self.held = read.held;
+        self.notice = match read.values {
+            Ok(values) => {
+                self.values = Arc::new(values);
+                None
+            }
+            Err(problems) => {
+                for problem in &problems {
+                    eprintln!("pleat: {}, {problem}", self.path.display());
+                }
+                problems.first().map(|first| {
+                    let more = more(problems.len());
+                    let id = &self.id;
+                    format!("Warning: {PLUGINS}/{id}.toml, {first}{more}; {consequence}")
+                })
+            }
+        };
+        true
     }
 }
 
@@ -87,7 +183,15 @@ impl Config {
         match crate::data::installed(FILE_ENV, Path::new(NAME)) {
             Ok(path) => {
                 let bytes = read_file(&path);
-                Self::of(Some(path), bytes, flags)
+                let folder = path.with_file_name(PLUGINS);
+                let mut config = Self::of(Some(path), bytes, flags);
+                let ids = config.settings.plugins.keys().cloned();
+                config.plugins = PluginConfig::of(ids, &folder);
+                for plugin in &mut config.plugins {
+                    let read = read_plugin(read_file(&plugin.path));
+                    plugin.follow(read, "no setting of the file holds");
+                }
+                config
             }
             Err(error) => Self::of(None, Err(error), flags),
         }
@@ -101,7 +205,11 @@ impl Config {
         let read = read_with_flags(shown, &flags);
         let mut config = Self {
             file,
-            bytes: read.bytes.clone().filter(|_| !missing),
+            held: if missing {
+                Held::Missing
+            } else {
+                read.held.clone()
+            },
             flags,
             settings: read.settings.clone(),
             ..Self::default()
@@ -112,12 +220,12 @@ impl Config {
 
     /// Whether the file held something else when it was last read.
     fn is_news(&self, read: &Read) -> bool {
-        read.bytes != self.bytes
+        read.held != self.held
     }
 
     /// Follows what the file holds now.
     fn reload(&mut self, mut read: Read) {
-        self.bytes = read.bytes.take();
+        self.held = std::mem::take(&mut read.held);
         if !read.broken {
             (self.settings, self.waiting) = self.settings.reloaded(&read.settings);
         }
@@ -157,7 +265,18 @@ impl Config {
 
     /// What every window shows about the configuration.
     pub fn notice(cx: &App) -> Option<String> {
-        cx.try_global::<Self>()?.notice.clone()
+        let config = cx.try_global::<Self>()?;
+        let plugins = config.plugins.iter().map(|plugin| &plugin.notice);
+        let notices = [&config.notice].into_iter().chain(plugins).flatten();
+        let notices: Vec<_> = notices.map(String::as_str).collect();
+        (!notices.is_empty()).then(|| notices.join("  ·  "))
+    }
+
+    /// The settings of its own that the plugin `id` has now.
+    pub fn plugin_values(id: &str, cx: &App) -> Arc<Values> {
+        let config = cx.try_global::<Self>();
+        let plugin = config.and_then(|config| config.plugins.iter().find(|plugin| plugin.id == id));
+        plugin.map_or_else(Arc::default, |plugin| Arc::clone(&plugin.values))
     }
 }
 
@@ -166,15 +285,18 @@ fn read_file(path: &Path) -> io::Result<Vec<u8>> {
     pleat_files::external::read(path).map(|(bytes, _)| bytes)
 }
 
-/// Makes `config` the one of the windows, and follows its file as long as the
-/// app runs.
+/// Makes `config` the one of the windows, and follows its files as long as
+/// the app runs.
 pub fn follow(config: Config, cx: &mut App) {
     let file = config.file.clone();
     let flags = config.flags.clone();
+    let paths = config.plugins.iter().map(|plugin| plugin.path.clone());
+    let paths: Vec<_> = paths.collect();
     cx.set_global(config);
     let Some(file) = file else {
         return;
     };
+    let root = file.parent().unwrap_or(Path::new("")).to_owned();
     let watched = vec![file.clone()];
     let look = move || read_with_flags(read_file(&file), &flags);
     let tell = |read, cx: &mut App| {
@@ -183,7 +305,31 @@ pub fn follow(config: Config, cx: &mut App) {
             cx.global_mut::<Config>().reload(read);
         }
     };
-    crate::follow::follow(watched, look, tell, cx);
+    crate::follow::follow(watched, root.clone(), look, tell, cx);
+    if !paths.is_empty() {
+        let watched = paths.clone();
+        let look = move || {
+            paths
+                .iter()
+                .map(|path| read_plugin(read_file(path)))
+                .collect::<Vec<_>>()
+        };
+        crate::follow::follow(watched, root, look, follow_plugins, cx);
+    }
+}
+
+/// Follows what the files of the plugins hold, in the order of
+/// [`Config::plugins`].
+fn follow_plugins(reads: Vec<PluginRead>, cx: &mut App) {
+    let mut plugins = cx.global::<Config>().plugins.clone();
+    let mut news = false;
+    for (plugin, read) in plugins.iter_mut().zip(reads) {
+        news |= plugin.follow(read, "the settings before it hold");
+    }
+    if news {
+        // This tells the windows.
+        cx.global_mut::<Config>().plugins = plugins;
+    }
 }
 
 /// Counts the problems after the first one of `count`.
@@ -198,10 +344,12 @@ pub fn more(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::Path;
 
     use pleat_config::{Reload, Settings};
+    use pleat_plugins::Values;
 
-    use super::{Config, read_with_flags};
+    use super::{Config, PluginConfig, read_plugin, read_with_flags};
 
     fn config(bytes: io::Result<Vec<u8>>, flags: &[&str]) -> Config {
         let flags = flags.iter().map(|&flag| flag.to_owned()).collect();
@@ -263,6 +411,48 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_keeps_its_settings_when_its_file_breaks_or_goes() {
+        let gone = || Err(io::ErrorKind::NotFound.into());
+        let read = |text: &str| read_plugin(Ok(text.as_bytes().to_vec()));
+        let ids = ["../pleat", "example.upper", "a/b", ""].map(str::to_owned);
+        let mut plugins = PluginConfig::of(ids.into_iter(), Path::new("/pleat/config/plugins"));
+        assert_eq!(plugins.len(), 1);
+        let mut plugin = plugins.remove(0);
+        let path = Path::new("/pleat/config/plugins/example.upper.toml");
+        assert_eq!(plugin.path, path);
+        // Without a file there is nothing to say, but one that cannot be read
+        // is a problem from the start on.
+        assert!(!plugin.follow(read_plugin(gone()), "x") && plugin.notice.is_none());
+        let denied = || read_plugin(Err(io::Error::other("denied")));
+        assert!(plugin.follow(denied(), "x"));
+        let notice =
+            "Warning: config/plugins/example.upper.toml, cannot read it: denied; x".to_owned();
+        assert_eq!(plugin.notice, Some(notice));
+        assert!(!plugin.follow(denied(), "x"));
+        assert!(plugin.follow(read("a = 1"), "x") && plugin.notice.is_none());
+        let values = Values::from([("a".to_owned(), "1".to_owned())]);
+        assert_eq!(*plugin.values, values);
+        assert!(!plugin.follow(read("a = 1"), "x"));
+        for (broken, reason) in [
+            (
+                read("\na = inf\nb = nan"),
+                "line 2: `a` is not a finite number (and 1 more)",
+            ),
+            (denied(), "cannot read it: denied"),
+            (read_plugin(gone()), "cannot read it: entity not found"),
+        ] {
+            assert!(plugin.follow(broken, "the settings before it hold"));
+            assert_eq!(*plugin.values, values);
+            let notice = format!(
+                "Warning: config/plugins/example.upper.toml, {reason}; the settings before it hold"
+            );
+            assert_eq!(plugin.notice, Some(notice));
+        }
+        assert!(plugin.follow(read(""), "x") && plugin.notice.is_none());
+        assert!(plugin.values.is_empty());
+    }
+
+    #[test]
     fn a_saved_file_applies_under_the_flags_and_a_broken_one_does_not() {
         let mut config = config(
             Err(io::ErrorKind::NotFound.into()),
@@ -278,6 +468,8 @@ mod tests {
         };
         // Still missing: nothing is new.
         assert!(!reload(&mut config, Err(io::ErrorKind::NotFound.into())));
+        assert!(reload(&mut config, Err(io::Error::other("denied"))));
+        assert!(config.notice.is_some());
         let good = "files = { autosave = true, reload = 'auto' }\nrecovery.cap = 1";
         assert!(reload(&mut config, Ok(text(good))));
         assert!(!reload(&mut config, Ok(text(good))));

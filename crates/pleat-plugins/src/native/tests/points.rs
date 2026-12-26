@@ -2,6 +2,8 @@
 //! point of plugin API 0.2, and what the host sends and receives there is
 //! what the plugin and the host meant. Its peers are plugins in WAT.
 
+use std::sync::Arc;
+
 use pleat_kernel::{Buffer, Selection};
 
 use super::{WASM_TARGET, cargo_plugin, library_path, written};
@@ -11,7 +13,7 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile,
     PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Status, SurfaceKind,
-    Theme, Transform, Trigger, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
+    Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -61,6 +63,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         shows_a_view(&mut host(file.clone(), &[]), kind);
         keeps_a_workspace(&mut host(file.clone(), &[]), kind);
         provides_a_service(file.clone(), kind);
+        reads_its_settings(file.clone(), kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file, kind);
     }
@@ -305,6 +308,35 @@ fn provides_a_service(file: PluginFile, kind: &str) {
     assert_eq!(result, Err(failed(Status::PluginFailed, "")), "{kind}");
     let error = failed(Status::NotFound, "no such \u{e9}");
     let problem = Problem::Service(SERVICE.to_owned(), error);
+    assert_eq!(problems(&host), [(POINTS, &problem)], "{kind}");
+}
+
+/// Each kind of value, and none for a key that is not there.
+fn reads_its_settings(file: PluginFile, kind: &str) {
+    let mut caller = Code::default();
+    caller.command = caller.find(SERVICE, "^1.1") + &caller.call("settings", "{}");
+    let mut host = host(file, &[caller.build(UPPER)]);
+    let values = Arc::new(Values::from(
+        [
+            ("on", "true"),
+            ("whole", "-7"),
+            ("part", "1.5"),
+            ("text \"\u{e9}\"", r#""a \"b\"\n""#),
+            ("list", r#"[1,{"a":null}]"#),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    ));
+    host.set_values(|id| {
+        if id == POINTS {
+            Arc::clone(&values)
+        } else {
+            Arc::default()
+        }
+    });
+    let result = host.run_command(RUN, &mut abc());
+    assert_eq!(result, Err(failed(Status::PluginFailed, "")), "{kind}");
+    let settings = r#"[Some(Bool(true)), Some(Integer(-7)), Some(Number(1.5)), Some(Text("a \"b\"\n")), Some(Json("[1,{\"a\":null}]")), None]"#;
+    let problem = Problem::Service(SERVICE.to_owned(), failed(Status::NotFound, settings));
     assert_eq!(problems(&host), [(POINTS, &problem)], "{kind}");
 }
 

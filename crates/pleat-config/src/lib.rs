@@ -1,6 +1,9 @@
 //! Settings of Pleat (R-026; plan increment 12a): the defaults, over them the
 //! text of `pleat.toml`, over that the flags of a launch. This crate reads no
-//! file and knows no UI. `docs/configuration.md` lists the keys.
+//! file and knows no UI. `docs/configuration.md` lists the keys. It also reads
+//! the settings of a plugin's own, which only the plugin knows (12c3).
+
+mod values;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -10,6 +13,8 @@ use std::time::Duration;
 use pleat_plugins::{Grants, Mode, Policy, Publisher};
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
+
+pub use values::read_values;
 
 /// The bytes of 1 MB, as the spec counts.
 const MB: u32 = 1_000_000;
@@ -325,17 +330,7 @@ fn unknown(name: &str) -> String {
 /// Everything that is wrong, in the order of the text; the first error only
 /// if it is no TOML. No setting of it holds then.
 pub fn read(bytes: &[u8]) -> Result<Reading, Vec<Problem>> {
-    let text = std::str::from_utf8(bytes).map_err(|error| {
-        vec![Problem {
-            line: line(bytes, error.valid_up_to()),
-            reason: "not UTF-8".to_owned(),
-        }]
-    })?;
-    let table = DeTable::parse(text).map_err(|error| {
-        let reason = error.message().replace('\n', " ");
-        let line = line(bytes, error.span().unwrap_or_default().start);
-        vec![Problem { line, reason }]
-    })?;
+    let table = parse(bytes).map_err(|problem| vec![problem])?;
     let mut settings = Settings::default();
     let mut reader = Reader {
         bytes,
@@ -354,6 +349,18 @@ pub fn read(bytes: &[u8]) -> Result<Reading, Vec<Problem>> {
     }
     errors.sort_by_key(|error| error.line);
     Err(errors)
+}
+
+/// The TOML in `bytes`, or the first thing that makes it none.
+fn parse(bytes: &[u8]) -> Result<Spanned<DeTable<'_>>, Problem> {
+    let text = std::str::from_utf8(bytes).map_err(|error| Problem {
+        line: line(bytes, error.valid_up_to()),
+        reason: "not UTF-8".to_owned(),
+    })?;
+    DeTable::parse(text).map_err(|error| Problem {
+        line: line(bytes, error.span().unwrap_or_default().start),
+        reason: error.message().replace('\n', " "),
+    })
 }
 
 /// The line of the byte at `offset`, counted from 1.

@@ -54,6 +54,11 @@ pub fn raw(json: &str, key: &str) -> Option<String> {
     values.get(key).map(|value| value.get().to_owned())
 }
 
+/// `text` as a JSON string.
+pub fn string(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
 /// Parses a message, whose top level must be an object.
 pub fn parse(json: &str) -> Result<Object, Refusal> {
     let too_deep = Cell::new(false);

@@ -302,7 +302,7 @@ fn requests_that_come_later_are_unsupported() {
     ] {
         assert_eq!(ask(&mut call, kind, b"{}"), Err(Status::Denied), "{kind}");
     }
-    for kind in [request::SETTINGS_GET, 0, 0x0104, u32::MAX] {
+    for kind in [0, 0x0104, u32::MAX] {
         assert_eq!(ask(&mut call, kind, b"{}"), Err(Status::Unsupported));
     }
 }

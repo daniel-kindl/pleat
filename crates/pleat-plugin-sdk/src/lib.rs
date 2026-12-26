@@ -56,7 +56,9 @@
 //! panels, surfaces, services and events. Each has a method of [`Host`], and
 //! what the plugin has to answer is a method of [`Plugin`].
 //!
-//! Not available yet: jobs, settings and storage, so a WASM plugin forgets what
+//! A plugin reads its settings with [`Host::setting`].
+//!
+//! Not available yet: jobs and storage, so a WASM plugin forgets what
 //! it has when Pleat closes. Not planned for the first release: rendered editing
 //! inside the text.
 //!
@@ -76,7 +78,7 @@ mod json;
 mod message;
 mod tree;
 
-pub use host::{Appearance, FileType, Host, Level, Renderer, Service, Text, Theme, View};
+pub use host::{Appearance, FileType, Host, Level, Renderer, Service, Setting, Text, Theme, View};
 pub use message::{
     Event, Mode, Reason, Render, RenderView, ServiceCall, Workspace, WorkspaceAction,
     WorkspaceAnswer, WorkspaceCall,

@@ -9,7 +9,7 @@ use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
     Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
-    Restart, Settings, Source, State, Trigger, Unavailable, native,
+    Restart, Settings, Source, State, Trigger, Unavailable, Values, native,
 };
 
 impl PluginHost {
@@ -266,6 +266,14 @@ impl PluginHost {
     fn drop_service_handles(&mut self, index: usize) {
         self.service_handles
             .retain(|h| h.holder != index && h.provider != index);
+    }
+
+    /// Gives each plugin the settings of its own that `values` has for its
+    /// identifier (R-026). They hold from the next call.
+    pub fn set_values(&mut self, values: impl Fn(&str) -> Arc<Values>) {
+        for plugin in &mut self.plugins {
+            plugin.values = values(&plugin.manifest.id);
+        }
     }
 
     /// Follows what configuration says now (R-027). `settings` gives it for the

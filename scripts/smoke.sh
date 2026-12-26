@@ -847,6 +847,26 @@ if [[ $compositor != Windows ]]; then
   }
   launches=link_plugin run_case plugin-linked "$work/plugin-linked.txt" "$work/plugin-linked-expected.txt" "$here/../tests/smoke/plugin-linked.script"
 fi
+# The settings of the plugin, in a file next to pleat.toml, whose folder is new.
+printf 'Abc\n' >"$work/plugin-settings.txt"
+cp "$work/plugin-settings.txt" "$work/plugin-settings-expected.txt"
+configure_plugin() {
+  local settings=$work/config/plugins/example.upper.toml
+  wait_for_signal "$1" lower
+  mkdir -p "$work/config/plugins"
+  save_settings 'lower = true'
+  wait_for_signal "$1" broken
+  save_settings $'lower = false\nother = inf'
+  wait_for_signal "$1" 'another folder'
+  mkdir "$work/config/new"
+  cp "$work/config/plugins/example.upper.toml" "$work/config/new/"
+  mv "$work/config/plugins" "$work/config/old"
+  mv "$work/config/new" "$work/config/plugins"
+  wait_for_signal "$1" upper
+  save_settings ''
+}
+launches=configure_plugin plugin=sdk.wasm run_case plugin-settings "$work/plugin-settings.txt" "$work/plugin-settings-expected.txt" "$here/../tests/smoke/plugin-settings.script"
+rm -r "$work/config"
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
   status=0
