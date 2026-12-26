@@ -46,7 +46,8 @@ impl Shell {
 
     /// The place of the line that the keyboard was on last.
     pub fn selected(&self) -> usize {
-        self.index_of(self.selected).unwrap_or(self.active)
+        self.index_of(self.selected)
+            .unwrap_or_else(|| self.layout.active())
     }
 
     /// Shows the list, with the keyboard in it, or hides it.
@@ -70,7 +71,7 @@ impl Shell {
         self.close_palette(window, cx);
         self.tools.update(cx, |tools, _| tools.has_list = true);
         window.focus(&self.list_focus, cx);
-        self.select(self.active, cx);
+        self.select(self.layout.active(), cx);
     }
 
     fn focus_text(&self, window: &mut Window, cx: &mut App) {
@@ -227,7 +228,7 @@ impl Shell {
             .gap(px(8.))
             .border_2()
             .border_color(Hsla::transparent_black())
-            .when(index == self.active, |line| {
+            .when(index == self.layout.active(), |line| {
                 line.bg(color(Token::Selection, cx))
                     .text_color(color(Token::Text, cx))
             })

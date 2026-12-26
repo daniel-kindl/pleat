@@ -6,6 +6,7 @@
 
 mod document_list;
 mod label;
+mod layout;
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -19,13 +20,15 @@ use gpui::{
     prelude::*, px, relative,
 };
 pub use label::{Label, folders};
+pub use layout::Layout;
 use pleat_config::Token;
 
+use super::panel::panel_width;
 use super::window_tools::WindowTools;
 use super::windows::{document_showing, register, show_in, unregister};
 use super::{
-    Close, Document, Editor, NextTab, Open, Plugins, PreviousTab, Recovery, plugin_folder,
-    read_file,
+    Close, Document, Editor, NextPane, NextTab, Open, Plugins, PreviousPane, PreviousTab, Recovery,
+    SplitPane, plugin_folder, read_file,
 };
 use crate::config::Config;
 use crate::theme::color;
@@ -49,9 +52,8 @@ const MORE_WIDTH: Pixels = px(48.);
 pub struct Shell {
     /// Never empty: the window closes with the last one.
     tabs: Vec<Tab>,
-    active: usize,
-    /// The first tab that the bar shows.
-    first: usize,
+    /// Which pane has which of them.
+    layout: Layout,
     tools: Entity<WindowTools>,
     /// The keyboard is in the document list.
     list_focus: FocusHandle,
@@ -68,7 +70,7 @@ pub struct Shell {
 struct Tab {
     editor: Entity<Editor>,
     label: Label,
-    _follow: Subscription,
+    _hooks: [Subscription; 2],
 }
 
 /// Where the last frame drew what the smoke driver clicks.
@@ -76,9 +78,10 @@ struct Tab {
 struct Drawn {
     /// The one that shows and hides the document list.
     button: Option<Bounds<Pixels>>,
-    tabs: Vec<Bounds<Pixels>>,
-    /// The one for the tabs that do not fit.
-    more: Option<Bounds<Pixels>>,
+    /// None for one that its bar has no place for.
+    tabs: Vec<Option<Bounds<Pixels>>>,
+    /// The one of each pane for the tabs that do not fit.
+    more: Vec<Option<Bounds<Pixels>>>,
     /// The parts of each tab and of each line of the document list; none of one
     /// that the frame left out.
     tab_parts: Vec<Vec<Bounds<Pixels>>>,
@@ -101,16 +104,6 @@ fn fitting(first: usize, active: usize, count: usize, width: Pixels) -> Range<us
     first..first + shown
 }
 
-/// The tab that shows after the one at `closed`, of `count`, has closed: the
-/// next one, or the last one. `active` showed before.
-const fn after_close(closed: usize, active: usize, count: usize) -> usize {
-    if closed < active || active + 1 == count {
-        active.saturating_sub(1)
-    } else {
-        active
-    }
-}
-
 impl Shell {
     /// The view of a window with the document that `editor` makes, which has the
     /// focus.
@@ -122,8 +115,7 @@ impl Shell {
         let tools = cx.new(|cx| WindowTools::new(cx));
         let mut shell = Self {
             tabs: Vec::new(),
-            active: 0,
-            first: 0,
+            layout: Layout::default(),
             tools: tools.clone(),
             list_focus: cx.focus_handle(),
             // The first document takes its place.
@@ -167,7 +159,7 @@ impl Shell {
 
     /// The document that the window shows.
     pub fn editor(&self) -> &Entity<Editor> {
-        &self.tabs[self.active].editor
+        &self.tabs[self.layout.active()].editor
     }
 
     /// Adds a tab after the shown one, and shows it.
@@ -176,27 +168,35 @@ impl Shell {
         let follow = cx.observe_in(&editor, window, |shell, editor, window, cx| {
             shell.follow(editor.entity_id(), window, cx);
         });
+        // A click into the text of another pane.
+        let focus = editor.focus_handle(cx);
+        let document = editor.entity_id();
+        let focused = cx.on_focus(&focus, window, move |shell, window, cx| {
+            if shell.editor().entity_id() != document {
+                shell.show_document(document, window, cx);
+            }
+        });
         let tab = Tab {
             label: Label::of(editor.read(cx)),
             editor,
-            _follow: follow,
+            _hooks: [follow, focused],
         };
-        let index = (self.active + 1).min(self.tabs.len());
+        let index = self.layout.insert();
         self.tabs.insert(index, tab);
         self.show(index, window, cx);
     }
 
-    /// Shows the tab at `index`. The plugins of the window see its document from
+    /// Shows the tab at `index`, with the focus. The plugins of the window see its document from
     /// now on.
     fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let leaves = index != self.active;
+        let leaves = index != self.layout.active();
         self.editor().clone().update(cx, |editor, cx| {
             editor.close_palette(window, cx);
             if leaves {
                 editor.ask_again_to_close();
             }
         });
-        self.active = index;
+        self.layout.show(index);
         let editor = self.editor().clone();
         let shown = editor.entity_id();
         self.selected = shown;
@@ -331,12 +331,30 @@ impl Shell {
     }
 
     fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.show((self.active + 1) % self.tabs.len(), window, cx);
+        self.show(self.layout.tab_after(1), window, cx);
     }
 
     fn previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.tabs.len();
-        self.show((self.active + count - 1) % count, window, cx);
+        self.show(self.layout.tab_after(-1), window, cx);
+    }
+
+    fn next_pane(&mut self, _: &NextPane, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(self.layout.pane_after(1), window, cx);
+    }
+
+    fn previous_pane(&mut self, _: &PreviousPane, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(self.layout.pane_after(-1), window, cx);
+    }
+
+    /// Moves the shown tab into a new pane on the right.
+    fn split(&mut self, _: &SplitPane, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from, to)) = self.layout.split() else {
+            self.report("This pane has only one tab".to_owned(), cx);
+            return;
+        };
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.show(to, window, cx);
     }
 
     /// Closes the tab of `document`, and the window with the last one. A
@@ -357,13 +375,12 @@ impl Shell {
             window.remove_window();
             return;
         }
-        let next = after_close(index, self.active, self.tabs.len());
-        let was_active = index == self.active;
+        let was_active = index == self.layout.active();
         let was_selected = index == self.selected();
         self.tabs.remove(index);
-        self.active = next;
+        self.layout.close(index);
         if was_active {
-            self.show(next, window, cx);
+            self.show(self.layout.active(), window, cx);
         } else if was_selected {
             // The next line takes its place, in view.
             self.select(index, cx);
@@ -381,16 +398,15 @@ impl Shell {
         folders(&self.tabs.iter().map(|tab| &tab.label).collect::<Vec<_>>())
     }
 
-    /// What the tabs show, and which one is active, for the smoke driver.
-    pub fn labels(&self) -> (Vec<(Label, Option<SharedString>)>, usize) {
+    /// What the tabs show, and in which panes they are, for the smoke driver.
+    pub fn labels(&self) -> (Vec<(Label, Option<SharedString>)>, &Layout) {
         let labels = self.tabs.iter().map(|tab| tab.label.clone());
-        (labels.zip(self.folders()).collect(), self.active)
+        (labels.zip(self.folders()).collect(), &self.layout)
     }
 
     /// Where the last frame drew the tab at `index`, for the smoke driver.
     pub fn drawn_tab(&self, index: usize) -> Option<Bounds<Pixels>> {
-        let place = index.checked_sub(self.first)?;
-        self.drawn.borrow().tabs.get(place).copied()
+        self.drawn.borrow().tabs.get(index).copied().flatten()
     }
 
     /// Where it drew the line of the document list at `index`.
@@ -404,9 +420,20 @@ impl Shell {
         self.drawn.borrow().button
     }
 
-    /// Where it drew the button for the tabs that do not fit.
+    /// Where it drew the button for the tabs that do not fit, in the pane with
+    /// the focus.
     pub fn drawn_more_button(&self) -> Option<Bounds<Pixels>> {
-        self.drawn.borrow().more
+        let pane = self.layout.focused();
+        self.drawn.borrow().more.get(pane).copied().flatten()
+    }
+
+    /// Where it drew the text of `pane`.
+    pub fn drawn_text(&self, pane: usize, cx: &App) -> Option<Bounds<Pixels>> {
+        if pane >= self.layout.panes() {
+            return None;
+        }
+        let shown = &self.tabs[self.layout.shown(pane)];
+        shown.editor.read(cx).text_bounds()
     }
 
     /// Where it drew the parts of the tab at `index`; none if it left the tab
@@ -422,30 +449,34 @@ impl Shell {
         drawn.line_parts.get(index).cloned().unwrap_or_default()
     }
 
-    /// How many tabs the last frame left out, for the smoke driver.
+    /// How many tabs of the pane with the focus the last frame left out, for the
+    /// smoke driver.
     pub fn hidden_tabs(&self) -> usize {
-        self.tabs.len() - self.drawn.borrow().tabs.len()
+        let tabs = &self.drawn.borrow().tabs[self.layout.tabs(self.layout.focused())];
+        tabs.iter().filter(|tab| tab.is_none()).count()
     }
 
+    /// The tabs of `pane`, in a bar of this width.
     fn tab_bar(
         &mut self,
+        pane: usize,
+        width: Pixels,
         folders: &[Option<SharedString>],
-        window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let width = window.viewport_size().width;
-        let has_list = self.has_list(cx);
-        let taken = if has_list { list_width(width) } else { px(36.) };
-        let count = self.tabs.len();
-        let shown = fitting(self.first, self.active, count, width - taken);
-        self.first = shown.start;
-        let hidden = count - shown.len();
-        self.drawn.borrow_mut().tab_parts = vec![Vec::new(); count];
+        // The first thing of the first bar.
+        let has_button = pane == 0 && !self.has_list(cx);
+        let room = width - if has_button { px(36.) } else { px(0.) };
+        let shown = self.layout.fit(pane, |first, shown, count| {
+            fitting(first, shown, count, room)
+        });
+        let hidden = self.layout.tabs(pane).len() - shown.len();
         let drawn = Rc::clone(&self.drawn);
         // A single one shrinks: the buttons stay in the window.
         let least = if shown.len() == 1 { 0. } else { TAB_LEAST };
+        let start = shown.start;
         let tabs = shown.map(|index| {
-            let tab = self.tab(index, folders[index].clone(), cx);
+            let tab = self.tab(index, pane, folders[index].clone(), cx);
             tab.min_w(px(least))
         });
         div()
@@ -460,20 +491,29 @@ impl Shell {
             .line_height(px(20.))
             .on_children_prepainted(move |mut bounds, _, _| {
                 let mut drawn = drawn.borrow_mut();
-                if !has_list && !bounds.is_empty() {
+                if has_button && !bounds.is_empty() {
                     drawn.button = Some(bounds.remove(0));
                 }
-                drawn.more = if hidden > 0 { bounds.pop() } else { None };
-                drawn.tabs = bounds;
+                drawn.more[pane] = if hidden > 0 { bounds.pop() } else { None };
+                for (index, bounds) in bounds.into_iter().enumerate() {
+                    drawn.tabs[start + index] = Some(bounds);
+                }
             })
-            .when(!has_list, |bar| bar.child(Self::list_button(cx)))
+            .when(has_button, |bar| bar.child(Self::list_button(cx)))
             .children(tabs)
             .when(hidden > 0, |bar| bar.child(Self::more_button(hidden, cx)))
     }
 
-    fn tab(&self, index: usize, folder: Option<SharedString>, cx: &Context<Self>) -> Stateful<Div> {
+    fn tab(
+        &self,
+        index: usize,
+        pane: usize,
+        folder: Option<SharedString>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let tab = &self.tabs[index];
-        let is_active = index == self.active;
+        let is_shown = index == self.layout.shown(pane);
+        let has_focus = pane == self.layout.focused();
         let document = tab.editor.entity_id();
         let accent = color(Token::Accent, cx);
         let show = cx.listener(move |shell, _: &ClickEvent, window, cx| {
@@ -499,10 +539,9 @@ impl Shell {
             .border_t_2()
             // The line of a tab that is not active has the color of the ground.
             .border_color(color(Token::Surface, cx))
-            .when(is_active, |tab| {
-                tab.border_color(accent)
-                    .bg(color(Token::Background, cx))
-                    .text_color(color(Token::Text, cx))
+            .when(is_shown, |tab| tab.bg(color(Token::Background, cx)))
+            .when(is_shown && has_focus, |tab| {
+                tab.border_color(accent).text_color(color(Token::Text, cx))
             })
             .on_click(show)
             .children(tab.parts(folder, cx))
@@ -546,13 +585,69 @@ impl Tab {
     }
 }
 
+impl Shell {
+    /// The panes side by side, in a room of this width.
+    fn panes(
+        &mut self,
+        room: Pixels,
+        folders: &[Option<SharedString>],
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let count = self.layout.panes();
+        {
+            let mut drawn = self.drawn.borrow_mut();
+            drawn.tabs = vec![None; self.tabs.len()];
+            drawn.tab_parts = vec![Vec::new(); self.tabs.len()];
+            drawn.more = vec![None; count];
+        }
+        #[expect(clippy::cast_precision_loss, reason = "a window has few panes")]
+        let width = room / count as f32;
+        let panes = (0..count).map(|pane| {
+            // The line between two panes.
+            let line = if pane > 0 { px(1.) } else { px(0.) };
+            let bar = self.tab_bar(pane, width - line, folders, cx);
+            let editor = self.tabs[self.layout.shown(pane)].editor.clone();
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .border_l(line)
+                .border_color(color(Token::Line, cx))
+                .child(bar)
+                .child(div().flex_1().min_h_0().child(editor))
+        });
+        let panes: Vec<_> = panes.collect();
+        div().flex_1().min_w_0().h_full().flex().children(panes)
+    }
+
+    /// The panel of a plugin beside the panes, as high as their texts.
+    fn panel(&self, room: Pixels, cx: &App) -> Option<Div> {
+        let panel = self.editor().read(cx).panel_element(cx)?;
+        let bar = div().flex_none().h(px(36.));
+        let column = div().flex_none().w(panel_width(room)).h_full();
+        let column = column.flex().flex_col();
+        Some(
+            column
+                .child(bar.bg(color(Token::Surface, cx)))
+                .child(div().flex_1().min_h_0().child(panel)),
+        )
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let folders = self.folders();
-        let bar = self.tab_bar(&folders, window, cx);
         let list = self.has_list(cx);
         let list = list.then(|| self.document_list(&folders, window, cx));
-        let shown = self.editor().read(cx);
+        let mut room = window.viewport_size().width;
+        if list.is_some() {
+            room -= list_width(room);
+        }
+        let panel = self.panel(room, cx);
+        let taken = panel.as_ref().map_or(px(0.), |_| panel_width(room));
+        let texts = self.panes(room - taken, &folders, cx);
         div()
             .size_full()
             .flex()
@@ -560,6 +655,9 @@ impl Render for Shell {
             .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
+            .on_action(cx.listener(Self::split))
+            .on_action(cx.listener(Self::next_pane))
+            .on_action(cx.listener(Self::previous_pane))
             .on_action(cx.listener(Self::toggle_list))
             .on_action(cx.listener(|shell, _: &Close, window, cx| {
                 shell.close(shell.editor().entity_id(), window, cx);
@@ -572,7 +670,6 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(bar)
                     .child(
                         div()
                             .flex_1()
@@ -584,16 +681,10 @@ impl Render for Shell {
                             .text_color(color(Token::Text, cx))
                             .text_size(px(15.))
                             .line_height(px(21.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .child(self.editor().clone()),
-                            )
-                            .children(shown.panel_element(cx)),
+                            .child(texts)
+                            .children(panel),
                     )
-                    .child(shown.status_line(cx)),
+                    .child(self.editor().read(cx).status_line(cx)),
             )
     }
 }
@@ -602,7 +693,7 @@ impl Render for Shell {
 mod tests {
     use gpui::px;
 
-    use super::{after_close, fitting};
+    use super::fitting;
 
     #[test]
     fn tabs_that_do_not_fit_are_left_out_but_never_the_shown_one() {
@@ -618,18 +709,5 @@ mod tests {
         // No place stays empty after some closed.
         assert_eq!(fitting(6, 6, 7, px(408.)), 4..7);
         assert_eq!(fitting(0, 4, 9, px(1.)), 4..5);
-    }
-
-    #[test]
-    fn a_closed_tab_gives_its_place_to_the_next_one() {
-        // The shown one: the next one takes its place, or the last one.
-        assert_eq!(after_close(0, 0, 3), 0);
-        assert_eq!(after_close(1, 1, 3), 1);
-        assert_eq!(after_close(2, 2, 3), 1);
-        // Another one: the shown one stays.
-        assert_eq!(after_close(0, 2, 3), 1);
-        assert_eq!(after_close(0, 1, 3), 0);
-        assert_eq!(after_close(2, 1, 3), 1);
-        assert_eq!(after_close(2, 0, 3), 0);
     }
 }

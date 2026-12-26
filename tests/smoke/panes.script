@@ -1,0 +1,62 @@
+# Panes side by side (plan increment 12g2, R-028, R-039a). A pane has its own
+# tabs, and the window shows the title, the status line and the panel for the
+# document of the pane with the focus.
+
+key ctrl-\
+expect-status This pane has only one tab
+open panes-other.txt
+key ctrl-\
+expect-tabs (panes.txt) || [panes-other.txt]
+expect-window panes-other.txt - pleat
+key f4
+expect-panel Lines | Line breaks | 3
+# A click into the text of a pane gives it the focus.
+click-pane 0
+expect-tabs [panes.txt] || (panes-other.txt)
+expect-window panes.txt - pleat
+expect-path panes.txt
+expect-panel Nothing to show
+key f4
+expect-no-panel
+type 1
+expect-tabs [panes.txt *] || (panes-other.txt)
+# A new tab comes into the pane with the focus, and Ctrl+Tab stays in it.
+open panes-third.txt
+expect-tabs panes.txt * | [panes-third.txt] || (panes-other.txt)
+key ctrl-tab
+expect-tabs [panes.txt *] | panes-third.txt || (panes-other.txt)
+key alt-right
+expect-tabs (panes.txt *) | panes-third.txt || [panes-other.txt]
+expect-start 1
+key alt-right
+expect-tabs [panes.txt *] | panes-third.txt || (panes-other.txt)
+# A document that is open has its pane shown.
+open panes-other.txt
+expect-tabs (panes.txt *) | panes-third.txt || [panes-other.txt]
+key ctrl-b
+expect-list panes.txt * | panes-third.txt | >[panes-other.txt]
+key home
+key enter
+expect-tabs [panes.txt *] | panes-third.txt || (panes-other.txt)
+key ctrl-b
+# A click beside the palette closes it, and goes where the user clicked.
+key alt-left
+key ctrl-shift-p
+type next pane
+expect-palette Next pane
+click-pane 0
+expect-no-palette
+expect-tabs [panes.txt *] | panes-third.txt || (panes-other.txt)
+type 2
+# The button of a tab in the other pane.
+click-tab 1
+key ctrl-\
+expect-tabs (panes.txt *) || [panes-third.txt] || (panes-other.txt)
+click-close 2
+expect-tabs (panes.txt *) || [panes-third.txt]
+# The last tab closes its pane.
+key ctrl-w
+expect-tabs [panes.txt *]
+expect-start text
+key ctrl-s
+close
