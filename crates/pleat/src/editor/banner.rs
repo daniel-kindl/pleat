@@ -94,9 +94,19 @@ pub(super) const RECOVERY: &[Choice] = &[
 pub(super) struct Drawn {
     banners: Vec<Bounds<Pixels>>,
     choices: Vec<Vec<Bounds<Pixels>>>,
+    /// Whether a button of that frame was pressed: a second press would be for
+    /// what the first one has left there, which the user has not seen.
+    pressed: bool,
 }
 
 pub(super) type SharedDrawn = Rc<RefCell<Drawn>>;
+
+impl Drawn {
+    /// Whether this is the first press since the frame.
+    fn press(&mut self) -> bool {
+        !std::mem::replace(&mut self.pressed, true)
+    }
+}
 
 impl Editor {
     /// From the top.
@@ -142,6 +152,7 @@ impl Editor {
         *self.drawn_banners.borrow_mut() = Drawn {
             banners: Vec::new(),
             choices: vec![Vec::new(); banners.len()],
+            pressed: false,
         };
         let banners = banners.into_iter().enumerate();
         let banners = banners.map(|(index, banner)| self.banner_element(index, &banner, cx));
@@ -153,9 +164,12 @@ impl Editor {
         let choices = choices.map(|(place, choice)| {
             let (text, run) = (banner.text.clone(), choice.run);
             let press = cx.listener(move |editor, _: &ClickEvent, window, cx| {
-                // The last frame drew it: another question may be there now.
+                let first = editor.drawn_banners.borrow_mut().press();
+                // The next frame takes presses again.
+                cx.notify();
+                // Another question may be there since that frame.
                 let now = editor.banners().into_iter().nth(index);
-                if now.is_some_and(|now| now.text == text) {
+                if first && now.is_some_and(|now| now.text == text) {
                     run(editor, window, cx);
                 }
             });

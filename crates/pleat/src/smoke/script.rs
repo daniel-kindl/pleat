@@ -27,7 +27,7 @@
 //! - `expect-banner <text>`, `expect-banner-not <text>`, `wait-for-banner <text>`:
 //!   the banners of the document contain this or not: the text of each one and its
 //!   choices with their shortcuts, with ` | ` between them, and ` || ` between two
-//!   banners. The first and the last one also check where the last frame drew them.
+//!   banners. All three also check where the last frame drew them.
 //! - `click-banner <pane> <choice>`, `click-banner-twice <pane> <choice>`: clicks a
 //!   choice in a banner of this pane, or clicks it twice before the window draws a
 //!   frame again.

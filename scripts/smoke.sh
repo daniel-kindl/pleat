@@ -965,8 +965,10 @@ if [[ $compositor != Wayland ]]; then
 fi
 for name in one two three; do printf '%s\n' "$name" >"$work/tabs-crash-$name.txt"; done
 crash_run tabs-crash "$work/recovery-tabs" "$work/tabs-crash-one.txt" 'type edited \nopen tabs-crash-two.txt\ntype edited \nopen tabs-crash-three.txt\nkey ctrl-\\\ntype edited \nexpect-tabs tabs-crash-one.txt * | (tabs-crash-two.txt *) || [tabs-crash-three.txt *]\nwait 6000\ncrash\n'
-cp -R "$work/recovery-tabs" "$work/recovery-banner-discard"
 printf 'text\n' >"$work/banner-discard.txt"
+for number in 1 2 3; do
+  crash_run "banner-crash-$number" "$work/recovery-banner-discard" "$work/banner-discard.txt" 'type edited \nwait-for-checkpoint\ncrash\n'
+done
 cp "$work/banner-discard.txt" "$work/banner-discard-expected.txt"
 store=$work/recovery-banner-discard run_case banner-discard "$work/banner-discard.txt" "$work/banner-discard-expected.txt" "$here/../tests/smoke/banner-discard.script"
 printf 'text\n' >"$work/tabs-recover.txt"

@@ -1,5 +1,5 @@
-# A crash left three offers. A double click on Discard discards one of them:
-# the second press was for a banner that is gone (plan increment 12h2, R-009,
+# Three crashes left three offers with the same text. A double click on Discard
+# discards one of them: the second press was for a banner that is gone (plan increment 12h2, R-009,
 # R-011).
 
 expect-banner from an earlier session | Recover F9 | Discard Shift+F9
