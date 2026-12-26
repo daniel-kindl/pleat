@@ -585,6 +585,26 @@ Not in 12d: contexts that need the panes, dialogs or tabs of later slices (each 
 Verification: tests of `pleat-config`, `pleat-plugins` and `pleat`; smoke cases that change the file while Pleat runs.
 Needs OK: none.
 
+#### 12e. Themes (R-004, R-031)
+Depends on: 12c, `DESIGN.md`
+
+- **12e1: the colors of the window.** `ui.theme` in `pleat.toml` is `"pleat-dark"`, the default, `"pleat-light"`, or the name of a file `config/themes/<name>.toml`. Tests first: a fresh start is dark; each token of both themes has the color of `DESIGN.md`, and each text has at least 4.5:1 on each ground that it is drawn on (AC-004); a saved `ui.theme`, and a saved theme file, apply within 1 s in every window, and no text is lost (the theme of AC-027); a theme without a token has the one of Pleat's theme of the same `appearance`; a broken file gives its line and the reason, and the colors before it hold; a theme that is not there is named, and `pleat-dark` holds. Work: the tokens in `pleat-config`, the reader of a theme file, and every color of the window from them, with none left in the code.
+- **12e2: plugins and themes.** Tests first: a node of a panel has the color of the token that its style names, and a changed theme restyles an open panel without a call of its plugin (AC-017, AC-031); a token with the namespace of a plugin works, and a theme file can set it; `ui.theme` can name the theme of a plugin that runs, and `pleat-dark` holds until it does and after it stops. Work: the themes of the host (11b4) in the window.
+
+Form of a theme file:
+
+```toml
+appearance = "dark"
+
+[tokens]
+accent = "#e0a458"
+"example.lines.count" = "#8fb8de"
+```
+
+Not in 12e: the theme of the system, which the spec does not ask for; a window that lists the themes; the sizes and spaces of `DESIGN.md`, which come with the tabs (12f).
+Verification: tests of `pleat-config` and `pleat`; smoke cases that change the theme and its file while Pleat runs; screenshots of both themes.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
