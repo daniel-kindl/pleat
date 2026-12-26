@@ -415,7 +415,7 @@ fn a_plugin_hears_of_jobs_later_that_it_cancels_without_an_end() {
     write(&mut code, "{}");
     code.command += &keep_it();
     let spawn = code.request(SPAWN, r#"{"name":"example.upper.work","params":{}}"#);
-    code.event = cancel_kept() + &spawn + &keep_it() + "(return (i32.const 7))";
+    code.event = cancel_kept() + &spawn + &keep_it();
     let mut host = host(&code);
     let mut buffer = abc();
     run(&mut host, &mut buffer);
@@ -426,11 +426,10 @@ fn a_plugin_hears_of_jobs_later_that_it_cancels_without_an_end() {
         let all = host.diagnostics().iter();
         all.filter(|d| d.problem == too_many).count()
     };
-    let known = host.diagnostics().len();
     assert_eq!(stops(&host), 1);
-    // The one that was put off comes now.
+    // The one that was put off comes now, and as many after it.
     host.finish_jobs(&mut buffer);
-    assert!(host.diagnostics().len() > known);
+    assert_eq!(stops(&host), 2);
 }
 
 #[test]
