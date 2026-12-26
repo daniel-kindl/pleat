@@ -128,6 +128,17 @@ impl Palette {
         cx.notify();
     }
 
+    /// Takes a new list. The same command stays selected, if it is there: Enter
+    /// must not run another one than the user sees.
+    fn refresh(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
+        let names = |entry: &Entry| (entry.title.clone(), entry.from.clone());
+        let selected = self.matching().get(self.selected).map(|entry| names(entry));
+        self.entries = entries;
+        let mut matching = self.matching().into_iter();
+        let same = matching.position(|entry| Some(names(entry)) == selected);
+        self.select(same.unwrap_or(0), cx);
+    }
+
     fn query_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.notify_text_input_changed(&self.focus);
         self.select(0, cx);
@@ -490,8 +501,7 @@ impl Editor {
         if let Some(palette) = &self.palette {
             let entries = entries(self.plugins.as_ref());
             palette.update(cx, |palette, cx| {
-                palette.entries = entries;
-                palette.select(palette.selected, cx);
+                palette.refresh(entries, cx);
             });
         }
     }

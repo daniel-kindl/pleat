@@ -62,8 +62,10 @@ expect-start abc
 key ctrl-shift-p
 type selection
 expect-palette Upper case selection | Reverse selection
+key down
 signal disabled
 wait 1000
+# The same command is still selected.
 expect-palette Reverse selection
 expect-palette-not Upper
 key escape
