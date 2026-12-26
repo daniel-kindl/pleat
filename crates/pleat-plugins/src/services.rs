@@ -6,9 +6,7 @@ use pleat_plugin_api::{Refusal, Status, invoke};
 use semver::{Version, VersionReq};
 
 use crate::call::{Answer, ServiceCall, Transaction, wrapped_room};
-use crate::{
-    Plugin, PluginError, PluginHost, Problem, Restart, Service, State, Trigger, json, next,
-};
+use crate::{Plugin, PluginError, PluginHost, Problem, Restart, Service, State, Trigger, json};
 
 /// The most service calls inside each other (section 6 of the ABI document).
 const MAX_NESTED_CALLS: usize = 8;
@@ -79,7 +77,7 @@ impl PluginHost {
             let service = service.clone();
             let found = service.version.clone();
             let handle = handle.unwrap_or_else(|| {
-                let handle = next(&mut self.next_handle);
+                let handle = self.handles.next();
                 self.service_handles.push(ServiceHandle {
                     handle,
                     holder,
@@ -164,6 +162,7 @@ impl PluginHost {
         let Some(service) = known.cloned() else {
             return refuse(Status::StaleHandle, "the service handle is not valid");
         };
+        self.take_back(service.provider);
         let provider = &self.plugins[service.provider];
         let running = provider.active().is_some_and(|a| a.program.is_none());
         if running || self.is_changing(service.provider) {

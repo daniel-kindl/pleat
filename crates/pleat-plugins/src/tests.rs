@@ -630,6 +630,7 @@ mod capabilities;
 pub mod events;
 mod file_types;
 mod highlighters;
+mod jobs;
 pub mod lifecycle;
 mod limits;
 mod lines;

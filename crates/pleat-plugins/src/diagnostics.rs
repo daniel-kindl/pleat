@@ -68,6 +68,8 @@ pub enum PluginError {
     SelectionTooLong(usize),
     /// The plugin of the command is disabled because it failed too often.
     Quarantined,
+    /// A background job of the plugin runs, and this call does not cancel it.
+    Busy,
     /// The plugin's edits could not be made.
     Commit(Refusal),
     /// The output is not what the ABI allows: the JSON object of a service,
@@ -136,6 +138,7 @@ impl fmt::Display for PluginError {
                 "the selection does not fit in the plugin's message limit of {limit} bytes"
             ),
             Self::Quarantined => formatter.write_str(QUARANTINED),
+            Self::Busy => formatter.write_str("a background job of the plugin runs"),
             Self::Output(refusal) => write!(formatter, "the plugin's output is wrong: {refusal}"),
             Self::Commit(refusal) => {
                 write!(formatter, "the plugin's edits could not be made: {refusal}")
@@ -191,6 +194,11 @@ pub enum Problem {
     EventTooLong(String),
     /// It failed when another plugin called the service with this name.
     Service(String, PluginError),
+    /// Its background job with this name failed.
+    Job(String, PluginError),
+    /// Its background job with this name did not end when it was cancelled, so
+    /// the plugin starts anew.
+    JobLost(String),
     /// It published this event, but too many followed from one action, so
     /// Pleat dropped this one and the ones after it.
     TooManyEvents(String),
@@ -262,6 +270,14 @@ impl fmt::Display for Problem {
                     "the plugin failed as the service {name:?}: {error}"
                 )
             }
+            Self::Job(name, error) => {
+                write!(formatter, "the job {name:?} of the plugin failed: {error}")
+            }
+            Self::JobLost(name) => write!(
+                formatter,
+                "the job {name:?} did not end when Pleat cancelled it, so the plugin \
+                 starts anew"
+            ),
             Self::EventTooLong(name) => write!(
                 formatter,
                 "the plugin did not get the event {name:?}, which is longer than its messages may be"

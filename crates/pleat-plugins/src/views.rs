@@ -8,9 +8,7 @@ use pleat_plugin_api::invoke;
 
 use crate::call::{Document, Transaction};
 use crate::surfaces::Rendering;
-use crate::{
-    Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger, next,
-};
+use crate::{Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger};
 
 /// How a renderer shows a document. The source is always Pleat's own view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +165,13 @@ impl PluginHost {
         (width, height): (u32, u32),
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
+        let place = self.place(id)?;
+        let plugin = self.views[place].plugin;
+        if reason == RenderReason::Open {
+            self.take_back(plugin);
+        } else if self.jobs.is_running(plugin) {
+            return Err(PluginError::Busy);
+        }
         self.begin();
         self.settle();
         let place = self.place(id)?;
@@ -187,13 +192,13 @@ impl PluginHost {
             });
         };
         view.styles = styles;
-        let handles = &mut self.next_handle;
-        let shown = *active.document.get_or_insert_with(|| next(handles));
+        let handles = &self.handles;
+        let shown = *active.document.get_or_insert_with(|| handles.next());
         let reason = match view.handle {
             Some(_) => reason,
             None => RenderReason::Open,
         };
-        let surface = *view.handle.get_or_insert_with(|| next(handles));
+        let surface = *view.handle.get_or_insert_with(|| handles.next());
         let document = Document::new(shown, buffer);
         // Identifiers need no escapes in JSON.
         let input = format!(
@@ -253,7 +258,7 @@ impl PluginHost {
             });
         };
         let view = View {
-            id: ViewId(next(&mut self.next_handle)),
+            id: ViewId(self.handles.next()),
             renderer: used.id.clone(),
             mode,
             language: language.to_owned(),

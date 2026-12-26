@@ -295,6 +295,7 @@ impl PluginHost {
         question: Question,
         buffer: &mut Buffer,
     ) -> Result<Answer, PluginError> {
+        self.take_back_where(|active| active.workspace_providers.iter().any(|p| p.id == provider));
         self.begin();
         self.settle();
         let mut plugins = self.plugins.iter().enumerate();

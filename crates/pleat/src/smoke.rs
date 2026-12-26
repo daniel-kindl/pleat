@@ -323,6 +323,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::DeleteFile
         | Step::WaitForStatus(_)
         | Step::WaitForBanner(_)
+        | Step::WaitForStart(_)
         | Step::WaitForStatusNot(_)
         | Step::ExpectWindows(_) => {
             return perform_file_step(run, step, cx);
@@ -701,6 +702,11 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
         Step::WaitForBanner(text) => {
             let banners = run.editor(cx).read(cx).drawn_banner_text(cx);
             if !banners.is_ok_and(|banners| banners.contains(text.as_str())) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::WaitForStart(text) => {
+            if !run.editor(cx).read(cx).text_starts_with(text) {
                 return Ok(Flow::Again);
             }
         }

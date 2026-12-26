@@ -375,6 +375,7 @@ impl PluginHost {
     /// Deactivates a plugin if it has started, and drops it with everything
     /// it registered, also if that fails.
     fn stop_one(&mut self, index: usize) {
+        self.cancel_jobs(index);
         let state = std::mem::replace(&mut self.plugins[index].state, State::Stopping);
         let program = if let State::Active(active) = state {
             active.program

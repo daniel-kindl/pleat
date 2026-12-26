@@ -3,8 +3,9 @@
 
 use pleat_plugin_api::{Refusal, Status};
 
-use super::transaction::{Event, ServiceCall, own};
+use super::transaction::{Event, ServiceCall, StagedJob, own};
 use super::{Answer, Call, utf8};
+use crate::jobs::{MAX_JOBS, not_in_a_job};
 use crate::manifest::{Fields, bad, identifier, own_identifier, version_requirement};
 use crate::{PluginHost, json};
 
@@ -35,6 +36,7 @@ impl Call {
     }
 
     pub(super) fn service_find(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        self.check_no_job()?;
         let object = json::parse(utf8(input)?)?;
         let mut fields = Fields::new("the input of `service_find`", object);
         let id = identifier(fields.string("service")?)?;
@@ -51,6 +53,7 @@ impl Call {
     }
 
     pub(super) fn service_call(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        self.check_no_job()?;
         let text = utf8(input)?;
         let mut fields = Fields::new("the input of `service_call`", json::parse(text)?);
         let handle = json_handle(&fields.string("handle")?)?;
@@ -78,8 +81,8 @@ impl Call {
         let mut fields = Fields::new("the input of `event_subscribe`", object);
         let name = identifier(fields.string("event")?)?;
         fields.end()?;
-        // The only one of API 0.2 goes to the plugin whose job ended, without
-        // a subscription (section 11.7).
+        // The only one of API 0.2, `pleat.job.finished`, goes to the plugin whose
+        // job ended, without a subscription (section 11.7).
         if name.starts_with(HOST_EVENTS) {
             return Err(Refusal::new(
                 Status::NotFound,
@@ -128,6 +131,68 @@ impl Call {
         Ok(b"{}".to_vec())
     }
 
+    /// Refuses what needs the host, which is not there in a job.
+    fn check_no_job(&self) -> Answer<()> {
+        self.job.as_ref().map_or(Ok(()), |_| Err(not_in_a_job()))
+    }
+
+    pub(super) fn job_spawn(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let text = utf8(input)?;
+        let mut fields = Fields::new("the input of `job_spawn`", json::parse(text)?);
+        let name = own_identifier(&self.manifest.id, fields.string("name")?)?;
+        let params = fields.required("params")?;
+        fields.end()?;
+        let params = self.wrapped(text, "params", &params)?;
+        let staged = own(self.plugin, &self.transaction.jobs);
+        let sizes = staged.map(|job| job.params.len());
+        let queued = self.jobs.iter().map(|(_, size)| *size);
+        let sizes = sizes.chain(queued).collect::<Vec<_>>();
+        self.charge(sizes.len() as u64)?;
+        let over = |what: String| Err(Refusal::new(Status::LimitExceeded, what));
+        if sizes.len() >= MAX_JOBS {
+            return over(format!("{MAX_JOBS} jobs of the plugin wait already"));
+        }
+        if sizes.iter().sum::<usize>() + params.len() > self.message_limit {
+            return over(format!(
+                "the jobs that wait need more than {} bytes",
+                self.message_limit
+            ));
+        }
+        let handle = self.handles.next();
+        let job = StagedJob {
+            handle,
+            name,
+            params,
+        };
+        self.transaction.jobs.push((self.plugin, job));
+        Ok(format!(r#"{{"job":"{handle:016x}"}}"#).into_bytes())
+    }
+
+    pub(super) fn job_cancel(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let object = json::parse(utf8(input)?)?;
+        let mut fields = Fields::new("the input of `job_cancel`", object);
+        let handle = json_handle(&fields.string("job")?)?;
+        fields.end()?;
+        if self.job.as_ref().is_some_and(|(own, _)| *own == handle) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                "a job cannot cancel itself: it returns".to_owned(),
+            ));
+        }
+        self.charge(self.jobs.len() as u64)?;
+        if !self.transaction.cancel_job(self.plugin, handle) {
+            let place = self.jobs.iter().position(|(queued, _)| *queued == handle);
+            let place = place.ok_or_else(|| {
+                Refusal::new(Status::StaleHandle, "the job does not wait".to_owned())
+            })?;
+            self.jobs.remove(place);
+            // The host does it after this call, also if it fails: until then
+            // no job of this plugin can begin.
+            self.cancelled_jobs.push(handle);
+        }
+        Ok(b"{}".to_vec())
+    }
+
     /// The text of `value`, the object at `key` of the message `json`, if the
     /// host can wrap it in a message of its own (section 11.1).
     fn wrapped(&self, json: &str, key: &str, value: &json::Value) -> Answer<String> {
@@ -148,6 +213,20 @@ impl Call {
         }
         Ok(text)
     }
+}
+
+/// Checks that `output` is a JSON object that the host can wrap in a message of
+/// at most `message_limit` bytes (section 11.1).
+pub fn check_wrapped(output: &[u8], message_limit: usize) -> Answer<()> {
+    let depth = json::Value::Object(json::parse(utf8(output)?)?).depth();
+    let room = wrapped_room(message_limit);
+    if depth > MAX_WRAPPED_DEPTH || output.len() > room {
+        return Err(Refusal::new(
+            Status::LimitExceeded,
+            format!("it is longer than {room} bytes or nests deeper than {MAX_WRAPPED_DEPTH}"),
+        ));
+    }
+    Ok(())
 }
 
 /// A handle in JSON: exactly 16 lowercase hexadecimal digits (section 5).

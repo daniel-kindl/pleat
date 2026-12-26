@@ -215,7 +215,7 @@ fn a_plugin_is_as_its_table_says() {
         "[plugins.\"example.upper\"]\nmode = \"eager\"\ndigest = \"{DIGEST}\"\n\
          native_trusted = true\ngrants = [\"document.read\", \"ui.render\"]\n\
          [plugins.\"example.upper\".limits]\nmemory = 2\ntable_elements = 3\nfuel = 4\n\
-         message = 5\n[plugins.other]\nmode = \"disabled\"\n[plugins.\"a.b\"]\n"
+         background_fuel = 6\nmessage = 5\n[plugins.other]\nmode = \"disabled\"\n[plugins.\"a.b\"]\n"
     );
     let mut settings = settings(&text);
     let expected = pleat_plugins::Settings {
@@ -226,6 +226,7 @@ fn a_plugin_is_as_its_table_says() {
             memory: 2_000_000,
             table_elements: 3,
             fuel: 4,
+            background_fuel: 6,
             message: 5_000_000,
         },
         grants: Grants::new(["document.read", "ui.render"]).unwrap_or_default(),
@@ -415,6 +416,7 @@ fn each_default_changes_nothing() {
             memory: 0,
             table_elements: 0,
             fuel: 0,
+            background_fuel: 0,
             message: 0,
         },
     };

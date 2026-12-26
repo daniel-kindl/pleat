@@ -65,7 +65,8 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         provides_a_service(file.clone(), kind);
         reads_its_settings(file.clone(), kind);
         calls_a_service_and_publishes(file.clone(), kind);
-        receives_an_event(file, kind);
+        receives_an_event(file.clone(), kind);
+        runs_a_job(&mut host(file, &[]), kind);
     }
 }
 
@@ -371,17 +372,37 @@ fn receives_an_event(file: PluginFile, kind: &str) {
     let mut other = Code::default();
     other.command = other.publish("example.upper.said", r#"{"n":1.50}"#);
     let mut host = host(file, &[other.build(UPPER)]);
-    let shown = |host: &PluginHost| {
-        let surfaces = host.surfaces().into_iter();
-        let mut trees = surfaces.filter_map(|surface| surface.tree.as_ref());
-        trees
-            .next()
-            .map(|tree| (tree.revision, tree.nodes[0].text.clone()))
-    };
     host.trigger(Trigger::Language("rust"), &mut abc());
     assert_eq!(shown(&host), None, "{kind}");
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()), "{kind}");
     let text = r#"example.upper.said example.upper {"n":1.50}"#;
     assert_eq!(shown(&host), Some((None, text.to_owned())), "{kind}");
     assert_eq!(host.diagnostics(), [], "{kind}");
+}
+
+fn runs_a_job(host: &mut PluginHost, kind: &str) {
+    let mut buffer = abc();
+    let ran = host.run_command("example.points.short", &mut buffer);
+    assert_eq!(ran, Ok(()), "{kind}");
+    let call = host.start_job(&buffer);
+    let call = call.unwrap_or_else(|| panic!("{kind}: no job"));
+    std::thread::spawn(|| call.run())
+        .join()
+        .unwrap_or_else(|_| panic!("{kind}: the job panicked"));
+    host.finish_jobs(&mut buffer);
+    // The other one was cancelled.
+    assert!(host.start_job(&buffer).is_none(), "{kind}");
+    assert_eq!(host.diagnostics(), [], "{kind}");
+    let (_, text) = shown(host).unwrap_or_default();
+    let start = r#"Ok("{\"name\":\"example.points.job\",\"params\":{\"document\":\""#;
+    assert!(text.starts_with(start), "{kind}: {text}");
+}
+
+/// The text of the first surface that shows one, with its revision.
+fn shown(host: &PluginHost) -> Option<(Option<u64>, String)> {
+    let surfaces = host.surfaces().into_iter();
+    let mut trees = surfaces.filter_map(|surface| surface.tree.as_ref());
+    trees
+        .next()
+        .map(|tree| (tree.revision, tree.nodes[0].text.clone()))
 }

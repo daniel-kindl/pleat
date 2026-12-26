@@ -146,8 +146,42 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let configure = |host: &mut PluginHost, buffer: &mut Buffer, cx: &mut Context<Self>| {
+            // First: a plugin that stops may read them.
+            host.set_values(|id| Config::plugin_values(id, cx));
+            host.configure(|id| settings.plugins.get(id), buffer);
+        };
+        let (_, failure) = self.in_host(configure, window, cx);
+        if !failure.is_empty() {
+            self.report(format!("A plugin failed{failure}"), cx);
+        }
+    }
+
+    /// Shows what the ended background jobs of the plugins did. The status
+    /// line says why one failed.
+    pub(super) fn finish_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let finish = |host: &mut PluginHost, buffer: &mut Buffer, _: &mut Context<Self>| {
+            host.finish_jobs(buffer);
+        };
+        let (problems, failure) = self.in_host(finish, window, cx);
+        if let Some(first) = problems.first() {
+            let more = more(problems.len());
+            self.report(format!("{first}{more}{failure}"), cx);
+        } else if !failure.is_empty() {
+            self.report(format!("A plugin failed{failure}"), cx);
+        }
+    }
+
+    /// Runs `body` with the host of the window, if it has one, and follows it.
+    /// Returns the new problems, and what [`Self::after_plugins`] does.
+    fn in_host(
+        &mut self,
+        body: impl FnOnce(&mut PluginHost, &mut Buffer, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<String>, String) {
         let Some(mut host) = self.take_host(cx) else {
-            return;
+            return (Vec::new(), String::new());
         };
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
@@ -158,22 +192,21 @@ impl Editor {
         } else {
             &mut self.buffer
         };
-        // First: a plugin that stops may read them.
-        host.set_values(|id| Config::plugin_values(id, cx));
-        host.configure(|id| settings.plugins.get(id), buffer);
-        for diagnostic in &host.diagnostics()[known..] {
-            eprintln!("pleat: {diagnostic}");
+        body(&mut host, buffer, cx);
+        let new = host.diagnostics()[known..].iter();
+        let problems: Vec<_> = new.map(ToString::to_string).collect();
+        for problem in &problems {
+            eprintln!("pleat: {problem}");
         }
         self.put_host(host, cx);
         let failure = self.after_plugins(known, revision, "", window, cx);
-        if !failure.is_empty() {
-            self.report(format!("A plugin failed{failure}"), cx);
-        }
+        (problems, failure)
     }
 
     /// Follows a call of the host, which had `known` diagnostics before it,
     /// when the text had `revision`: the text and the panel are up to date,
-    /// and a newly disabled plugin is kept so. Returns what a message about
+    /// a newly disabled plugin is kept so, and the jobs that wait begin.
+    /// Returns what a message about
     /// a failure adds to what it has `said`.
     pub(super) fn after_plugins(
         &mut self,
@@ -201,12 +234,25 @@ impl Editor {
         self.sync_panel(window, cx);
         self.sync_proposals(cx);
         self.offer_themes(cx);
+        self.start_jobs(cx);
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| {
                 format!(". Pleat cannot keep it disabled after a restart: {error}")
             });
         format!("{state}{unsaved}")
+    }
+
+    /// Starts the background jobs of the plugins that can run now.
+    fn start_jobs(&self, cx: &mut Context<Self>) {
+        let other = Buffer::new();
+        let buffer = if self.is_read_only() {
+            &other
+        } else {
+            &self.buffer
+        };
+        self.tools
+            .update(cx, |tools, cx| tools.start_jobs(buffer, cx));
     }
 
     /// Says which themes the plugins of the window have now.

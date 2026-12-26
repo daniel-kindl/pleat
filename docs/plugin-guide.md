@@ -124,6 +124,13 @@ at the end of `plugin.c`.
    `config/plugins/<identifier>.toml`, which the user writes. Tell the user which
    keys there are: Pleat does not know them.
 
+6. Do what takes long in a background job: `job_spawn` (section 11.7), in Rust
+   `Host::spawn_job` and `Plugin::job`. It needs the capability `jobs.spawn`.
+   Pleat cancels a job when the user runs a command of the same plugin, so ask
+   `is_cancelled` every few milliseconds and stop. A WASM plugin that does not
+   stop within 100 ms starts anew. The edits of a job count only if the text has
+   not changed since the job began. A job cannot use services yet.
+
 ## Samples
 
 Two samples turn the letters of the selection into upper case, and read a long

@@ -476,6 +476,33 @@ impl Host {
             .map(drop)
     }
 
+    /// Runs [`Plugin::job`](crate::Plugin::job) once on another thread, after
+    /// this call succeeded, and returns the job's handle. `params` is a JSON
+    /// object. [`Plugin::job_finished`](crate::Plugin::job_finished) hears how
+    /// it ended. One job of a plugin runs at a time. Needs the capability
+    /// `jobs.spawn`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::LimitExceeded`] if too many jobs of the plugin wait.
+    pub fn spawn_job(&self, name: &str, params: &str) -> Result<u64, Error> {
+        let input = format!(r#"{{"name":{},"params":{params}}}"#, string(name));
+        let spawned = self.request(request::JOB_SPAWN, input.as_bytes())?;
+        Fields::read(&spawned)?.handle("job")
+    }
+
+    /// Cancels a job of the plugin that has not begun, at once. Needs the
+    /// capability `jobs.spawn`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::StaleHandle`] if the job has ended.
+    pub fn cancel_job(&self, job: u64) -> Result<(), Error> {
+        let input = format!(r#"{{"job":"{job:016x}"}}"#);
+        self.request(request::JOB_CANCEL, input.as_bytes())
+            .map(drop)
+    }
+
     /// Writes to Pleat's local log. A message longer than 4,096 bytes is cut.
     ///
     /// # Errors

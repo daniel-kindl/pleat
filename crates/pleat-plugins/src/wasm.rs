@@ -256,7 +256,7 @@ impl Program for Loaded {
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);
         self.store.data_mut().usage.exhausted = None;
-        let fuel = self.store.data().usage.limits.fuel;
+        let fuel = call.fuel_limit(&self.store.data().usage.limits);
         if let Err(error) = self.store.set_fuel(fuel) {
             return (call, Err(Stop::Trap(error.to_string())), 0);
         }

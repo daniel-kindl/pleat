@@ -30,7 +30,7 @@ use super::banner::SharedDrawn;
 use super::external::AskToReload;
 use super::panel::panel_width;
 use super::quarantine::Enabled;
-use super::window_tools::WindowTools;
+use super::window_tools::{JobEnded, WindowTools};
 use super::windows::{document_showing, register, show_in, unregister};
 use super::{
     Close, Document, Editor, NextPane, NextTab, Open, Plugins, PreviousPane, PreviousTab, Recovery,
@@ -168,6 +168,10 @@ impl Shell {
             close.unwrap_or(true)
         });
         self.hooks = vec![
+            cx.subscribe_in(&self.tools, window, |shell, _, _: &JobEnded, window, cx| {
+                let editor = shell.editor().clone();
+                editor.update(cx, |editor, cx| editor.finish_jobs(window, cx));
+            }),
             // The user may turn them on later.
             cx.observe_global_in::<Plugins>(window, start),
             cx.observe_global_in::<Enabled>(window, move |shell, window, cx| {

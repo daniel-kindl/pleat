@@ -20,7 +20,7 @@ impl Default for Pool {
 
 /// The pool for what is slow on a processor. Work that waits for something
 /// else would keep its threads from that.
-fn pool(cx: &mut App) -> &Workers {
+pub(super) fn pool(cx: &mut App) -> &Workers {
     &cx.default_global::<Pool>().0
 }
 

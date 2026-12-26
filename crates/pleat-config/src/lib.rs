@@ -305,6 +305,16 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         },
     },
     Key {
+        name: "limits.background_fuel",
+        values: "whole number of units, 1 to 4000000000",
+        default: Some("1000000000"),
+        meaning: "The same for one background job.",
+        set: |plugin, value| {
+            plugin.limits.background_fuel = whole(value, "units", 4_000_000_000)?.into();
+            Ok(())
+        },
+    },
+    Key {
         name: "limits.message",
         values: "whole number of MB, 1 to 64",
         default: Some("1"),

@@ -12,7 +12,7 @@ use pleat_plugin_api::{
 use crate::call::{Document, Transaction};
 use crate::{
     Command, Diagnostic, Highlighter, Mode, Plugin, PluginError, PluginHost, Problem, State,
-    Transform, Trigger, next,
+    Transform, Trigger,
 };
 
 /// What a highlighter says about the document.
@@ -102,8 +102,9 @@ impl PluginHost {
 
     /// [`run_command`](Self::run_command) without the events that follow.
     fn run_only_command(&mut self, command: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        self.take_back_where(|active| active.commands.iter().any(|c| c.id == command));
         let failed = self.start_for(Trigger::Command(command));
-        let handles = &mut self.next_handle;
+        let handles = &self.handles;
         let mut active = self.plugins.iter_mut().enumerate();
         let Some((index, active)) = active.find_map(|(index, plugin)| {
             let active = plugin.active_mut()?;
@@ -132,7 +133,7 @@ impl PluginHost {
             };
             return Err(failed.next().map_or_else(unknown, |(_, error)| error));
         };
-        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let handle = *active.document.get_or_insert_with(|| handles.next());
         let document = Document::new(handle, buffer);
         let selection = buffer.selection();
         let input = CommandInput {
@@ -172,9 +173,10 @@ impl PluginHost {
 
     /// [`run_transform`](Self::run_transform) without the events that follow.
     fn run_only_transform(&mut self, id: &str, buffer: &mut Buffer) -> Result<(), PluginError> {
+        self.take_back_where(|active| active.transforms.iter().any(|t| t.id == id));
         self.begin();
         self.settle();
-        let handles = &mut self.next_handle;
+        let handles = &self.handles;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, limit, active)) = plugins.find_map(|(index, plugin)| {
             let limit = plugin.limits.message;
@@ -189,7 +191,7 @@ impl PluginHost {
         if TransformInput::EMPTY_SIZE + id.len() + selected.len() > limit {
             return Err(PluginError::SelectionTooLong(limit));
         }
-        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let handle = *active.document.get_or_insert_with(|| handles.next());
         let document = Document::new(handle, buffer);
         let input = TransformInput {
             document: handle,
@@ -241,9 +243,13 @@ impl PluginHost {
         range: Range<usize>,
         buffer: &mut Buffer,
     ) -> Result<Highlights, PluginError> {
+        // As a render, which does not cancel a job either.
+        self.free_for(RenderReason::Document, |active| {
+            active.highlighters.iter().any(|h| h.id == id)
+        })?;
         self.begin();
         self.settle();
-        let handles = &mut self.next_handle;
+        let handles = &self.handles;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, styles, active)) = plugins.find_map(|(index, plugin)| {
             let active = plugin.active_mut()?;
@@ -267,7 +273,7 @@ impl PluginHost {
             offset
         };
         let start = place(range.start);
-        let handle = *active.document.get_or_insert_with(|| next(handles));
+        let handle = *active.document.get_or_insert_with(|| handles.next());
         let document = Document::new(handle, buffer);
         let input = HighlightRequest {
             document: handle,

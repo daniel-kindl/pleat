@@ -4,12 +4,14 @@
 //! An editor borrows them for a call, and they never read an editor: GPUI
 //! refuses to read an entity while it is updated.
 
-use gpui::{App, Context, Entity, EntityId};
+use gpui::{App, Context, Entity, EntityId, EventEmitter};
+use pleat_kernel::Buffer;
 use pleat_plugins::PluginHost;
 
 use super::panel::Panel;
 use super::quarantine;
 use super::shortcuts::Shortcuts;
+use super::work;
 
 /// See the module.
 #[derive(Default)]
@@ -28,6 +30,11 @@ pub struct WindowTools {
     /// The document that the window shows, the only one that the plugins see.
     shown: Option<EntityId>,
 }
+
+/// A background job of a plugin of the window has ended.
+pub(super) struct JobEnded;
+
+impl EventEmitter<JobEnded> for WindowTools {}
 
 impl WindowTools {
     /// Tells the plugins to stop when the window closes or the app quits.
@@ -66,6 +73,23 @@ impl WindowTools {
     pub(super) fn close_document(&mut self) {
         if let Some(host) = &mut self.plugins {
             host.close_document();
+        }
+    }
+
+    /// Starts the background jobs of the plugins that can run now, on the pool.
+    /// `buffer` is the shown document. The window follows each [`JobEnded`].
+    pub(super) fn start_jobs(&mut self, buffer: &Buffer, cx: &mut Context<Self>) {
+        let Some(host) = &mut self.plugins else {
+            return;
+        };
+        while let Some(call) = host.start_job(buffer) {
+            let job = work::pool(cx).spawn(move |_| call.run());
+            // The host cancels it, also when it stops.
+            cx.spawn(async move |tools, cx| {
+                job.result().await;
+                tools.update(cx, |_, cx| cx.emit(JobEnded)).ok();
+            })
+            .detach();
         }
     }
 

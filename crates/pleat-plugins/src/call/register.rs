@@ -7,7 +7,6 @@ use pleat_plugin_api::{
     MAX_THEME_TOKENS, Refusal, Status,
 };
 
-use super::messages::no_host;
 use super::transaction::owned;
 use super::{Answer, Call, Transaction, utf8};
 use crate::manifest::{
@@ -15,7 +14,7 @@ use crate::manifest::{
     strings, version,
 };
 use crate::surfaces::{OwnSurface, Surface, SurfaceKind};
-use crate::{Appearance, Color, Service, Theme, ViewMode, WorkspaceProvider, json, next};
+use crate::{Appearance, Color, Service, Theme, ViewMode, WorkspaceProvider, json};
 
 impl Call {
     pub(super) fn register(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -133,8 +132,7 @@ impl Call {
             handle: 0,
         };
         let own_size = self.kept(surface.size())?;
-        let host = self.host.as_mut().ok_or_else(no_host)?;
-        surface.handle = next(&mut host.next_handle);
+        surface.handle = self.handles.next();
         self.own_size = own_size;
         self.surfaces.push(OwnSurface::from(&surface));
         let result = format!(r#"{{"handle":"{:016x}"}}"#, surface.handle);

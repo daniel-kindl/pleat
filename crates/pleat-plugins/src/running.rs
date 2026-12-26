@@ -9,7 +9,7 @@ use pleat_plugin_api::invoke;
 use crate::call::{Call, Document, Transaction, wrapped_room};
 use crate::runtime::{Function, Program, Stop};
 use crate::workspaces::Answer;
-use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange, next};
+use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange};
 
 /// The most event calls after one action of the user. Each has its own fuel,
 /// so without this two plugins that answer each other's events would never
@@ -27,7 +27,7 @@ pub struct Reply {
 impl PluginHost {
     /// A call of a plugin, which sees what the plugins have registered.
     pub(crate) fn call(&mut self, index: usize, input: Vec<u8>, transaction: Transaction) -> Call {
-        let handle = next(&mut self.next_handle);
+        let handle = self.handles.next();
         let plugin = &self.plugins[index];
         let manifest = Arc::clone(&plugin.manifest);
         let call = Call::new(handle, manifest, self.registered(), input, None)
@@ -35,6 +35,8 @@ impl PluginHost {
             .with_api(self.api)
             .with_message_limit(plugin.limits.message)
             .with_grants(Arc::clone(&plugin.grants))
+            .with_handles(self.handles.clone())
+            .with_jobs(self.jobs.queued_of(index))
             .with_values(Arc::clone(&plugin.values));
         match plugin.active() {
             Some(active) => call.with_own(active, &self.views),
@@ -61,24 +63,36 @@ impl PluginHost {
         if self.running > 0 {
             self.provider_fuel += fuel;
         }
+        self.completed(index, function, call, result, fuel)
+    }
+
+    /// What a call of `function` that has returned staged, and its output. It
+    /// used `fuel`.
+    pub(crate) fn completed(
+        &mut self,
+        index: usize,
+        function: Function,
+        mut call: Call,
+        result: Result<i32, Stop>,
+        fuel: u64,
+    ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         self.report_deprecated(index, call.deprecated());
         let mut output = Ok(call.take_output());
         if let (Function::Invoke(kind), Ok(0)) = (function, &result) {
-            let limits = self.plugins[index].limits;
+            let limit = call.fuel_limit(&self.plugins[index].limits);
             // The host's work on it costs what is left, as in a request.
             if self.plugins[index].manifest.kind == Kind::Wasm {
-                call.set_fuel(limits.fuel.saturating_sub(fuel));
+                call.set_fuel(limit.saturating_sub(fuel));
             }
             output = output.and_then(|output| match call.stage_output(kind, output) {
                 Ok(left) => Ok(left),
-                Err(_) if call.is_out_of_fuel() => {
-                    Err(PluginError::Limit(Limit::Fuel(limits.fuel)))
-                }
+                Err(_) if call.is_out_of_fuel() => Err(PluginError::Limit(Limit::Fuel(limit))),
                 Err(refusal) => Err(PluginError::Output(refusal)),
             });
         }
         // A native plugin cannot be stopped, so its call fails now.
         let exhausted = call.exhausted();
+        self.cancel_queued(index, call.cancelled_jobs());
         let (transaction, message) = call.finish();
         let result = match (result, exhausted) {
             (Err(Stop::Trap(reason)), _) => Err(PluginError::Trap(reason)),
@@ -137,21 +151,33 @@ impl PluginHost {
         }
         let (mut transaction, result) =
             self.run(index, &mut *program, Function::Invoke(kind), call);
+        self.put_back(index, program, &mut transaction, &result);
+        (transaction, result)
+    }
+
+    /// Gives a plugin the program back that a call of it had. One that the host
+    /// stopped in the call loses its instance.
+    pub(crate) fn put_back(
+        &mut self,
+        index: usize,
+        program: Box<dyn Program>,
+        transaction: &mut Transaction,
+        result: &Result<Vec<u8>, PluginError>,
+    ) {
         if result.as_ref().is_err_and(PluginError::stopped_plugin) {
             self.quarantine.failed(&self.plugins[index].manifest.id);
             // The library of a native plugin stays loaded (R-027), and its
             // function did return.
             if self.plugins[index].manifest.kind == Kind::Wasm {
                 drop(program);
-                self.drop_instance(index, &mut transaction);
-                return (transaction, result);
+                self.drop_instance(index, transaction);
+                return;
             }
         }
         // Nothing stops a plugin while it runs.
         if let Some(active) = self.plugins[index].active_mut() {
             active.program = Some(program);
         }
-        (transaction, result)
     }
 
     /// A plugin that has started; none also for an effect that lost its
@@ -214,6 +240,12 @@ impl PluginHost {
             }
         }
         self.events.extend(transaction.events);
+        let spawned = transaction.jobs.into_iter();
+        self.jobs.spawn(
+            spawned
+                .filter(|(index, _)| *index < self.plugins.len())
+                .collect(),
+        );
     }
 
     /// Delivers the published events, and the ones that follow from them, in
@@ -226,7 +258,20 @@ impl PluginHost {
     fn deliver_all_events(&mut self, buffer: &mut Buffer) {
         self.settle();
         let mut calls = 0;
-        while let Some((publisher, event)) = self.events.pop_front() {
+        loop {
+            if let Some((index, name, input)) = self.jobs.next_due() {
+                if calls == MAX_EVENT_CALLS {
+                    self.report(index, Problem::TooManyEvents(name));
+                    self.events.clear();
+                    return;
+                }
+                calls += 1;
+                self.deliver(index, &name, input, buffer);
+                continue;
+            }
+            let Some((publisher, event)) = self.events.pop_front() else {
+                return;
+            };
             let source = Arc::clone(&self.plugins[publisher].manifest);
             for index in self.order.clone() {
                 let Some(active) = self.plugins[index].active() else {
@@ -239,20 +284,34 @@ impl PluginHost {
                     self.report(index, Problem::EventTooLong(event.name.clone()));
                     continue;
                 }
+                let input = event.input(&source.id);
+                if self.jobs.is_running(index) {
+                    if !self.jobs.hold(index, event.name.clone(), input) {
+                        self.report(publisher, Problem::TooManyEvents(event.name.clone()));
+                    }
+                    continue;
+                }
                 if calls == MAX_EVENT_CALLS {
                     self.report(publisher, Problem::TooManyEvents(event.name));
                     self.events.clear();
                     return;
                 }
                 calls += 1;
-                let document = Transaction::on(Document::new(active.document, buffer));
-                let input = event.input(&source.id);
-                if let Err(error) = self.invoke(index, invoke::EVENT, input, document, buffer) {
-                    self.report(index, Problem::Event(event.name.clone(), error));
-                }
-                self.settle();
+                self.deliver(index, &event.name, input, buffer);
             }
         }
+    }
+
+    /// Tells a plugin of one event, if it has started.
+    fn deliver(&mut self, index: usize, name: &str, input: Vec<u8>, buffer: &mut Buffer) {
+        let Some(active) = self.plugins[index].active() else {
+            return;
+        };
+        let document = Transaction::on(Document::new(active.document, buffer));
+        if let Err(error) = self.invoke(index, invoke::EVENT, input, document, buffer) {
+            self.report(index, Problem::Event(name.to_owned(), error));
+        }
+        self.settle();
     }
 
     /// The identifiers that the plugins have registered, but for those of
