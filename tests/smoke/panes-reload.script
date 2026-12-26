@@ -1,0 +1,15 @@
+# A file that changes in the pane without the focus changes neither the title
+# nor the panel (plan increment 12g2). scripts/smoke.sh writes it at the signal.
+
+open panes-reload-other.txt
+key ctrl-\
+key f4
+expect-panel Lines | Line breaks | 3
+signal shown
+wait 1000
+expect-window panes-reload-other.txt - pleat
+expect-panel Lines | Line breaks | 3
+click-pane 0
+expect-start theirs
+expect-status Reloaded
+close
