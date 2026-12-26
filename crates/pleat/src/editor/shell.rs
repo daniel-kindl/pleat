@@ -65,6 +65,8 @@ pub struct Shell {
     /// What the window asks before it goes on.
     question: Option<Question>,
     question_focus: FocusHandle,
+    /// Counts the questions, and what ends a question or the close after it.
+    asked: usize,
     /// What the window's title says now.
     title: String,
     /// Hooks on the configuration and the plugins, once a document needs them.
@@ -130,6 +132,7 @@ impl Shell {
             list_scroll: ScrollHandle::new(),
             question: None,
             question_focus: cx.focus_handle(),
+            asked: 0,
             title: String::new(),
             hooks: Vec::new(),
             drawn: Rc::default(),
@@ -197,6 +200,7 @@ impl Shell {
     fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         // A question about another document has lost its place: that is no answer.
         self.question = None;
+        self.asked += 1;
         self.close_palette(window, cx);
         self.layout.show(index);
         let editor = self.editor().clone();

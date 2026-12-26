@@ -7,7 +7,7 @@ use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::Buffer;
 
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
-use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8};
+use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, file_picker};
 use crate::config::Config;
 use crate::save_target::SaveError;
 
@@ -15,7 +15,17 @@ use crate::save_target::SaveError;
 pub(super) enum Saving {
     Done(bool),
     /// Once the user has chosen a file or none.
-    Asks(Task<bool>),
+    Asks(Task<SavedAs>),
+}
+
+/// How a question for the file ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavedAs {
+    Yes,
+    /// The status line says why.
+    No,
+    /// By the user, so nothing says it.
+    Canceled,
 }
 
 impl Editor {
@@ -177,15 +187,15 @@ impl Editor {
 
     /// Asks for a file name in the platform's save dialog, then saves there
     /// in `format`. The answer is dropped if another document was opened
-    /// while the dialog was up. Gives whether it saved.
+    /// while the dialog was up.
     fn prompt_save(
         &mut self,
         format: FileFormat,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Task<bool> {
+    ) -> Task<SavedAs> {
         if self.refuse_read_only(cx) {
-            return Task::ready(false);
+            return Task::ready(SavedAs::No);
         }
         let document = self.target.document();
         let directory = self.target.path().and_then(Path::parent).map_or_else(
@@ -197,25 +207,27 @@ impl Editor {
             .path()
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned());
-        let chosen = cx.prompt_for_new_path(&directory, name.as_deref());
+        let chosen = file_picker::ask(&directory, name.as_deref(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
             let saved = this.update_in(cx, |editor, window, cx| {
                 let problem = match chosen {
-                    Ok(Ok(Some(_))) if !editor.target.is_current(document) => {
+                    Ok(Some(_)) if !editor.target.is_current(document) => {
                         "Not saved: another document was opened during Save As".to_owned()
                     }
                     // Picked in the dialog: an explicit choice, also over a
                     // file that changed on disk.
-                    Ok(Ok(Some(path))) => return editor.write_to(path, format, true, window, cx),
-                    Ok(Ok(None)) => return false,
-                    Ok(Err(error)) => format!("Cannot show the save dialog: {error:#}"),
-                    Err(_) => "The save dialog closed without an answer".to_owned(),
+                    Ok(Some(path)) => {
+                        let saved = editor.write_to(path, format, true, window, cx);
+                        return if saved { SavedAs::Yes } else { SavedAs::No };
+                    }
+                    Ok(None) => return SavedAs::Canceled,
+                    Err(problem) => problem,
                 };
                 editor.report(problem, cx);
-                false
+                SavedAs::No
             });
-            saved.unwrap_or(false)
+            saved.unwrap_or(SavedAs::No)
         })
     }
 

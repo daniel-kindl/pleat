@@ -28,6 +28,10 @@
 //!   brackets around the answer that the keyboard is on.
 //! - `expect-no-dialog`: the window asks nothing.
 //! - `click-answer <index>`: clicks an answer of the dialog.
+//! - `click-answer-twice <index>`: clicks it twice before the window draws a
+//!   frame again.
+//! - `choose-file <path>`, `cancel-file`: answers the Save As that waits. The
+//!   dialog of the platform does not open in a script.
 //! - `close-window`: does what the close button of the window does.
 //! - `expect-hidden-tabs <count>`: the last frame had no place for this many.
 //! - `click-line <index>`: clicks a line of the document list.

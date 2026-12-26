@@ -3,11 +3,12 @@
 
 use std::fmt;
 use std::ops::Range;
+use std::path::PathBuf;
 
 use gpui::{App, Entity, Pixels, Point, Window, point, px};
 
 use super::click_at;
-use crate::editor::{NAME_LEAST, Shell};
+use crate::editor::{NAME_LEAST, Shell, file_picker};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabStep {
@@ -22,6 +23,10 @@ pub enum TabStep {
     Click(Target),
     /// Twice, without a frame between the two clicks.
     ClickCloseTwice(usize),
+    ClickAnswerTwice(usize),
+    /// Answers a Save As with this file, or cancels it.
+    ChooseFile(PathBuf),
+    CancelFile,
 }
 
 /// What a step clicks.
@@ -57,6 +62,9 @@ impl fmt::Display for TabStep {
             Self::Click(Target::ListButton) => write!(formatter, "click-list-button"),
             Self::Click(Target::MoreTabs) => write!(formatter, "click-more-tabs"),
             Self::Click(Target::Text(pane)) => write!(formatter, "click-pane {pane}"),
+            Self::ClickAnswerTwice(index) => write!(formatter, "click-answer-twice {index}"),
+            Self::ChooseFile(path) => write!(formatter, "choose-file {}", path.display()),
+            Self::CancelFile => write!(formatter, "cancel-file"),
             Self::ClickCloseTwice(index) => write!(formatter, "click-close-twice {index}"),
         }
     }
@@ -69,6 +77,7 @@ impl TabStep {
             "expect-no-list" => Some(Self::ExpectNoList),
             "expect-no-dialog" => Some(Self::ExpectNoDialog),
             "close-window" => Some(Self::CloseWindow),
+            "cancel-file" => Some(Self::CancelFile),
             "click-list-button" => Some(Self::Click(Target::ListButton)),
             "click-more-tabs" => Some(Self::Click(Target::MoreTabs)),
             _ => None,
@@ -81,6 +90,7 @@ impl TabStep {
             "expect-tabs" => Some(Self::ExpectTabs),
             "expect-list" => Some(Self::ExpectList),
             "expect-dialog" => Some(Self::ExpectDialog),
+            "choose-file" => Some(|path| Self::ChooseFile(path.into())),
             _ => None,
         };
         if let Some(make) = text {
@@ -96,6 +106,7 @@ impl TabStep {
             "click-pane" => |pane| Self::Click(Target::Text(pane)),
             "click-answer" => |index| Self::Click(Target::Answer(index)),
             "click-close-twice" => Self::ClickCloseTwice,
+            "click-answer-twice" => Self::ClickAnswerTwice,
             _ => return None,
         };
         let number = argument.parse().map(make);
@@ -151,6 +162,9 @@ impl TabStep {
             }
             Self::Click(target) => (*target, 1),
             Self::ClickCloseTwice(index) => (Target::Close(*index), 2),
+            Self::ClickAnswerTwice(index) => (Target::Answer(*index), 2),
+            Self::ChooseFile(path) => return choose_file(Some(path.clone()), cx),
+            Self::CancelFile => return choose_file(None, cx),
         };
         let position = target
             .drawn(shown, cx)
@@ -163,6 +177,13 @@ impl TabStep {
         }
         Ok(())
     }
+}
+
+fn choose_file(file: Option<PathBuf>, cx: &mut App) -> Result<(), String> {
+    let missing = || "nothing asks for a file".to_owned();
+    file_picker::answer(file, cx)
+        .then_some(())
+        .ok_or_else(missing)
 }
 
 impl Target {
@@ -279,6 +300,9 @@ mod tests {
             "expect-no-dialog",
             "close-window",
             "click-answer 2",
+            "click-answer-twice 1",
+            "choose-file a b.txt",
+            "cancel-file",
         ] {
             let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
             let step = TabStep::parse(command, argument).map(|step| step.map(|s| s.to_string()));

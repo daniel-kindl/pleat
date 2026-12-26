@@ -34,7 +34,8 @@ expect-start 23two
 close-window
 expect-dialog Save the edits of dialog.txt? | [Save] | Don't save | Cancel
 expect-tabs [dialog.txt *] | dialog-two.txt *
-click-answer 1
+# The second click was made before the next question showed: it answers none.
+click-answer-twice 1
 expect-dialog Save the edits of dialog-two.txt? | [Save] | Don't save | Cancel
 key escape
 expect-no-dialog

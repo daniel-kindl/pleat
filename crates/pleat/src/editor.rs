@@ -10,6 +10,7 @@ mod autosave;
 mod commands;
 mod document;
 mod external;
+pub mod file_picker;
 mod files;
 mod input;
 mod palette;

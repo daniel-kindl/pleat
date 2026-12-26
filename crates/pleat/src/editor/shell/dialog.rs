@@ -13,7 +13,7 @@ use gpui::{
 use pleat_config::Token;
 
 use super::Shell;
-use crate::editor::files::Saving;
+use crate::editor::files::{SavedAs, Saving};
 use crate::editor::{Dismiss, Down, Left, Newline, Right, Up};
 use crate::theme::color;
 
@@ -46,6 +46,8 @@ enum Closing {
 
 /// Asks about the edits of the shown document.
 pub struct Question {
+    /// The number of this question in the window: see [`Shell::asked`].
+    number: usize,
     document: EntityId,
     text: SharedString,
     closing: Closing,
@@ -97,6 +99,7 @@ impl Shell {
         let editor = self.editor();
         let name = editor.read(cx).name();
         self.question = Some(Question {
+            number: self.asked,
             document: editor.entity_id(),
             text: format!("Save the edits of {name}?").into(),
             closing,
@@ -105,8 +108,16 @@ impl Shell {
         window.focus(&self.question_focus, cx);
     }
 
-    fn answer(&mut self, answer: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut question) = self.question.take() else {
+    /// Answers question `number`. A key or a click goes to what the last frame
+    /// drew, which may be the question before.
+    fn answer(
+        &mut self,
+        number: usize,
+        answer: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut question) = self.question.take_if(|question| question.number == number) else {
             return;
         };
         cx.notify();
@@ -127,16 +138,37 @@ impl Shell {
                 Saving::Done(false) => {}
                 Saving::Asks(saved) => cx
                     .spawn_in(window, async move |shell, cx| {
-                        if saved.await {
-                            shell
-                                .update_in(cx, |shell, window, cx| {
-                                    shell.go_on(question, window, cx);
-                                })
-                                .ok();
-                        }
+                        let saved = saved.await;
+                        shell
+                            .update_in(cx, |shell, window, cx| {
+                                shell.saved_as(saved, question, window, cx);
+                            })
+                            .ok();
                     })
                     .detach(),
             },
+        }
+    }
+
+    /// Goes on after the user has chosen a file or none for the document. The
+    /// window works meanwhile: what showed another document ended the close.
+    fn saved_as(
+        &mut self,
+        saved: SavedAs,
+        question: Question,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.asked != question.number {
+            return;
+        }
+        match saved {
+            SavedAs::Yes => self.go_on(question, window, cx),
+            SavedAs::No => {}
+            SavedAs::Canceled => {
+                let name = self.editor().read(cx).name();
+                self.report(format!("Not closed: {name} is not saved"), cx);
+            }
         }
     }
 
@@ -184,6 +216,7 @@ impl Shell {
     pub(super) fn dialog_element(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         self.drawn.borrow_mut().answers.clear();
         let question = self.question.as_ref()?;
+        let number = question.number;
         let next = |shell: &mut Self, cx: &mut Context<Self>| shell.select_answer(1, cx);
         let previous = |shell: &mut Self, cx: &mut Context<Self>| {
             shell.select_answer(ANSWERS.len() - 1, cx);
@@ -195,13 +228,15 @@ impl Shell {
             .on_action(cx.listener(move |shell, _: &Down, _, cx| next(shell, cx)))
             .on_action(cx.listener(move |shell, _: &Left, _, cx| previous(shell, cx)))
             .on_action(cx.listener(move |shell, _: &Up, _, cx| previous(shell, cx)))
-            .on_action(cx.listener(|shell, _: &Newline, window, cx| {
-                if let Some(question) = &shell.question {
-                    shell.answer(question.selected, window, cx);
+            .on_action(cx.listener(move |shell, _: &Newline, window, cx| {
+                // A key before this one may have moved it since the last frame.
+                let selected = shell.question.as_ref().map(|question| question.selected);
+                if let Some(selected) = selected {
+                    shell.answer(number, selected, window, cx);
                 }
             }))
-            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| {
-                shell.answer(ANSWERS.len() - 1, window, cx);
+            .on_action(cx.listener(move |shell, _: &Dismiss, window, cx| {
+                shell.answer(number, ANSWERS.len() - 1, window, cx);
             }))
             .w_full()
             .max_w(WIDTH)
@@ -218,7 +253,7 @@ impl Shell {
             .rounded(px(8.))
             .shadow_lg()
             .child(question.text.clone())
-            .child(self.answers(question.selected, cx));
+            .child(self.answers(question, cx));
         Some(
             div()
                 .absolute()
@@ -234,7 +269,8 @@ impl Shell {
         )
     }
 
-    fn answers(&self, selected: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn answers(&self, question: &Question, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (number, selected) = (question.number, question.selected);
         let drawn = Rc::clone(&self.drawn);
         let answers = ANSWERS.iter().enumerate().map(|(index, (_, name))| {
             let edge = if index == selected {
@@ -243,7 +279,8 @@ impl Shell {
                 Token::Line
             };
             div()
-                .id(("answer", index))
+                // A press on an earlier question is none on this one.
+                .id(("answer", number * ANSWERS.len() + index))
                 .px(px(12.))
                 .py(px(4.))
                 .bg(color(Token::Background, cx))
@@ -252,7 +289,7 @@ impl Shell {
                 .rounded(px(4.))
                 .child(*name)
                 .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
-                    shell.answer(index, window, cx);
+                    shell.answer(number, index, window, cx);
                 }))
         });
         div()

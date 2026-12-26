@@ -880,13 +880,52 @@ if [[ $(<"$work/dialog-two.txt") != 23two || $(<"$work/dialog-three.txt") != thr
   exit 1
 fi
 check_closed "$work/recovery-dialog" dialog
-# No case can press a button of the platform's save dialog. Where there is none,
-# as here on Linux, a document without a name stays open all the same.
-if [[ $compositor != Windows ]]; then
-  printf 'compositor %s\ntype x\nkey ctrl-w\nexpect-dialog Save the edits of untitled? | [Save] | Don'"'"'t save | Cancel\nkey enter\nwait-for-status Cannot show the save dialog\nexpect-tabs [untitled *]\nquit\n' \
-    "$compositor" >"$work/dialog-untitled.script"
-  quit_run "$work/dialog-untitled.script" "$work/recovery-dialog-untitled"
+# A document without a name asks for one: a cancel closes nothing, and a file
+# that is chosen after another document showed closes nothing either.
+printf 'other\n' >"$work/dialog-other.txt"
+asks="expect-dialog Save the edits of untitled? | [Save] | Don't save | Cancel"
+cat >"$work/dialog-untitled.script" <<EOF
+compositor $compositor
+type x
+key ctrl-w
+$asks
+key enter
+cancel-file
+wait-for-status Not closed: untitled is not saved
+expect-tabs [untitled *]
+open $(native_path "$work/dialog-other.txt")
+type y
+close-window
+$asks
+key enter
+key ctrl-tab
+choose-file $(native_path "$work/dialog-late.txt")
+wait 500
+expect-no-dialog
+expect-tabs dialog-late.txt | [dialog-other.txt *]
+key ctrl-w
+click-answer 1
+expect-tabs [dialog-late.txt]
+close-window
+expect-closed
+EOF
+quit_run "$work/dialog-untitled.script" "$work/recovery-dialog-untitled"
+cat >"$work/dialog-save-as.script" <<EOF
+compositor $compositor
+type x
+close-window
+$asks
+key enter
+choose-file $(native_path "$work/dialog-named.txt")
+expect-closed
+EOF
+quit_run "$work/dialog-save-as.script" "$work/recovery-dialog-save-as"
+if [[ $(<"$work/dialog-late.txt") != x || $(<"$work/dialog-named.txt") != x || $(<"$work/dialog-other.txt") != other ]]; then
+  echo "smoke: FAIL (dialog-untitled): a Save As from the dialog did not save" >&2
+  exit 1
 fi
+check_closed "$work/recovery-dialog-untitled" dialog-untitled
+check_closed "$work/recovery-dialog-save-as" dialog-save-as
 # The close button. Weston has none that a program could press.
 if [[ $compositor != Wayland ]]; then
   printf 'text\n' >"$work/dialog-close.txt"
