@@ -7,8 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, Bounds, Focusable, Window, WindowBounds, WindowHandle, WindowOptions,
-    prelude::*, px, size,
+    App, AsyncApp, Bounds, Window, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 

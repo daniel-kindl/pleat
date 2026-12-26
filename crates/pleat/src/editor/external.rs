@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Focusable, SharedString, Window, WindowBounds, WindowOptions,
-    px, size,
+    App, AppContext, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, px, size,
 };
 use pleat_config::Reload;
 use pleat_files::external::{Change, FileWatch, Known};

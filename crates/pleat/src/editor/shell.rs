@@ -34,7 +34,9 @@ impl Shell {
         window.set_window_title(&title);
         // Focus before the first frame, so that frame accepts input.
         window.focus(&editor.focus_handle(cx), cx);
-        let subscriptions = vec![cx.observe_in(&editor, window, Self::show_title)];
+        let subscriptions = vec![cx.observe_in(&editor, window, |shell, _, window, cx| {
+            shell.show_title(window, cx);
+        })];
         Self {
             editor,
             title,
@@ -70,8 +72,8 @@ impl Shell {
         &self.editor
     }
 
-    fn show_title(&mut self, editor: Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) {
-        let title = editor.read(cx).title();
+    fn show_title(&mut self, window: &mut Window, cx: &App) {
+        let title = self.editor.read(cx).title();
         if self.title != title {
             window.set_window_title(&title);
             self.title = title;

@@ -1,7 +1,7 @@
 //! The plugin host of the window, with the installed plugins (plan increments
 //! 4c and 12b).
 
-use gpui::{App, Context, Window};
+use gpui::{Context, Window};
 use pleat_config::Settings;
 use pleat_kernel::Buffer;
 use pleat_plugins::{Diagnostic, PluginError, PluginHost, Problem};
