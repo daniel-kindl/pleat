@@ -1,7 +1,7 @@
 //! AC-014: a hostile plugin gets nothing that its manifest does not declare
 //! or that configuration does not grant.
 
-use super::{ACTIVATE, MANIFEST, abc, module_text, named_files, trusted};
+use super::{ACTIVATE, MANIFEST, RUN, abc, host, module_text, named_files, sample, trusted};
 use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
@@ -179,4 +179,23 @@ fn an_unknown_capability_cannot_be_granted() {
         let status = refusal.map(|refusal| refusal.status());
         assert_eq!(status, Some(Status::InvalidArgument), "{name:?}");
     }
+}
+
+#[test]
+fn a_revoked_grant_holds_from_the_next_call() {
+    let mut host = host(&[sample()]);
+    let mut buffer = abc();
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert_eq!(buffer.text(), "ABC");
+    let mut buffer = abc();
+    host.set_grants("example.upper", grants(&["document.read"]));
+    let Err(PluginError::Failed { status, .. }) = host.run_command(RUN, &mut buffer) else {
+        panic!("{host:?}");
+    };
+    assert_eq!(status, Status::Denied as i32);
+    assert_eq!(buffer.text(), "abc");
+    // And a grant that came back.
+    host.set_grants("example.upper", grants(&["document.read", "document.edit"]));
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    host.set_grants("example.gone", Grants::default());
 }

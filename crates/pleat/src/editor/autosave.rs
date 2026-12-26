@@ -10,7 +10,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::time::Instant;
 
-use gpui::{Context, Window};
+use gpui::{Context, Task, Window};
 use pleat_config::Settings;
 use pleat_files::autosave::Autosave;
 
@@ -24,6 +24,8 @@ pub struct AutosaveState {
     schedule: Autosave,
     /// Whether a timer task waits for the schedule's deadline.
     timer_running: bool,
+    /// That task; a new one takes its place when the delay changes.
+    timer: Option<Task<()>>,
 }
 
 impl AutosaveState {
@@ -35,6 +37,7 @@ impl AutosaveState {
                 Autosave::default()
             },
             timer_running: false,
+            timer: None,
         }
     }
 }
@@ -66,7 +69,7 @@ impl Editor {
             return;
         }
         self.autosave.timer_running = true;
-        cx.spawn_in(window, async move |this, cx| {
+        self.autosave.timer = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 let wait = deadline.saturating_duration_since(Instant::now());
                 cx.background_executor().timer(wait).await;
@@ -75,8 +78,23 @@ impl Editor {
                     Ok(None) | Err(_) => break,
                 }
             }
-        })
-        .detach();
+        }));
+    }
+
+    /// Follows a changed configuration: an edit that waits is saved after the
+    /// new delay.
+    pub(super) fn configure_autosave(
+        &mut self,
+        settings: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let delay = settings.autosave.then_some(settings.autosave_delay);
+        self.autosave.schedule.set_delay(delay);
+        // The old one waits for the old time.
+        self.autosave.timer = None;
+        self.autosave.timer_running = false;
+        self.run_autosave_timer(window, cx);
     }
 
     /// Saves if an autosave is due; returns the next deadline, or None when

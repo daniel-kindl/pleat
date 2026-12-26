@@ -1,14 +1,15 @@
 //! When a plugin starts, stops and starts anew (R-015, R-019, R-022).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use pleat_kernel::Buffer;
 
 use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
-    Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
-    Restart, Source, State, Trigger, Unavailable, native,
+    Active, DependencyProblem, Diagnostic, Grants, Kind, Mode, Plugin, PluginError, PluginHost,
+    Problem, Restart, Source, State, Trigger, Unavailable, native,
 };
 
 impl PluginHost {
@@ -261,6 +262,15 @@ impl PluginHost {
     fn drop_service_handles(&mut self, index: usize) {
         self.service_handles
             .retain(|h| h.holder != index && h.provider != index);
+    }
+
+    /// Gives the plugin `id`, if it is there, other grants. They hold from its
+    /// next call (R-027). What it registered with an older one stays.
+    pub fn set_grants(&mut self, id: &str, grants: Grants) {
+        let mut plugins = self.plugins.iter_mut();
+        if let Some(plugin) = plugins.find(|plugin| plugin.manifest.id == id) {
+            plugin.grants = Arc::new(grants);
+        }
     }
 
     /// Stops the plugin `id`, if it is there, after the plugins that require

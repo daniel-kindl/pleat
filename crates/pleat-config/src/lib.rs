@@ -484,6 +484,50 @@ impl Settings {
         Ok(reader.warnings.pop().map(|warning| warning.reason))
     }
 
+    /// What holds in a process with these settings once the user wants the
+    /// `new` ones, and the keys that wait for a restart (R-027).
+    #[must_use]
+    pub fn reloaded(&self, new: &Self) -> (Self, Vec<String>) {
+        let mut waiting: Vec<String> = [
+            ("recovery.cap", self.recovery_cap != new.recovery_cap),
+            ("trust.policy", self.signed != new.signed),
+            ("trust.publishers", self.publishers != new.publishers),
+        ]
+        .into_iter()
+        .filter(|(_, waits)| *waits)
+        .map(|(key, _)| key.to_owned())
+        .collect();
+        let mut plugins = self.plugins.clone();
+        for (id, plugin) in &mut plugins {
+            match new.plugins.get(id) {
+                Some(new) if new.mode != Mode::Disabled => plugin.grants = new.grants.clone(),
+                // It stops, and this process does not start it again.
+                _ => plugin.mode = Mode::Disabled,
+            }
+        }
+        for (id, new) in &new.plugins {
+            let plugin = plugins.entry(id.clone()).or_insert_with(|| {
+                // A new one.
+                let mode = Mode::Disabled;
+                pleat_plugins::Settings {
+                    mode,
+                    ..new.clone()
+                }
+            });
+            if new.mode != Mode::Disabled && plugin != new {
+                waiting.push(format!("plugins.{}", quoted(id)));
+            }
+        }
+        let now = Self {
+            recovery_cap: self.recovery_cap,
+            signed: self.signed,
+            publishers: self.publishers.clone(),
+            plugins,
+            ..new.clone()
+        };
+        (now, waiting)
+    }
+
     /// What makes the file of a plugin trusted.
     #[must_use]
     pub fn policy(&self) -> Policy {

@@ -74,7 +74,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let config = Config::at_start(&flags);
+    let config = Config::at_start(flags);
     let startup = Startup::begin();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));
@@ -127,7 +127,7 @@ fn main() -> ExitCode {
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
             editor::end_at_quit(cx);
-            cx.set_global(config);
+            config::follow(config, cx);
             cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });
