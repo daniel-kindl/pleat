@@ -198,7 +198,8 @@ fn a_smaller_message_limit_holds_for_native_code() {
         let mut buffer = abc();
         (host.run_command(RUN, &mut buffer), buffer.text())
     };
-    assert_eq!(run(75), (Ok(()), "xbc".to_owned()));
+    // The longest one of the fixture registers its command.
+    assert_eq!(run(101), (Ok(()), "xbc".to_owned()));
     let limit = PluginError::Limit(Limit::Message(64));
     assert_eq!(run(64), (Err(limit), "abc".to_owned()));
 }
