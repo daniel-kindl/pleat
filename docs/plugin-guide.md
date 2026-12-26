@@ -25,7 +25,7 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates curl git gcc libc6-dev clang lld
 ```
 
-Only for Rust:
+For a plugin in Rust, and to build Pleat itself:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -143,9 +143,20 @@ it loads one plugin that you name, and F5 runs one command, whose identifier has
 to be `example.upper.run`. The samples have it. To try your own plugin, use this
 identifier for its command, and `example.upper` for the plugin.
 
-1. Build Pleat: `cargo build --workspace --release --locked` in its repository.
+1. Build Pleat. This needs Rust, also for a plugin in C, and on Linux a C++
+   compiler and the headers of the libraries that Pleat uses. On Ubuntu:
+
+   ```text
+   sudo apt-get install -y build-essential pkg-config libvulkan-dev \
+     libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+     libx11-xcb-dev libfontconfig-dev libfreetype-dev
+   cd pleat
+   cargo build --workspace --release --locked
+   ```
+
+   On Windows, only the `cargo` command.
 2. Copy the plugin next to the program, `target/release/pleat`.
-3. Start Pleat with the plugin's file name, its SHA-256 and what you grant:
+3. In the folder `pleat`, start Pleat with the plugin's file name, its SHA-256 and what you grant:
 
    ```text
    PLEAT_PLUGIN_FILE=uppercase.wasm \
