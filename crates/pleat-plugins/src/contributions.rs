@@ -244,7 +244,7 @@ impl PluginHost {
         buffer: &mut Buffer,
     ) -> Result<Highlights, PluginError> {
         // As a render, which does not cancel a job either.
-        self.free_for(RenderReason::Document, |active| {
+        self.free_for(crate::RenderReason::Document, |active| {
             active.highlighters.iter().any(|h| h.id == id)
         })?;
         self.begin();

@@ -1,7 +1,7 @@
 //! A WASM plugin that did not return from a call starts anew: its memory may
 //! be half changed (R-022).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::events::{Code, host_with, problems, started};
 use super::services::{ECHO, OK, UPPER, failed, ignore, listed, provider, providing};
@@ -394,7 +394,7 @@ fn the_instances_of_a_plugin_share_its_code() {
     let (Some(before), Some(after)) = (before, code(&host)) else {
         panic!("both have code");
     };
-    assert!(Rc::ptr_eq(&before, &after));
+    assert!(Arc::ptr_eq(&before, &after));
 }
 
 /// It ran on without the one it requires, so it also starts anew without it.

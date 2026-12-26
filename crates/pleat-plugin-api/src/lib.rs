@@ -90,6 +90,8 @@ pub mod invoke {
     pub const TRANSFORM: u32 = 5;
     /// Renders a panel or a surface.
     pub const RENDER: u32 = 6;
+    /// Runs a background job.
+    pub const JOB: u32 = 7;
     /// Asks a provider for its workspaces.
     pub const WORKSPACE: u32 = 8;
 }
