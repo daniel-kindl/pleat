@@ -1,7 +1,7 @@
 //! Follows files that change while Pleat runs (plan increment 12c, spec R-027).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,20 +30,30 @@ struct Target {
 }
 
 /// Whether `path` is no link, or one that leads straight to its file. The
-/// watch sees the link and the file, but no other link between them, and not
-/// how a missing folder of the file comes.
+/// watch sees the link and the file, but no other link on the way, of a file
+/// or of a folder, and not how a missing folder of the file comes.
 fn is_straight(path: &Path) -> bool {
     let Ok(link) = fs::read_link(path) else {
         return true;
     };
-    let next = path.with_file_name("").join(link);
-    let folder = next
+    let Ok(file) = fs::canonicalize(path) else {
+        return false;
+    };
+    let folder = path
         .parent()
         .and_then(|folder| fs::canonicalize(folder).ok());
-    let straight = folder.zip(next.file_name());
-    straight.is_some_and(|(folder, name)| {
-        fs::canonicalize(path).is_ok_and(|file| file == folder.join(name))
-    })
+    // What the link says, without a look at the file system.
+    let mut said = PathBuf::new();
+    for part in folder.unwrap_or_default().join(link).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                said.pop();
+            }
+            part => said.push(part),
+        }
+    }
+    said == file
 }
 
 /// The watch of files, some of which may be links.
@@ -242,24 +252,50 @@ mod tests {
         fs::remove_dir_all(root)
     }
 
-    /// No watch sees the link in the middle change.
+    /// No watch sees a link in the middle change, of a file or of a folder.
     #[cfg(unix)]
     #[test]
-    fn a_link_to_a_link_is_looked_at() -> io::Result<()> {
+    fn a_link_through_another_link_is_looked_at() -> io::Result<()> {
         use std::os::unix::fs::symlink;
 
         let root = folder("links")?;
-        fs::create_dir(root.join("other"))?;
-        fs::write(root.join("other").join("file.wasm"), "a")?;
-        symlink("file.wasm", root.join("other").join("middle.wasm"))?;
-        let link = root.join("a.wasm");
-        symlink("other/middle.wasm", &link)?;
-        let (mut followed, _hints) = Followed::new(vec![link.clone()]);
-        assert!(followed.misses);
+        for name in ["plugins", "releases", "releases/v1"] {
+            fs::create_dir(root.join(name))?;
+        }
+        let releases = root.join("releases");
+        fs::write(releases.join("v1").join("a.wasm"), "a")?;
+        symlink("v1", releases.join("current"))?;
+        symlink("v1/a.wasm", releases.join("a.wasm"))?;
+        let link = root.join("plugins").join("a.wasm");
+        for (target, misses) in [
+            ("../releases/v1/a.wasm", false),
+            ("../releases/current/a.wasm", true),
+            ("../releases/a.wasm", true),
+            ("./../releases/v1/a.wasm", false),
+        ] {
+            fs::remove_file(&link).ok();
+            symlink(target, &link)?;
+            let (followed, _hints) = Followed::new(vec![link.clone()]);
+            assert_eq!(followed.misses, misses, "{target}");
+        }
+        // The look goes on with the new target, and so does the next one.
         fs::remove_file(&link)?;
-        symlink("other/file.wasm", &link)?;
+        symlink("../releases/current/a.wasm", &link)?;
+        let (mut followed, _hints) = Followed::new(vec![link]);
+        fs::create_dir(releases.join("v2"))?;
+        fs::write(releases.join("v2").join("a.wasm"), "b")?;
+        fs::remove_file(releases.join("current"))?;
+        symlink("v2", releases.join("current"))?;
         followed.renew();
-        assert!(!followed.misses);
+        assert!(followed.misses);
+        let target = followed
+            .targets
+            .first()
+            .and_then(|target| target.file.clone());
+        assert_eq!(
+            target,
+            fs::canonicalize(releases.join("v2").join("a.wasm")).ok()
+        );
         fs::remove_dir_all(root)
     }
 }
