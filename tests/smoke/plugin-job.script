@@ -12,7 +12,7 @@ expect-start a
 # With a selection, the job does not end by itself.
 key ctrl-a
 run example.pictures.count
-key ctrl-home
+key left
 type x
 expect-start xa
 run example.pictures.count
