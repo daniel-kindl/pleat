@@ -5,7 +5,7 @@ use super::{ACTIVATE, MANIFEST, abc, module_text, named_files, trusted};
 use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
-/// The requests of API 0.1 with the capability of each.
+/// The requests of API 0.2 with the capability of each.
 const REQUESTS: [(&str, u32); 9] = [
     ("document.read", 0x0101),
     ("document.edit", 0x0102),
@@ -19,13 +19,14 @@ const REQUESTS: [(&str, u32); 9] = [
 ];
 
 /// The extension points with their capabilities.
-const POINTS: [(&str, &[&str]); 6] = [
+const POINTS: [(&str, &[&str]); 7] = [
     ("command", &["commands.register"]),
     ("highlighter", &["document.read"]),
     ("transform", &["document.read", "document.edit"]),
     ("panel", &["ui.render"]),
     ("surface", &["ui.render"]),
     ("service", &["services.provide"]),
+    ("file_type", &["document.read"]),
 ];
 
 fn grants(names: &[&str]) -> Grants {

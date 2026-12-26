@@ -1,9 +1,9 @@
 //! A plugin for the conformance tests of the SDK (AC-016): it registers one
-//! contribution at each extension point of plugin API 0.1 and shows what it
+//! contribution at each extension point of plugin API 0.2 and shows what it
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Change, Command, Edit, Error, Event, HighlightRequest, HighlightSpan, Host, ImageFolder, Level,
+    Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan, Host, ImageFolder, Level,
     Node, Plugin, Range, Render, Replacement, ServiceCall, Status, Transform, View, plugin,
 };
 
@@ -27,6 +27,13 @@ impl Plugin for Points {
         host.register_command_with_shortcut("example.points.short", "Short", shortcut)?;
         host.register_highlighter("example.points.syntax", &["rust", "c"], &["name", "text"])?;
         host.register_transform("example.points.reverse", "Reverse \"it\"")?;
+        let file_type = FileType {
+            title: "Points \"file\"",
+            language: "points",
+            extensions: &["points", "p.ts"],
+            names: &["Points\u{e9}"],
+        };
+        host.register_file_type("example.points.file", &file_type)?;
         let panel = View {
             title: "Panel",
             styles: &["text", "code"],

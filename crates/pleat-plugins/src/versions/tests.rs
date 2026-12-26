@@ -26,7 +26,7 @@ const TEXT_READ: Deprecation = Deprecation {
 
 /// A host for `api` with the sample plugin made for API `plugin`.
 fn host(api: &'static Api, plugin: &str) -> PluginHost {
-    let manifest = MANIFEST.replace(r#""api": "0.1""#, &format!(r#""api": "{plugin}""#));
+    let manifest = MANIFEST.replace(r#""api": "0.2""#, &format!(r#""api": "{plugin}""#));
     let sample = wat::parse_str(include_str!("../../samples/uppercase.wat"))
         .unwrap_or_else(|error| panic!("{error}"));
     with_plugin(with_section(sample, &blob(&manifest)), Mode::Lazy, api)
@@ -195,7 +195,7 @@ fn a_deprecated_request_is_reported_also_if_its_call_fails() {
             ..TEXT_READ
         }],
     };
-    let manifest = MANIFEST.replace(r#""api": "0.1""#, r#""api": "1.0""#);
+    let manifest = MANIFEST.replace(r#""api": "0.2""#, r#""api": "1.0""#);
     for (activate, deactivate, reported) in [
         // As it starts, also if it does not start.
         (ACTIVATE, "(i32.const 0)", 1),
@@ -232,7 +232,7 @@ fn a_deprecated_request_is_reported_also_if_its_command_traps() {
         (i32.const 0) (i32.const 0) (i32.const 1000))) unreachable";
     let module = module_text(ACTIVATE, "(i32.const 0)", read);
     let module = wat::parse_str(module).unwrap_or_else(|error| panic!("{error}"));
-    let manifest = MANIFEST.replace(r#""api": "0.1""#, r#""api": "1.2""#);
+    let manifest = MANIFEST.replace(r#""api": "0.2""#, r#""api": "1.2""#);
     let file = with_section(module, &blob(&manifest));
     let mut host = with_plugin(file, Mode::Lazy, &OLD_READ);
     let result = host.run_command(RUN, &mut abc());

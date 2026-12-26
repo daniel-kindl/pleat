@@ -1,5 +1,5 @@
 //! AC-016: a plugin of the SDK registers a contribution at each extension
-//! point of plugin API 0.1, and what the host sends and receives there is
+//! point of plugin API 0.2, and what the host sends and receives there is
 //! what the plugin and the host meant. Its peers are plugins in WAT.
 
 use pleat_kernel::{Buffer, Selection};
@@ -9,8 +9,8 @@ use crate::tests::events::{self, Code, grants, problems};
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, Settings, Status, SurfaceKind, Transform, Trigger,
+    FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile, PluginHost,
+    Policy, Problem, Quarantine, RenderReason, Settings, Status, SurfaceKind, Transform, Trigger,
 };
 
 const A: &str = "example.aaaaa";
@@ -76,6 +76,18 @@ fn registers(host: &mut PluginHost, kind: &str) {
         title: "Reverse \"it\"".to_owned(),
     };
     assert_eq!(host.transforms(), [&transform], "{kind}");
+    let file_type = FileType {
+        id: "example.points.file".to_owned(),
+        title: "Points \"file\"".to_owned(),
+        language: "points".to_owned(),
+        extensions: vec!["points".to_owned(), "p.ts".to_owned()],
+        names: vec!["Points\u{e9}".to_owned()],
+    };
+    assert_eq!(host.file_types(), [&file_type], "{kind}");
+    for name in ["Points\u{e9}", "a.P.TS"] {
+        let language = host.language_of(name, &mut abc());
+        assert_eq!(language.as_deref(), Some("points"), "{kind}");
+    }
     let surfaces = host.surfaces();
     let surfaces: Vec<_> = surfaces
         .iter()
