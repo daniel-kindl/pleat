@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Window, px};
+use gpui::{Context, Task, Window, px};
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::Buffer;
 
@@ -10,6 +10,13 @@ use super::document::{differs_from_file, format_name, read_file_as, read_only_wa
 use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8};
 use crate::config::Config;
 use crate::save_target::SaveError;
+
+/// Whether the text is in its file after a save.
+pub(super) enum Saving {
+    Done(bool),
+    /// Once the user has chosen a file or none.
+    Asks(Task<bool>),
+}
 
 impl Editor {
     /// The file the text is saved to, if any.
@@ -50,26 +57,9 @@ impl Editor {
         self.path().is_none() && !self.is_modified() && !self.comparison
     }
 
-    /// Whether the document can close: it has no edits to lose, or the user has
-    /// seen that it has and closes it again.
-    pub(super) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let confirmed = self.close_confirmation.as_ref() == Some(&self.status);
-        if confirmed || self.comparison || !self.has_edits_to_lose() {
-            return true;
-        }
-        let name = self.document_name();
-        self.report(
-            format!("{name} has unsaved edits. Ctrl+W again: close without saving"),
-            cx,
-        );
-        self.close_confirmation = Some(self.status.clone());
-        false
-    }
-
-    /// Forgets that the user has seen that a close loses edits: another document
-    /// shows now.
-    pub(super) fn ask_again_to_close(&mut self) {
-        self.close_confirmation = None;
+    /// Whether to ask before the document closes.
+    pub(super) fn loses_edits_at_close(&self) -> bool {
+        !self.comparison && self.has_edits_to_lose()
     }
 
     /// Whether nothing may change the text, as [`Self::refuse_read_only`] says to
@@ -164,26 +154,38 @@ impl Editor {
     }
 
     pub(super) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        if let Saving::Asks(saved) = self.save_now(window, cx) {
+            saved.detach();
+        }
+    }
+
+    /// Saves, after a question for the name if the document has none.
+    pub(super) fn save_now(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Saving {
         if self.refuse_read_only(cx) {
-            return;
+            return Saving::Done(false);
         }
         let format = self.target.format();
         match self.target.path().map(Path::to_path_buf) {
-            Some(path) => self.write_to(path, format, false, window, cx),
-            None => self.prompt_save(format, window, cx),
+            Some(path) => Saving::Done(self.write_to(path, format, false, window, cx)),
+            None => Saving::Asks(self.prompt_save(format, window, cx)),
         }
     }
 
     pub(super) fn save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt_save(self.target.format(), window, cx);
+        self.prompt_save(self.target.format(), window, cx).detach();
     }
 
     /// Asks for a file name in the platform's save dialog, then saves there
     /// in `format`. The answer is dropped if another document was opened
-    /// while the dialog was up.
-    fn prompt_save(&mut self, format: FileFormat, window: &mut Window, cx: &mut Context<Self>) {
+    /// while the dialog was up. Gives whether it saved.
+    fn prompt_save(
+        &mut self,
+        format: FileFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         if self.refuse_read_only(cx) {
-            return;
+            return Task::ready(false);
         }
         let document = self.target.document();
         let directory = self.target.path().and_then(Path::parent).map_or_else(
@@ -198,24 +200,23 @@ impl Editor {
         let chosen = cx.prompt_for_new_path(&directory, name.as_deref());
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
-            this.update_in(cx, |editor, window, cx| match chosen {
-                Ok(Ok(Some(_))) if !editor.target.is_current(document) => {
-                    editor.report(
-                        "Not saved: another document was opened during Save As".to_owned(),
-                        cx,
-                    );
-                }
-                // Picked in the dialog: an explicit choice, also over a
-                // file that changed on disk.
-                Ok(Ok(Some(path))) => editor.write_to(path, format, true, window, cx),
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    editor.report(format!("Cannot show the save dialog: {error:#}"), cx);
-                }
-                Err(_) => editor.report("The save dialog closed without an answer".to_owned(), cx),
-            })
+            let saved = this.update_in(cx, |editor, window, cx| {
+                let problem = match chosen {
+                    Ok(Ok(Some(_))) if !editor.target.is_current(document) => {
+                        "Not saved: another document was opened during Save As".to_owned()
+                    }
+                    // Picked in the dialog: an explicit choice, also over a
+                    // file that changed on disk.
+                    Ok(Ok(Some(path))) => return editor.write_to(path, format, true, window, cx),
+                    Ok(Ok(None)) => return false,
+                    Ok(Err(error)) => format!("Cannot show the save dialog: {error:#}"),
+                    Err(_) => "The save dialog closed without an answer".to_owned(),
+                };
+                editor.report(problem, cx);
+                false
+            });
+            saved.unwrap_or(false)
         })
-        .detach();
     }
 
     /// Answers the offer of a save that the file's encoding could not
@@ -246,7 +247,7 @@ impl Editor {
     /// text, nothing is written and the status line offers Save as UTF-8.
     /// Over the document's file that changed on disk it writes only when
     /// `overwrite`, an explicit choice (R-011), and never over a file that
-    /// another window has open (R-047).
+    /// another window has open (R-047). Gives whether it saved.
     pub(super) fn write_to(
         &mut self,
         path: PathBuf,
@@ -254,12 +255,9 @@ impl Editor {
         overwrite: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if self.refuse_read_only(cx) {
-            return;
-        }
-        if self.refuse_open_elsewhere(&path, window, cx) {
-            return;
+    ) -> bool {
+        if self.refuse_read_only(cx) || self.refuse_open_elsewhere(&path, window, cx) {
+            return false;
         }
         let shown = path.display().to_string();
         match self
@@ -269,6 +267,7 @@ impl Editor {
             Ok(()) => {
                 let message = format!("Saved {shown} as {}", format_name(format));
                 self.saved(message, window, cx);
+                return true;
             }
             Err(SaveError::Conflict) => self.save_conflicted(cx),
             Err(SaveError::Unrepresentable(error)) => {
@@ -284,6 +283,7 @@ impl Editor {
                 );
             }
         }
+        false
     }
 
     /// The text is in its file now: nothing waits to be saved or recovered,

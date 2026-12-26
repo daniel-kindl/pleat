@@ -869,6 +869,46 @@ printf 'compositor %s\nexpect-tabs [untitled]\nopen %s\nexpect-tabs [tabs-other.
   "$compositor" "$(native_path "$work/tabs-other.txt")" >"$work/tabs-untitled.script"
 quit_run "$work/tabs-untitled.script" "$work/recovery-tabs-untitled"
 check_closed "$work/recovery-tabs-untitled" tabs-untitled
+# The dialog for unsaved edits (12h1, R-011).
+printf 'text\n' >"$work/dialog.txt"
+printf '14text\n' >"$work/dialog-expected.txt"
+printf 'two\n' >"$work/dialog-two.txt"
+printf 'three\n' >"$work/dialog-three.txt"
+run_case dialog "$work/dialog.txt" "$work/dialog-expected.txt" "$here/../tests/smoke/dialog.script"
+if [[ $(<"$work/dialog-two.txt") != 23two || $(<"$work/dialog-three.txt") != three ]]; then
+  echo "smoke: FAIL (dialog): an answer did not do what it says" >&2
+  exit 1
+fi
+check_closed "$work/recovery-dialog" dialog
+# No case can press a button of the platform's save dialog. Where there is none,
+# as here on Linux, a document without a name stays open all the same.
+if [[ $compositor != Windows ]]; then
+  printf 'compositor %s\ntype x\nkey ctrl-w\nexpect-dialog Save the edits of untitled? | [Save] | Don'"'"'t save | Cancel\nkey enter\nwait-for-status Cannot show the save dialog\nexpect-tabs [untitled *]\nquit\n' \
+    "$compositor" >"$work/dialog-untitled.script"
+  quit_run "$work/dialog-untitled.script" "$work/recovery-dialog-untitled"
+fi
+# The close button. Weston has none that a program could press.
+if [[ $compositor != Wayland ]]; then
+  printf 'text\n' >"$work/dialog-close.txt"
+  printf '1text\n' >"$work/dialog-close-expected.txt"
+  press_close() {
+    if [[ $compositor == Windows ]]; then
+      powershell.exe -NoProfile -Command \
+        "if (-not (Get-Process pleat | Where-Object MainWindowTitle -eq 'dialog-close.txt - pleat').CloseMainWindow()) { exit 1 }"
+    else
+      python3 "$here/close-window.py" 'dialog-close.txt - pleat'
+    fi
+  }
+  close_twice() {
+    wait_for_signal "$1" ready
+    press_close || return 1
+    # The script goes on when it sees this.
+    printf 'theirs\n' >"$work/dialog-close.txt"
+    wait_for_signal "$1" saved
+    press_close
+  }
+  launches=close_twice run_case dialog-close "$work/dialog-close.txt" "$work/dialog-close-expected.txt" "$here/../tests/smoke/dialog-close.script"
+fi
 for name in one two three; do printf '%s\n' "$name" >"$work/tabs-crash-$name.txt"; done
 crash_run tabs-crash "$work/recovery-tabs" "$work/tabs-crash-one.txt" 'type edited \nopen tabs-crash-two.txt\ntype edited \nopen tabs-crash-three.txt\nkey ctrl-\\\ntype edited \nexpect-tabs tabs-crash-one.txt * | (tabs-crash-two.txt *) || [tabs-crash-three.txt *]\nwait 6000\ncrash\n'
 printf 'text\n' >"$work/tabs-recover.txt"

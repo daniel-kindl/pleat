@@ -176,9 +176,6 @@ pub struct Editor {
     /// Set in the window that shows the file as it is on disk, for Compare:
     /// edits and saves are refused.
     comparison: bool,
-    /// The status that asks whether to close without saving: it holds as long
-    /// as the user sees it.
-    close_confirmation: Option<SharedString>,
 }
 
 impl Editor {
@@ -221,7 +218,6 @@ impl Editor {
             external: External::new(settings.reload),
             autosave: AutosaveState::new(&settings),
             comparison: false,
-            close_confirmation: None,
         };
         editor.sync_shortcuts(cx);
         editor

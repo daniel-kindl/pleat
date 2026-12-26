@@ -117,15 +117,11 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
         let Some(step) = run.steps.get(index) else {
             return;
         };
+        if run.steps.get(index + 1) == Some(&Step::ExpectClosed) {
+            pass_at_the_end(&run, cx);
+        }
         match perform(&run, step, window, cx) {
-            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => {
-                let compositor = run
-                    .compositor
-                    .borrow()
-                    .clone()
-                    .unwrap_or_else(|| "compositor not checked".to_owned());
-                *run.outcome.borrow_mut() = Some(Ok(compositor));
-            }
+            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => pass(&run),
             Ok(Flow::Next) => schedule(Rc::clone(&run), index + 1, window),
             Ok(Flow::Again) => {
                 window.refresh();
@@ -138,6 +134,23 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
             ),
         }
     });
+}
+
+fn pass(run: &Run) {
+    let compositor = run.compositor.borrow().clone();
+    let compositor = compositor.unwrap_or_else(|| "compositor not checked".to_owned());
+    *run.outcome.borrow_mut() = Some(Ok(compositor));
+}
+
+/// The run passes when the last window closes, which then has no frame for a step.
+fn pass_at_the_end(run: &Rc<Run>, cx: &App) {
+    let run = Rc::clone(run);
+    cx.on_window_closed(move |cx, _| {
+        if cx.windows().is_empty() && run.outcome.borrow().is_none() {
+            pass(&run);
+        }
+    })
+    .detach();
 }
 
 /// Ends the process as a crash does. A script whose first step is `crash`
@@ -306,6 +319,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
         Step::WaitForPanel(text) => return wait_for_panel(run, text, window, cx),
         Step::Close => close_all(window, cx)?,
+        Step::ExpectClosed => return expect_closed(run),
         // With the windows open, as when a Windows session ends.
         Step::Quit => cx.quit(),
     }
@@ -588,6 +602,16 @@ fn close_all(window: &mut Window, cx: &mut App) -> Result<(), String> {
     }
     window.remove_window();
     Ok(())
+}
+
+/// Waits a moment for the window to close: [`pass_at_the_end`] ends the run then.
+fn expect_closed(run: &Run) -> Result<Flow, String> {
+    let mut waiting = run.waiting.borrow_mut();
+    let end = Waiting::Until(Instant::now() + PANEL_TIMEOUT);
+    match *waiting.get_or_insert(end) {
+        Waiting::Until(end) if Instant::now() >= end => Err("the window is open".to_owned()),
+        _ => Ok(Flow::Again),
+    }
 }
 
 /// The steps of external changes (plan increment 8e): another program

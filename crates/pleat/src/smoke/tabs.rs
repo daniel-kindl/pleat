@@ -15,6 +15,10 @@ pub enum TabStep {
     ExpectHiddenTabs(usize),
     ExpectList(String),
     ExpectNoList,
+    ExpectDialog(String),
+    ExpectNoDialog,
+    /// As the close button of the window does.
+    CloseWindow,
     Click(Target),
     /// Twice, without a frame between the two clicks.
     ClickCloseTwice(usize),
@@ -32,6 +36,8 @@ pub enum Target {
     MoreTabs,
     /// The text of a pane.
     Text(usize),
+    /// A button of the dialog.
+    Answer(usize),
 }
 
 impl fmt::Display for TabStep {
@@ -41,6 +47,10 @@ impl fmt::Display for TabStep {
             Self::ExpectHiddenTabs(count) => write!(formatter, "expect-hidden-tabs {count}"),
             Self::ExpectList(documents) => write!(formatter, "expect-list {documents}"),
             Self::ExpectNoList => write!(formatter, "expect-no-list"),
+            Self::ExpectDialog(dialog) => write!(formatter, "expect-dialog {dialog}"),
+            Self::ExpectNoDialog => write!(formatter, "expect-no-dialog"),
+            Self::CloseWindow => write!(formatter, "close-window"),
+            Self::Click(Target::Answer(index)) => write!(formatter, "click-answer {index}"),
             Self::Click(Target::Tab(index)) => write!(formatter, "click-tab {index}"),
             Self::Click(Target::Close(index)) => write!(formatter, "click-close {index}"),
             Self::Click(Target::Line(index)) => write!(formatter, "click-line {index}"),
@@ -57,6 +67,8 @@ impl TabStep {
     pub fn parse(command: &str, argument: &str) -> Option<Result<Self, String>> {
         let bare = match command {
             "expect-no-list" => Some(Self::ExpectNoList),
+            "expect-no-dialog" => Some(Self::ExpectNoDialog),
+            "close-window" => Some(Self::CloseWindow),
             "click-list-button" => Some(Self::Click(Target::ListButton)),
             "click-more-tabs" => Some(Self::Click(Target::MoreTabs)),
             _ => None,
@@ -68,6 +80,7 @@ impl TabStep {
         let text: Option<fn(String) -> Self> = match command {
             "expect-tabs" => Some(Self::ExpectTabs),
             "expect-list" => Some(Self::ExpectList),
+            "expect-dialog" => Some(Self::ExpectDialog),
             _ => None,
         };
         if let Some(make) = text {
@@ -81,6 +94,7 @@ impl TabStep {
             "click-close" => |index| Self::Click(Target::Close(index)),
             "click-line" => |index| Self::Click(Target::Line(index)),
             "click-pane" => |pane| Self::Click(Target::Text(pane)),
+            "click-answer" => |index| Self::Click(Target::Answer(index)),
             "click-close-twice" => Self::ClickCloseTwice,
             _ => return None,
         };
@@ -121,7 +135,20 @@ impl TabStep {
             Self::ExpectNoList if shown.has_list(cx) => {
                 return Err("the window shows the document list".to_owned());
             }
-            Self::ExpectNoList => return Ok(()),
+            Self::ExpectDialog(expected) => {
+                let dialog = shown.dialog().ok_or("the window shows no dialog")?;
+                return same("the dialog has", &dialog, expected);
+            }
+            Self::ExpectNoDialog if shown.dialog().is_some() => {
+                return Err("the window shows a dialog".to_owned());
+            }
+            Self::ExpectNoList | Self::ExpectNoDialog => return Ok(()),
+            Self::CloseWindow => {
+                if shell.update(cx, |shell, cx| shell.may_close_window(window, cx)) {
+                    window.remove_window();
+                }
+                return Ok(());
+            }
             Self::Click(target) => (*target, 1),
             Self::ClickCloseTwice(index) => (Target::Close(*index), 2),
         };
@@ -147,6 +174,7 @@ impl Target {
             Self::ListButton => shell.drawn_list_button(),
             Self::MoreTabs => shell.drawn_more_button(),
             Self::Text(pane) => shell.drawn_text(pane, cx),
+            Self::Answer(index) => shell.drawn_answer(index),
         }?;
         Some(if matches!(self, Self::Close(_)) {
             // In the middle of its button.
@@ -247,6 +275,10 @@ mod tests {
             "click-more-tabs",
             "click-close-twice 1",
             "click-pane 1",
+            "expect-dialog Save? | [Save]",
+            "expect-no-dialog",
+            "close-window",
+            "click-answer 2",
         ] {
             let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
             let step = TabStep::parse(command, argument).map(|step| step.map(|s| s.to_string()));

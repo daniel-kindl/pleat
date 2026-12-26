@@ -1,0 +1,269 @@
+//! The dialog for edits that a close would lose (plan increment 12h1, R-011).
+//!
+//! Pleat draws it itself: a dialog of the system blocks the window on Windows.
+//! The view of the window puts it beside everything else, so no command of the
+//! window or of its documents runs while the keyboard is in it.
+
+use std::rc::Rc;
+
+use gpui::{
+    App, Bounds, ClickEvent, Context, EntityId, Focusable, IntoElement, Pixels, SharedString,
+    Window, black, div, prelude::*, px,
+};
+use pleat_config::Token;
+
+use super::Shell;
+use crate::editor::files::Saving;
+use crate::editor::{Dismiss, Down, Left, Newline, Right, Up};
+use crate::theme::color;
+
+const WIDTH: Pixels = px(440.);
+
+/// In the order of the buttons.
+const ANSWERS: [(Answer, &str); 3] = [
+    (Answer::Save, "Save"),
+    (Answer::GiveUp, "Don't save"),
+    (Answer::Cancel, "Cancel"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Save,
+    /// The edits are lost.
+    GiveUp,
+    Cancel,
+}
+
+/// The documents whose edits the user gives up when the window closes, each at
+/// this revision. A cancel keeps them all.
+type GivenUp = Vec<(EntityId, u64)>;
+
+/// What closes after the answer.
+enum Closing {
+    Tab,
+    Window(GivenUp),
+}
+
+/// Asks about the edits of the shown document.
+pub struct Question {
+    document: EntityId,
+    text: SharedString,
+    closing: Closing,
+    /// The answer that the keyboard is on.
+    selected: usize,
+}
+
+impl Shell {
+    /// Asks before the tab of `document` closes, if it has edits to lose.
+    pub(super) fn may_close_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let loses = self.tabs[index].editor.read(cx).loses_edits_at_close();
+        if loses {
+            self.ask(index, Closing::Tab, window, cx);
+        }
+        !loses
+    }
+
+    /// Whether the window can close now. Else it asks about the first document
+    /// with edits to lose, and closes the window after the last answer.
+    pub fn may_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.ask_for_each(Vec::new(), window, cx)
+    }
+
+    fn ask_for_each(
+        &mut self,
+        given_up: GivenUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let loses = self.tabs.iter().position(|tab| {
+            let editor = tab.editor.read(cx);
+            let given_up = given_up.contains(&(tab.editor.entity_id(), editor.buffer.revision()));
+            !given_up && editor.loses_edits_at_close()
+        });
+        if let Some(index) = loses {
+            self.ask(index, Closing::Window(given_up), window, cx);
+        }
+        loses.is_none()
+    }
+
+    /// Shows the document that the question is about.
+    fn ask(&mut self, index: usize, closing: Closing, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(index, window, cx);
+        let editor = self.editor();
+        let name = editor.read(cx).name();
+        self.question = Some(Question {
+            document: editor.entity_id(),
+            text: format!("Save the edits of {name}?").into(),
+            closing,
+            selected: 0,
+        });
+        window.focus(&self.question_focus, cx);
+    }
+
+    fn answer(&mut self, answer: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut question) = self.question.take() else {
+            return;
+        };
+        cx.notify();
+        let editor = self.editor().clone();
+        window.focus(&editor.focus_handle(cx), cx);
+        match ANSWERS[answer].0 {
+            Answer::Cancel => {}
+            Answer::GiveUp => {
+                if let Closing::Window(given_up) = &mut question.closing {
+                    given_up.push((question.document, editor.read(cx).buffer.revision()));
+                    self.go_on(question, window, cx);
+                } else if let Some(index) = self.index_of(question.document) {
+                    self.remove(index, window, cx);
+                }
+            }
+            Answer::Save => match editor.update(cx, |editor, cx| editor.save_now(window, cx)) {
+                Saving::Done(true) => self.go_on(question, window, cx),
+                Saving::Done(false) => {}
+                Saving::Asks(saved) => cx
+                    .spawn_in(window, async move |shell, cx| {
+                        if saved.await {
+                            shell
+                                .update_in(cx, |shell, window, cx| {
+                                    shell.go_on(question, window, cx);
+                                })
+                                .ok();
+                        }
+                    })
+                    .detach(),
+            },
+        }
+    }
+
+    /// Closes what the question was about, unless there are other edits to ask
+    /// for, such as the ones made while a file name was chosen.
+    fn go_on(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
+        match question.closing {
+            Closing::Tab => self.close(question.document, window, cx),
+            Closing::Window(given_up) => {
+                if self.ask_for_each(given_up, window, cx) {
+                    window.remove_window();
+                }
+            }
+        }
+    }
+
+    fn select_answer(&mut self, step: usize, cx: &mut Context<Self>) {
+        if let Some(question) = &mut self.question {
+            question.selected = (question.selected + step) % ANSWERS.len();
+            cx.notify();
+        }
+    }
+
+    /// The question and its answers, with brackets around the selected one, for
+    /// the smoke driver. None if the last frame has no dialog.
+    pub fn dialog(&self) -> Option<String> {
+        let question = self.question.as_ref()?;
+        let drawn = self.drawn.borrow().answers.len() == ANSWERS.len();
+        let answers = ANSWERS.iter().enumerate().map(|(index, (_, name))| {
+            if index == question.selected {
+                format!("[{name}]")
+            } else {
+                (*name).to_owned()
+            }
+        });
+        let answers: Vec<_> = answers.collect();
+        drawn.then(|| format!("{} | {}", question.text, answers.join(" | ")))
+    }
+
+    /// Where the last frame drew the answer at `index`.
+    pub fn drawn_answer(&self, index: usize) -> Option<Bounds<Pixels>> {
+        self.drawn.borrow().answers.get(index).copied()
+    }
+
+    pub(super) fn dialog_element(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.drawn.borrow_mut().answers.clear();
+        let question = self.question.as_ref()?;
+        let next = |shell: &mut Self, cx: &mut Context<Self>| shell.select_answer(1, cx);
+        let previous = |shell: &mut Self, cx: &mut Context<Self>| {
+            shell.select_answer(ANSWERS.len() - 1, cx);
+        };
+        let dialog = div()
+            .key_context("Dialog")
+            .track_focus(&self.question_focus)
+            .on_action(cx.listener(move |shell, _: &Right, _, cx| next(shell, cx)))
+            .on_action(cx.listener(move |shell, _: &Down, _, cx| next(shell, cx)))
+            .on_action(cx.listener(move |shell, _: &Left, _, cx| previous(shell, cx)))
+            .on_action(cx.listener(move |shell, _: &Up, _, cx| previous(shell, cx)))
+            .on_action(cx.listener(|shell, _: &Newline, window, cx| {
+                if let Some(question) = &shell.question {
+                    shell.answer(question.selected, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| {
+                shell.answer(ANSWERS.len() - 1, window, cx);
+            }))
+            .w_full()
+            .max_w(WIDTH)
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .bg(color(Token::Surface, cx))
+            .text_color(color(Token::Text, cx))
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .border_1()
+            .border_color(color(Token::Line, cx))
+            .rounded(px(8.))
+            .shadow_lg()
+            .child(question.text.clone())
+            .child(self.answers(question.selected, cx));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                // Nothing behind it gets the mouse.
+                .occlude()
+                .bg(black().opacity(0.4))
+                .p(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(dialog),
+        )
+    }
+
+    fn answers(&self, selected: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let drawn = Rc::clone(&self.drawn);
+        let answers = ANSWERS.iter().enumerate().map(|(index, (_, name))| {
+            let edge = if index == selected {
+                Token::Accent
+            } else {
+                Token::Line
+            };
+            div()
+                .id(("answer", index))
+                .px(px(12.))
+                .py(px(4.))
+                .bg(color(Token::Background, cx))
+                .border_2()
+                .border_color(color(edge, cx))
+                .rounded(px(4.))
+                .child(*name)
+                .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+                    shell.answer(index, window, cx);
+                }))
+        });
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(8.))
+            .on_children_prepainted(move |bounds, _: &mut Window, _: &mut App| {
+                drawn.borrow_mut().answers = bounds;
+            })
+            .children(answers.collect::<Vec<_>>())
+    }
+}
