@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the plugin ABI (docs/abi/v1.md section 14): compiles
 # include/pleat_abi.h as strict C11 for the native target and for wasm32,
-# then builds and runs the golden payload checker.
+# does the same with the plugins that use include/pleat_plugin.h, then builds
+# and runs the golden payload checker.
 #
 # Usage: scripts/check-abi.sh
 # Needs a C compiler (CC, default cc), a C++ compiler (CXX, default c++)
@@ -32,6 +33,14 @@ else
   echo "wasm32 header: $clang"
   "$clang" "${flags[@]}" --target=wasm32 -ffreestanding -fsyntax-only "$out/include.c"
 fi
+
+echo "plugins in C11: $cc"
+for plugin in "$root/examples/c-plugin/uppercase.c" "$root/templates/c-plugin/plugin.c"; do
+  "$cc" "${flags[@]}" -Wshadow -fsyntax-only "$plugin"
+  if [[ "${PLEAT_ABI_SKIP_WASM:-0}" != "1" ]]; then
+    "$clang" "${flags[@]}" -Wshadow --target=wasm32 -ffreestanding -fsyntax-only "$plugin"
+  fi
+done
 
 echo "golden payloads"
 "$cc" "${flags[@]}" -o "$out/check_golden" "$root/tests/abi/check_golden.c"

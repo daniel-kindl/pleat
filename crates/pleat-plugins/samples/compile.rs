@@ -1,6 +1,5 @@
-//! Compiles plugins in C11 for the tests and the examples `sample-native` and
-//! `sample-wasm`: native libraries with the C compiler that `cc` finds, and
-//! WASM modules with clang.
+//! Compiles plugins in C11 for the tests and the `sample-c` example: native
+//! libraries with the C compiler that `cc` finds, and WASM modules with clang.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

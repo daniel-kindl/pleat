@@ -919,8 +919,12 @@ fn a_library_that_the_system_refuses_gives_its_reason() {
 
 #[test]
 fn the_golden_manifest_is_the_samples() {
-    let json = MANIFEST.replace("\"wasm\"", "\"native\"");
-    let length = json.len();
-    let library = c_sample();
-    assert!(library.windows(length).any(|part| part == json.as_bytes()));
+    // The preprocessor of C joins the lines of the manifest.
+    let dense = |bytes: &[u8]| -> Vec<u8> {
+        let bytes = bytes.iter().copied();
+        bytes.filter(|byte| !byte.is_ascii_whitespace()).collect()
+    };
+    let json = dense(MANIFEST.replace("\"wasm\"", "\"native\"").as_bytes());
+    let library = dense(&c_sample());
+    assert!(library.windows(json.len()).any(|part| part == json));
 }

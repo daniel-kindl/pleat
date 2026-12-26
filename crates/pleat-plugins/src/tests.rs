@@ -144,10 +144,13 @@ pub fn sample_grants() -> Grants {
 pub fn trusted(files: &[Vec<u8>], mode: impl Fn(&str) -> Mode) -> impl Fn(&str) -> Settings {
     move |id| {
         // How a manifest begins; a dependency has its identifier elsewhere.
-        let quoted = format!("{{\n  \"id\": \"{id}\",");
+        // A plugin in C has it on one line.
+        let quoted = ["\n ", ""].map(|line| format!("{{{line} \"id\": \"{id}\","));
         let has_id = |file: &&Vec<u8>| {
-            let mut parts = file.windows(quoted.len());
-            parts.any(|part| part == quoted.as_bytes())
+            quoted.iter().any(|quoted| {
+                let mut parts = file.windows(quoted.len());
+                parts.any(|part| part == quoted.as_bytes())
+            })
         };
         Settings {
             mode: mode(id),

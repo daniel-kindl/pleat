@@ -7,7 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #define pleat_plugin_v1_entry sample_entry
-#include "../../samples/uppercase.c"
+#include "../../../../examples/c-plugin/uppercase.c"
 #undef pleat_plugin_v1_entry
 
 #if defined(_WIN32)
@@ -17,6 +17,9 @@
 #include <pthread.h>
 #include <unistd.h>
 #endif
+
+/* The table of the host: the tests call it directly. */
+static const pleat_host_v1 *host;
 
 /* Volatile, so the compiler does not read them before the tests write. */
 static const volatile char mode_marker[] = "PLEAT-TEST-MODE=00";
@@ -287,10 +290,10 @@ static pleat_status fixture_invoke(pleat_handle call, uint32_t kind,
   }
 }
 
-EXPORT pleat_status pleat_plugin_v1_entry(const pleat_host_v1 *host_table,
-                                          const pleat_plugin_v1 **out_plugin);
-EXPORT pleat_status pleat_plugin_v1_entry(const pleat_host_v1 *host_table,
-                                          const pleat_plugin_v1 **out_plugin) {
+PLEAT_EXPORT pleat_status pleat_plugin_v1_entry(
+    const pleat_host_v1 *host_table, const pleat_plugin_v1 **out_plugin);
+PLEAT_EXPORT pleat_status pleat_plugin_v1_entry(
+    const pleat_host_v1 *host_table, const pleat_plugin_v1 **out_plugin) {
   /* One slot more than version 1 has, for a table of a later API. */
   static struct {
     pleat_plugin_v1 table;
@@ -302,6 +305,7 @@ EXPORT pleat_status pleat_plugin_v1_entry(const pleat_host_v1 *host_table,
               fixture_invoke},
              NULL};
   host = host_table;
+  pleat_host = host_table; /* for the functions of the sample */
   *out_plugin = &entry.table;
   switch (mode()) {
   case 1:

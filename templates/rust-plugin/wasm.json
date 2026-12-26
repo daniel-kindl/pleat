@@ -1,0 +1,13 @@
+{
+  "id": "example.hello",
+  "name": "Hello",
+  "version": "0.1.0",
+  "api": "0.1",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["document.edit", "commands.register"],
+  "activation": ["on_command:example.hello.run"],
+  "contributes": {
+    "commands": [{ "id": "example.hello.run", "title": "Insert a greeting" }]
+  }
+}
