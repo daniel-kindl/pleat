@@ -15,16 +15,26 @@ use pleat_plugins::{Mode, PluginFile, PluginHost, Quarantine};
 const FOLDER_ENV: &str = "PLEAT_PLUGIN_FOLDER";
 const NAME: &str = "plugins";
 
-/// A host with the installed plugins, none started, and what is wrong with the
-/// folder. What is wrong with a plugin is in the host's diagnostics.
-pub fn host(settings: &Settings, quarantine: &Quarantine) -> (PluginHost, Vec<String>) {
-    let (files, mut problems) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
+/// The installed plugins.
+pub struct Installed {
+    /// None has started. What is wrong with one is in the diagnostics.
+    pub host: PluginHost,
+    /// The files that cannot be read.
+    pub unreadable: Vec<String>,
+    /// The tables of `pleat.toml` without a plugin. The cause may be one that
+    /// cannot be read or that the host refused.
+    pub missing: Vec<String>,
+}
+
+pub fn installed(settings: &Settings, quarantine: &Quarantine) -> Installed {
+    let (files, unreadable) = match crate::data::installed(FOLDER_ENV, Path::new(NAME)) {
         Ok(folder) => read(&folder),
         Err(error) => (
             Vec::new(),
             vec![format!("cannot find the plugins: {error}")],
         ),
     };
+    let mut missing = Vec::new();
     let installed = RefCell::new(BTreeSet::new());
     let host = PluginHost::new(files, &settings.policy(), quarantine, |id| {
         installed.borrow_mut().insert(id.to_owned());
@@ -33,12 +43,16 @@ pub fn host(settings: &Settings, quarantine: &Quarantine) -> (PluginHost, Vec<St
     let installed = installed.into_inner();
     for (id, plugin) in &settings.plugins {
         if plugin.mode != Mode::Disabled && !installed.contains(id) {
-            problems.push(format!(
+            missing.push(format!(
                 "{id}: pleat.toml has a table for it, but no plugin in `{NAME}` has this identifier"
             ));
         }
     }
-    (host, problems)
+    Installed {
+        host,
+        unreadable,
+        missing,
+    }
 }
 
 /// Reads the plugins in `folder`, in the order of their names, and says which
@@ -106,7 +120,7 @@ mod tests {
 
     use pleat_plugins::Quarantine;
 
-    use super::{host, read};
+    use super::{installed, read};
 
     struct Folder(PathBuf);
 
@@ -158,8 +172,8 @@ mod tests {
             assert_eq!(settings.set(flag), Ok(None));
         }
         // The folder of the test program has no `plugins`.
-        let (_, problems) = host(&settings, &Quarantine::default());
-        assert_eq!(problems.len(), 1);
-        assert!(problems[0].starts_with("a: "), "{problems:?}");
+        let missing = installed(&settings, &Quarantine::default()).missing;
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].starts_with("a: "), "{missing:?}");
     }
 }

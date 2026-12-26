@@ -5,7 +5,8 @@ use gpui::{App, Context, Window};
 use pleat_kernel::Buffer;
 use pleat_plugins::{Diagnostic, PluginHost, Problem};
 
-use super::{Editor, Plugins, RunPlugin, plugin_folder, quarantine};
+use super::plugin_folder::{self, Installed};
+use super::{Editor, Plugins, RunPlugin, quarantine};
 use crate::config::{Config, more};
 
 /// The command that F5 runs, until the palette has them all (plan increment
@@ -82,7 +83,11 @@ impl Editor {
                 return;
             }
         };
-        let (mut host, mut problems) = plugin_folder::host(&Config::settings(cx), &quarantine);
+        let Installed {
+            mut host,
+            unreadable: mut problems,
+            missing,
+        } = plugin_folder::installed(&Config::settings(cx), &quarantine);
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         if self.read_only.is_some() {
@@ -93,6 +98,8 @@ impl Editor {
             host.start(&mut self.buffer);
         }
         problems.extend(host.diagnostics().iter().map(ToString::to_string));
+        // Last: a problem above may be why.
+        problems.extend(missing);
         self.plugins = Some(host);
         for problem in &problems {
             eprintln!("pleat: {problem}");
