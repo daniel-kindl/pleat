@@ -6,11 +6,14 @@
 //! shortcut of the sample plugin `uppercase`. Its theme (12e2) has the color of
 //! the token that it adds, for the last line of the panel. Its other command
 //! (12j2) writes the number of lines before the text, in a job; with a
-//! selection, the job goes on until it is cancelled.
+//! selection, the job goes on until it is cancelled. Its highlighter (12k)
+//! knows the files `*.pic`: a word that begins an image, and strings, which may
+//! have several lines.
 
 use pleat_plugin_sdk::{
-    Appearance, Change, Command, Edit, Error, Host, ImageFolder, Job, Node, Plugin, Range, Render,
-    Replacement, Status, Theme, Transform, View, plugin,
+    Appearance, Change, Command, Edit, Error, FileType, HighlightRequest, HighlightSpan, Host,
+    ImageFolder, Job, Node, Plugin, Range, Render, Replacement, Status, Theme, Transform, View,
+    plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -19,6 +22,9 @@ plugin!(Pictures, include_str!("../wasm.json"));
 plugin!(Pictures, include_str!("../native.json"));
 
 const COUNT: &str = "example.pictures.count";
+
+/// How far before a range the highlighter begins.
+const BEFORE: u64 = 8192;
 
 struct Pictures {
     /// The document of the last command, with its revision.
@@ -47,6 +53,15 @@ impl Plugin for Pictures {
         let shortcut = "ctrl+shift+u";
         host.register_command_with_shortcut("example.pictures.none", "Do nothing", shortcut)?;
         host.register_command(COUNT, "Count lines")?;
+        let file_type = FileType {
+            title: "Pictures",
+            language: "pictures",
+            extensions: &["pic"],
+            names: &[],
+        };
+        host.register_file_type("example.pictures.file", &file_type)?;
+        let styles = ["syntax-type", "syntax-string"];
+        host.register_highlighter("example.pictures.syntax", &["pictures"], &styles)?;
         Ok(Self { document: (0, 0) })
     }
 
@@ -79,6 +94,47 @@ impl Plugin for Pictures {
         Ok("{}".to_owned())
     }
 
+    /// A string that began more than [`BEFORE`] bytes before the range is not
+    /// seen, so the work does not depend on the size of the document.
+    fn highlight(
+        &mut self,
+        host: &Host,
+        request: &HighlightRequest,
+    ) -> Result<Vec<HighlightSpan>, Error> {
+        let start = request.start.saturating_sub(BEFORE);
+        let (document, revision) = (request.document, request.revision);
+        let text = part(host, document, revision, start..request.end)?;
+        let mut spans = Vec::new();
+        let mut add = |from: usize, to: usize, style| {
+            let (from, to) = (start + from as u64, start + to as u64);
+            if to > request.start {
+                let start = from.max(request.start);
+                spans.push(HighlightSpan {
+                    start,
+                    end: to,
+                    style,
+                });
+            }
+        };
+        let mut at = 0;
+        // Every second piece is a string.
+        for (index, piece) in text.split('"').enumerate() {
+            if index % 2 == 1 {
+                let end = (at + piece.len() + 1).min(text.len());
+                add(at - 1, end, 1);
+            } else {
+                for word in ["plugin", "document"] {
+                    for (found, _) in piece.match_indices(word) {
+                        add(at + found, at + found + word.len(), 0);
+                    }
+                }
+            }
+            at += piece.len() + 1;
+        }
+        spans.sort_by_key(|span| span.start);
+        Ok(spans)
+    }
+
     fn transform(&mut self, _: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {
         Ok(vec![Change {
             start: transform.start,
@@ -109,14 +165,23 @@ impl Plugin for Pictures {
 
 /// The whole text of a document.
 fn text(host: &Host, document: u64, revision: u64) -> Result<String, Error> {
+    part(host, document, revision, 0..u64::MAX)
+}
+
+fn part(
+    host: &Host,
+    document: u64,
+    revision: u64,
+    range: std::ops::Range<u64>,
+) -> Result<String, Error> {
     let mut text = String::new();
-    let mut start = 0;
+    let mut start = range.start;
     loop {
         let part = host.read_text(Range {
             document,
             revision,
             start,
-            end: u64::MAX,
+            end: range.end,
         })?;
         if part.text.is_empty() {
             return Ok(text);

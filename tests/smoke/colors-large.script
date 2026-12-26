@@ -1,0 +1,17 @@
+# In a file of 100,000 lines, an edit has only the visible lines computed again,
+# and a scroll at most three times as many (plan increment 12k, AC-035).
+# scripts/smoke.sh writes the file: 14 bytes in each line.
+
+wait-for-color #8fb8de plugin
+scroll 50000
+wait-for-color #8fb8de plugin
+# The end of the last line.
+key ctrl-a
+key right
+type "x"
+wait-for-color #a3c08a "x"
+expect-asked-in-view
+key ctrl-z
+scroll -40000
+wait-for-color #8fb8de plugin
+close

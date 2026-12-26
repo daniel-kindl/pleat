@@ -8,6 +8,7 @@
 
 mod autosave;
 mod banner;
+mod colors;
 mod commands;
 mod document;
 mod external;
@@ -45,6 +46,7 @@ use pleat_kernel::{Buffer, Clipboard, Selection};
 use crate::config::Config;
 use crate::save_target::SaveTarget;
 use autosave::AutosaveState;
+use colors::Colors;
 use document::read_only_warning;
 use external::External;
 use palette::Palette;
@@ -168,6 +170,8 @@ pub struct Editor {
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
+    /// What the highlighters of plugins say about the text.
+    colors: Colors,
     /// Recovery checkpoints of the document, and the offer of what a crash
     /// left.
     recovery: Recovery,
@@ -220,6 +224,7 @@ impl Editor {
             tools,
             palette: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
+            colors: Colors::default(),
             recovery,
             subscriptions: Vec::new(),
             external: External::new(settings.reload),
@@ -590,6 +595,7 @@ impl Editor {
         self.marked_range = None;
         self.status = SharedString::default();
         self.withdraw_utf8_offer();
+        self.move_colors();
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);

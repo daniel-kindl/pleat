@@ -6,5 +6,5 @@
   "abi": 1,
   "kind": "native",
   "capabilities": ["document.read", "document.edit", "commands.register", "ui.render", "jobs.spawn"],
-  "activation": ["on_command:example.lines.open"]
+  "activation": ["on_command:example.lines.open", "on_extension:pic"]
 }

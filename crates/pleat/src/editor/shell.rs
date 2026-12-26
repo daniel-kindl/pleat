@@ -25,6 +25,7 @@ use gpui::{
 pub use label::{Label, folders};
 pub use layout::Layout;
 use pleat_config::Token;
+use pleat_plugins::Highlighted;
 
 use super::banner::SharedDrawn;
 use super::external::AskToReload;
@@ -170,7 +171,8 @@ impl Shell {
         self.hooks = vec![
             cx.subscribe_in(&self.tools, window, |shell, _, _: &JobEnded, window, cx| {
                 let editor = shell.editor().clone();
-                editor.update(cx, |editor, cx| editor.finish_jobs(window, cx));
+                let answers = editor.update(cx, |editor, cx| editor.finish_jobs(window, cx));
+                shell.take_colors(&answers, window, cx);
             }),
             // The user may turn them on later.
             cx.observe_global_in::<Plugins>(window, start),
@@ -186,6 +188,19 @@ impl Shell {
                 shell.editor().update(cx, |_, cx| cx.notify());
             }),
         ];
+    }
+
+    /// Gives the documents the answers of highlighters. The ones that the window
+    /// draws may have waited for a plugin that is free now.
+    fn take_colors(&self, answers: &[Highlighted], window: &mut Window, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            tab.editor
+                .update(cx, |editor, cx| editor.take_colors(answers, cx));
+        }
+        for pane in 0..self.layout.panes() {
+            let editor = &self.tabs[self.layout.shown(pane)].editor;
+            editor.update(cx, |editor, cx| editor.complete_colors(window, cx));
+        }
     }
 
     /// The document that the window shows.

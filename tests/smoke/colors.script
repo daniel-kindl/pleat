@@ -1,0 +1,32 @@
+# The text has the colors of a highlighter (plan increment 12k, R-035). The
+# plugin starts with the file. scripts/smoke.sh writes the file: a string goes
+# over the lines `"b`, `string c` and `d"`.
+
+wait-for-color #8fb8de plugin
+expect-status pictures
+wait-for-color #a3c08a string c
+wait-for-color #8fb8de document
+wait-for-color #d9dce1 file
+# A quote in the first line changes what is a string in all lines after it, and
+# only the visible lines are computed again.
+key end
+type "
+wait-for-color #d9dce1 string c
+wait-for-color #a3c08a document e
+expect-asked-in-view
+key ctrl-z
+wait-for-color #a3c08a string c
+# Another document has its own.
+open colors-other.pic
+wait-for-color #8fb8de plugin
+wait-for-color #a3c08a "other"
+key ctrl-tab
+wait-for-color #a3c08a string c
+# Beside a file without a language.
+save-as colors-saved.txt
+wait-for-color #d9dce1 string c
+expect-status-not pictures
+save-as colors-saved.pic
+wait-for-color #a3c08a string c
+expect-status pictures
+close

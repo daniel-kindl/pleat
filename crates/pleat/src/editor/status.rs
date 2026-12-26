@@ -62,6 +62,7 @@ impl Editor {
             format_name(self.target.format()).into(),
         ];
         facts.extend(line_ending(&self.buffer).map(SharedString::from));
+        facts.extend(self.language().map(|language| language.to_owned().into()));
         if self.is_read_only() {
             facts.push("read-only".into());
         }

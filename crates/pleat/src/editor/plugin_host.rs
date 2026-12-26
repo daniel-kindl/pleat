@@ -4,7 +4,7 @@
 use gpui::{Context, Window};
 use pleat_config::Settings;
 use pleat_kernel::Buffer;
-use pleat_plugins::{Diagnostic, PluginError, PluginHost, Problem};
+use pleat_plugins::{Diagnostic, Highlighted, PluginError, PluginHost, Problem};
 
 use super::plugin_folder::{self, Installed};
 use super::{Editor, Plugins, quarantine};
@@ -158,12 +158,34 @@ impl Editor {
     }
 
     /// Shows what the ended background jobs of the plugins did. The status
-    /// line says why one failed.
-    pub(super) fn finish_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let finish = |host: &mut PluginHost, buffer: &mut Buffer, _: &mut Context<Self>| {
+    /// line says why one failed. Returns the answers of highlighters, which may
+    /// be for other documents.
+    pub(super) fn finish_jobs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Highlighted> {
+        let mut answers = Vec::new();
+        let finish = |host: &mut PluginHost, buffer: &mut Buffer| {
             host.finish_jobs(buffer);
+            answers = host.take_highlighted();
         };
-        let (problems, failure) = self.in_host(finish, window, cx);
+        self.in_host_or_say(finish, window, cx);
+        answers
+    }
+
+    /// Runs `body` with the host of the window, if it has one, and follows it.
+    /// The status line says what went wrong.
+    pub(super) fn in_host_or_say(
+        &mut self,
+        body: impl FnOnce(&mut PluginHost, &mut Buffer),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let body = |host: &mut PluginHost, buffer: &mut Buffer, _: &mut Context<Self>| {
+            body(host, buffer);
+        };
+        let (problems, failure) = self.in_host(body, window, cx);
         if let Some(first) = problems.first() {
             let more = more(problems.len());
             self.report(format!("{first}{more}{failure}"), cx);
