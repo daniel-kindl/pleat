@@ -42,6 +42,10 @@ for plugin in "$root/examples/c-plugin/uppercase.c" "$root/templates/c-plugin/pl
   fi
 done
 
+echo "entry function of a plugin in C11"
+"$cc" "${flags[@]}" -Wshadow -o "$out/check_plugin" "$root/tests/abi/check_plugin.c"
+"$out/check_plugin"
+
 echo "golden payloads"
 "$cc" "${flags[@]}" -o "$out/check_golden" "$root/tests/abi/check_golden.c"
 "$out/check_golden" "$root/docs/abi/golden"

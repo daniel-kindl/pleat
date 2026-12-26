@@ -115,6 +115,8 @@ jobs:
           cl /nologo /std:c11 /W4 /WX /Iinclude /c /Fotarget\abi\include.obj target\abi\include.c || exit /b 1
           cl /nologo /std:c11 /W4 /WX /Iinclude /Fotarget\abi\ /Fetarget\abi\check_golden.exe tests\abi\check_golden.c || exit /b 1
           target\abi\check_golden.exe docs\abi\golden || exit /b 1
+          cl /nologo /std:c11 /W4 /WX /Iinclude /Fotarget\abi\ /Fetarget\abi\check_plugin.exe tests\abi\check_plugin.c || exit /b 1
+          target\abi\check_plugin.exe || exit /b 1
 
       # R-045: one documented command builds the release artifacts.
       - name: Build the release binary

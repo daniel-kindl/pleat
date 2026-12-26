@@ -129,6 +129,32 @@ static inline pleat_status pleat_result_read(pleat_handle call, uint32_t offset,
   return pleat_host->result_read(call, offset, buffer, capacity, out_length);
 }
 
+/* Checks the table of the host before the plugin uses it (v1.md 9). A larger
+ * one has functions of a later API version at its end. */
+static inline pleat_status pleat_check_host(const pleat_host_v1 *host) {
+  if (host == NULL) {
+    return PLEAT_ERR_INVALID_ARGUMENT;
+  }
+  if (host->header.magic != PLEAT_MAGIC_HOST_TABLE) {
+    return PLEAT_ERR_BAD_MAGIC;
+  }
+  if (host->header.version != PLEAT_ABI_VERSION) {
+    return PLEAT_ERR_BAD_VERSION;
+  }
+  if (host->header.flags != 0 || host->header.reserved != 0) {
+    return PLEAT_ERR_INVALID_ARGUMENT;
+  }
+  if (host->header.size < sizeof(pleat_host_v1)) {
+    return PLEAT_ERR_BAD_SIZE;
+  }
+  if (!host->input_read || !host->output_write || !host->error_set ||
+      !host->error_get || !host->is_cancelled || !host->log ||
+      !host->request || !host->result_read) {
+    return PLEAT_ERR_INVALID_ARGUMENT;
+  }
+  return PLEAT_OK;
+}
+
 /* The blob does not count the final NUL of the string: the section may end
  * in zeros (v1.md 12). */
 #define PLEAT_PLUGIN(activate, deactivate, invoke, ...)                       \
@@ -152,6 +178,13 @@ static inline pleat_status pleat_result_read(pleat_handle call, uint32_t offset,
         activate,                                                             \
         deactivate,                                                           \
         invoke};                                                              \
+    pleat_status status = pleat_check_host(host);                             \
+    if (status != PLEAT_OK) {                                                 \
+      return status;                                                          \
+    }                                                                         \
+    if (out_plugin == NULL) {                                                 \
+      return PLEAT_ERR_INVALID_ARGUMENT;                                      \
+    }                                                                         \
     pleat_host = host;                                                        \
     *out_plugin = &plugin;                                                    \
     return PLEAT_OK;                                                          \
