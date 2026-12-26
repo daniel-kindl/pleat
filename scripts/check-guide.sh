@@ -21,7 +21,7 @@ git -C "$work/pleat.git" symbolic-ref HEAD refs/heads/main
 # Every block starts in the same folder, as the guide says.
 {
   # shellcheck disable=SC2016 # For the shell in the container.
-  printf 'set -euxo pipefail\nsudo() { "$@"; }\n'
+  printf 'set -euxo pipefail\nsudo() { "$@"; }\nmkdir /work\n'
   git show HEAD:docs/plugin-guide.md |
     awk '/^```sh$/ { print "cd /work"; inside = 1; next } /^```/ { inside = 0 } inside'
 } >"$work/guide.sh"
@@ -46,7 +46,7 @@ cat >"$work/gitconfig" <<'END'
   directory = *
 END
 
-podman run --rm --security-opt label=disable --workdir /work \
+podman run --rm --security-opt label=disable \
   -e DEBIAN_FRONTEND=noninteractive -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
   -v "$work/pleat.git:/pleat.git:ro" -v "$work/gitconfig:/root/.gitconfig:ro" \
   -v "$work/guide.sh:/guide.sh:ro" -v "$work/built:/built" \
