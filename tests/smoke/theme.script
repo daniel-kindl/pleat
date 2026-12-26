@@ -23,7 +23,7 @@ expect-status config/themes/dusk.toml, line 3: `tokens.background` is not a colo
 expect-color background #040506
 signal missing
 wait 1000
-expect-status Warning: config/themes/nowhere.toml, cannot read it
+expect-status Warning: there is no config/themes/nowhere.toml
 expect-color background #040506
 signal dark
 wait 1000

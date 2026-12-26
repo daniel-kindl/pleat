@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, SharedString, Size,
-    StyleRefinement, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, SharedString, Size,
+    StyleRefinement, Styled, Window, canvas, div, prelude::*, px, relative,
 };
 use pictures::{Folders, Pictures, Shown};
 use pleat_config::Token;
@@ -23,7 +23,7 @@ use pleat_plugins::{
 };
 
 use super::{Editor, ShowPanel};
-use crate::theme::color;
+use crate::theme::{color, named};
 
 /// The command that starts the sample plugin with a panel, until the
 /// configuration says which panels are open (plan increment 12).
@@ -72,15 +72,27 @@ const NOT_OPENED: &str = "The panel did not open";
 /// What it shows without a tree, as after another document opened.
 const EMPTY: &str = "Nothing to show";
 
-/// The texts that the last frame with the panel painted, and where. An image
-/// has its path and its size.
-type Painted = Rc<RefCell<Vec<(SharedString, Bounds<Pixels>)>>>;
+/// A text that a frame painted. An image has its path and its size.
+#[derive(Clone, Debug)]
+pub struct PaintedText {
+    pub text: SharedString,
+    pub bounds: Bounds<Pixels>,
+    /// The color of a text there.
+    pub color: Rgba,
+}
+
+/// What the last frame with the panel painted.
+type Painted = Rc<RefCell<Vec<PaintedText>>>;
 
 /// Notes a text about what a frame painted at `bounds`, if it is visible.
 fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &Window) {
     let shown = bounds.intersect(&window.content_mask().bounds);
     if shown.size.width > px(0.) && shown.size.height > px(0.) {
-        painted.borrow_mut().push((text, bounds));
+        painted.borrow_mut().push(PaintedText {
+            text,
+            bounds,
+            color: window.text_style().color.into(),
+        });
     }
 }
 
@@ -88,6 +100,8 @@ fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &
 pub struct Panel {
     id: String,
     title: SharedString,
+    /// The theme tokens of the styles; a node has the index of one.
+    styles: Vec<String>,
     tree: Option<Tree>,
     pictures: Pictures,
     /// Whether the text has changed since the tree was built (R-036).
@@ -100,6 +114,7 @@ impl Panel {
         Self {
             id: surface.id.clone(),
             title: one_line(&surface.title).into(),
+            styles: surface.styles.clone(),
             tree: None,
             pictures: Pictures::default(),
             outdated: false,
@@ -176,8 +191,12 @@ impl Panel {
         }
     }
 
-    /// The element of a tree within the limits.
-    fn draw(&self, nodes: &[Node], line: Rgba) -> AnyElement {
+    /// The element of a tree within the limits. A theme that changes needs no
+    /// new tree: the colors come from it in each frame.
+    fn draw(&self, nodes: &[Node], cx: &App) -> AnyElement {
+        let styles = self.styles.iter();
+        let styles: Vec<_> = styles.map(|token| named(token, cx)).collect();
+        let line = color(Token::Line, cx);
         // A node comes after its parent, so from the last to the first, each
         // one has all its children, the last child first.
         let mut children: Vec<Vec<AnyElement>> = Vec::new();
@@ -187,7 +206,8 @@ impl Panel {
         for (index, node) in nodes.iter().enumerate().rev() {
             let mut inside = std::mem::take(&mut children[index]);
             inside.reverse();
-            let element = self.node(nodes, node, inside, line);
+            let style = styles.get(node.style).copied().flatten();
+            let element = self.node(nodes, node, inside, (style, line));
             let parent = node.parent.and_then(|parent| nodes.get(parent));
             let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
                 let gives = if has_text[index] { TEXT_GIVES } else { 1. };
@@ -207,17 +227,28 @@ impl Panel {
         div().into_any_element()
     }
 
-    fn node(&self, nodes: &[Node], node: &Node, inside: Vec<AnyElement>, line: Rgba) -> Div {
+    /// The element of one node. `style` is the color of its style, if the theme
+    /// has it, and `line` the one of a border without.
+    fn node(
+        &self,
+        nodes: &[Node],
+        node: &Node,
+        inside: Vec<AnyElement>,
+        (style, line): (Option<Rgba>, Rgba),
+    ) -> Div {
         let column = || div().flex().flex_col().min_w_0();
         let element = match node.kind {
             NodeKind::Column | NodeKind::Table(_) => column(),
             NodeKind::Row => div().flex().flex_row().min_w_0().gap(px(8.)),
             NodeKind::TableRow => div().flex().flex_row().min_w_0(),
-            NodeKind::Text => self.text(node.text.clone().into()).min_w_0(),
+            NodeKind::Text => {
+                let text = self.text(node.text.clone().into()).min_w_0();
+                text.when_some(style, Styled::text_color)
+            }
             NodeKind::Border(width) => {
                 // At most 16, as the host has checked.
                 let width = f32::from(u8::try_from(width).unwrap_or(u8::MAX));
-                let mut border = column().border_color(line);
+                let mut border = column().border_color(style.unwrap_or(line));
                 let widths = &mut border.style().border_widths;
                 widths.top = Some(px(width).into());
                 widths.right = Some(px(width).into());
@@ -323,9 +354,7 @@ impl Render for Panel {
                     .then(|| self.text(OUTDATED.into()).flex_none().whitespace_nowrap()),
             );
         let content = match &self.tree {
-            Some(tree) if is_drawable(&tree.nodes) => {
-                self.draw(&tree.nodes, color(Token::Line, cx))
-            }
+            Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, cx),
             Some(_) => self.text(TOO_LARGE.into()).into_any_element(),
             None => self.text(EMPTY.into()).into_any_element(),
         };
@@ -490,7 +519,7 @@ impl Editor {
 
     /// The texts of the panel that the last frame painted, for the smoke
     /// driver; none without a panel.
-    pub fn painted_panel(&self, cx: &gpui::App) -> Option<Vec<(SharedString, Bounds<Pixels>)>> {
+    pub fn painted_panel(&self, cx: &App) -> Option<Vec<PaintedText>> {
         let panel = self.panel.as_ref()?;
         Some(panel.read(cx).painted.borrow().clone())
     }

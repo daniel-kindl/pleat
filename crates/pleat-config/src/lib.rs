@@ -167,7 +167,7 @@ const KEYS: &[Key<Settings>] = &[
     },
     Key {
         name: "ui.theme",
-        values: "`\"pleat-dark\"`, `\"pleat-light\"` or the name of a theme file",
+        values: "`\"pleat-dark\"`, `\"pleat-light\"` or the name of a theme file or of a plugin's theme",
         default: Some("\"pleat-dark\""),
         meaning: "The colors of the windows.",
         set: |settings, value| {

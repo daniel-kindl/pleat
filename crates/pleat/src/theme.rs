@@ -1,9 +1,10 @@
 //! The colors of all windows (plan increment 12e, spec R-004 and R-031): the
-//! theme that `ui.theme` names, which is one of Pleat or a file.
+//! theme that `ui.theme` names, which is one of Pleat, a file or one of a plugin.
 
+use std::collections::BTreeMap;
 use std::io;
 
-use gpui::{App, Global, Rgba, Task};
+use gpui::{App, EntityId, Global, Rgba, Task};
 use pleat_config::{Theme, ThemeReading, Token, read_theme};
 use pleat_plugins::Color;
 
@@ -24,6 +25,10 @@ struct Current {
     notice: Option<String>,
     /// Follows its file.
     following: Option<Task<()>>,
+    /// The themes of the plugins that run in each window, by their identifiers.
+    offers: BTreeMap<EntityId, Vec<(String, Theme)>>,
+    /// Whether the colors are those of a plugin.
+    is_offer: bool,
 }
 
 impl Global for Current {}
@@ -53,6 +58,11 @@ impl Current {
             return false;
         }
         self.held = Some(read.held);
+        if self.held == Some(Held::Missing) {
+            self.take_offer();
+            return true;
+        }
+        self.is_offer = false;
         let (problems, consequence) = match read.result {
             Ok(ThemeReading { theme, warnings }) => {
                 self.theme = theme;
@@ -68,6 +78,43 @@ impl Current {
             let more = more(problems.len());
             format!("Warning: {file}, {first}{more}{consequence}")
         });
+        true
+    }
+
+    /// Takes the theme of a plugin, as there is no file. Those of Pleat come
+    /// back when its plugin does not run any more.
+    fn take_offer(&mut self) {
+        let mut offers = self.offers.values().flatten();
+        let offer = offers.find(|(id, _)| *id == self.name);
+        if let Some((_, theme)) = offer {
+            self.theme = theme.clone();
+            self.is_offer = true;
+            self.notice = None;
+            return;
+        }
+        if std::mem::take(&mut self.is_offer) {
+            self.theme = Theme::default();
+        }
+        let name = &self.name;
+        self.notice = Some(format!(
+            "Warning: there is no {FOLDER}/{name}.toml, and no plugin that runs has the theme {name}"
+        ));
+    }
+
+    /// Takes the themes that the plugins of `window` have now, and says
+    /// whether they are news.
+    fn offer(&mut self, window: EntityId, themes: Vec<(String, Theme)>) -> bool {
+        let before = if themes.is_empty() {
+            self.offers.remove(&window)
+        } else if self.offers.get(&window) == Some(&themes) {
+            return false;
+        } else {
+            self.offers.insert(window, themes.clone())
+        };
+        if before.unwrap_or_default() == themes || self.held != Some(Held::Missing) {
+            return false;
+        }
+        self.take_offer();
         true
     }
 }
@@ -91,6 +138,7 @@ fn select(cx: &mut App) {
     current.held = None;
     current.notice = None;
     current.following = None;
+    current.is_offer = false;
     if let Some(theme) = Theme::named(&name) {
         current.theme = theme;
     } else if let Some(folder) = folder {
@@ -108,8 +156,22 @@ fn select(cx: &mut App) {
         };
         let following = crate::follow::follow(vec![path], folder, look, tell, cx);
         cx.global_mut::<Current>().following = Some(following);
+    } else {
+        current.take(read(Err(io::ErrorKind::NotFound.into())));
     }
     cx.refresh_windows();
+}
+
+/// Says which themes the plugins of `window` have now: none when it closes.
+pub fn offer(window: EntityId, themes: &[&pleat_plugins::Theme], cx: &mut App) {
+    let themes = themes
+        .iter()
+        .map(|theme| (theme.id.clone(), (*theme).into()));
+    let themes = themes.collect();
+    // Without the global in a test of a window.
+    if cx.has_global::<Current>() && cx.global_mut::<Current>().offer(window, themes) {
+        cx.refresh_windows();
+    }
 }
 
 /// What every window shows about the theme.
@@ -118,17 +180,20 @@ pub fn notice(cx: &App) -> Option<String> {
 }
 
 /// The color of the token `name`, if the theme has one.
-pub fn named(name: &str, cx: &App) -> Option<Color> {
-    cx.try_global::<Current>()?.theme.get(name)
+pub fn named(name: &str, cx: &App) -> Option<Rgba> {
+    cx.try_global::<Current>()?.theme.get(name).map(rgba)
 }
 
 /// The color of `token`.
 pub fn color(token: Token, cx: &App) -> Rgba {
     let current = cx.try_global::<Current>();
-    let color = current.map_or_else(
+    rgba(current.map_or_else(
         || Theme::default().color(token),
         |current| current.theme.color(token),
-    );
+    ))
+}
+
+fn rgba(color: Color) -> Rgba {
     let Color {
         red,
         green,
@@ -142,9 +207,44 @@ pub fn color(token: Token, cx: &App) -> Rgba {
 mod tests {
     use std::io;
 
+    use gpui::EntityId;
     use pleat_config::Theme;
 
     use super::{Current, read};
+
+    #[test]
+    fn the_theme_of_a_plugin_holds_without_a_file_and_while_the_plugin_runs() {
+        let (one, other) = (EntityId::from(1), EntityId::from(2));
+        let light = Theme::named("pleat-light").unwrap_or_default();
+        let offer = || vec![("example.dusk".to_owned(), light.clone())];
+        let missing = || read(Err(io::ErrorKind::NotFound.into()));
+        let mut current = Current {
+            name: "example.dusk".to_owned(),
+            ..Current::default()
+        };
+        assert!(current.take(missing()));
+        let notice = current.notice.clone().unwrap_or_default();
+        assert!(notice.contains("no plugin that runs has"), "{notice}");
+        assert_eq!(current.theme, Theme::default());
+
+        assert!(current.offer(one, offer()) && !current.offer(one, offer()));
+        assert_eq!((&current.theme, &current.notice), (&light, &None));
+        // It stays while one window has the plugin.
+        current.offer(other, offer());
+        current.offer(one, Vec::new());
+        assert_eq!(current.theme, light);
+        current.offer(other, Vec::new());
+        assert_eq!(current.theme, Theme::default());
+        assert!(current.notice.is_some());
+
+        // The file of the user wins, also when it comes later.
+        current.offer(one, offer());
+        assert!(current.take(read(Ok(b"appearance = \"dark\"".to_vec()))));
+        assert_eq!(current.theme, Theme::default());
+        assert!(!current.offer(other, offer()));
+        assert!(current.take(missing()));
+        assert_eq!((&current.theme, &current.notice), (&light, &None));
+    }
 
     #[test]
     fn a_wrong_file_keeps_the_colors_and_a_good_one_ends_the_notice() {
@@ -159,7 +259,6 @@ mod tests {
         for (bytes, reason) in [
             (Ok(b"a = 1".to_vec()), "line 1: there is no `appearance`"),
             (Err(io::Error::other("denied")), "cannot read it: denied"),
-            (Err(io::ErrorKind::NotFound.into()), "cannot read it: "),
         ] {
             assert!(current.take(read(bytes)));
             assert_eq!(current.theme, colors);

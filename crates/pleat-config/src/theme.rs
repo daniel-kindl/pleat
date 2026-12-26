@@ -139,6 +139,16 @@ impl Theme {
     }
 }
 
+impl From<&pleat_plugins::Theme> for Theme {
+    fn from(theme: &pleat_plugins::Theme) -> Self {
+        let mut colors = Self::of(theme.appearance);
+        for (name, color) in &theme.tokens {
+            colors.set(name, *color);
+        }
+        colors
+    }
+}
+
 /// What [`read_theme`] found in a text without errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeReading {
@@ -318,6 +328,22 @@ mod tests {
         );
         let warnings: Vec<_> = reading.warnings.iter().map(ToString::to_string).collect();
         assert_eq!(warnings, ["line 2: unknown key `name`"]);
+    }
+
+    #[test]
+    fn the_theme_of_a_plugin_has_the_other_colors_of_pleat() {
+        let color = super::opaque(0x0001_0203);
+        let tokens = [("text", color), ("a.b", color)];
+        let theme = Theme::from(&pleat_plugins::Theme {
+            id: "a.dusk".to_owned(),
+            title: "Dusk".to_owned(),
+            appearance: Appearance::Light,
+            tokens: tokens.map(|(name, color)| (name.to_owned(), color)).into(),
+        });
+        let mut expected = Theme::of(Appearance::Light);
+        expected.set("text", color);
+        expected.set("a.b", color);
+        assert_eq!(theme, expected);
     }
 
     #[test]

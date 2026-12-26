@@ -17,13 +17,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, Window,
-    WindowHandle, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Rgba, ScrollDelta, ScrollEvent, Size,
+    Window, WindowHandle, point, px, size,
 };
 
 use pleat_plugins::Color;
 
-use crate::editor::Editor;
+use crate::editor::{Editor, PaintedText};
 pub use script::Step;
 
 /// How long a smoke run may take before the watchdog ends the process.
@@ -283,6 +283,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPaletteNot(_)
         | Step::ExpectPaletteKeys(_)
         | Step::ExpectColor(_)
+        | Step::ExpectPanelColor(_)
         | Step::ExpectMarkedPieces(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
@@ -343,13 +344,18 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
             let mut parts = painted.windows(expected.len());
             let part = parts.find(|part| {
                 let mut both = part.iter().zip(&expected);
-                both.all(|((text, _), expected)| is_shown(expected, text))
+                both.all(|(shown, expected)| is_shown(expected, &shown.text))
             });
             let Some(part) = part else {
-                let texts: Vec<_> = painted.iter().map(|(text, _)| text).collect();
+                let texts: Vec<_> = painted.iter().map(|shown| &shown.text).collect();
                 return Err(format!("the panel shows {texts:?}"));
             };
-            for (shown, bounds) in part {
+            for PaintedText {
+                text: shown,
+                bounds,
+                ..
+            } in part
+            {
                 if bounds.left() < text.right() || bounds.right() > width {
                     return Err(format!("{shown:?} is at {bounds:?}, the text at {text:?}"));
                 }
@@ -364,6 +370,25 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         // The text has the whole width but its margins.
         (_, None) if text.right() + px(8.) >= width => Ok(()),
         (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+    }
+}
+
+/// Checks a color against one such as `#e0a458`. Each part may differ by one:
+/// GPUI turns the color of a text into another color space and back.
+fn is_color(color: Rgba, expected: &str) -> Result<(), String> {
+    let expected = Color::parse(expected).ok_or("no color")?;
+    let Color {
+        red,
+        green,
+        blue,
+        alpha,
+    } = expected;
+    let shown = u32::from(color).to_be_bytes();
+    let mut parts = shown.iter().zip([red, green, blue, alpha]);
+    if parts.all(|(shown, expected)| shown.abs_diff(expected) <= 1) {
+        Ok(())
+    } else {
+        Err(format!("it has #{:08x}", u32::from(color)))
     }
 }
 
@@ -618,10 +643,16 @@ fn perform_window_step(
         }
         Step::ExpectColor(expected) => {
             let (token, expected) = expected.split_once(' ').ok_or("no color")?;
-            let color = crate::theme::named(token, cx);
-            if color.is_none() || color != Color::parse(expected) {
-                return Err(format!("it has {color:?}"));
-            }
+            let color = crate::theme::named(token, cx).ok_or("the theme has none")?;
+            is_color(color, expected)?;
+        }
+        Step::ExpectPanelColor(expected) => {
+            let (expected, text) = expected.split_once(' ').ok_or("no text")?;
+            let painted = run.editor.read(cx).painted_panel(cx);
+            let painted = painted.ok_or("there is no panel")?;
+            let mut painted = painted.iter();
+            let shown = painted.find(|shown| shown.text == text);
+            is_color(shown.ok_or("the panel does not show it")?.color, expected)?;
         }
         Step::ExpectPaletteKeys(keys) => {
             let palette = run.editor.read(cx).palette();
