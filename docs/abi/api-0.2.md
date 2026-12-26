@@ -175,7 +175,8 @@ action:
 - A path is absolute and has no U+0000 and no `.` or `..` component. On Linux it
   starts with `/`. On Windows it starts with a drive, such as `C:\`, or is a
   network path `\\server\share`. Device paths, which start with `\\?\` or
-  `\\.\`, are not allowed. A workspace can have no roots.
+  `\\.\`, are not allowed, and neither is `/`, which Windows also reads as a
+  separator. A workspace can have no roots.
 - An output that breaks a rule of this section fails with
   `PLEAT_ERR_INVALID_ARGUMENT`, one over a limit with
   `PLEAT_ERR_LIMIT_EXCEEDED`. The transaction has no effect (8.8).
