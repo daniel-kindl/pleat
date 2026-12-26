@@ -668,6 +668,19 @@ Not in 12k: a highlighter that calls a service, which is refused as in a job (12
 Verification: smoke cases on X11, Wayland and Windows; the tests above.
 Needs OK: none.
 
+#### 12l. The preview and the split view (R-016)
+Depends on: 12g, 12k
+
+Tests first. In the host, without a window: a view renders on another thread and shows the same tree as before; a result for an older text, for a closed document or for a render that nobody wants any more is dropped; a plugin that runs something else is busy; a render that never began has not told the plugin the handle, so the next one has the reason `open`; a renderer that fails is reported once; a render of a view cannot edit. In the editor: when a renderer is asked again, and why. As the smoke case `views`: the split view follows typing; the preview scrolls and takes no text; each document has its own view, also in another pane; a renderer that fails says so in the view, and one that traps is not asked for each key; Save As to a name without a language closes the view.
+
+Work: `PluginHost::start_view`, on the pool of 12j; the commands `Show or hide the preview` (`ctrl+shift+v`) and `Show or hide the split view` (`alt+v`), each of which also goes back to the text; the language comes from 12k. A view draws its tree as a panel does (11c2), in the size of the text. Until a new tree comes, the old one stays with "(out of date)", and so do its images.
+
+Decided here: the preview has the keyboard, but no key types into a text that is not there to see; undo and redo work. The host knows only the document with the focus, so a view in another pane renders again when its document gets the focus. The view closes, and the status line says why, when no renderer has the language or the plugin is off. A renderer that traps or uses up a limit is asked again only when the user opens the view again.
+
+Not in 12l: a renderer that calls a service, which is refused as in a job (12j2); views that scroll together with the text (R-034); the views that were open, after a restart (12i); a renderer for real languages, which comes with the plugin markdown of 13.
+Verification: smoke cases on X11, Wayland and Windows; the tests above; screenshots of both modes.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
