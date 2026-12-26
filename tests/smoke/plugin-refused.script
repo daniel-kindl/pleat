@@ -4,7 +4,7 @@
 
 key shift-end
 key f5
-expect-status uppercase.wasm: the plugin was refused: it needs plugin API 0.9, but this Pleat has 0.1
+expect-status uppercase.wasm: the plugin was refused: it needs plugin API 0.9, but this Pleat has 0.2
 expect-start abc
 expect-unmodified
 expect-selection 0 3
