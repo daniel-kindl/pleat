@@ -4,7 +4,7 @@
 use gpui::{App, Context, Window};
 use pleat_config::Settings;
 use pleat_kernel::Buffer;
-use pleat_plugins::{Diagnostic, Mode, PluginHost, Problem};
+use pleat_plugins::{Diagnostic, PluginHost, Problem};
 
 use super::plugin_folder::{self, Installed};
 use super::{Editor, Plugins, RunPlugin, quarantine};
@@ -134,13 +134,7 @@ impl Editor {
         } else {
             &mut self.buffer
         };
-        for (id, plugin) in &settings.plugins {
-            if plugin.mode == Mode::Disabled {
-                host.disable(id, buffer);
-            } else {
-                host.set_grants(id, plugin.grants.clone());
-            }
-        }
+        host.configure(|id| settings.plugins.get(id), buffer);
         for diagnostic in &host.diagnostics()[known..] {
             eprintln!("pleat: {diagnostic}");
         }

@@ -158,6 +158,21 @@ pub fn relay(id: &str, on: &str, then: &str) -> Vec<u8> {
     code.build(id)
 }
 
+/// A plugin that edits the document, which its command gives it, at each event
+/// `on`.
+fn editor(id: &str, on: &str) -> Vec<u8> {
+    let mut code = Code::default();
+    code.activate = code.subscribe(on);
+    code.command = "(drop (call $input_read (local.get $call) (i32.const 16)
+        (i32.const 144) (i32.const 8) (i32.const 1000)))
+        (i64.store (i32.const 152) (i64.const 1))"
+        .to_owned();
+    code.event = "(return (call $request (local.get $call) (i32.const 0x0102)
+          (i32.const 128) (i32.const 65) (i32.const 1000)))"
+        .to_owned();
+    code.build(id)
+}
+
 /// `example.upper`, whose command publishes these events.
 fn publisher(events: &[(&str, &str)]) -> Vec<u8> {
     let mut code = Code::default();
@@ -338,16 +353,10 @@ fn an_event_call_edits_a_document_that_the_plugin_knows() {
 /// Its own undo step, and the publisher's command changed nothing itself.
 #[test]
 fn an_edit_of_an_event_call_is_one_undo_step() {
-    let mut knows = Code::default();
-    knows.activate = knows.subscribe("example.upper.one");
-    knows.command = "(drop (call $input_read (local.get $call) (i32.const 16)
-        (i32.const 144) (i32.const 8) (i32.const 1000)))
-        (i64.store (i32.const 152) (i64.const 1))"
-        .to_owned();
-    knows.event = "(return (call $request (local.get $call) (i32.const 0x0102)
-          (i32.const 128) (i32.const 65) (i32.const 1000)))"
-        .to_owned();
-    let mut host = started(&[knows.build(A), publisher(&[("example.upper.one", "{}")])]);
+    let mut host = started(&[
+        editor(A, "example.upper.one"),
+        publisher(&[("example.upper.one", "{}")]),
+    ]);
     let mut buffer = abc();
     assert_eq!(host.run_command("example.aaaaa.run", &mut buffer), Ok(()));
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
@@ -430,7 +439,7 @@ fn every_function_of_a_plugin_can_publish() {
 fn a_configuration_holds_before_the_events_of_a_plugin_that_it_stops() {
     let mut code = Code::default();
     code.deactivate = code.publish("example.aaaaa.stop", "{}");
-    let files = [code.build(A), receiver(UPPER, &["example.aaaaa.stop"], EDIT)];
+    let files = [code.build(A), editor(UPPER, "example.aaaaa.stop")];
     let disabled = Settings {
         mode: Mode::Disabled,
         ..Settings::default()
@@ -450,6 +459,7 @@ fn a_configuration_holds_before_the_events_of_a_plugin_that_it_stops() {
         };
         let mut host = started(&files);
         let mut buffer = abc();
+        assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
         let settings = |id: &str| Some(if id == A { &publisher } else { &receiver });
         host.configure(settings, &mut buffer);
         assert_eq!(buffer.text() != "abc", edits, "{receiver:?}");
