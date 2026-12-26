@@ -1,0 +1,15 @@
+[package]
+name = "pleat-workers"
+description = "The bounded pool of threads for work that must not hold up typing, without a UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel = "2.5.0"
+
+[lints]
+workspace = true

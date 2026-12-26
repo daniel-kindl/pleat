@@ -25,6 +25,7 @@ use gpui::{
 use pleat_plugins::Color;
 
 use crate::editor::{Editor, PaintedText, Shell};
+use crate::synthetic::{Older, Rendering};
 pub use script::Step;
 
 /// How long a smoke run may take before the watchdog ends the process.
@@ -65,6 +66,7 @@ pub fn start(steps: Vec<Step>, shell: Entity<Shell>, outcome: Outcome, window: &
         resizing: RefCell::new(None),
         clicks_before: RefCell::new(None),
         waiting: RefCell::new(None),
+        rendering: RefCell::new(None),
     });
     schedule(run, 0, window);
 }
@@ -85,6 +87,8 @@ struct Run {
     /// When a `wait` or `wait-for-panel` step ends, or the checkpoint count when a
     /// `wait-for-checkpoint` step started.
     waiting: RefCell<Option<Waiting>>,
+    /// The slow renderer, since a `render` or `render-all` step.
+    rendering: RefCell<Option<Rendering>>,
 }
 
 impl Run {
@@ -345,11 +349,32 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         }
         Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
         Step::WaitForPanel(text) => return wait_for_panel(run, text, window, cx),
+        Step::Render(_) | Step::RenderAll(_) | Step::WaitForRender => {
+            return render(run, step, cx);
+        }
         Step::Close => close_all(window, cx)?,
         Step::ExpectClosed => return expect_closed(run),
         // With the windows open, as when a Windows session ends.
         Step::Quit => cx.quit(),
     }
+    Ok(Flow::Next)
+}
+
+/// Starts the slow renderer on the shown document, or waits for it.
+fn render(run: &Run, step: &Step, cx: &mut App) -> Result<Flow, String> {
+    let editor = run.editor(cx);
+    let (time, older) = match step {
+        Step::Render(time) => (*time, Older::Cancelled),
+        Step::RenderAll(time) => (*time, Older::Kept),
+        _ => {
+            let rendering = run.rendering.borrow();
+            let rendering = rendering.as_ref().ok_or("nothing renders")?;
+            let done = rendering.is_done(editor.read(cx))?;
+            return Ok(if done { Flow::Next } else { Flow::Again });
+        }
+    };
+    let rendering = Rendering::start(&editor, Duration::from_millis(time), older, cx);
+    *run.rendering.borrow_mut() = Some(rendering);
     Ok(Flow::Next)
 }
 

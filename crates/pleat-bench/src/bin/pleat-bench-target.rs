@@ -79,7 +79,7 @@ fn run() -> Result<(), String> {
     match mode {
         _ if fault("hang") || fault("no-ready") => {}
         Mode::Idle => {}
-        Mode::Keystrokes => {
+        Mode::Keystrokes | Mode::Render => {
             let count = request.count()?.unwrap_or(1000).saturating_sub(short);
             for index in 0..count {
                 let latency = BASE_LATENCY_NS + (index % 10) * 100_000;

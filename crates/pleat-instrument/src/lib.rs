@@ -72,6 +72,9 @@ pub enum Mode {
     Idle,
     /// Type `COUNT` characters into the fixture, one `keystroke` event each.
     Keystrokes,
+    /// The same, while a renderer that takes 500 ms begins again with each
+    /// character (AC-036).
+    Render,
     /// Scroll through the fixture for `DURATION_MS`, one `frame` event each.
     Scroll,
     /// Open the fixture and report one `open` event.
@@ -85,6 +88,7 @@ impl Mode {
         match self {
             Self::Idle => "idle",
             Self::Keystrokes => "keystrokes",
+            Self::Render => "render",
             Self::Scroll => "scroll",
             Self::Open => "open",
         }
@@ -93,8 +97,10 @@ impl Mode {
     /// Parses a value of [`MODE_ENV`].
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        [Self::Idle, Self::Keystrokes, Self::Scroll, Self::Open]
+        let modes = [Self::Idle, Self::Keystrokes, Self::Render];
+        modes
             .into_iter()
+            .chain([Self::Scroll, Self::Open])
             .find(|mode| mode.as_str() == text)
     }
 }

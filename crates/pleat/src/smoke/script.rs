@@ -16,6 +16,11 @@
 //! - `expect-color <token> <color>`: this token of the theme has this color.
 //! - `expect-panel-color <color> <text>`: the last frame painted this text of a
 //!   panel in this color.
+//! - `render <ms>`: from now on a renderer that takes this long renders the
+//!   document, and begins again with each edit (AC-036).
+//! - `render-all <ms>`: the same, but an edit cancels none of its jobs.
+//! - `wait-for-render`: waits until it shows the text as it is now. A result
+//!   for an older text, at any time, fails the run.
 //! - `expect-tabs <tabs>`: the names of the tabs, with ` | ` between them: the
 //!   shown one in brackets, ` in ` and the folder after a name that needs it,
 //!   and ` *` after one with unsaved edits. ` || ` is between two panes, and the
@@ -174,6 +179,9 @@ pub enum Step {
     ExpectModified,
     ExpectStart(String),
     Wait(u64),
+    Render(u64),
+    RenderAll(u64),
+    WaitForRender,
     WaitForCheckpoint,
     ExpectCheckpoints(u64),
     Blur,
@@ -247,6 +255,9 @@ impl fmt::Display for Step {
             Self::ExpectModified => write!(formatter, "expect-modified"),
             Self::ExpectStart(text) => write!(formatter, "expect-start {text}"),
             Self::Wait(milliseconds) => write!(formatter, "wait {milliseconds}"),
+            Self::Render(milliseconds) => write!(formatter, "render {milliseconds}"),
+            Self::RenderAll(milliseconds) => write!(formatter, "render-all {milliseconds}"),
+            Self::WaitForRender => write!(formatter, "wait-for-render"),
             Self::WaitForCheckpoint => write!(formatter, "wait-for-checkpoint"),
             Self::ExpectCheckpoints(count) => write!(formatter, "expect-checkpoints {count}"),
             Self::Blur => write!(formatter, "blur"),
@@ -447,6 +458,8 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
 fn number_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
     let (make, what): (fn(u64) -> Step, &str) = match command {
         "wait" => (Step::Wait, "milliseconds"),
+        "render" => (Step::Render, "milliseconds"),
+        "render-all" => (Step::RenderAll, "milliseconds"),
         "slow-close" => (Step::SlowClose, "milliseconds"),
         "expect-checkpoints" => (Step::ExpectCheckpoints, "a count"),
         "expect-windows" => (Step::ExpectWindows, "a count"),
@@ -466,6 +479,7 @@ fn bare_step(text: &str) -> Option<Step> {
     Some(match text {
         "commit" => Step::Commit,
         "wait-for-click" => Step::WaitForClick,
+        "wait-for-render" => Step::WaitForRender,
         "expect-unmodified" => Step::ExpectUnmodified,
         "expect-modified" => Step::ExpectModified,
         "wait-for-checkpoint" => Step::WaitForCheckpoint,
@@ -503,7 +517,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -542,6 +556,9 @@ mod tests {
                 Step::ExpectModified,
                 Step::ExpectStart("Xline".to_owned()),
                 Step::Wait(6000),
+                Step::Render(500),
+                Step::RenderAll(100),
+                Step::WaitForRender,
                 Step::WaitForCheckpoint,
                 Step::ExpectCheckpoints(2),
                 Step::Blur,

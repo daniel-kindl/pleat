@@ -25,6 +25,7 @@ use gpui::{
 use pleat_instrument::{EventWriter, Input, Mode, Request};
 
 use crate::editor::{self, Editor};
+use crate::synthetic::{Older, Rendering, SLOW};
 
 /// How long one keystroke or the open may wait for its frame to be
 /// presented before the run fails.
@@ -61,11 +62,11 @@ impl Bench {
         Ok(Some(Self { request, events }))
     }
 
-    /// The file pleat opens at startup: the fixture in `keystrokes` and
+    /// The file pleat opens at startup: the fixture in `keystrokes`, `render` and
     /// `scroll` mode; `open` mode opens it later and `idle` mode opens none.
     pub fn startup_file(&self) -> Option<PathBuf> {
         match self.request.mode {
-            Mode::Keystrokes | Mode::Scroll => self.request.fixture.clone(),
+            Mode::Keystrokes | Mode::Render | Mode::Scroll => self.request.fixture.clone(),
             Mode::Idle | Mode::Open => None,
         }
     }
@@ -173,7 +174,9 @@ async fn run(
     .await?;
     match mode {
         Mode::Idle => return Ok(()),
-        Mode::Keystrokes => {
+        Mode::Keystrokes | Mode::Render => {
+            let _rendering = (mode == Mode::Render)
+                .then(|| cx.update(|cx| Rendering::start(editor, SLOW, Older::Cancelled, cx)));
             let count = request.count()?.unwrap_or(1000);
             match request.input {
                 Input::Program => {
