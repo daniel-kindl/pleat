@@ -94,6 +94,7 @@ impl Editor {
     pub fn status(&self, cx: &App) -> String {
         let mut parts = self.facts();
         parts.push(self.message(cx).into());
+        parts.retain(|part| !part.is_empty());
         parts.join(SEPARATOR)
     }
 
@@ -182,6 +183,8 @@ mod tests {
         assert_eq!(position(&text), (2, 2));
         text.set_selection(Selection::new(0, 2))?;
         assert_eq!(position(&text), (1, 3));
+        // An emoji has two units.
+        assert_eq!(position(&buffer("\u{1f600}")), (1, 3));
         Ok(())
     }
 }
