@@ -15,7 +15,7 @@ use gpui::{
 use pleat_config::Token;
 
 use super::window_tools::WindowTools;
-use super::windows::{document_showing, register, show_in};
+use super::windows::{document_showing, register, show_in, unregister};
 use super::{
     Close, Document, Editor, NextTab, Open, Plugins, PreviousTab, Recovery, plugin_folder,
     read_file,
@@ -296,6 +296,7 @@ impl Shell {
         let next = after_close(index, self.active, self.tabs.len());
         let was_active = index == self.active;
         self.tabs.remove(index);
+        unregister(editor.entity_id(), cx);
         self.active = next;
         if was_active {
             self.show(next, window, cx);

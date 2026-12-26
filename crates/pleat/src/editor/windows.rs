@@ -23,10 +23,20 @@ pub(super) fn register(editor: &Entity<Editor>, window: &Window, cx: &mut App) {
     open.push((window.window_handle(), editor.downgrade()));
 }
 
-/// All open documents with their windows.
+/// Forgets a document whose tab closed: something may hold it a little longer.
+pub(super) fn unregister(document: EntityId, cx: &mut App) {
+    let open = &mut cx.default_global::<Open>().0;
+    open.retain(|(_, editor)| editor.entity_id() != document);
+}
+
+/// All open documents with their windows. One of a closed window can live a
+/// little longer than the window: the user has chosen to close it, so it is not
+/// open.
 pub(super) fn documents(cx: &App) -> Vec<(AnyWindowHandle, Entity<Editor>)> {
+    let windows = cx.windows();
     let open = cx.try_global::<Open>().into_iter().flat_map(|open| &open.0);
-    open.filter_map(|(window, editor)| Some((*window, editor.upgrade()?)))
+    open.filter(|(window, _)| windows.contains(window))
+        .filter_map(|(window, editor)| Some((*window, editor.upgrade()?)))
         .collect()
 }
 
