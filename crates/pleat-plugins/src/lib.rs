@@ -459,20 +459,12 @@ impl PluginHost {
         }));
         Self {
             api,
-            wasm: Box::new(WasmiRuntime::default()),
             plugins,
             order,
             requires,
             diagnostics,
             quarantine: quarantine.clone(),
-            events: VecDeque::new(),
-            service_handles: Vec::new(),
-            views: Vec::new(),
-            running: 0,
-            service_calls: 0,
-            provider_fuel: 0,
-            handles: Handles::default(),
-            jobs: Jobs::default(),
+            ..Self::vacant()
         }
     }
 

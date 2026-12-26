@@ -62,7 +62,7 @@ enum State {
     /// No thread has begun it.
     Waiting(Box<dyn Program>, Box<Call>),
     Running,
-    Ended(Ended),
+    Ended(Box<Ended>),
     /// The host has the program, or has given it up.
     Gone,
 }
@@ -89,7 +89,7 @@ impl Slot {
     }
 
     /// The result, once there is one.
-    fn take_ended(&self) -> Option<Ended> {
+    fn take_ended(&self) -> Option<Box<Ended>> {
         let mut state = self.lock();
         match std::mem::replace(&mut *state, State::Gone) {
             State::Ended(ended) => Some(ended),
@@ -122,7 +122,7 @@ impl Slot {
         }
         match std::mem::replace(&mut *state, State::Gone) {
             State::Waiting(program, _) => TakenBack::Unused(program),
-            State::Ended(ended) => TakenBack::Ended(Box::new(ended)),
+            State::Ended(ended) => TakenBack::Ended(ended),
             State::Running | State::Gone => TakenBack::Lost,
         }
     }
@@ -149,12 +149,12 @@ impl JobCall {
         let mut state = slot.lock();
         // The host may have given it up.
         if matches!(*state, State::Running) {
-            *state = State::Ended(Ended {
+            *state = State::Ended(Box::new(Ended {
                 program,
                 call,
                 result,
                 fuel,
-            });
+            }));
         }
         drop(state);
         slot.ended.notify_all();
@@ -269,7 +269,7 @@ impl PluginHost {
         while let Some(running) = self.jobs.running.get(place) {
             if let Some(ended) = running.slot.take_ended() {
                 let running = self.jobs.running.remove(place);
-                self.end_job(running, ended, Some(buffer));
+                self.end_job(running, *ended, Some(buffer));
             } else {
                 place += 1;
             }

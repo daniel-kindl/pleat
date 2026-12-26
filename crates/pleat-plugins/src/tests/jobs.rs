@@ -55,10 +55,11 @@ fn write(code: &mut Code, output: &str) {
     let place = request.split("(i32.const ").nth(2);
     let place = place.and_then(|rest| rest.split(')').next());
     let place = place.unwrap_or_default();
-    code.job += &format!(
+    let call = format!(
         "(drop (call $output_write (local.get $call) (i32.const {place}) (i32.const {})))",
         output.len()
     );
+    code.job += &call;
 }
 
 fn started(code: &Code, background_fuel: u64) -> PluginHost {
@@ -437,8 +438,7 @@ fn a_plugin_cancels_a_job_that_waits() {
     let spawn = code.request(SPAWN, r#"{"name":"example.upper.work","params":{}}"#);
     let (read, cancel) = cancel_it()
         .split_once("(global.set")
-        .map(|(read, cancel)| (read.to_owned(), format!("(global.set{cancel}")))
-        .unwrap_or_default();
+        .map_or_default(|(read, cancel)| (read.to_owned(), format!("(global.set{cancel}")));
     code.command = format!(
         "(if (i64.eqz (global.get $kept)) (then {spawn} {read}
            (global.set $kept (i64.const 1)) (return (i32.const 0))))
@@ -473,7 +473,7 @@ fn a_job_needs_its_capability() {
         grants: grants_but("jobs.spawn"),
         ..settings(id)
     };
-    let files = super::named_files(&[file.clone()]);
+    let files = super::named_files(std::slice::from_ref(&file));
     let quarantine = Quarantine::default();
     let mut host = PluginHost::new(files, &crate::Policy::Digest, &quarantine, settings);
     let denied = host.run_command(RUN, &mut abc());
