@@ -24,7 +24,6 @@ const FIRST: usize = 7_400;
 const SECOND: usize = 7_408;
 const DOCUMENT: usize = 7_416;
 const SIZE: (u32, u32) = (320, 200);
-const EDIT: &str = "(drop (call $edit (local.get $call)))";
 /// Returns the input as the message of an error.
 const ECHO: &str = "(drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
     (return (i32.const 1))";
@@ -758,7 +757,14 @@ fn a_renderer_that_fails_beside_the_user_is_named_once() {
 #[test]
 fn a_render_beside_the_user_cannot_edit() {
     let length = word("hello").len();
-    let render = EDIT.to_owned() + &of_view(TREE, FIRST, 1) + &write(TREE, length);
+    // The record of an edit, for the document that this render has.
+    let edit = format!(
+        "(i64.store (i32.const 144) (i64.load (i32.const {DOCUMENT})))
+         (if (call $request (local.get $call) (i32.const 0x0102)
+               (i32.const 128) (i32.const 65) (i32.const 1000))
+           (then unreachable))"
+    );
+    let render = edit + &of_view(TREE, FIRST, 2) + &write(TREE, length);
     let mut code = renders(BOTH, &render);
     code.bytes(TREE, &word("hello"));
     let mut host = started(&[code.build(UPPER)]);
