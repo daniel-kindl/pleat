@@ -1,0 +1,28 @@
+# A press on a banner is for its own document, also in the pane without the
+# focus (plan increment 12h2, R-011). scripts/smoke.sh writes both files at the
+# signal and looks at them at the end. In a narrow window the buttons stay
+# inside the banner.
+
+type mine 
+open banner-panes-other.txt
+key ctrl-\
+type yours 
+expect-tabs (banner-panes.txt *) || [banner-panes-other.txt *]
+signal edited
+wait-for-banner banner-panes-other.txt changed on disk | Compare Alt+C | Reload Alt+R | Save as Ctrl+Shift+S | Overwrite Alt+O
+wait 1000
+resize 500 400
+expect-banner Overwrite Alt+O
+click-banner 0 Overwrite
+expect-status Saved
+expect-tabs [banner-panes.txt] || (banner-panes-other.txt *)
+expect-start mine text
+expect-banner-not changed on disk
+# So does a question: it shows the document that it is about.
+click-banner 1 Reload
+expect-dialog Discard the edits of banner-panes-other.txt and reload it? | Discard and reload | [Cancel]
+key escape
+expect-tabs (banner-panes.txt) || [banner-panes-other.txt *]
+expect-start yours other
+expect-banner banner-panes-other.txt changed on disk
+close

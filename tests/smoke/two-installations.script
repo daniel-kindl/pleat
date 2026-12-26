@@ -7,6 +7,6 @@ expect-start one base
 expect-windows 1
 type mine 
 signal edited
-wait-for-status changed on disk: Alt+C compare
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as
 expect-start mine one base
 close

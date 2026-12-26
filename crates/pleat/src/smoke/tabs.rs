@@ -24,6 +24,8 @@ pub enum TabStep {
     /// Twice, without a frame between the two clicks.
     ClickCloseTwice(usize),
     ClickAnswerTwice(usize),
+    /// The choice with this title in a banner of a pane, this many times.
+    ClickBanner(usize, String, usize),
     /// Answers a Save As with this file, or cancels it.
     ChooseFile(PathBuf),
     CancelFile,
@@ -62,6 +64,10 @@ impl fmt::Display for TabStep {
             Self::Click(Target::ListButton) => write!(formatter, "click-list-button"),
             Self::Click(Target::MoreTabs) => write!(formatter, "click-more-tabs"),
             Self::Click(Target::Text(pane)) => write!(formatter, "click-pane {pane}"),
+            Self::ClickBanner(pane, choice, 1) => write!(formatter, "click-banner {pane} {choice}"),
+            Self::ClickBanner(pane, choice, _) => {
+                write!(formatter, "click-banner-twice {pane} {choice}")
+            }
             Self::ClickAnswerTwice(index) => write!(formatter, "click-answer-twice {index}"),
             Self::ChooseFile(path) => write!(formatter, "choose-file {}", path.display()),
             Self::CancelFile => write!(formatter, "cancel-file"),
@@ -85,6 +91,20 @@ impl TabStep {
         if let Some(bare) = bare {
             let wrong = || format!("{command} takes no argument, got {argument:?}");
             return Some(argument.is_empty().then_some(bare).ok_or_else(wrong));
+        }
+        if let Some(clicks) = match command {
+            "click-banner" => Some(1),
+            "click-banner-twice" => Some(2),
+            _ => None,
+        } {
+            let choice = argument.split_once(' ').and_then(|(pane, choice)| {
+                Some(Self::ClickBanner(
+                    pane.parse().ok()?,
+                    choice.to_owned(),
+                    clicks,
+                ))
+            });
+            return Some(choice.ok_or_else(|| format!("{command} needs a pane and a choice")));
         }
         let text: Option<fn(String) -> Self> = match command {
             "expect-tabs" => Some(Self::ExpectTabs),
@@ -121,6 +141,15 @@ impl TabStep {
     ) -> Result<(), String> {
         let shown = shell.read(cx);
         let (target, clicks) = match self {
+            Self::ClickBanner(pane, choice, clicks) => {
+                let editor = shown.editor_of(*pane).ok_or("there is no such pane")?;
+                let bounds = editor.read(cx).drawn_choice(choice);
+                let position = bounds.ok_or("no banner has this choice")?.center();
+                for _ in 0..*clicks {
+                    click_at(position, window, cx);
+                }
+                return Ok(());
+            }
             Self::ExpectTabs(expected) => {
                 is_drawn(shown, false)?;
                 return same("the tabs are", &panes(shown), expected);
@@ -301,6 +330,8 @@ mod tests {
             "close-window",
             "click-answer 2",
             "click-answer-twice 1",
+            "click-banner 1 Save as",
+            "click-banner-twice 0 Reload",
             "choose-file a b.txt",
             "cancel-file",
         ] {

@@ -1,11 +1,12 @@
 # With `files.reload = "prompt"`, an edit after the reload offer makes it a
-# conflict: Alt+R then asks first and keeps the edit (R-011).
+# conflict: Reload then asks first and keeps the edit (R-011). The second press of a
+# double click answers nothing (plan increment 12h2).
 
 write-file theirs
-wait-for-status changed on disk: Alt+R reload
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R
 type X
-expect-status Alt+C compare
-key alt-r
-expect-status Alt+R again discards the edits
+expect-banner | Overwrite Alt+O
+click-banner-twice 0 Reload
+expect-dialog Discard the edits of external-prompt-edit.txt and reload it? | Discard and reload | [Cancel]
 expect-start Xoriginal text
 close

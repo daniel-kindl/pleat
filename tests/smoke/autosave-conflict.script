@@ -3,10 +3,10 @@
 
 type mine 
 write-file theirs
-wait-for-status changed on disk: Alt+C compare
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as
 wait 33000
 expect-modified
-expect-status changed on disk: Alt+C compare
+expect-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as
 expect-status-not Autosaved
 expect-start mine base
 close

@@ -202,6 +202,20 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
     let passed = match step {
         Step::ExpectStatus(text) => status.contains(text.as_str()),
         Step::ExpectStatusNot(text) => !status.contains(text.as_str()),
+        Step::ExpectBanner(text) => {
+            let banners = editor.drawn_banner_text(cx)?;
+            if !banners.contains(text.as_str()) {
+                return Err(format!("the banners are {banners:?}"));
+            }
+            true
+        }
+        Step::ExpectBannerNot(text) => {
+            let banners = editor.drawn_banner_text(cx)?;
+            if banners.contains(text.as_str()) {
+                return Err(format!("the banners are {banners:?}"));
+            }
+            true
+        }
         Step::ExpectPath(name) => editor.status_path().ends_with(name.as_str()),
         Step::ExpectUnmodified => !editor.is_modified(),
         Step::ExpectModified => editor.is_modified(),
@@ -221,6 +235,28 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
     } else {
         Err(format!("the status line is {status:?}"))
     }
+}
+
+fn expect_selection(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
+    match step {
+        Step::ExpectSelection(anchor, head) => {
+            let actual = run.editor(cx).read(cx).selection();
+            if actual != (*anchor, *head) {
+                return Err(format!(
+                    "the selection is anchor {}, head {}",
+                    actual.0, actual.1
+                ));
+            }
+        }
+        Step::ExpectSelectionPieces(expected) => {
+            let actual = run.editor(cx).read(cx).painted_selection_pieces();
+            if actual != *expected {
+                return Err(format!("the selection was drawn as {actual} pieces"));
+            }
+        }
+        _ => unreachable!("{step} is not about the selection"),
+    }
+    Ok(())
 }
 
 fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<Flow, String> {
@@ -250,20 +286,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectSame(..)
         | Step::ExpectCaretAtRightEdge
         | Step::Click(_) => perform_caret_step(run, step, window, cx)?,
-        Step::ExpectSelection(anchor, head) => {
-            let actual = run.editor(cx).read(cx).selection();
-            if actual != (*anchor, *head) {
-                return Err(format!(
-                    "the selection is anchor {}, head {}",
-                    actual.0, actual.1
-                ));
-            }
-        }
-        Step::ExpectSelectionPieces(expected) => {
-            let actual = run.editor(cx).read(cx).painted_selection_pieces();
-            if actual != *expected {
-                return Err(format!("the selection was drawn as {actual} pieces"));
-            }
+        Step::ExpectSelection(..) | Step::ExpectSelectionPieces(_) => {
+            expect_selection(run, step, cx)?;
         }
         Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
         Step::Compose(text) => run.editor(cx).update(cx, |editor, cx| {
@@ -277,6 +301,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
         | Step::ExpectStatusNot(_)
+        | Step::ExpectBanner(_)
+        | Step::ExpectBannerNot(_)
         | Step::ExpectPath(_)
         | Step::ExpectUnmodified
         | Step::ExpectModified
@@ -292,6 +318,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::WriteFile(_)
         | Step::DeleteFile
         | Step::WaitForStatus(_)
+        | Step::WaitForBanner(_)
         | Step::WaitForStatusNot(_)
         | Step::ExpectWindows(_) => {
             return perform_file_step(run, step, cx);
@@ -643,6 +670,12 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
         }
         Step::WaitForStatus(text) => {
             if !run.editor(cx).read(cx).status(cx).contains(text.as_str()) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::WaitForBanner(text) => {
+            let banners = run.editor(cx).read(cx).drawn_banner_text(cx);
+            if !banners.is_ok_and(|banners| banners.contains(text.as_str())) {
                 return Ok(Flow::Again);
             }
         }

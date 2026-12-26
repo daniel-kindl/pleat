@@ -7,9 +7,17 @@ key ctrl-s
 # The message names the file and the reason, and offers Save As. The Save
 # As dialog itself is not driven (no tool can); the unit tests of
 # save_target.rs cover the save to another path after a failure.
-expect-status Cannot save
-expect-status write-failure.txt: the file is read-only. Ctrl+Shift+S: save as
+expect-banner Cannot save
+expect-banner write-failure.txt: the file is read-only | Try again Ctrl+S | Save as Ctrl+Shift+S
 expect-modified
 # The unsaved edits are still protected by a recovery checkpoint (8d).
 wait-for-checkpoint
+# The banner stays while the text is not saved, until Esc closes it.
+type Y
+expect-banner Cannot save
+click-banner 0 Try again
+expect-banner Cannot save
+expect-modified
+key escape
+expect-banner-not Cannot save
 close

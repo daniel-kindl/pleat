@@ -147,19 +147,18 @@ impl Editor {
                 }
             }
             Err(SaveError::Unrepresentable(error)) => {
-                self.report(failure(&name, &error, "Ctrl+S: save another way"), cx);
+                self.save_failed(failure(&name, &error), cx);
             }
             Err(SaveError::Write(error)) => {
-                self.report(failure(&name, &error, "Ctrl+Shift+S: save as"), cx);
+                self.save_failed(failure(&name, &error), cx);
             }
         }
     }
 }
 
-/// Says that the file `name` was not autosaved, why, and what the user can
-/// do (AC-009: the path and the reason).
-fn failure(name: &str, reason: &dyn Display, choice: &str) -> String {
-    format!("Cannot autosave {name}: {reason}. {choice}")
+/// Says that the file `name` was not autosaved, and why (AC-009).
+fn failure(name: &str, reason: &dyn Display) -> String {
+    format!("Cannot autosave {name}: {reason}")
 }
 
 #[cfg(test)]
@@ -177,11 +176,8 @@ mod tests {
         let Err(error) = encode("é\n", format) else {
             panic!("Shift_JIS has no é");
         };
-        let message = failure("/a.txt", &error, "Ctrl+S: save another way");
-        assert_eq!(
-            message,
-            format!("Cannot autosave /a.txt: {error}. Ctrl+S: save another way")
-        );
+        let message = failure("/a.txt", &error);
+        assert_eq!(message, format!("Cannot autosave /a.txt: {error}"));
         assert!(message.contains('é'), "{message}");
     }
 }

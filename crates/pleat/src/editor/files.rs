@@ -256,7 +256,7 @@ impl Editor {
 
     /// Writes the text to `path` in `format`, and on success makes them the
     /// document's path and format. When the format cannot represent the
-    /// text, nothing is written and the status line offers Save as UTF-8.
+    /// text, nothing is written and a banner offers Save as UTF-8.
     /// Over the document's file that changed on disk it writes only when
     /// `overwrite`, an explicit choice (R-011), and never over a file that
     /// another window has open (R-047). Gives whether it saved.
@@ -281,18 +281,20 @@ impl Editor {
                 self.saved(message, window, cx);
                 return true;
             }
-            Err(SaveError::Conflict) => self.save_conflicted(cx),
+            Err(SaveError::Conflict) => {
+                // The banner of the conflict says what is left to do.
+                self.target.withdraw_offer();
+                self.save_failure = None;
+                self.save_conflicted(cx);
+            }
             Err(SaveError::Unrepresentable(error)) => {
-                self.report(format!("{error}. F8: save as UTF-8, Esc: cancel"), cx);
-                // After the report, which withdraws any earlier offer.
+                self.save_failed(error.to_string(), cx);
                 self.target.refused(path, overwrite);
             }
             Err(SaveError::Write(error)) => {
                 // The text stays unsaved, so nothing is lost: R-011.
-                self.report(
-                    format!("Cannot save {shown}: {error}. Ctrl+Shift+S: save as"),
-                    cx,
-                );
+                self.target.withdraw_offer();
+                self.save_failed(format!("Cannot save {shown}: {error}"), cx);
             }
         }
         false

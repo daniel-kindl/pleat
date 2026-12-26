@@ -2,7 +2,7 @@
 //! tools that belong to the window.
 //!
 //! Calls go down from here, to an editor and from it to the tools. An editor
-//! that needs something from its window says so with an action.
+//! that needs something from its window says so with an action or an event.
 
 mod dialog;
 mod document_list;
@@ -25,6 +25,7 @@ pub use label::{Label, folders};
 pub use layout::Layout;
 use pleat_config::Token;
 
+use super::external::AskToReload;
 use super::panel::panel_width;
 use super::window_tools::WindowTools;
 use super::windows::{document_showing, register, show_in, unregister};
@@ -77,7 +78,7 @@ pub struct Shell {
 struct Tab {
     editor: Entity<Editor>,
     label: Label,
-    _follow: Subscription,
+    _hooks: [Subscription; 2],
 }
 
 /// Where the last frame drew what the smoke driver clicks.
@@ -185,10 +186,17 @@ impl Shell {
         let follow = cx.observe_in(&editor, window, |shell, editor, window, cx| {
             shell.follow(editor.entity_id(), window, cx);
         });
+        let ask = cx.subscribe_in(
+            &editor,
+            window,
+            |shell, editor, _: &AskToReload, window, cx| {
+                shell.ask_to_reload(editor.entity_id(), window, cx);
+            },
+        );
         let tab = Tab {
             label: Label::of(editor.read(cx)),
             editor,
-            _follow: follow,
+            _hooks: [follow, ask],
         };
         let index = self.layout.insert();
         self.tabs.insert(index, tab);
@@ -433,6 +441,12 @@ impl Shell {
     pub fn drawn_more_button(&self) -> Option<Bounds<Pixels>> {
         let pane = self.layout.focused();
         self.drawn.borrow().more.get(pane).copied().flatten()
+    }
+
+    /// The document that `pane` shows.
+    pub fn editor_of(&self, pane: usize) -> Option<&Entity<Editor>> {
+        let tab = (pane < self.layout.panes()).then(|| self.layout.shown(pane))?;
+        Some(&self.tabs[tab].editor)
     }
 
     /// Where it drew the text of `pane`.

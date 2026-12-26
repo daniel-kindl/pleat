@@ -6,15 +6,17 @@
 key down
 type é
 write-file theirs
-wait-for-status changed on disk
+wait-for-banner changed on disk
 key ctrl-s
-expect-status cannot be saved as Shift_JIS
+expect-banner cannot be saved as Shift_JIS
 key f8
 expect-status Not saved
+expect-banner-not cannot be saved
 key alt-o
-expect-status cannot be saved as Shift_JIS
+expect-banner cannot be saved as Shift_JIS
 key f8
 expect-status Saved
 expect-status UTF-8
-expect-status-not changed on disk
+expect-banner-not cannot be saved
+expect-banner-not changed on disk
 close

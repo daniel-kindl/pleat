@@ -15,6 +15,7 @@ use gpui::{App, Context, Global, Window};
 use pleat_files::recovery::{Checkpoint, DocumentId, Orphan, Outcome, Schedule, Store};
 use pleat_kernel::Buffer;
 
+use super::banner::{self, Banner};
 use super::windows::documents;
 use super::{DiscardRecovery, Editor, Recover};
 
@@ -657,16 +658,18 @@ impl Editor {
         .detach();
     }
 
-    /// The warning and the recovery offer for the status line, if any.
+    /// Why edits are not protected, for the status line.
     pub(super) fn recovery_notice(&self) -> Option<String> {
-        let offer = self.recovery.offers.first().map(|(_, name)| {
-            format!("Unsaved edits of {name} from an earlier session: F9 recover, Shift+F9 discard")
-        });
-        match (&self.recovery.warning, offer) {
-            (Some(warning), Some(offer)) => Some(format!("{warning}  ·  {offer}")),
-            (Some(warning), None) => Some(warning.clone()),
-            (None, offer) => offer,
-        }
+        self.recovery.warning.clone()
+    }
+
+    /// The first edits that an earlier session left.
+    pub(super) fn recovery_banner(&self) -> Option<Banner> {
+        let (_, name) = self.recovery.offers.first()?;
+        Some(Banner {
+            text: format!("Unsaved edits of {name} from an earlier session"),
+            choices: banner::RECOVERY,
+        })
     }
 
     /// Keeps the store busy for `time` from now, as a write to a slow disk

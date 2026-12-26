@@ -11,5 +11,5 @@ wait-for-status is open in another window
 expect-modified
 expect-start mine 
 signal refused
-wait-for-status changed on disk
+wait-for-banner changed on disk
 close
