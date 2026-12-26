@@ -3,10 +3,12 @@
 //! or of the document. F4 opens the panel of the sample plugin `lines`, so
 //! this one answers the same command. Its text transform (plan increment 12d1)
 //! reverses the selected text. Its command (12d2) does nothing, and wants the
-//! shortcut of the sample plugin `uppercase`.
+//! shortcut of the sample plugin `uppercase`. Its theme (12e2) has the color of
+//! the token that it adds, for the last line of the panel.
 
 use pleat_plugin_sdk::{
-    Change, Command, Error, Host, ImageFolder, Node, Plugin, Range, Render, Transform, View, plugin,
+    Appearance, Change, Command, Error, Host, ImageFolder, Node, Plugin, Range, Render, Theme,
+    Transform, View, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -20,10 +22,20 @@ impl Plugin for Pictures {
     fn activate(host: &Host) -> Result<Self, Error> {
         let view = View {
             title: "Pictures",
-            styles: &["text"],
+            styles: &["text", "example.pictures.end"],
             document_bound: true,
         };
         host.register_panel("example.pictures.panel", &view)?;
+        let dusk = Theme {
+            title: "Dusk",
+            appearance: Appearance::Dark,
+            tokens: &[
+                ("background", "#101418"),
+                ("text", "#e8e6e3"),
+                ("example.pictures.end", "#8fb8de"),
+            ],
+        };
+        host.register_theme("example.pictures.dusk", &dusk)?;
         host.register_transform("example.pictures.reverse", "Reverse selection")?;
         let shortcut = "ctrl+shift+u";
         host.register_command_with_shortcut("example.pictures.none", "Do nothing", shortcut)?;
@@ -64,6 +76,7 @@ impl Plugin for Pictures {
         let node = |line: &str| match line.split_once(' ') {
             Some(("plugin", path)) => Node::image(ImageFolder::Plugin, path),
             Some(("document", path)) => Node::image(ImageFolder::Document, path),
+            _ if line == "the end" => Node::text(line).style(1),
             _ => Node::text(line),
         };
         // What has ` | ` between it is in one row.

@@ -1,0 +1,32 @@
+# The theme of a plugin that runs, and a panel that follows each theme (plan
+# increment 12e2, R-031, AC-017, AC-031). scripts/smoke.sh changes `ui.theme`,
+# a theme file and the mode of the plugin at the signals.
+
+expect-status-not Warning
+expect-color background #101418
+# Of pleat-dark.
+expect-color surface #1d2024
+key f4
+expect-panel-color #e8e6e3 plain
+expect-panel-color #8fb8de the end
+signal light
+wait 1000
+# The theme does not know the token of the plugin.
+expect-panel-color #1f2328 plain
+expect-panel-color #1f2328 the end
+signal own
+wait 1000
+expect-panel-color #d9dce1 plain
+expect-panel-color #010203 the end
+signal own token
+wait 1000
+expect-panel-color #040506 the end
+signal back
+wait 1000
+expect-panel-color #8fb8de the end
+signal disabled
+wait 1000
+expect-no-panel
+expect-color background #15171a
+expect-status no plugin that runs has the theme example.pictures.dusk
+close

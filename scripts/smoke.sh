@@ -877,6 +877,25 @@ change_theme() {
   settings=$main save_settings ''
 }
 table=no launches=change_theme run_case theme "$work/theme.txt" "$work/theme-expected.txt" "$here/../tests/smoke/theme.script"
+# The theme of a plugin, and the styles of its panel (12e2, R-031).
+printf 'plain\nthe end\n' >"$work/theme-plugin.txt"
+cp "$work/theme-plugin.txt" "$work/theme-plugin-expected.txt"
+change_plugin_theme() {
+  local first
+  first=$(<"$settings")
+  wait_for_signal "$1" light
+  save_settings "${first/example.pictures.dusk/pleat-light}"
+  wait_for_signal "$1" own
+  settings=$work/themes/own.toml save_settings $'appearance = "dark"\n[tokens]\n"example.pictures.end" = "#010203"'
+  save_settings "${first/example.pictures.dusk/own}"
+  wait_for_signal "$1" 'own token'
+  settings=$work/themes/own.toml save_settings $'appearance = "dark"\n[tokens]\n"example.pictures.end" = "#040506"'
+  wait_for_signal "$1" back
+  save_settings "$first"
+  wait_for_signal "$1" disabled
+  save_settings "${first/eager/disabled}"
+}
+config=$'[ui]\ntheme = "example.pictures.dusk"\n' mode=eager launches=change_plugin_theme plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case theme-plugin "$work/theme-plugin.txt" "$work/theme-plugin-expected.txt" "$here/../tests/smoke/theme-plugin.script"
 rm -r "$work/themes"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"

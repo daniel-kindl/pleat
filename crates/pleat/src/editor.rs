@@ -50,6 +50,7 @@ use text::{Layout, TextElement, floor_to_line, line_to_f32};
 
 pub use commands::bind_keys;
 pub use document::{Document, load, read_file};
+pub use panel::PaintedText;
 pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
 pub use windows::window_showing;

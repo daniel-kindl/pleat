@@ -24,7 +24,7 @@
   ;; The range record: magic, version and flags, size, reserved.
   (data (i32.const 16) "PRNG\01\00\00\00\30\00\00\00\00\00\00\00")
   (data (i32.const 256)
-    "{\"point\":\"panel\",\"id\":\"example.lines.panel\",\"title\":\"Lines\",\"styles\":[\"text\"],\"document_bound\":true}")
+    "{\"point\":\"panel\",\"id\":\"example.lines.panel\",\"title\":\"Lines\",\"styles\":[\"text\",\"line\"],\"document_bound\":true}")
   (data (i32.const 1048576) "PRND\01\00\00\00")
   ;; The words of the texts, then the digits of the count.
   (data (i32.const 768) "Line breaksinside")
@@ -45,7 +45,7 @@
     (local.get $status))
 
   (func (export "pleat_activate") (param $call i64) (result i32)
-    (call $ask (local.get $call) (i32.const 0x0201) (i32.const 256) (i32.const 100)))
+    (call $ask (local.get $call) (i32.const 0x0201) (i32.const 256) (i32.const 107)))
 
   (func (export "pleat_deactivate") (param $call i64) (result i32)
     (i32.const 0))
@@ -68,7 +68,8 @@
       (br_if $next (i32.lt_u (local.get $at) (local.get $end))))
     (local.get $value))
 
-  ;; Writes node $index of the tree. Its style is the only one.
+  ;; Writes node $index of the tree. A border has the second style, and
+  ;; every other node the first one.
   (func $node (param $index i32) (param $kind i32) (param $parent i32) (param $value i32)
     (param $text i32) (param $length i32)
     (local $at i32)
@@ -77,7 +78,7 @@
         (i32.add (i32.const 48) (i32.mul (local.get $index) (i32.const 24)))))
     (i32.store (local.get $at) (local.get $kind))
     (i32.store offset=4 (local.get $at) (local.get $parent))
-    (i32.store offset=8 (local.get $at) (i32.const 0))
+    (i32.store offset=8 (local.get $at) (i32.eq (local.get $kind) (i32.const 4)))
     (i32.store offset=12 (local.get $at) (local.get $value))
     (i32.store offset=16 (local.get $at) (local.get $text))
     (i32.store offset=20 (local.get $at) (local.get $length)))

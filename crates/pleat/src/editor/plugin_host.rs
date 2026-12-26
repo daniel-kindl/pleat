@@ -173,6 +173,7 @@ impl Editor {
         }
         self.sync_panel(window, cx);
         self.sync_proposals(cx);
+        self.offer_themes(cx);
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| {
@@ -181,11 +182,22 @@ impl Editor {
         format!("{state}{unsaved}")
     }
 
+    /// Says which themes the plugins of the window have now.
+    fn offer_themes(&self, cx: &mut Context<Self>) {
+        let themes = self.plugins.as_ref().map_or_default(PluginHost::themes);
+        crate::theme::offer(cx.entity_id(), &themes, cx);
+    }
+
     /// Tells the plugins to stop when the window closes or the app quits.
     /// The recovery session is closed from its own hooks, whatever a plugin
     /// does. Fuel ends a WASM plugin that does not return.
     pub(super) fn stop_plugins_at_the_end(cx: &Context<Self>) {
-        cx.on_release(|editor, cx| editor.stop_plugins(cx)).detach();
+        let window = cx.entity_id();
+        cx.on_release(move |editor, cx| {
+            editor.stop_plugins(cx);
+            crate::theme::offer(window, &[], cx);
+        })
+        .detach();
         cx.on_app_quit(|editor, cx| {
             editor.stop_plugins(cx);
             std::future::ready(())
