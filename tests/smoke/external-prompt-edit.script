@@ -1,4 +1,4 @@
-# With PLEAT_RELOAD=prompt, an edit after the reload offer makes it a
+# With `files.reload = "prompt"`, an edit after the reload offer makes it a
 # conflict: Alt+R then asks first and keeps the edit (R-011).
 
 write-file theirs

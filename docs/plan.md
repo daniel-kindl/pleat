@@ -487,9 +487,58 @@ Not in 11f4: asking the user about a root and remembering the answer (12); keepi
 
 ## Phase D: shell and bundled plugins (detail after increment 5)
 
-### 12. Shell (R-004, R-026, R-027, R-029, R-030, R-031, R-035, R-036)
-Depends on: 8, 10 (and through them 7 and 9)
-Work: windows, tabs, split panes, configuration and reload, themes and tokens, commands, palette and keymap, session restore, incremental rendering, worker pool and revision checks.
+### 12. Shell (R-004, R-026, R-027, R-029, R-030, R-031, R-035, R-036, and the shell of R-028)
+Depends on: 8, 10, 11
+Done when: 12a to 12n are merged; AC-004, AC-017, AC-022, AC-023, AC-024a, AC-025, AC-026, AC-027, AC-029, AC-030, AC-031, AC-035 and AC-036 are PASS in `docs/evidence.md`, or each part that needs a later increment names it.
+
+Until now, the prototype takes its settings and its one plugin from environment variables, has one document in each window and shows each message in the status line. The slices replace that one part at a time; Pleat works after each. Configuration comes first: most notes above that wait for 12 wait for it. 12a to 12c change nothing in the look of the window.
+
+For each slice: tests first; a smoke case for what the user sees, run on Xvfb and Weston before the pull request leaves draft; the size and instruction gates; the configuration reference for each new key.
+
+Questions for the owner, with the recommended answer:
+
+1. **The look of the shell**, before 12e: tabs, panes, palette, banners and the two themes. Recommended: two or three directions as mockups, from which the owner selects one. It is then recorded in `DESIGN.md`.
+2. **Names and form of the configuration**, before a release: the table in 12a. Recommended: as there. No Pleat is released, so a name can change until then.
+3. **Command-line flags** (R-026): one flag for each setting, or one for all. Recommended: `--set <key>=<value>`, which can be given several times.
+4. **Storage for plugins**, before 13: an addition to the plugin API, so that a WASM provider keeps its workspaces. Recommended: a proposal as for 0.2, after 12c.
+
+| Slice | What someone can do after it | Depends on |
+| --- | --- | --- |
+| 12a | Set autosave, its delay, the reload prompt, the undo budget and the recovery cap in `pleat.toml`, or for one start by a flag | |
+| 12b | Install plugins in `plugins/` and give each its mode, digest, trust, grants and limits in `pleat.toml`; all of them run, also eager ones, and the environment variables of the sample plugin are gone (AC-023, AC-024a, the rest of AC-025) | 12a |
+| 12c | Save a configuration file and see it apply within 1 s; a broken file keeps the last good state; a revoked grant holds from the next call; what needs a restart says so; a plugin reads its settings from `config/plugins/<id>.toml` (AC-026, AC-027 but for theme and shortcut) | 12b |
+| 12d | Run each command of Pleat and of plugins, also text transforms, from the palette and by a shortcut, with the precedence of R-030 (AC-030) | 12c |
+| 12e | Use `pleat-dark`, `pleat-light`, a theme in TOML or one of a plugin, and change it live, also in panels (AC-031, themes of AC-004, AC-017) | 12c, question 1 |
+| 12f | Open several documents as tabs of one window | 12d, 12e |
+| 12g | Split a window into panes | 12f |
+| 12h | Answer conflicts, failed saves, recovery and safe mode in banners and dialogs, and enable a plugin that Pleat disabled (AC-022, the rest of AC-004) | 12f |
+| 12i | Close Pleat and find windows, tabs, panes, caret and scroll position again; only visible documents load (AC-029) | 12g |
+| 12j | Type without waiting for slow work: a bounded pool of workers, cancellation, and no result for an old revision (AC-036). Background jobs of plugins use it | 12c |
+| 12k | See the text in the colors of a highlighter, with only the visible part and the changed block computed again (AC-035) | 12e, 12j |
+| 12l | See the preview or the split view of a renderer | 12g, 12k |
+| 12m | Have several panels and custom surfaces open, which render again when they need to (AC-017) | 12g, 12j |
+| 12n | Open a workspace of a provider and confirm each of its directories once | 12h, 12i |
+
+12d and 12e can run in parallel with 12j: they change other files.
+
+#### 12a. Settings come from `pleat.toml` (R-026)
+Depends on: none
+Tests first: without a file, each setting has the default of the spec; the file changes each one, and a flag wins over the file. An unknown key gives a warning with its line, and the other keys hold. A syntax error, a wrong type and a value out of range each give the file, the line and the reason; at startup, Pleat then runs with the defaults and says so in the window. A file that is not UTF-8 or that cannot be read is such an error too, and a missing one is not. The reference lists each key with its type and default: a test compares it with the code. Pleat never writes the file.
+Work: a crate `pleat-config` without GPUI, which reads a text into settings and problems; the window takes from them what `PLEAT_AUTOSAVE` and the variable of the reload prompt set today, and those two go; the undo budget and the recovery cap; `docs/configuration.md`. The cap becomes 256 MB of 10^6 bytes, as the spec counts; today it is 256 MiB.
+Keys:
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `files.autosave` | boolean | `false` |
+| `files.autosave_delay` | integer, seconds, 1 to 3,600 | `30` |
+| `files.reload` | `"auto"` or `"prompt"` | `"auto"` |
+| `editor.undo_budget` | integer, MB, 1 to 4,096 | `64` |
+| `recovery.cap` | integer, MB, 1 to 65,536 | `256` |
+
+12b adds `trust.policy`, `trust.publishers` and a table `[plugins."<id>"]` with `mode`, `digest`, `native_trusted`, `grants` and `limits`.
+Not in 12a: reading the file again while Pleat runs (12c); a window for settings, which the spec does not ask for in the first release.
+Verification: `cargo test -p pleat-config`; new smoke cases for a setting from the file, for a flag and for a broken file; the existing cases of autosave and of the reload prompt, now with a file.
+Needs OK: none.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12

@@ -1,0 +1,12 @@
+# A wrong value gives the file, the line and the reason, which stay. No setting
+# of the file holds: the changed file reloads at once (R-026).
+
+expect-status config-broken.toml, line 3: `files.autosave` is not `true` or `false`
+write-file theirs
+wait-for-status Reloaded
+expect-start theirs
+type X
+key ctrl-s
+expect-status Saved
+expect-status config-broken.toml, line 3
+close

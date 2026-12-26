@@ -27,7 +27,7 @@ use crate::FileFormat;
 use format::{damaged, decode, decode_header, encode};
 
 /// The default cap of the store's size: 256 MB (spec R-009).
-pub const DEFAULT_CAP: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_CAP: u64 = 256_000_000;
 
 /// A checkpoint is due this long after the last edit.
 pub const QUIET_DELAY: Duration = Duration::from_secs(2);

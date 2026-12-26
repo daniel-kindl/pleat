@@ -14,6 +14,7 @@ use gpui::{
     App, AppContext, Bounds, Context, Focusable, SharedString, Window, WindowBounds, WindowOptions,
     px, size,
 };
+use pleat_config::Reload;
 use pleat_files::external::{Change, FileWatch, Known};
 
 use super::document::read_file_as;
@@ -22,11 +23,6 @@ use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk};
 /// Hints of the watcher that arrive this close together are looked at once:
 /// a save by another program is often several writes.
 const SETTLE: Duration = Duration::from_millis(100);
-
-/// Names the reload of a clean document's changed file: `prompt` offers it
-/// on Alt+R in place of reloading at once (R-011: configurable to prompt).
-/// The configuration file comes with R-026.
-const PROMPT_ENV: &str = "PLEAT_RELOAD";
 
 /// How the document stands to its file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,14 +82,16 @@ pub struct External {
     /// Whether the file went since the document was last in step with it:
     /// a file that comes back and goes again is deleted still.
     deleted: bool,
+    /// Whether a clean document offers the reload of its changed file on Alt+R
+    /// in place of reloading at once (R-011).
     prompt: bool,
 }
 
 impl External {
     /// The state of a new editor; the watch starts with [`Editor::watch`].
-    pub fn new() -> Self {
+    pub fn new(reload: Reload) -> Self {
         Self {
-            prompt: std::env::var_os(PROMPT_ENV).is_some_and(|value| value == "prompt"),
+            prompt: reload == Reload::Prompt,
             ..Self::default()
         }
     }

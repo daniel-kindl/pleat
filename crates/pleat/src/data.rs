@@ -1,13 +1,19 @@
-//! Where Pleat keeps its own files: in `data/` of the installation folder
-//! (spec R-001 and D-004).
+//! Where Pleat keeps its own files: in the installation folder, most of them
+//! in its `data/` (spec R-001 and D-004).
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// The path of `name` in `data/`, unless the environment `variable` names
-/// another one, for the smoke suite and the benchmark harness, whose runs
-/// must not see each other's files.
+/// The path of `name` in `data/`, unless `variable` names another one, as for
+/// [`installed`].
 pub fn path(variable: &str, name: &str) -> io::Result<PathBuf> {
+    installed(variable, &Path::new("data").join(name))
+}
+
+/// The path of `name` in the installation folder, unless the environment
+/// `variable` names another one, for the smoke suite and the benchmark
+/// harness, whose runs must not see each other's files.
+pub fn installed(variable: &str, name: &Path) -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os(variable) {
         if path.is_empty() {
             // Not the working folder: files there would be written anywhere.
@@ -19,5 +25,5 @@ pub fn path(variable: &str, name: &str) -> io::Result<PathBuf> {
     let installation = program
         .parent()
         .ok_or_else(|| io::Error::other("the program's folder is unknown"))?;
-    Ok(installation.join("data").join(name))
+    Ok(installation.join(name))
 }

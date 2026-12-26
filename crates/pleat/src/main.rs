@@ -1,13 +1,15 @@
 //! Pleat desktop text editor.
 //!
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
-//! text view over the kernel. Usage: `pleat [--safe-mode] [FILE]`. Under the benchmark
-//! harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks of [`bench`] run. One
+//! text view over the kernel. Usage: [`USAGE`]; `docs/configuration.md` lists the
+//! keys. Under the benchmark harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks
+//! of [`bench`] run. One
 //! process runs per installation: a later launch hands its file to it
 //! ([`launch`]).
 
 mod bench;
 mod caret;
+mod config;
 mod data;
 mod editor;
 mod launch;
@@ -24,8 +26,12 @@ use std::time::Instant;
 
 use gpui::{App, QuitMode};
 
+use config::Config;
 use editor::Plugins;
+use pleat_config::Settings;
 use startup::Startup;
+
+const USAGE: &str = "pleat [--safe-mode] [--set KEY=VALUE]... [FILE]";
 
 fn main() -> ExitCode {
     let process_start = Instant::now();
@@ -38,9 +44,16 @@ fn main() -> ExitCode {
     {
         return pleat_images::run_decoder(words);
     }
-    let Some((safe_mode, file)) = arguments(words) else {
-        eprintln!("usage: pleat [--safe-mode] [FILE]");
-        return ExitCode::from(2);
+    let Arguments {
+        safe_mode,
+        settings: flags,
+        file,
+    } = match arguments(words) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            eprintln!("pleat: {error}\nusage: {USAGE}");
+            return ExitCode::from(2);
+        }
     };
     // Absolute from the start: a recovery checkpoint of the document must
     // name this file even if a later launch runs in another folder.
@@ -50,8 +63,10 @@ fn main() -> ExitCode {
     let driven = ["PLEAT_SMOKE_SCRIPT", "PLEAT_BENCH_EVENTS"]
         .iter()
         .any(|name| std::env::var_os(name).is_some());
-    // The running process may have plugins, so safe mode needs its own.
-    let requests = match launch::claim(path.as_deref(), driven || safe_mode) {
+    // The running process may have plugins and other settings, so safe mode and
+    // a flag need their own.
+    let own_process = driven || safe_mode || !flags.is_empty();
+    let requests = match launch::claim(path.as_deref(), own_process) {
         Ok(Some(requests)) => requests,
         Ok(None) => return ExitCode::SUCCESS,
         Err(error) => {
@@ -59,6 +74,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let config = Config::at_start(&flags);
     let startup = Startup::begin();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));
@@ -111,6 +127,7 @@ fn main() -> ExitCode {
         .run(move |cx: &mut App| {
             editor::bind_keys(cx);
             editor::end_at_quit(cx);
+            cx.set_global(config);
             cx.set_global(plugins);
             launch::open_first_window(document, path, start, cx);
         });
@@ -132,18 +149,37 @@ fn main() -> ExitCode {
     }
 }
 
-/// Whether the user asks for safe mode, and the file to open. None if there
-/// is more than one file.
-fn arguments(arguments: impl Iterator<Item = OsString>) -> Option<(bool, Option<PathBuf>)> {
-    let (mut safe_mode, mut file) = (false, None);
-    for argument in arguments {
-        if argument == "--safe-mode" {
-            safe_mode = true;
-        } else if file.replace(PathBuf::from(argument)).is_some() {
-            return None;
+/// What the user asks for.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Arguments {
+    safe_mode: bool,
+    /// The settings for this process alone, each `<key>=<value>` and valid.
+    settings: Vec<String>,
+    /// The file to open.
+    file: Option<PathBuf>,
+}
+
+/// Reads the words after the program, or says what is wrong with them.
+fn arguments(mut words: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
+    let mut arguments = Arguments::default();
+    while let Some(word) = words.next() {
+        if word == "--safe-mode" {
+            arguments.safe_mode = true;
+        } else if word == "--set" {
+            let setting = words.next().ok_or("--set has no setting")?;
+            let setting = setting
+                .into_string()
+                .map_err(|setting| format!("--set: `{}` is not UTF-8", setting.display()))?;
+            // Whether it is valid does not depend on the other settings.
+            Settings::default()
+                .set(&setting)
+                .map_err(|error| format!("--set: {error}"))?;
+            arguments.settings.push(setting);
+        } else if arguments.file.replace(PathBuf::from(word)).is_some() {
+            return Err("more than one file".to_owned());
         }
     }
-    Some((safe_mode, file))
+    Ok(arguments)
 }
 
 /// What pleat reports when the app ends: a message on success, if any, or a
@@ -164,18 +200,49 @@ fn outcome_report(
 
 #[cfg(test)]
 mod tests {
-    use super::{arguments, outcome_report};
+    use super::{Arguments, arguments, outcome_report};
+
+    fn parse(given: &[&str]) -> Result<Arguments, String> {
+        arguments(given.iter().map(Into::into))
+    }
 
     #[test]
     fn safe_mode_is_asked_for_before_or_after_the_file() {
-        let parse = |given: &[&str]| arguments(given.iter().map(Into::into));
-        assert_eq!(parse(&[]), Some((false, None)));
-        assert_eq!(parse(&["--safe-mode"]), Some((true, None)));
-        let file = || Some("a.txt".into());
-        assert_eq!(parse(&["a.txt"]), Some((false, file())));
-        assert_eq!(parse(&["--safe-mode", "a.txt"]), Some((true, file())));
-        assert_eq!(parse(&["a.txt", "--safe-mode"]), Some((true, file())));
-        assert_eq!(parse(&["a.txt", "b.txt"]), None);
+        let expected = |safe_mode, file: Option<&str>| {
+            Ok(Arguments {
+                safe_mode,
+                file: file.map(Into::into),
+                ..Arguments::default()
+            })
+        };
+        assert_eq!(parse(&[]), expected(false, None));
+        assert_eq!(parse(&["--safe-mode"]), expected(true, None));
+        assert_eq!(parse(&["a.txt"]), expected(false, Some("a.txt")));
+        for given in [["--safe-mode", "a.txt"], ["a.txt", "--safe-mode"]] {
+            assert_eq!(parse(&given), expected(true, Some("a.txt")));
+        }
+        assert!(parse(&["a.txt", "b.txt"]).is_err());
+    }
+
+    #[test]
+    fn each_setting_is_taken_in_its_order_and_a_wrong_one_is_refused() {
+        let (first, second) = ("files.autosave=true", "recovery.cap=2");
+        let expected = Arguments {
+            settings: vec![first.to_owned(), second.to_owned()],
+            file: Some("a.txt".into()),
+            ..Arguments::default()
+        };
+        let given = ["--set", first, "a.txt", "--set", second];
+        assert_eq!(parse(&given), Ok(expected));
+        // A key of a later Pleat gives a warning.
+        assert!(parse(&["--set", "files.later=1"]).is_ok());
+        for wrong in [
+            &["--set"][..],
+            &["--set", "a.txt"],
+            &["--set", "recovery.cap=0"],
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

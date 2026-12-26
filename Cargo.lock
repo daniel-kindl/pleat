@@ -3841,6 +3841,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "gpui_platform",
+ "pleat-config",
  "pleat-files",
  "pleat-images",
  "pleat-instance",
@@ -3861,6 +3862,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "pleat-config"
+version = "0.0.0"
+dependencies = [
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

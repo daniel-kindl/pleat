@@ -1,0 +1,15 @@
+[package]
+name = "pleat-config"
+description = "Settings of Pleat, read from the text of pleat.toml and from flags, without a UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse"] }
+
+[lints]
+workspace = true

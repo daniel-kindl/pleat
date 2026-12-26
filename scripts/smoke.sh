@@ -87,6 +87,10 @@ native_path() {
   fi
 }
 
+# No launch reads the settings of the installation. The file does not exist.
+PLEAT_CONFIG_FILE=$(native_path "$work/no-settings.toml")
+export PLEAT_CONFIG_FILE
+
 # Fails unless every recovery session in a store ended cleanly: after a
 # window closes, the next launch offers nothing, and no lock file is left.
 # Usage: check_closed <store> <case name>
@@ -120,18 +124,27 @@ plugin_digest() {
 # after the run. The file that counts failed starts is its own too, unless
 # startup= names one, and must be gone after the run. With safe=yes, pleat
 # starts with --safe-mode. With click=yes, the
-# script waits for one real click first; reload= sets PLEAT_RELOAD and
-# autosave= sets PLEAT_AUTOSAVE. digest= is the recorded SHA-256 of the sample
-# plugin, by default the right one. plugin= names its file, by default the WASM
+# script waits for one real click first. config= is the text of pleat.toml,
+# which must be the same after the run; with beside=yes, that file is where
+# pleat looks for it, next to the program. flags= are more arguments. digest=
+# is the recorded SHA-256 of the sample plugin, by default the right one. plugin= names its file, by default the WASM
 # one, and trusted=on trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
-# [reload=prompt] [autosave=on] [digest=<sha256>] [plugin=<file>] [trusted=on] [grants=<names>]
+# [config=<text>] [beside=yes] [flags=<arguments>] [digest=<sha256>] [plugin=<file>] [trusted=on] [grants=<names>]
 # [logged=<line>] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
+  local settings=$work/$name.toml launch=(timeout 180)
+  if [[ ${beside:-} == yes ]]; then
+    settings=$(dirname "$binary")/pleat.toml
+    launch=(env -u PLEAT_CONFIG_FILE "${launch[@]}")
+  fi
+  if [[ -n ${config:-} ]]; then
+    printf '%s' "$config" >"$settings"
+  fi
   {
     printf 'compositor %s\n' "$compositor"
     if [[ ${click:-} == yes ]]; then
@@ -148,14 +161,14 @@ run_case() {
     "$launches" "$work/$name.log" &
     launcher=$!
   fi
-  PLEAT_RELOAD=${reload:-} PLEAT_AUTOSAVE=${autosave:-} \
-    PLEAT_PLUGIN_FILE=${plugin:-uppercase.wasm} PLEAT_PLUGIN_NATIVE_TRUSTED=${trusted:-} \
+  # shellcheck disable=SC2086 # The flags are words.
+  PLEAT_PLUGIN_FILE=${plugin:-uppercase.wasm} PLEAT_PLUGIN_NATIVE_TRUSTED=${trusted:-} \
     PLEAT_PLUGIN_DIGEST=${digest:-$(plugin_digest "$(dirname "$binary")" "${plugin:-}")} \
     PLEAT_PLUGIN_GRANTS=${grants-document.read,document.edit,commands.register} \
     PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
-    PLEAT_STARTUP_FILE=$(native_path "$starts") \
+    PLEAT_STARTUP_FILE=$(native_path "$starts") PLEAT_CONFIG_FILE=$(native_path "$settings") \
     PLEAT_RECOVERY_DIR=$(native_path "$recovery") PLEAT_SMOKE_SCRIPT=$work/$name.script \
-    timeout 180 "$binary" ${safe:+--safe-mode} "$input" >"$work/$name.log" 2>&1 || status=$?
+    "${launch[@]}" "$binary" ${safe:+--safe-mode} ${flags:-} "$input" >"$work/$name.log" 2>&1 || status=$?
   if [[ -n $clicker ]]; then
     wait "$clicker" || true
   fi
@@ -178,6 +191,10 @@ run_case() {
   fi
   if [[ -e $starts ]]; then
     echo "smoke: FAIL ($name): the start still counts as a failed one" >&2
+    exit 1
+  fi
+  if [[ $(cat "$settings" 2>/dev/null && printf .) != "${config:+$config.}" ]]; then
+    echo "smoke: FAIL ($name): pleat wrote its configuration file" >&2
     exit 1
   fi
   if [[ -n ${disabled:-} ]] && ! diff "$disabled" "${quarantine:-$work/quarantine-$name.toml}"; then
@@ -486,21 +503,31 @@ store=$work/recovery-off.txt/recovery run_case recovery-off "$work/recovery-off.
 # A full store: the crashed session's checkpoint grows to the whole cap. Its
 # text comes first in the file and its header last, so a hole in front of it
 # makes a long text. On Linux the hole takes no space on the disk.
-printf 'base\n' >"$work/storage-full-crashed.txt"
-crash_run storage-full-crash "$work/recovery-full" "$work/storage-full-crashed.txt" 'type lost \nwait-for-checkpoint\ncrash\n'
-checkpoints=("$work"/recovery-full/*/*.checkpoint)
-if [[ ${#checkpoints[@]} != 1 || ! -f ${checkpoints[0]} ]]; then
-  echo "smoke: FAIL (storage-full): not one checkpoint: ${checkpoints[*]}" >&2
-  exit 1
-fi
-size=$(wc -c <"${checkpoints[0]}")
-cp "${checkpoints[0]}" "$work/checkpoint"
-truncate -s 0 "${checkpoints[0]}"
-truncate -s $((256 * 1024 * 1024 - size)) "${checkpoints[0]}"
-cat "$work/checkpoint" >>"${checkpoints[0]}"
-printf 'base\n' >"$work/storage-full.txt"
-printf 'mine more base\n' >"$work/storage-full-expected.txt"
-store=$work/recovery-full run_case storage-full "$work/storage-full.txt" "$work/storage-full-expected.txt" "$here/../tests/smoke/storage-full.script"
+# Once with the default cap, and once with the one of the configuration.
+for cap in 256 2; do
+  name=storage-full-$cap
+  printf 'base\n' >"$work/$name-crashed.txt"
+  crash_run "$name-crash" "$work/recovery-$name" "$work/$name-crashed.txt" 'type lost \nwait-for-checkpoint\ncrash\n'
+  checkpoints=("$work/recovery-$name"/*/*.checkpoint)
+  if [[ ${#checkpoints[@]} != 1 || ! -f ${checkpoints[0]} ]]; then
+    echo "smoke: FAIL ($name): not one checkpoint: ${checkpoints[*]}" >&2
+    exit 1
+  fi
+  size=$(wc -c <"${checkpoints[0]}")
+  cp "${checkpoints[0]}" "$work/checkpoint"
+  truncate -s 0 "${checkpoints[0]}"
+  truncate -s $((cap * 1000 * 1000 - size)) "${checkpoints[0]}"
+  cat "$work/checkpoint" >>"${checkpoints[0]}"
+  printf 'base\n' >"$work/$name.txt"
+  printf 'mine more base\n' >"$work/$name-expected.txt"
+  sed "s/@CAP@/$cap/; s/@NAME@/$name/" "$here/../tests/smoke/storage-full.script" >"$work/storage-full.steps"
+  config=''
+  if ((cap != 256)); then
+    config="recovery.cap = $cap"
+  fi
+  store=$work/recovery-$name config=$config run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$work/storage-full.steps"
+done
+unset config
 
 # External changes (plan increment 8e, R-011, AC-011): a clean document
 # reloads, or offers the reload; edits and a change conflict until the user
@@ -510,10 +537,10 @@ printf 'Xreloaded text\n' >"$work/external-reload-expected.txt"
 run_case external-reload "$work/external-reload.txt" "$work/external-reload-expected.txt" "$here/../tests/smoke/external-reload.script"
 printf 'original text\n' >"$work/external-prompt.txt"
 printf 'theirs\n' >"$work/external-prompt-expected.txt"
-reload=prompt run_case external-prompt "$work/external-prompt.txt" "$work/external-prompt-expected.txt" "$here/../tests/smoke/external-prompt.script"
+config=$'[files]\nreload = "prompt"\n' run_case external-prompt "$work/external-prompt.txt" "$work/external-prompt-expected.txt" "$here/../tests/smoke/external-prompt.script"
 printf 'original text\n' >"$work/external-prompt-edit.txt"
 printf 'theirs\n' >"$work/external-prompt-edit-expected.txt"
-reload=prompt run_case external-prompt-edit "$work/external-prompt-edit.txt" "$work/external-prompt-edit-expected.txt" "$here/../tests/smoke/external-prompt-edit.script"
+config=$'[files]\nreload = "prompt"\n' run_case external-prompt-edit "$work/external-prompt-edit.txt" "$work/external-prompt-edit-expected.txt" "$here/../tests/smoke/external-prompt-edit.script"
 printf 'base\n' >"$work/external-conflict.txt"
 printf 'mine Ybase\n' >"$work/external-conflict-expected.txt"
 run_case external-conflict "$work/external-conflict.txt" "$work/external-conflict-expected.txt" "$here/../tests/smoke/external-conflict.script"
@@ -562,18 +589,18 @@ store=$work/recovery-discard run_case external-discard "$work/external-discard.t
 # on, never over a conflict or a deleted file, and off by default.
 printf 'base\n' >"$work/autosave.txt"
 printf 'one two base\n' >"$work/autosave-expected.txt"
-autosave=on run_case autosave "$work/autosave.txt" "$work/autosave-expected.txt" "$here/../tests/smoke/autosave.script"
+config=$'[files]\nautosave = true\n' run_case autosave "$work/autosave.txt" "$work/autosave-expected.txt" "$here/../tests/smoke/autosave.script"
 printf 'base\n' >"$work/autosave-off.txt"
 cp "$work/autosave-off.txt" "$work/autosave-off-expected.txt"
 run_case autosave-off "$work/autosave-off.txt" "$work/autosave-off-expected.txt" "$here/../tests/smoke/autosave-off.script"
 printf 'base\n' >"$work/autosave-conflict.txt"
 printf 'theirs\n' >"$work/autosave-conflict-expected.txt"
-autosave=on run_case autosave-conflict "$work/autosave-conflict.txt" "$work/autosave-conflict-expected.txt" "$here/../tests/smoke/autosave-conflict.script"
+config=$'[files]\nautosave = true\n' run_case autosave-conflict "$work/autosave-conflict.txt" "$work/autosave-conflict-expected.txt" "$here/../tests/smoke/autosave-conflict.script"
 printf 'base\n' >"$work/autosave-deleted.txt"
 printf 'mine base\n' >"$work/autosave-deleted-expected.txt"
-autosave=on run_case autosave-deleted "$work/autosave-deleted.txt" "$work/autosave-deleted-expected.txt" "$here/../tests/smoke/autosave-deleted.script"
+config=$'[files]\nautosave = true\n' run_case autosave-deleted "$work/autosave-deleted.txt" "$work/autosave-deleted-expected.txt" "$here/../tests/smoke/autosave-deleted.script"
 cp "$fixtures/shift_jis-lf.txt" "$work/autosave-unrepresentable.txt"
-autosave=on run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
+config=$'[files]\nautosave = true\n' run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
 # One process per installation (plan increment 8f, R-047, AC-047): later
 # launches open their files in the running one and end. A file has one
 # window, whatever its spelling, and keeps its edits.
@@ -641,7 +668,7 @@ if [[ $compositor != Windows ]]; then
     fi
     cp "$work/autosave-open-elsewhere-expected.txt" "$work/elsewhere-one/new.txt"
   }
-  autosave=on launches=link_folders run_case autosave-open-elsewhere "$work/elsewhere-one/new.txt" "$work/autosave-open-elsewhere-expected.txt" "$here/../tests/smoke/autosave-open-elsewhere.script"
+  config=$'[files]\nautosave = true\n' launches=link_folders run_case autosave-open-elsewhere "$work/elsewhere-one/new.txt" "$work/autosave-open-elsewhere-expected.txt" "$here/../tests/smoke/autosave-open-elsewhere.script"
 fi
 
 # Copies the program to the new folder <folder>, as another installation.
@@ -651,6 +678,44 @@ install_copy() {
   cp "$binary" "$(dirname "$binary")/uppercase.wasm" "$1"
 }
 program=$(basename "$binary")
+
+# The configuration (plan increment 12a, R-026, AC-026): cases above set the
+# reload prompt, autosave and the recovery cap in the file. The undo budget holds
+# for the first document and for one that takes its place.
+awk 'BEGIN { for (i = 0; i < 300000; i++) printf "words\n" }' >"$work/config-undo.txt"
+printf 'Y' >"$work/config-undo-expected.txt"
+awk '$2 == "@LONG@" { printf "write-file "; for (i = 0; i < 300000; i++) printf "words\\x0a"; print ""; next } 1' \
+  "$here/../tests/smoke/config-undo.script" >"$work/config-undo.steps"
+config='editor.undo_budget = 1' run_case config-undo "$work/config-undo.txt" "$work/config-undo-expected.txt" "$work/config-undo.steps"
+# A flag wins over the file, which is next to the program here.
+install_copy "$work/installed-config"
+printf 'original text\n' >"$work/config-flag.txt"
+printf 'theirs\n' >"$work/config-flag-expected.txt"
+binary=$work/installed-config/$program beside=yes config=$'[files]\nreload = "auto"\nautosave = true\n' \
+  flags='--set files.autosave=false --set files.reload=prompt' \
+  run_case config-flag "$work/config-flag.txt" "$work/config-flag-expected.txt" "$here/../tests/smoke/external-prompt.script"
+printf 'original text\n' >"$work/config-beside.txt"
+printf 'theirs\n' >"$work/config-beside-expected.txt"
+binary=$work/installed-config/$program beside=yes config=$'[files]\nreload = "prompt"\n' \
+  run_case config-beside "$work/config-beside.txt" "$work/config-beside-expected.txt" "$here/../tests/smoke/external-prompt.script"
+# A key that Pleat does not know gives a warning, and the others hold.
+printf 'original text\n' >"$work/config-unknown.txt"
+printf 'theirs\n' >"$work/config-unknown-expected.txt"
+config=$'[files]\nreload = "prompt"\nautosav = true\n' run_case config-unknown "$work/config-unknown.txt" "$work/config-unknown-expected.txt" "$here/../tests/smoke/config-unknown.script"
+# With a wrong value no setting of the file holds, and Pleat works.
+printf 'original text\n' >"$work/config-broken.txt"
+printf 'Xtheirs\n' >"$work/config-broken-expected.txt"
+config=$'[files]\nreload = "prompt"\nautosave = 1\n' run_case config-broken "$work/config-broken.txt" "$work/config-broken-expected.txt" "$here/../tests/smoke/config-broken.script"
+# A wrong flag opens no window.
+for flag in files.autosave=1 files.autosave ''; do
+  status=0
+  timeout 60 "$binary" --set ${flag:+"$flag"} >"$work/flag.log" 2>&1 || status=$?
+  if [[ $status != 2 ]] || ! grep -q '^usage: pleat ' "$work/flag.log"; then
+    cat "$work/flag.log"
+    echo "smoke: FAIL: --set $flag ended with status $status" >&2
+    exit 1
+  fi
+done
 
 # A read-only installation (R-001): a second launch works, and nothing is
 # written to the folder. Root ignores the mode, but not the comparison.

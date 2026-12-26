@@ -12,9 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Global, Window};
-use pleat_files::recovery::{
-    Checkpoint, DEFAULT_CAP, DocumentId, Orphan, Outcome, Schedule, Store,
-};
+use pleat_files::recovery::{Checkpoint, DocumentId, Orphan, Outcome, Schedule, Store};
 use pleat_kernel::Buffer;
 
 use super::{DiscardRecovery, Editor, Recover};
@@ -153,6 +151,8 @@ pub fn end_at_quit(cx: &App) {
 /// The recovery state of the editor's document.
 pub struct Recovery {
     store: Option<Shared>,
+    /// The most bytes that the store holds.
+    cap: u64,
     /// The shown document's number; each document shown gets a new one.
     document: DocumentId,
     schedule: Schedule,
@@ -175,23 +175,24 @@ pub struct Recovery {
 impl Recovery {
     /// Opens this installation's store and finds what crashed sessions left.
     /// Without a store, editing works and a warning says that recovery is
-    /// off (spec R-001: a read-only installation).
-    pub fn start() -> Self {
-        Self::open(true)
+    /// off (spec R-001: a read-only installation). The store holds `cap` bytes
+    /// at most.
+    pub fn start(cap: u64) -> Self {
+        Self::open(true, cap)
     }
 
     /// As [`Self::start`] for a further window of this process: the first
     /// one offers what crashed sessions left.
-    pub fn start_without_offers() -> Self {
-        Self::open(false)
+    pub fn start_without_offers(cap: u64) -> Self {
+        Self::open(false, cap)
     }
 
-    fn open(with_offers: bool) -> Self {
+    fn open(with_offers: bool, cap: u64) -> Self {
         let root = match crate::data::path(DIRECTORY_ENV, "recovery") {
             Ok(root) => root,
             Err(error) => return Self::off(format!("Recovery is off: {error}")),
         };
-        match Store::open(&root, DEFAULT_CAP) {
+        match Store::open(&root, cap) {
             Ok(store) => {
                 let orphans = if with_offers {
                     store.orphans().unwrap_or_else(|error| {
@@ -214,6 +215,7 @@ impl Recovery {
                     .collect();
                 Self {
                     store: Some(Arc::new(Mutex::new(Some(store)))),
+                    cap,
                     offers,
                     ..Self::off(String::new())
                 }
@@ -234,6 +236,7 @@ impl Recovery {
     fn off(warning: String) -> Self {
         Self {
             store: None,
+            cap: 0,
             document: DocumentId(1),
             schedule: Schedule::default(),
             timer_running: false,
@@ -256,17 +259,19 @@ enum WarningChange {
     Keep,
 }
 
-fn warning_after(outcome: &io::Result<Outcome>, superseded: bool, name: &str) -> WarningChange {
+fn warning_after(
+    outcome: &io::Result<Outcome>,
+    superseded: bool,
+    name: &str,
+    cap: u64,
+) -> WarningChange {
     if superseded {
         return WarningChange::Keep;
     }
     let reason = match outcome {
         Ok(Outcome::Written) => return WarningChange::Clear,
         Ok(Outcome::Stale) => return WarningChange::Keep,
-        Ok(Outcome::Skipped(_)) => format!(
-            "the recovery storage is full ({} MB)",
-            DEFAULT_CAP / 1024 / 1024
-        ),
+        Ok(Outcome::Skipped(_)) => format!("the recovery storage is full ({} MB)", cap / 1_000_000),
         Err(error) => format!("cannot write a recovery checkpoint: {error}"),
     };
     WarningChange::Set(format!(
@@ -427,7 +432,12 @@ impl Editor {
         if matches!(outcome, Ok(Outcome::Written)) {
             self.recovery.written += 1;
         }
-        self.recovery.warning = match warning_after(outcome, superseded, &self.document_name()) {
+        self.recovery.warning = match warning_after(
+            outcome,
+            superseded,
+            &self.document_name(),
+            self.recovery.cap,
+        ) {
             WarningChange::Clear => None,
             WarningChange::Set(warning) => Some(warning),
             WarningChange::Keep => return,
@@ -712,16 +722,26 @@ mod tests {
 
     #[test]
     fn a_skipped_or_failed_checkpoint_warns_until_one_is_written() {
-        let skipped = warning_after(&Ok(Outcome::Skipped(vec![DocumentId(1)])), false, "/a.txt");
+        let skipped = warning_after(
+            &Ok(Outcome::Skipped(vec![DocumentId(1)])),
+            false,
+            "/a.txt",
+            2_000_000,
+        );
         assert_eq!(
             skipped,
             WarningChange::Set(
-                "Warning: the recovery storage is full (256 MB); the latest edits of /a.txt \
+                "Warning: the recovery storage is full (2 MB); the latest edits of /a.txt \
                  are not protected"
                     .to_owned()
             )
         );
-        let failed = warning_after(&Err(io::Error::other("disk full")), false, "/a.txt");
+        let failed = warning_after(
+            &Err(io::Error::other("disk full")),
+            false,
+            "/a.txt",
+            2_000_000,
+        );
         assert_eq!(
             failed,
             WarningChange::Set(
@@ -732,16 +752,21 @@ mod tests {
         );
         // A stale checkpoint changes nothing; a written one ends the warning.
         assert_eq!(
-            warning_after(&Ok(Outcome::Stale), false, "/a.txt"),
+            warning_after(&Ok(Outcome::Stale), false, "/a.txt", 2_000_000),
             WarningChange::Keep
         );
         assert_eq!(
-            warning_after(&Ok(Outcome::Written), false, "/a.txt"),
+            warning_after(&Ok(Outcome::Written), false, "/a.txt", 2_000_000),
             WarningChange::Clear
         );
         // A checkpoint that a save overtook changes nothing, even failed.
         assert_eq!(
-            warning_after(&Err(io::Error::other("disk full")), true, "/a.txt"),
+            warning_after(
+                &Err(io::Error::other("disk full")),
+                true,
+                "/a.txt",
+                2_000_000
+            ),
             WarningChange::Keep
         );
     }
