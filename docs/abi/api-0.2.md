@@ -140,8 +140,12 @@ surface with `document_bound`, with three more keys:
   revision with `PLEAT_ERR_STALE_REVISION`. In a batch, the whole batch fails
   (7.3).
 - The handle is valid until the view closes, the document closes or the plugin
-  stops. A change between `preview` and `split`
-  keeps it: Pleat renders again with the reason `resize`.
+  stops.
+- When the user changes between `preview` and `split`, Pleat selects the renderer
+  for the new mode. If it is the same renderer in the same instance, the view
+  keeps its handle, and Pleat renders again with the reason `resize`. Otherwise
+  the old view closes, and the other renderer gets a new view with the reason
+  `open`.
 - A new instance of the plugin (section 8.4) gets a new handle and the reason
   `open`.
 - If a render fails, Pleat shows the message in the view and the text stays

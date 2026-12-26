@@ -464,7 +464,7 @@ Work: API version 0.2 in the host, the header, the SDK, the samples, the templat
 Verification: `cargo test -p pleat-plugin-api -p pleat-plugin-sdk -p pleat-plugins`; `scripts/check-abi.sh`; `scripts/check-sdk.sh`; the smoke suite, because every sample changes its API version.
 
 ##### 11f2. A plugin renders a preview of a document
-The point `renderer` and its views: several at a time, stale handles, new revisions, a new instance, and a tree without the document of its view, which is refused, also in a batch.
+The point `renderer` and its views: several at a time, stale handles, new revisions, a new instance, and a tree without the document of its view, which is refused, also in a batch. A change of the mode keeps the view, or moves it to another plugin if each has only one of the modes.
 
 ##### 11f3. A plugin brings a theme
 The point `theme`: colors, missing tokens and tokens that nobody knows.
