@@ -388,7 +388,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.panel.take().is_some() {
+        if self.set_panel(None, cx) {
             cx.notify();
             return;
         }
@@ -418,7 +418,7 @@ impl Editor {
         } else {
             Err("the plugin has none".to_owned())
         };
-        self.plugins = Some(host);
+        self.put_host(host, cx);
         let said = result.as_ref().err().map_or("", String::as_str);
         let failure = self.after_plugins(known, revision, said, window, cx);
         match result {
@@ -436,17 +436,19 @@ impl Editor {
     /// Opens the panel `id`, unless an event after its render has stopped the
     /// plugin. Returns whether it did.
     fn open_panel(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) -> bool {
-        let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
+        let host = self.tools.read(cx).plugins.as_ref();
+        let surfaces = host.map(|host| host.surfaces());
         let mut surfaces = surfaces.into_iter().flatten();
         let Some(surface) = surfaces.find(|surface| surface.id == id) else {
             return false;
         };
         let (mut panel, tree) = (Panel::of(surface), surface.tree.clone());
-        let (folders, scale) = (self.folders(id), window.scale_factor());
-        self.panel = Some(cx.new(|cx| {
+        let (folders, scale) = (self.folders(id, cx), window.scale_factor());
+        let panel = cx.new(|cx| {
             panel.show(tree, &folders, scale, cx);
             panel
-        }));
+        });
+        self.set_panel(Some(panel), cx);
         // Only its own message: F8 answers one that has to stay.
         if self.status.starts_with(NOT_OPENED) {
             self.status = SharedString::default();
@@ -461,28 +463,36 @@ impl Editor {
     /// Shows what the plugins say now: call it after each call of the host. A
     /// panel whose plugin stopped goes.
     pub(super) fn sync_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
+        let tools = self.tools.read(cx);
+        let Some(panel) = tools.panel.clone() else {
             return;
         };
-        let surfaces = self.plugins.as_ref().map(|host| host.surfaces());
+        let surfaces = tools.plugins.as_ref().map(|host| host.surfaces());
         let mut surfaces = surfaces.into_iter().flatten();
         let id = &panel.read(cx).id;
         if let Some(surface) = surfaces.find(|surface| surface.id == *id) {
             if panel.read(cx).tree != surface.tree {
                 let tree = surface.tree.clone();
-                let (folders, scale) = (self.folders(id), window.scale_factor());
+                let (folders, scale) = (self.folders(id, cx), window.scale_factor());
                 panel.update(cx, |panel, cx| panel.show(tree, &folders, scale, cx));
             }
             self.mark_panel(cx);
         } else {
-            self.panel = None;
+            self.set_panel(None, cx);
             cx.notify();
         }
     }
 
+    /// Shows this panel, or none, and says whether there was one.
+    fn set_panel(&self, panel: Option<Entity<Panel>>, cx: &mut Context<Self>) -> bool {
+        self.tools.update(cx, |tools, _| {
+            std::mem::replace(&mut tools.panel, panel).is_some()
+        })
+    }
+
     /// Where the images of the surface `id` are.
-    fn folders(&self, id: &str) -> Folders {
-        let host = self.plugins.as_ref();
+    fn folders(&self, id: &str, cx: &App) -> Folders {
+        let host = self.tools.read(cx).plugins.as_ref();
         let plugin = host.and_then(|host| host.folder_of(id));
         let document = self.target.path().and_then(Path::parent);
         Folders {
@@ -493,7 +503,7 @@ impl Editor {
 
     /// Says on the panel whether its tree is of an older text.
     pub(super) fn mark_panel(&self, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
+        let Some(panel) = self.tools.read(cx).panel.clone() else {
             return;
         };
         let revision = panel.read(cx).tree.as_ref().and_then(|tree| tree.revision);
@@ -507,8 +517,8 @@ impl Editor {
     }
 
     /// The panel beside the text, if one is open.
-    pub(super) fn panel_element(&self) -> Option<AnyElement> {
-        let panel: Entity<Panel> = self.panel.clone()?;
+    pub(super) fn panel_element(&self, cx: &App) -> Option<AnyElement> {
+        let panel = self.tools.read(cx).panel.clone()?;
         let style = StyleRefinement::default()
             .w(px(f32::from(WIDTH)))
             .max_w(relative(MOST_OF_WINDOW))
@@ -520,7 +530,7 @@ impl Editor {
     /// The texts of the panel that the last frame painted, for the smoke
     /// driver; none without a panel.
     pub fn painted_panel(&self, cx: &App) -> Option<Vec<PaintedText>> {
-        let panel = self.panel.as_ref()?;
+        let panel = self.tools.read(cx).panel.as_ref()?;
         Some(panel.read(cx).painted.borrow().clone())
     }
 }

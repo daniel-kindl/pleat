@@ -1,7 +1,7 @@
 //! The plugin host of the window, with the installed plugins (plan increments
 //! 4c and 12b).
 
-use gpui::{App, Context, Window};
+use gpui::{Context, Window};
 use pleat_config::Settings;
 use pleat_kernel::Buffer;
 use pleat_plugins::{Diagnostic, PluginError, PluginHost, Problem};
@@ -38,7 +38,7 @@ impl Editor {
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         let result = run(&mut host, id, &mut self.buffer);
-        self.plugins = Some(host);
+        self.put_host(host, cx);
         let said = result.as_ref().err().map(ToString::to_string);
         let said = said.unwrap_or_default();
         let failure = self.after_plugins(known, revision, &said, window, cx);
@@ -64,24 +64,39 @@ impl Editor {
         }
         // What was wrong the first time may be repaired.
         self.start_plugins(window, cx);
-        if self.plugins.is_none() {
+        let host = self.take_host(cx);
+        if host.is_none() {
             self.report(failure.to_owned(), cx);
         }
-        self.plugins.take()
+        host
+    }
+
+    fn take_host(&self, cx: &mut Context<Self>) -> Option<PluginHost> {
+        self.tools.update(cx, |tools, _| tools.plugins.take())
+    }
+
+    /// Gives back what [`Self::plugin_host`] took.
+    pub(super) fn put_host(&self, host: PluginHost, cx: &mut Context<Self>) {
+        self.tools.update(cx, |tools, _| tools.plugins = Some(host));
+    }
+
+    fn set_plugin_notice(&self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.tools
+            .update(cx, |tools, _| tools.plugin_notice = notice);
+        cx.notify();
     }
 
     /// Reads the installed plugins and starts the eager ones, unless plugins
     /// are off or this window has them. The window goes on saying what is wrong
     /// with one.
     pub(super) fn start_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Plugins::now(cx) != Plugins::On || self.plugins.is_some() {
+        if Plugins::now(cx) != Plugins::On || self.tools.read(cx).plugins.is_some() {
             return;
         }
         let quarantine = match quarantine::shared(cx) {
             Ok(quarantine) => quarantine,
             Err(error) => {
-                self.plugin_notice = Some(error);
-                cx.notify();
+                self.set_plugin_notice(Some(error), cx);
                 return;
             }
         };
@@ -104,7 +119,7 @@ impl Editor {
         problems.extend(host.diagnostics().iter().map(ToString::to_string));
         // Last: a problem above may be why.
         problems.extend(missing);
-        self.plugins = Some(host);
+        self.put_host(host, cx);
         for problem in &problems {
             eprintln!("pleat: {problem}");
         }
@@ -113,8 +128,7 @@ impl Editor {
             format!("Warning: {first}{more}")
         });
         let state = self.after_plugins(known, revision, said.as_deref().unwrap_or(""), window, cx);
-        self.plugin_notice = said.map(|said| said + &state);
-        cx.notify();
+        self.set_plugin_notice(said.map(|said| said + &state), cx);
     }
 
     /// Follows a changed configuration: grants hold from the next call, and a
@@ -125,7 +139,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut host) = self.plugins.take() else {
+        let Some(mut host) = self.take_host(cx) else {
             return;
         };
         let known = host.diagnostics().len();
@@ -143,7 +157,7 @@ impl Editor {
         for diagnostic in &host.diagnostics()[known..] {
             eprintln!("pleat: {diagnostic}");
         }
-        self.plugins = Some(host);
+        self.put_host(host, cx);
         let failure = self.after_plugins(known, revision, "", window, cx);
         if !failure.is_empty() {
             self.report(format!("A plugin failed{failure}"), cx);
@@ -163,6 +177,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> String {
         let new = self
+            .tools
+            .read(cx)
             .plugins
             .as_ref()
             .map_or(&[][..], |host| &host.diagnostics()[known..]);
@@ -184,40 +200,10 @@ impl Editor {
 
     /// Says which themes the plugins of the window have now.
     fn offer_themes(&self, cx: &mut Context<Self>) {
-        let themes = self.plugins.as_ref().map_or_default(PluginHost::themes);
-        crate::theme::offer(cx.entity_id(), &themes, cx);
-    }
-
-    /// Tells the plugins to stop when the window closes or the app quits.
-    /// The recovery session is closed from its own hooks, whatever a plugin
-    /// does. Fuel ends a WASM plugin that does not return.
-    pub(super) fn stop_plugins_at_the_end(cx: &Context<Self>) {
-        let window = cx.entity_id();
-        cx.on_release(move |editor, cx| {
-            editor.stop_plugins(cx);
-            crate::theme::offer(window, &[], cx);
-        })
-        .detach();
-        cx.on_app_quit(|editor, cx| {
-            editor.stop_plugins(cx);
-            std::future::ready(())
-        })
-        .detach();
-    }
-
-    fn stop_plugins(&mut self, cx: &App) {
-        let Some(mut host) = self.plugins.take() else {
-            return;
-        };
-        let known = host.diagnostics().len();
-        host.stop();
-        // No window is left to show them.
-        for diagnostic in &host.diagnostics()[known..] {
-            eprintln!("pleat: {diagnostic}");
-        }
-        if let Err(error) = quarantine::save(cx) {
-            eprintln!("pleat: {error}");
-        }
+        let tools = self.tools.read(cx);
+        let themes = tools.plugins.as_ref().map_or_default(PluginHost::themes);
+        let themes = themes.into_iter().cloned().collect::<Vec<_>>();
+        crate::theme::offer(self.tools.entity_id(), &themes, cx);
     }
 }
 

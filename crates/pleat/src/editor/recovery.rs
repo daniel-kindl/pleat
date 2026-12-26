@@ -15,7 +15,7 @@ use gpui::{App, Context, Global, Window};
 use pleat_files::recovery::{Checkpoint, DocumentId, Orphan, Outcome, Schedule, Store};
 use pleat_kernel::Buffer;
 
-use super::{DiscardRecovery, Editor, Recover};
+use super::{DiscardRecovery, Editor, Recover, Shell};
 
 /// Names the store's folder in place of `data/recovery` in the installation
 /// directory, for the smoke suite and the benchmark harness, whose runs must
@@ -128,10 +128,13 @@ pub fn end_at_quit(cx: &App) {
     cx.on_app_quit(|cx| {
         let mut kept = Vec::new();
         for window in cx.windows() {
-            let Some(window) = window.downcast::<Editor>() else {
+            let Some(window) = window.downcast::<Shell>() else {
                 continue;
             };
-            match window.update(cx, |editor, _, _| editor.keep_edits()) {
+            match window.update(cx, |shell, _, cx| {
+                let editor = shell.editor().clone();
+                editor.update(cx, |editor, _| editor.keep_edits())
+            }) {
                 Ok(edits) => kept.extend(edits),
                 Err(error) => eprintln!("pleat: cannot keep the edits of a window: {error:#}"),
             }

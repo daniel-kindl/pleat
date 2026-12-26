@@ -7,13 +7,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, Bounds, Focusable, Window, WindowBounds, WindowHandle, WindowOptions,
-    prelude::*, px, size,
+    App, AsyncApp, Bounds, Window, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 
 use crate::config::Config;
-use crate::editor::{self, Editor, Recovery};
+use crate::editor::{self, Editor, Recovery, Shell};
 use crate::startup::Startup;
 use crate::{bench, smoke};
 
@@ -109,10 +108,10 @@ pub fn open_first_window(
     );
     cx.spawn(async move |cx| {
         let result = match opening.await {
-            Ok(handle) => handle.update(cx, |_, window, cx| {
+            Ok(handle) => handle.update(cx, |shell, window, _| {
                 ready_when_drawn(Rc::clone(&startup), window);
                 if let Some(steps) = steps {
-                    smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
+                    smoke::start(steps, shell.editor().clone(), Rc::clone(&outcome), window);
                 }
             }),
             Err(error) => Err(error),
@@ -155,25 +154,24 @@ fn open_window(
     recovery: Recovery,
     bench: Option<bench::Bench>,
     cx: &mut App,
-) -> impl Future<Output = gpui::Result<WindowHandle<Editor>>> + use<> {
+) -> impl Future<Output = gpui::Result<WindowHandle<Shell>>> + use<> {
     let bounds = Bounds::centered(None, size(px(900.), px(650.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         ..WindowOptions::default()
     };
     cx.open_window(options, |window, cx| {
-        let editor = cx.new(|cx| {
-            let mut editor = Editor::new(document, path, recovery, cx);
-            editor.watch(window, cx);
-            editor
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(window, cx, |tools, cx| {
+                Editor::new(document, path, recovery, tools, cx)
+            });
+            shell.watch(window, cx);
+            shell
         });
-        window.set_window_title(&editor.read(cx).title());
-        // Focus before the first frame, so that frame accepts input.
-        window.focus(&editor.focus_handle(cx), cx);
         if let Some(bench) = bench {
-            bench.start(editor.clone(), window, cx);
+            bench.start(shell.read(cx).editor().clone(), window, cx);
         }
-        editor
+        shell
     })
 }
 

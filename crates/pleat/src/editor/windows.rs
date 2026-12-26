@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyWindowHandle, App, Context, Window, WindowHandle};
 use pleat_files::external::canonical;
 
-use super::Editor;
+use super::{Editor, Shell};
 
 /// The window whose document is the file at `path`, whatever its spelling,
 /// other than `except`. A Compare window does not count: it shows the file
@@ -16,14 +16,15 @@ pub fn window_showing(
     path: &Path,
     except: Option<AnyWindowHandle>,
     cx: &App,
-) -> Option<WindowHandle<Editor>> {
+) -> Option<WindowHandle<Shell>> {
     let wanted = canonical(path);
     cx.windows()
         .into_iter()
         .filter(|&handle| Some(handle) != except)
-        .filter_map(|handle| handle.downcast::<Editor>())
+        .filter_map(|handle| handle.downcast::<Shell>())
         .find(|handle| {
-            handle.read(cx).is_ok_and(|editor| {
+            handle.read(cx).is_ok_and(|shell| {
+                let editor = shell.editor().read(cx);
                 !editor.comparison && editor.path().is_some_and(|path| canonical(path) == wanted)
             })
         })
@@ -35,7 +36,7 @@ impl Editor {
         path: &Path,
         window: &Window,
         cx: &App,
-    ) -> Option<WindowHandle<Self>> {
+    ) -> Option<WindowHandle<Shell>> {
         window_showing(path, Some(window.window_handle()), cx)
     }
 

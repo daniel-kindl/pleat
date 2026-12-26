@@ -11,14 +11,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Focusable, SharedString, Window, WindowBounds, WindowOptions,
-    px, size,
+    App, AppContext, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, px, size,
 };
 use pleat_config::Reload;
 use pleat_files::external::{Change, FileWatch, Known};
 
 use super::document::read_file_as;
-use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk};
+use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk, Shell};
 
 /// Hints of the watcher that arrive this close together are looked at once:
 /// a save by another program is often several writes.
@@ -388,10 +387,11 @@ fn open_comparison(document: super::Document, path: PathBuf, cx: &mut App) {
         ..WindowOptions::default()
     };
     let opened = cx.open_window(options, |window, cx| {
-        let editor = cx.new(|cx| Editor::comparison(document, path, cx));
-        window.set_window_title(&editor.read(cx).title());
-        window.focus(&editor.focus_handle(cx), cx);
-        editor
+        cx.new(|cx| {
+            Shell::new(window, cx, |tools, cx| {
+                Editor::comparison(document, path, tools, cx)
+            })
+        })
     });
     cx.spawn(async move |_| {
         if let Err(error) = opened.await {

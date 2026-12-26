@@ -165,10 +165,8 @@ fn select(cx: &mut App) {
 }
 
 /// Says which themes the plugins of `window` have now: none when it closes.
-pub fn offer(window: EntityId, themes: &[&pleat_plugins::Theme], cx: &mut App) {
-    let themes = themes
-        .iter()
-        .map(|theme| (theme.id.clone(), (*theme).into()));
+pub fn offer(window: EntityId, themes: &[pleat_plugins::Theme], cx: &mut App) {
+    let themes = themes.iter().map(|theme| (theme.id.clone(), theme.into()));
     let themes = themes.collect();
     // Without the global in a test of a window.
     if cx.has_global::<Current>() && cx.global_mut::<Current>().offer(window, themes) {
