@@ -6,9 +6,9 @@ use std::ops::Range;
 use gpui::{
     Action, App, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     Pixels, Point, ScrollHandle, SharedString, UTF16Selection, WeakEntity, Window, canvas, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
-use pleat_config::Shortcut;
+use pleat_config::{Shortcut, Token};
 use pleat_kernel::{Buffer, Selection};
 use pleat_plugins::PluginHost;
 
@@ -18,6 +18,7 @@ use super::{
     AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
     ShowPalette, Up,
 };
+use crate::theme::color;
 
 const WIDTH: Pixels = px(560.);
 const TOP: Pixels = px(48.);
@@ -249,10 +250,16 @@ impl Palette {
             .px(px(16.))
             .overflow_hidden()
             .border_b_1()
-            .border_color(rgb(0x00d0_d0d0))
+            .border_color(color(Token::Line, cx))
             .whitespace_nowrap()
             .child(SharedString::from(before.to_owned()))
-            .child(div().flex_none().w(px(2.)).h(px(18.)).bg(rgb(0x0020_2020)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(2.))
+                    .h(px(18.))
+                    .bg(color(Token::Accent, cx)),
+            )
             .child(SharedString::from(after.to_owned()))
             .child(
                 canvas(
@@ -268,6 +275,7 @@ impl Palette {
 
     /// The commands that match.
     fn list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let [selection, muted] = [Token::Selection, Token::Muted].map(|token| color(token, cx));
         let line = |(index, entry): (usize, &Entry)| {
             div()
                 .id(index)
@@ -276,7 +284,7 @@ impl Palette {
                 .gap(px(16.))
                 .px(px(16.))
                 .py(px(4.))
-                .when(index == self.selected, |line| line.bg(rgb(0x00dd_e6f0)))
+                .when(index == self.selected, |line| line.bg(selection))
                 .child(
                     div()
                         .flex_1()
@@ -288,13 +296,13 @@ impl Palette {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_color(rgb(0x0059_606a))
+                        .text_color(muted)
                         .child(entry.from.clone()),
                 )
                 .child(
                     div()
                         .flex_none()
-                        .text_color(rgb(0x0059_606a))
+                        .text_color(muted)
                         .child(entry.keys.clone()),
                 )
                 .on_click(cx.listener(move |palette, _, window, cx| palette.run(index, window, cx)))
@@ -327,9 +335,9 @@ impl Render for Palette {
             .max_w(WIDTH)
             .flex()
             .flex_col()
-            .bg(rgb(0x00ff_ffff))
+            .bg(color(Token::Surface, cx))
             .border_1()
-            .border_color(rgb(0x00d0_d0d0))
+            .border_color(color(Token::Line, cx))
             .rounded(px(8.))
             .shadow_lg()
             .text_size(px(13.))

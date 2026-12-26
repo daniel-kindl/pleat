@@ -4,13 +4,15 @@ use std::ops::Range;
 
 use gpui::{
     App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, LayoutId,
-    PaintQuad, Pixels, Point, ShapedLine, Style, TextRun, Window, fill, point, prelude::*, px,
-    relative, rgb, rgba, size,
+    PaintQuad, Pixels, Point, Rgba, ShapedLine, Style, TextRun, Window, fill, point, prelude::*,
+    px, relative, size,
 };
+use pleat_config::Token;
 use pleat_kernel::Selection;
 
 use super::Editor;
 use crate::caret::{LineGeometry, shaping_text};
+use crate::theme::color;
 
 /// The lines laid out in the last frame.
 pub struct Layout {
@@ -139,7 +141,7 @@ impl Element for TextElement {
                 bounds.left() - scroll_x + alignment(view_width, &geometry),
                 bounds.top() + line_height * line_to_f32(row) - offset_y,
             );
-            selection_quads.extend(selection_quads_for_line(
+            let selected = selection_on_line(
                 &geometry,
                 shaped.width,
                 &range,
@@ -147,7 +149,9 @@ impl Element for TextElement {
                 origin,
                 line_height,
                 font_size,
-            ));
+            );
+            let ground = color(Token::Selection, cx);
+            selection_quads.extend(selected.into_iter().map(|bounds| fill(bounds, ground)));
             if let Some(marked) = &editor.marked_range {
                 marked_quads.extend(marked_quads_for_line(
                     &geometry,
@@ -155,6 +159,7 @@ impl Element for TextElement {
                     marked,
                     origin,
                     line_height,
+                    color(Token::Text, cx),
                 ));
             }
             if caret_line == Some(line) {
@@ -164,7 +169,7 @@ impl Element for TextElement {
                         point(origin.x + x, origin.y),
                         size(caret_width, line_height),
                     ),
-                    rgb(0x0020_40c0),
+                    color(Token::Accent, cx),
                 ));
             }
             lines.push(LaidOutLine {
@@ -295,9 +300,9 @@ fn shape_line(
     (shaped, geometry)
 }
 
-/// The quads that show the part of `selection` on one line, whose text
+/// The boxes that show the part of `selection` on one line, whose text
 /// spans `range` and starts at `origin`.
-fn selection_quads_for_line(
+fn selection_on_line(
     geometry: &LineGeometry,
     width: Pixels,
     range: &Range<usize>,
@@ -305,7 +310,7 @@ fn selection_quads_for_line(
     origin: Point<Pixels>,
     line_height: Pixels,
     font_size: Pixels,
-) -> Vec<PaintQuad> {
+) -> Vec<Bounds<Pixels>> {
     let start = selection.start().max(range.start);
     let end = selection.end().min(range.end);
     if selection.is_empty() || start > end || selection.start() > range.end {
@@ -325,12 +330,9 @@ fn selection_quads_for_line(
     pieces
         .into_iter()
         .map(|piece| {
-            fill(
-                Bounds::from_corners(
-                    point(origin.x + piece.start, origin.y),
-                    point(origin.x + piece.end, origin.y + line_height),
-                ),
-                rgba(0x3366_ff40),
+            Bounds::from_corners(
+                point(origin.x + piece.start, origin.y),
+                point(origin.x + piece.end, origin.y + line_height),
             )
         })
         .collect()
@@ -344,6 +346,7 @@ fn marked_quads_for_line(
     marked: &Range<usize>,
     origin: Point<Pixels>,
     line_height: Pixels,
+    line_color: Rgba,
 ) -> Vec<PaintQuad> {
     let start = marked.start.max(range.start);
     let end = marked.end.min(range.end);
@@ -366,7 +369,7 @@ fn marked_quads_for_line(
                         origin.y + line_height - thickness * 2.,
                     ),
                 ),
-                rgb(0x0020_2020),
+                line_color,
             )
         })
         .collect()

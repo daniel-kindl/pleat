@@ -17,6 +17,7 @@ mod launch;
 mod save_target;
 mod smoke;
 mod startup;
+mod theme;
 
 use std::cell::RefCell;
 use std::ffi::OsString;

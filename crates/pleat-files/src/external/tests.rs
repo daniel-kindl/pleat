@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use super::{Change, FileWatch, Known, Stamp, canonical, change, folded_units, holds, opens};
+use super::{
+    Change, FileWatch, Known, Stamp, canonical, change, folded_units, holds, opens, read_at_most,
+};
 
 /// A new, empty folder for one test, never reused.
 fn folder(name: &str) -> io::Result<PathBuf> {
@@ -216,6 +218,16 @@ fn a_save_returns_the_stamp_the_file_then_has() -> io::Result<()> {
         );
     }
     fs::remove_dir_all(root)
+}
+
+#[test]
+fn a_file_with_more_bytes_than_allowed_is_not_read() -> io::Result<()> {
+    let file = folder("at-most")?.join("a.toml");
+    fs::write(&file, "12345")?;
+    assert_eq!(read_at_most(&file, 5)?.0, b"12345");
+    let error = read_at_most(&file, 4).err().map(|error| error.to_string());
+    assert_eq!(error.as_deref(), Some("it has more than 4 bytes"));
+    Ok(())
 }
 
 #[test]

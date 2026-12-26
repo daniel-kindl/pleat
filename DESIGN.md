@@ -1,0 +1,63 @@
+---
+colors:
+  dark:
+    background: "#15171a"
+    surface: "#1d2024"
+    selection: "#33383f"
+    line: "#363b42"
+    text: "#d9dce1"
+    muted: "#9ba1ab"
+    accent: "#e0a458"
+    on-accent: "#15171a"
+    warning: "#e0a458"
+    syntax-type: "#8fb8de"
+    syntax-string: "#a3c08a"
+  light:
+    background: "#ffffff"
+    surface: "#f3f4f5"
+    selection: "#e2e5e8"
+    line: "#cfd3d8"
+    text: "#1f2328"
+    muted: "#59606a"
+    accent: "#8a5200"
+    on-accent: "#ffffff"
+    warning: "#8a5200"
+    syntax-type: "#1c5a91"
+    syntax-string: "#3f6620"
+type:
+  interface: "13px/20px"
+  status-line: "12px"
+  text: "13px/22px"
+radius:
+  control: "4px"
+  palette: "8px"
+size:
+  tab-bar: "36px"
+  status-line: "28px"
+  document-list: "224px"
+---
+
+# Design of Pleat
+
+The look of the shell. The colors are the ones of the themes `pleat-dark` and `pleat-light`. All spacing is a multiple of 4 px; a hairline is 1 px.
+
+## Shell
+
+- **Tabs** at the top of each pane. The active one has the background of the text and an accent line at its top; in a pane without focus it has neither the line nor the text color. A dot in the accent color marks a document with unsaved edits. Tabs that do not fit go behind a button with their number.
+- **Document list**: a panel on the left with all documents of the window, for a window with many. It collapses completely. Its button is the first thing of the panel, and the first thing of the first tab bar while the panel is collapsed.
+- **Status line** at the bottom: the path on the left; caret, encoding, line ending and language on the right.
+- **Palette**: a centered box near the top, over the text.
+- **Banners** for a conflict or a failed save: between the tabs and the text of their document, with a warning line at the left edge. Nothing else moves over the text.
+- **Dialogs** only where Pleat needs an answer before it goes on, such as closing a document with unsaved edits.
+
+## Contrast
+
+Text has at least 4.5:1 on its background, in both themes. A focused control has a 2 px outline in the accent color.
+
+## Decision log
+
+- 2026-12-26, approved: direction A, tabs and a status line, with its amber accent.
+- 2026-12-26, approved: the document list of direction B as a collapsible panel on the left, next to the tabs of A.
+- 2026-12-26, proposed: the document list is collapsed at the first start, `Ctrl+B` toggles it, and Pleat remembers its state.
+- 2026-12-26, rejected: B alone, a document list without tabs, in teal.
+- 2026-12-26, rejected: C, one line for each pane and no tabs, in coral.

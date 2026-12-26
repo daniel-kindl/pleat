@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
-use gpui::App;
+use gpui::{App, Task};
 use pleat_files::external::FileWatch;
 
 /// The files are read once nothing has happened to them for this long: a save
@@ -150,7 +150,7 @@ impl Followed {
 }
 
 /// Calls `look` on a background thread now and after each change of a file in
-/// `paths`, and `tell` with what it found, as long as the app runs. All of them
+/// `paths`, and `tell` with what it found, as long as the task lives. All of them
 /// are in the folder `root`, at any depth; a change of `root` itself is not seen.
 pub fn follow<T: Send + 'static>(
     paths: Vec<PathBuf>,
@@ -158,7 +158,7 @@ pub fn follow<T: Send + 'static>(
     look: impl Fn() -> T + Send + Sync + 'static,
     tell: impl Fn(T, &mut App) + 'static,
     cx: &App,
-) {
+) -> Task<()> {
     let (mut followed, hints) = Followed::new(paths, root);
     let look = Arc::new(look);
     cx.spawn(async move |cx| {
@@ -184,7 +184,6 @@ pub fn follow<T: Send + 'static>(
             cx.update(|cx| tell(found, cx));
         }
     })
-    .detach();
 }
 
 #[cfg(test)]

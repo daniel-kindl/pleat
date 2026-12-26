@@ -30,14 +30,16 @@ use std::path::{Path, PathBuf};
 use gpui::{
     App, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    SharedString, Size, Subscription, Window, actions, div, prelude::*, px, rgb,
+    SharedString, Size, Subscription, Window, actions, div, prelude::*, px,
 };
+use pleat_config::Token;
 use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
 use pleat_plugins::PluginHost;
 
 use crate::config::Config;
 use crate::save_target::SaveTarget;
+use crate::theme::color;
 use autosave::AutosaveState;
 use document::{format_name, read_only_warning};
 use external::External;
@@ -644,8 +646,8 @@ impl Render for Editor {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(0x00ff_ffff))
-            .text_color(rgb(0x0020_2020))
+            .bg(color(Token::Background, cx))
+            .text_color(color(Token::Text, cx))
             .text_size(px(15.))
             .line_height(px(21.))
             .on_action(cx.listener(Self::press))
@@ -661,7 +663,7 @@ impl Render for Editor {
             .child(
                 div()
                     .px(px(8.))
-                    .bg(rgb(0x00ee_eeee))
+                    .bg(color(Token::Surface, cx))
                     .text_size(px(13.))
                     .child(self.status_line(cx)),
             )
@@ -737,6 +739,7 @@ impl Editor {
             self.recovery_notice(),
             Plugins::now(cx).notice(),
             Config::notice(cx),
+            crate::theme::notice(cx),
             self.plugin_notice.clone(),
             self.shortcuts.notice.clone(),
             plugin_folder::notice(cx),

@@ -497,7 +497,7 @@ For each slice: tests first; a smoke case for what the user sees, run on Xvfb an
 
 Answers of the owner (2026-12-26):
 
-1. **The look of the shell** (tabs, panes, palette, banners, the two themes): two or three directions as mockups before 12e, from which the owner selects one. It is then recorded in `DESIGN.md`.
+1. **The look of the shell** (tabs, panes, palette, banners, the two themes): tabs and a status line, with a document list on the left that collapses. [DESIGN.md](../DESIGN.md) records it.
 2. **Names and form of the configuration**: as in the tables of 12a and 12b. No Pleat is released, so a name can still change until then.
 3. **Command-line flags** (R-026): one for all, `--set <key>=<value>`, which can be given several times.
 4. **Storage for plugins**, an addition to the plugin API, so that a WASM provider keeps its workspaces: a proposal as for 0.2, after 12c and before 13.
@@ -509,7 +509,7 @@ Answers of the owner (2026-12-26):
 | 12c | Save a configuration file and see it apply within 1 s; a broken file keeps the last good state; a revoked grant holds from the next call; what needs a restart says so; a plugin reads its settings from `config/plugins/<id>.toml` (AC-026, AC-027 but for theme and shortcut) | 12b |
 | 12d | Run each command of Pleat and of plugins, also text transforms, from the palette and by a shortcut, with the precedence of R-030 (AC-030) | 12c |
 | 12e | Use `pleat-dark`, `pleat-light`, a theme in TOML or one of a plugin, and change it live, also in panels (AC-031, themes of AC-004, AC-017) | 12c, question 1 |
-| 12f | Open several documents as tabs of one window | 12d, 12e |
+| 12f | Open several documents as tabs of one window, and see them all in the document list on the left, which collapses | 12d, 12e |
 | 12g | Split a window into panes | 12f |
 | 12h | Answer conflicts, failed saves, recovery and safe mode in banners and dialogs, and enable a plugin that Pleat disabled (AC-022, the rest of AC-004) | 12f |
 | 12i | Close Pleat and find windows, tabs, panes, caret and scroll position again; only visible documents load (AC-029) | 12g |
@@ -583,6 +583,26 @@ A plugin proposes a shortcut when it registers its command, so the proposal of a
 Not in 12d: contexts that need the panes, dialogs or tabs of later slices (each adds its own); a window for the shortcuts, so a tie is reported in the status line; sequences of several keys.
 
 Verification: tests of `pleat-config`, `pleat-plugins` and `pleat`; smoke cases that change the file while Pleat runs.
+Needs OK: none.
+
+#### 12e. Themes (R-004, R-031)
+Depends on: 12c, `DESIGN.md`
+
+- **12e1: the colors of the window.** `ui.theme` in `pleat.toml` is `"pleat-dark"`, the default, `"pleat-light"`, or the name of a file `themes/<name>.toml`. Tests first: a fresh start is dark; each token of both themes has the color of `DESIGN.md`, and each text has at least 4.5:1 on each ground that it is drawn on (AC-004); a saved `ui.theme`, and a saved theme file, apply within 1 s in every window, and no text is lost (the theme of AC-027); a theme without a token has the one of Pleat's theme of the same `appearance`; a broken file gives its line and the reason, and the colors before it hold; a theme that is not there is named, and the colors before it hold too, or `pleat-dark` at the start. Work: the tokens in `pleat-config`, the reader of a theme file, and every color of the window from them, with none left in the code.
+- **12e2: plugins and themes.** Tests first: a node of a panel has the color of the token that its style names, and a changed theme restyles an open panel without a call of its plugin (AC-017, AC-031); a token with the namespace of a plugin works, and a theme file can set it; `ui.theme` can name the theme of a plugin that runs, and `pleat-dark` holds until it does and after it stops. Work: the themes of the host (11b4) in the window.
+
+Form of a theme file:
+
+```toml
+appearance = "dark"
+
+[tokens]
+accent = "#e0a458"
+"example.lines.count" = "#8fb8de"
+```
+
+Not in 12e: the theme of the system, which the spec does not ask for; a window that lists the themes; the sizes and spaces of `DESIGN.md`, which come with the tabs (12f).
+Verification: tests of `pleat-config` and `pleat`; smoke cases that change the theme and its file while Pleat runs; screenshots of both themes.
 Needs OK: none.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
