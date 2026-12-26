@@ -197,4 +197,24 @@ mod tests {
         let error = read("other", "null").err().map(|error| error.status());
         assert_eq!(error, Some(Status::Unsupported));
     }
+
+    #[test]
+    fn a_render_request_for_a_view_names_its_renderer() {
+        let read = |mode: &str| {
+            let json = format!(
+                r#"{{"surface":"0000000100000005","reason":"open","width":3,"height":4,"document":"00000000000000ff","revision":7,"renderer":"example.md.view","mode":"{mode}","language":"markdown"}}"#
+            );
+            Render::read(json.as_bytes()).map(|render| render.view)
+        };
+        for (name, mode) in [("preview", Mode::Preview), ("split", Mode::Split)] {
+            let view = RenderView {
+                renderer: "example.md.view".to_owned(),
+                mode,
+                language: "markdown".to_owned(),
+            };
+            assert_eq!(read(name), Ok(Some(view)));
+        }
+        let error = read("source").err().map(|error| error.status());
+        assert_eq!(error, Some(Status::Unsupported));
+    }
 }
