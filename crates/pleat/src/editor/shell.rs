@@ -16,8 +16,8 @@ use std::rc::Rc;
 pub use document_list::width as list_width;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    PathPromptOptions, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
-    prelude::*, px, relative,
+    MouseDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, Stateful, Subscription,
+    Window, div, prelude::*, px, relative,
 };
 pub use label::{Label, folders};
 pub use layout::Layout;
@@ -70,7 +70,7 @@ pub struct Shell {
 struct Tab {
     editor: Entity<Editor>,
     label: Label,
-    _hooks: [Subscription; 2],
+    _follow: Subscription,
 }
 
 /// Where the last frame drew what the smoke driver clicks.
@@ -168,18 +168,10 @@ impl Shell {
         let follow = cx.observe_in(&editor, window, |shell, editor, window, cx| {
             shell.follow(editor.entity_id(), window, cx);
         });
-        // A click into the text of another pane.
-        let focus = editor.focus_handle(cx);
-        let document = editor.entity_id();
-        let focused = cx.on_focus(&focus, window, move |shell, window, cx| {
-            if shell.editor().entity_id() != document {
-                shell.show_document(document, window, cx);
-            }
-        });
         let tab = Tab {
             label: Label::of(editor.read(cx)),
             editor,
-            _hooks: [follow, focused],
+            _follow: follow,
         };
         let index = self.layout.insert();
         self.tabs.insert(index, tab);
@@ -607,6 +599,15 @@ impl Shell {
             let line = if pane > 0 { px(1.) } else { px(0.) };
             let bar = self.tab_bar(pane, width - line, folders, cx);
             let editor = self.tabs[self.layout.shown(pane)].editor.clone();
+            let document = editor.entity_id();
+            // Not the focus event: GPUI sends none in a window that is not
+            // active, and else a frame late.
+            let press = cx.listener(move |shell, _: &MouseDownEvent, window, cx| {
+                if shell.editor().entity_id() != document {
+                    shell.show_document(document, window, cx);
+                }
+            });
+            let text = div().flex_1().min_h_0().child(editor);
             div()
                 .flex_1()
                 .min_w_0()
@@ -616,7 +617,7 @@ impl Shell {
                 .border_l(line)
                 .border_color(color(Token::Line, cx))
                 .child(bar)
-                .child(div().flex_1().min_h_0().child(editor))
+                .child(text.capture_any_mouse_down(press))
         });
         let panes: Vec<_> = panes.collect();
         div().flex_1().min_w_0().h_full().flex().children(panes)
