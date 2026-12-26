@@ -20,8 +20,10 @@ mod probe;
 mod quarantine;
 mod recovery;
 mod safe_mode;
+mod shell;
 mod shortcuts;
 mod text;
+mod window_tools;
 mod windows;
 
 use std::ops::Range;
@@ -35,7 +37,6 @@ use gpui::{
 use pleat_config::Token;
 use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
-use pleat_plugins::PluginHost;
 
 use crate::config::Config;
 use crate::save_target::SaveTarget;
@@ -44,15 +45,15 @@ use autosave::AutosaveState;
 use document::{format_name, read_only_warning};
 use external::External;
 use palette::Palette;
-use panel::Panel;
-use shortcuts::Shortcuts;
 use text::{Layout, TextElement, floor_to_line, line_to_f32};
+use window_tools::WindowTools;
 
 pub use commands::bind_keys;
 pub use document::{Document, load, read_file};
 pub use panel::PaintedText;
 pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
+pub use shell::Shell;
 pub use windows::window_showing;
 
 actions!(
@@ -151,16 +152,10 @@ pub struct Editor {
     /// driver.
     mouse_downs: u64,
     mouse_ups: u64,
-    /// The host with the installed plugins, once the window has read them. The
-    /// Wasmi engine is created only when a plugin starts (R-013).
-    plugins: Option<PluginHost>,
-    /// What was wrong when the host was made.
-    plugin_notice: Option<String>,
-    /// The panel of a plugin beside the text, while it is open.
-    panel: Option<Entity<Panel>>,
+    /// The plugins, the panel and the shortcuts of the window.
+    tools: Entity<WindowTools>,
     /// The list of all commands, while it is open.
     palette: Option<Entity<Palette>>,
-    shortcuts: Shortcuts,
     /// The content key of the last painted frame, and the first frame that
     /// showed it, as GPUI numbers frames: for the benchmark hooks.
     painted_content: ((u64, u64), u64),
@@ -196,6 +191,7 @@ impl Editor {
         document: Document,
         path: Option<PathBuf>,
         recovery: Recovery,
+        tools: Entity<WindowTools>,
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = Config::settings(cx);
@@ -221,11 +217,8 @@ impl Editor {
             painted_viewport: Size::default(),
             mouse_downs: 0,
             mouse_ups: 0,
-            plugins: None,
-            plugin_notice: None,
-            panel: None,
+            tools,
             palette: None,
-            shortcuts: Shortcuts::default(),
             painted_content: ((u64::MAX, u64::MAX), 0),
             recovery,
             subscriptions: Vec::new(),
@@ -239,11 +232,16 @@ impl Editor {
 
     /// A read-only view of `document`, the file at `path` as it is on disk,
     /// for Compare. It has no recovery and no watch.
-    fn comparison(document: Document, path: PathBuf, cx: &mut Context<Self>) -> Self {
+    fn comparison(
+        document: Document,
+        path: PathBuf,
+        tools: Entity<WindowTools>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             comparison: true,
             status: "Read-only: the file as it is on disk now".into(),
-            ..Self::new(document, Some(path), Recovery::none(), cx)
+            ..Self::new(document, Some(path), Recovery::none(), tools, cx)
         }
     }
 
@@ -270,14 +268,9 @@ impl Editor {
             editor.checkpoint_on_focus_loss(cx);
         });
         self.close_recovery_at_the_end(cx);
-        Self::stop_plugins_at_the_end(cx);
         self.watch_file(window, cx);
-        self.start_plugins(window, cx);
-        // The user may turn them on later.
-        let choice = cx.observe_global_in::<Plugins>(window, Self::start_plugins);
         let config = cx.observe_global_in::<Config>(window, Self::configure);
-        let plugins = cx.observe_global::<plugin_folder::Files>(|_, cx| cx.notify());
-        self.subscriptions = vec![blur, activation, focus_lost, choice, config, plugins];
+        self.subscriptions = vec![blur, activation, focus_lost, config];
     }
 
     /// Follows a changed configuration (R-027).
@@ -286,7 +279,13 @@ impl Editor {
         self.buffer.set_undo_budget(settings.undo_budget);
         self.external.set_reload(settings.reload);
         self.configure_autosave(&settings, window, cx);
-        self.configure_plugins(&settings, window, cx);
+        cx.notify();
+    }
+
+    /// The same for the tools of the window, which the window asks one of its
+    /// documents to do: a call of a plugin needs a text.
+    fn configure_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.configure_plugins(&Config::settings(cx), window, cx);
         self.sync_shortcuts(cx);
         cx.notify();
     }
@@ -659,7 +658,7 @@ impl Render for Editor {
                     .flex()
                     .flex_row()
                     .child(self.text_area(cx))
-                    .children(self.panel_element()),
+                    .children(self.panel_element(cx)),
             )
             .child(
                 div()
@@ -741,8 +740,8 @@ impl Editor {
             Plugins::now(cx).notice(),
             Config::notice(cx),
             crate::theme::notice(cx),
-            self.plugin_notice.clone(),
-            self.shortcuts.notice.clone(),
+            self.tools.read(cx).plugin_notice.clone(),
+            self.tools.read(cx).shortcuts.notice.clone(),
             plugin_folder::notice(cx),
         ]
         .into_iter()

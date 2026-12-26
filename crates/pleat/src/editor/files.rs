@@ -153,15 +153,16 @@ impl Editor {
         self.buffer.set_undo_budget(settings.undo_budget);
         // The new buffer starts at revision 0 again, so a plugin must not take
         // it for the old one.
-        if let Some(host) = &mut self.plugins {
-            host.close_document();
-        }
+        self.tools.update(cx, |tools, _| {
+            if let Some(host) = &mut tools.plugins {
+                host.close_document();
+            }
+        });
         self.sync_panel(window, cx);
         self.read_only = read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
         self.layout = None;
-        window.set_window_title(&self.title());
         self.text_changed(window, cx);
     }
 
@@ -296,7 +297,6 @@ impl Editor {
         self.cancel_autosave();
         self.in_step(window, cx);
         self.status = message.into();
-        window.set_window_title(&self.title());
         cx.notify();
     }
 

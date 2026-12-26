@@ -1,0 +1,60 @@
+//! What the documents of a window share (plan increment 12f1): its plugins and
+//! their panel, and its shortcuts.
+//!
+//! An editor borrows them for a call, and they never read an editor: GPUI
+//! refuses to read an entity while it is updated.
+
+use gpui::{App, Context, Entity};
+use pleat_plugins::PluginHost;
+
+use super::panel::Panel;
+use super::quarantine;
+use super::shortcuts::Shortcuts;
+
+/// See the module.
+#[derive(Default)]
+pub struct WindowTools {
+    /// The host with the installed plugins, once the window has read them. The
+    /// Wasmi engine is created only when a plugin starts (R-013).
+    pub(super) plugins: Option<PluginHost>,
+    /// What was wrong when the host was made.
+    pub(super) plugin_notice: Option<String>,
+    /// The panel of a plugin beside the text, while it is open.
+    pub(super) panel: Option<Entity<Panel>>,
+    pub(super) shortcuts: Shortcuts,
+}
+
+impl WindowTools {
+    /// Tells the plugins to stop when the window closes or the app quits.
+    /// The recovery sessions are closed from their own hooks, whatever a plugin
+    /// does. Fuel ends a WASM plugin that does not return.
+    pub fn new(cx: &Context<Self>) -> Self {
+        let window = cx.entity_id();
+        cx.on_release(move |tools, cx| {
+            tools.stop_plugins(cx);
+            crate::theme::offer(window, &[], cx);
+        })
+        .detach();
+        cx.on_app_quit(|tools, cx| {
+            tools.stop_plugins(cx);
+            std::future::ready(())
+        })
+        .detach();
+        Self::default()
+    }
+
+    fn stop_plugins(&mut self, cx: &App) {
+        let Some(mut host) = self.plugins.take() else {
+            return;
+        };
+        let known = host.diagnostics().len();
+        host.stop();
+        // No window is left to show them.
+        for diagnostic in &host.diagnostics()[known..] {
+            eprintln!("pleat: {diagnostic}");
+        }
+        if let Err(error) = quarantine::save(cx) {
+            eprintln!("pleat: {error}");
+        }
+    }
+}

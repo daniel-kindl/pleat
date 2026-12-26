@@ -501,10 +501,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.marked_range = None;
-        let (editor, entries) = (
-            cx.weak_entity(),
-            entries(self.plugins.as_ref(), &self.shortcuts),
-        );
+        let (editor, entries) = (cx.weak_entity(), self.palette_entries(cx));
         let palette: Entity<Palette> = cx.new(|cx| Palette::new(editor, entries, cx));
         window.focus(&palette.read(cx).focus.clone(), cx);
         self.palette = Some(palette);
@@ -524,11 +521,16 @@ impl Editor {
     /// Lists what the plugins have now: call it after each call of the host.
     pub(super) fn sync_palette(&self, cx: &mut Context<Self>) {
         if let Some(palette) = &self.palette {
-            let entries = entries(self.plugins.as_ref(), &self.shortcuts);
+            let entries = self.palette_entries(cx);
             palette.update(cx, |palette, cx| {
                 palette.refresh(entries, cx);
             });
         }
+    }
+
+    fn palette_entries(&self, cx: &App) -> Vec<Entry> {
+        let tools = self.tools.read(cx);
+        entries(tools.plugins.as_ref(), &tools.shortcuts)
     }
 
     /// The open palette, for the smoke driver.

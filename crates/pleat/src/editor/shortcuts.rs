@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui::{Action, Context, Global, KeyBinding, Window};
+use gpui::{Action, App, Context, Global, KeyBinding, Window};
 use pleat_config::{Settings, Shortcut};
 use pleat_plugins::PluginHost;
 
@@ -186,9 +186,9 @@ impl Global for Bound {}
 impl Editor {
     /// Follows the configuration, and what the plugins propose.
     pub(super) fn sync_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.shortcuts = Shortcuts::new(&Config::settings(cx), self.proposals());
+        let shortcuts = Shortcuts::new(&Config::settings(cx), self.proposals(cx));
         let bound = &mut cx.default_global::<Bound>().0;
-        let used = self.shortcuts.bindings.iter();
+        let used = shortcuts.bindings.iter();
         let used = used.map(|binding| &binding.shortcut);
         let new: Vec<_> = used.filter(|s| bound.insert((*s).clone())).collect();
         let new = new.into_iter().filter_map(|shortcut| {
@@ -199,6 +199,8 @@ impl Editor {
         });
         let new: Vec<_> = new.collect();
         cx.bind_keys(new);
+        self.tools
+            .update(cx, |tools, _| tools.shortcuts = shortcuts);
         self.sync_palette(cx);
         cx.notify();
     }
@@ -206,15 +208,16 @@ impl Editor {
     /// Follows the plugins after a call of their host, which can come with each
     /// key press.
     pub(super) fn sync_proposals(&mut self, cx: &mut Context<Self>) {
-        if self.proposals() == self.shortcuts.proposals {
+        if self.proposals(cx) == self.tools.read(cx).shortcuts.proposals {
             self.sync_palette(cx);
         } else {
             self.sync_shortcuts(cx);
         }
     }
 
-    fn proposals(&self) -> Vec<(String, String)> {
-        let commands = self.plugins.as_ref().map_or_default(PluginHost::commands);
+    fn proposals(&self, cx: &App) -> Vec<(String, String)> {
+        let host = self.tools.read(cx).plugins.as_ref();
+        let commands = host.map_or_default(PluginHost::commands);
         let proposals = commands.into_iter().filter_map(|command| {
             let shortcut = command.shortcut.as_ref()?;
             Some((command.id.clone(), shortcut.clone()))
@@ -229,7 +232,8 @@ impl Editor {
         } else {
             Place::Text
         };
-        let command = self.shortcuts.command(&press.0, place);
+        let shortcuts = &self.tools.read(cx).shortcuts;
+        let command = shortcuts.command(&press.0, place);
         match command.map(str::to_owned) {
             // Another binding of the key, such as one that moves the caret.
             None => cx.propagate(),
@@ -243,7 +247,7 @@ impl Editor {
             window.dispatch_action((command.action)(), cx);
             return;
         }
-        let host = self.plugins.as_ref();
+        let host = self.tools.read(cx).plugins.as_ref();
         let transforms = host.map_or_default(PluginHost::transforms);
         if transforms.iter().any(|transform| transform.id == id) {
             self.run_transform(id, window, cx);

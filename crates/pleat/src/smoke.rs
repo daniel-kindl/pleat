@@ -23,7 +23,7 @@ use gpui::{
 
 use pleat_plugins::Color;
 
-use crate::editor::{Editor, PaintedText};
+use crate::editor::{Editor, PaintedText, Shell};
 pub use script::Step;
 
 /// How long a smoke run may take before the watchdog ends the process.
@@ -471,12 +471,12 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) -> Result<(), String
 }
 
 /// The one window besides `window`, such as the Compare window.
-fn other_window(window: &Window, cx: &App) -> Result<WindowHandle<Editor>, String> {
+fn other_window(window: &Window, cx: &App) -> Result<WindowHandle<Shell>, String> {
     let others: Vec<_> = cx
         .windows()
         .into_iter()
         .filter(|&handle| handle != window.window_handle())
-        .filter_map(|handle| handle.downcast::<Editor>())
+        .filter_map(|handle| handle.downcast::<Shell>())
         .collect();
     match others.as_slice() {
         [other] => Ok(*other),
@@ -486,9 +486,10 @@ fn other_window(window: &Window, cx: &App) -> Result<WindowHandle<Editor>, Strin
 
 /// The editor of the one window besides `window`.
 fn other_editor<'a>(window: &Window, cx: &'a App) -> Result<&'a Editor, String> {
-    other_window(window, cx)?
+    let shell = other_window(window, cx)?
         .read(cx)
-        .map_err(|error| format!("cannot read the other window: {error:#}"))
+        .map_err(|error| format!("cannot read the other window: {error:#}"))?;
+    Ok(shell.editor().read(cx))
 }
 
 /// Waits for one real click on the text: a press and its release.
@@ -591,8 +592,8 @@ fn perform_window_step(
             let mut titles = vec![run.editor.read(cx).title()];
             // This window is being updated, so it cannot be read here.
             titles.extend(cx.windows().into_iter().filter_map(|handle| {
-                let editor = handle.downcast::<Editor>()?;
-                Some(editor.read(cx).ok()?.title())
+                let shell = handle.downcast::<Shell>()?.read(cx).ok()?;
+                Some(shell.editor().read(cx).title())
             }));
             if !titles.contains(expected) {
                 return Err(format!("the windows are {titles:?}"));
