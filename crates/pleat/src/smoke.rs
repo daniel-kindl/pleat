@@ -32,7 +32,7 @@ pub use script::Step;
 /// How long a smoke run may take before the watchdog ends the process.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How long a `wait-for-panel` step waits: longer than the decoder of an
+/// How long a `wait-for-panel` or `wait-for-view` step waits: longer than the decoder of an
 /// image may take.
 const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -90,7 +90,7 @@ struct Run {
     /// The editor's mouse press and release counts when a `wait-for-click`
     /// step started.
     clicks_before: RefCell<Option<(u64, u64)>>,
-    /// When a `wait` or `wait-for-panel` step ends, or the checkpoint count when a
+    /// When a `wait`, `wait-for-panel` or `wait-for-view` step ends, or the checkpoint count when a
     /// `wait-for-checkpoint` step started.
     waiting: RefCell<Option<Waiting>>,
     /// The slow renderer, since a `render` or `render-all` step.
@@ -359,7 +359,11 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             return perform_window_step(run, step, window, cx);
         }
         Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
-        Step::WaitForPanel(text) => return wait_for_panel(run, text, window, cx),
+        Step::WaitForPanel(_) => {
+            return wait_for(run, expect_panel(run, step, window, cx));
+        }
+        Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
+        Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
         Step::Render(_) | Step::RenderAll(_) | Step::WaitForRender => {
             return render(run, step, cx);
         }
@@ -456,17 +460,8 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         .ok_or("the text is not laid out yet")?;
     let width = window.viewport_size().width;
     match (step, editor.painted_panel(cx)) {
-        (Step::ExpectPanel(expected), Some(painted)) => {
-            let expected: Vec<_> = expected.split(" | ").collect();
-            let mut parts = painted.windows(expected.len());
-            let part = parts.find(|part| {
-                let mut both = part.iter().zip(&expected);
-                both.all(|(shown, expected)| is_shown(expected, &shown.text))
-            });
-            let Some(part) = part else {
-                let texts: Vec<_> = painted.iter().map(|shown| &shown.text).collect();
-                return Err(format!("the panel shows {texts:?}"));
-            };
+        (Step::ExpectPanel(expected) | Step::WaitForPanel(expected), Some(painted)) => {
+            let part = find_texts(expected, &painted)?;
             for PaintedText {
                 text: shown,
                 bounds,
@@ -482,11 +477,58 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
             }
             Ok(())
         }
-        (Step::ExpectPanel(_), None) => Err("there is no panel".to_owned()),
+        (Step::ExpectPanel(_) | Step::WaitForPanel(_), None) => Err("there is no panel".to_owned()),
         (_, Some(_)) => Err("there is a panel".to_owned()),
         // The text has the whole width but its margins.
         (_, None) if text.right() + px(8.) >= width => Ok(()),
         (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+    }
+}
+
+/// The texts that follow each other in `expected`, with ` | ` between them.
+fn find_texts<'a>(expected: &str, painted: &'a [PaintedText]) -> Result<&'a [PaintedText], String> {
+    let expected: Vec<_> = expected.split(" | ").collect();
+    let mut parts = painted.windows(expected.len());
+    let part = parts.find(|part| {
+        let mut both = part.iter().zip(&expected);
+        both.all(|(shown, expected)| is_shown(expected, &shown.text))
+    });
+    part.ok_or_else(|| {
+        let texts: Vec<_> = painted.iter().map(|shown| &shown.text).collect();
+        format!("it shows {texts:?}")
+    })
+}
+
+/// Checks what the last frame painted of the view of a renderer, or that the
+/// document has none.
+fn expect_view(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
+    let editor = run.editor(cx).read(cx);
+    let text = editor.text_bounds().ok_or("the text is not laid out yet")?;
+    let expected = match step {
+        Step::ExpectView(expected) | Step::WaitForView(expected) => expected,
+        _ if editor.painted_view(cx).is_none() => return Ok(()),
+        _ => return Err("there is a view".to_owned()),
+    };
+    let (mode, expected) = expected.split_once(' ').ok_or("no text")?;
+    let (place, painted) = editor.painted_view(cx).ok_or("there is no view")?;
+    let part = find_texts(expected, &painted)?;
+    let is_in_place = match mode {
+        "split" => {
+            let widths = text.size.width + px(16.) - place.size.width;
+            place.left() >= text.right() && widths.abs() <= px(2.)
+        }
+        "preview" => place.left() <= text.left() && place.right() >= text.right(),
+        _ => return Err(format!("no mode {mode:?}")),
+    };
+    if !is_in_place {
+        return Err(format!("the view is at {place:?}, the text at {text:?}"));
+    }
+    let is_inside = |bounds: Bounds<Pixels>| {
+        bounds.left() >= place.left() && bounds.right() <= place.right() + px(1.)
+    };
+    match part.iter().find(|shown| !is_inside(shown.bounds)) {
+        Some(shown) => Err(format!("{shown:?} is not in the view at {place:?}")),
+        None => Ok(()),
     }
 }
 
@@ -527,10 +569,10 @@ fn is_shown(expected: &str, shown: &str) -> bool {
     expected.0 == shown.0 && expected.1.abs_diff(shown.1) <= 1 && expected.2.abs_diff(shown.2) <= 1
 }
 
-/// The images of a panel come later than the panel (plan increment 11c3).
-fn wait_for_panel(run: &Run, text: &str, window: &Window, cx: &App) -> Result<Flow, String> {
-    let expected = Step::ExpectPanel(text.to_owned());
-    let result = expect_panel(run, &expected, window, cx);
+/// Runs the step again until its `result` is good. The images of a panel come
+/// later than the panel (plan increment 11c3), and the tree of a view later
+/// than the view.
+fn wait_for(run: &Run, result: Result<(), String>) -> Result<Flow, String> {
     let mut waiting = run.waiting.borrow_mut();
     let end = Waiting::Until(Instant::now() + PANEL_TIMEOUT);
     match (result, *waiting.get_or_insert(end)) {
@@ -538,7 +580,7 @@ fn wait_for_panel(run: &Run, text: &str, window: &Window, cx: &App) -> Result<Fl
             *waiting = None;
             Ok(Flow::Next)
         }
-        // It says what the panel shows, which the watchdog cannot.
+        // It says what is there, which the watchdog cannot.
         (Err(message), Waiting::Until(end)) if Instant::now() >= end => Err(message),
         (Err(_), _) => Ok(Flow::Again),
     }

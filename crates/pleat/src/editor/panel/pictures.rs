@@ -69,9 +69,21 @@ impl Pictures {
     }
 
     /// Begins to load the images of `nodes`, in the order they have there.
-    /// The ones of an older tree go.
-    pub fn of(nodes: &[Node], folders: &Folders, space: Space, cx: &mut Context<Panel>) -> Self {
-        let (shown, wanted) = begin(nodes, folders);
+    /// The ones of the tree before stay until they are loaded anew, so a view
+    /// does not flicker with each edit. The rest of them go.
+    pub fn follow(
+        &mut self,
+        nodes: &[Node],
+        folders: &Folders,
+        space: Space,
+        cx: &mut Context<Panel>,
+    ) {
+        let (mut shown, wanted) = begin(nodes, folders);
+        for (name, _) in &wanted {
+            if let Some(Shown::Picture(..)) = self.shown.get(name) {
+                shown.extend(self.shown.remove_entry(name));
+            }
+        }
         let loading = (!wanted.is_empty()).then(|| {
             cx.spawn(async move |panel, cx| {
                 let mut room = Room(MOST_BYTES);
@@ -97,7 +109,7 @@ impl Pictures {
                 }
             })
         });
-        Self { shown, loading }
+        *self = Self { shown, loading };
     }
 }
 

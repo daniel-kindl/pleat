@@ -27,6 +27,7 @@ mod shell;
 mod shortcuts;
 mod status;
 mod text;
+mod view;
 mod window_tools;
 mod windows;
 mod work;
@@ -36,9 +37,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
-    App, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    SharedString, Size, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, SharedString, Size, Subscription, Window, actions, div, prelude::*, px,
 };
 use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
@@ -51,6 +52,7 @@ use document::read_only_warning;
 use external::External;
 use palette::Palette;
 use text::{Layout, TextElement, floor_to_line, line_to_f32};
+use view::{DocumentView, TEXT_MARGIN};
 use window_tools::WindowTools;
 
 pub use commands::bind_keys;
@@ -106,6 +108,8 @@ actions!(
         Paste,
         ShowPalette,
         ShowPanel,
+        ShowPreview,
+        ShowSplitView,
         KeepPluginsOff,
         TurnPluginsOn,
         Close,
@@ -172,6 +176,8 @@ pub struct Editor {
     painted_content: ((u64, u64), u64),
     /// What the highlighters of plugins say about the text.
     colors: Colors,
+    /// What a renderer of a plugin shows, in place of the text or beside it.
+    view: Option<DocumentView>,
     /// Recovery checkpoints of the document, and the offer of what a crash
     /// left.
     recovery: Recovery,
@@ -225,6 +231,7 @@ impl Editor {
             palette: None,
             painted_content: ((u64::MAX, u64::MAX), 0),
             colors: Colors::default(),
+            view: None,
             recovery,
             subscriptions: Vec::new(),
             external: External::new(settings.reload),
@@ -657,31 +664,27 @@ impl Render for Editor {
             .on_children_prepainted(move |children, _, _| drawn.borrow_mut().note(children))
             .on_action(cx.listener(Self::press))
             .children(self.banner_elements(cx))
-            .child(self.text_area(cx))
+            .child(self.content(cx))
             .children(self.palette.clone())
     }
 }
 
 impl Editor {
-    /// The text with its keys and its mouse.
-    fn text_area(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px(px(8.))
-            .key_context("Editor")
-            .track_focus(&self.focus_handle)
-            .cursor(CursorStyle::IBeam)
-            .map(|element| Self::with_movements(element, cx))
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::newline))
+    /// The text, the view of a renderer, or both.
+    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.view_element(cx) {
+            Some(view) if self.has_preview() => self.preview_area(view, cx),
+            view => {
+                let content = div().flex_1().min_h_0().w_full().flex().flex_row();
+                let content = content.child(self.text_area(cx));
+                content.children(view).into_any_element()
+            }
+        }
+    }
+
+    /// Registers the commands that do not need the text in view on `element`.
+    fn with_commands(element: Div, cx: &mut Context<Self>) -> Div {
+        element
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::save))
@@ -694,13 +697,37 @@ impl Editor {
             .on_action(cx.listener(Self::reload_from_disk))
             .on_action(cx.listener(Self::overwrite))
             .on_action(cx.listener(Self::compare_with_disk))
+            .on_action(cx.listener(Self::show_palette))
+            .on_action(cx.listener(Self::show_panel))
+            .on_action(cx.listener(Self::show_preview))
+            .on_action(cx.listener(Self::show_split_view))
+            .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
+            .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
+    }
+
+    /// The text with its keys and its mouse.
+    fn text_area(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .px(px(TEXT_MARGIN))
+            .key_context("Editor")
+            .track_focus(&self.focus_handle)
+            .cursor(CursorStyle::IBeam)
+            .map(|element| Self::with_movements(element, cx))
+            .map(|element| Self::with_commands(element, cx))
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::left))
+            .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::show_palette))
-            .on_action(cx.listener(Self::show_panel))
-            .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))
-            .on_action(|_: &TurnPluginsOn, _, cx| safe_mode::choose(Plugins::On, cx))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))

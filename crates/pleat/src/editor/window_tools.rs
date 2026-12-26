@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use gpui::{App, Context, Entity, EntityId, EventEmitter};
 use pleat_kernel::Buffer;
-use pleat_plugins::{JobCall, PluginError, PluginHost};
+use pleat_plugins::{JobCall, PluginError, PluginHost, RenderReason, ViewId};
 
 use super::colors::Offer;
 use super::panel::Panel;
@@ -126,6 +126,34 @@ impl WindowTools {
         let call = host.start_highlight(highlighter, range, tag, is_open, buffer)?;
         Self::run(call, cx);
         Ok(tag)
+    }
+
+    /// Asks the renderer of the view `id` for a tree of `buffer`, the shown
+    /// document, on the pool. With `is_running` that cancels its last answer.
+    /// The window follows the [`JobEnded`].
+    pub(super) fn start_view(
+        &mut self,
+        id: ViewId,
+        reason: RenderReason,
+        size: (u32, u32),
+        is_running: bool,
+        buffer: &Buffer,
+        cx: &mut Context<Self>,
+    ) -> Result<(), PluginError> {
+        let host = self.plugins.as_mut().ok_or(PluginError::Busy)?;
+        if is_running {
+            host.cancel_render(id);
+        }
+        let call = host.start_view(id, reason, size, buffer)?;
+        Self::run(call, cx);
+        Ok(())
+    }
+
+    /// Closes the view `id` of the host number `host`, if that is still there.
+    pub(super) fn close_view(&mut self, host: u64, id: ViewId) {
+        if let Some(plugins) = self.plugins.as_mut().filter(|_| host == self.dropped_hosts) {
+            plugins.close_view(id);
+        }
     }
 
     /// What the plugins have for the languages now.

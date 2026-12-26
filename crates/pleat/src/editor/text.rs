@@ -240,19 +240,11 @@ impl Element for TextElement {
             Some(painted)
         });
         let scroll_x = prepainted.scroll_x;
-        let viewport = window.viewport_size();
-        // This paint ends up in the window's next frame.
-        let frame = window.frames_drawn() + 1;
         self.editor.update(cx, |editor, cx| {
-            let key = editor.content_key();
-            if editor.painted_content.0 != key {
-                editor.painted_content = (key, frame);
-            }
-            editor.painted_viewport = viewport;
+            editor.note_frame(window);
             editor.layout = Some(layout);
             editor.scroll_x = scroll_x;
             editor.follow_caret_x = false;
-            editor.paint_count += 1;
             editor.complete_colors(window, cx);
         });
     }

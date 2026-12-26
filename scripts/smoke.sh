@@ -1272,6 +1272,16 @@ for name in colors colors-large; do
   plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.pic" "$work/$name-expected.pic" "$here/../tests/smoke/$name.script"
 done
 
+# The preview and the split view of a renderer (plan increment 12l, R-016).
+{
+  printf 'one\ntwo\n'
+  awk 'BEGIN { for (i = 0; i < 100; i++) print "line" }'
+  printf 'the end\n'
+} >"$work/views.pic"
+cp "$work/views.pic" "$work/views-expected.pic"
+printf 'other\n' >"$work/views-other.pic"
+plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case views "$work/views.pic" "$work/views-expected.pic" "$here/../tests/smoke/views.script"
+
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).
 awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-limit.txt"

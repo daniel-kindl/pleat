@@ -16,6 +16,11 @@
 //! - `expect-color <token> <color>`: this token of the theme has this color.
 //! - `expect-panel-color <color> <text>`: the last frame painted this text of a
 //!   panel in this color.
+//! - `expect-view <mode> <texts>`, `wait-for-view <mode> <texts>`: the document
+//!   has the view of a renderer, in the mode `split` or `preview`, and the last
+//!   frame painted these texts of it one after the other, with ` | ` between
+//!   them. In `split` it is beside the text.
+//! - `expect-no-view`: it has no view.
 //! - `render <ms>`: from now on a renderer that takes this long renders the
 //!   document, and begins again with each edit (AC-036).
 //! - `render-all <ms>`: the same, but an edit cancels none of its jobs.
@@ -198,6 +203,9 @@ pub enum Step {
     ExpectWindow(String),
     ExpectPanel(String),
     WaitForPanel(String),
+    ExpectView(String),
+    WaitForView(String),
+    ExpectNoView,
     ExpectNoPanel,
     WaitForOtherFrame,
     ExpectOtherStart(String),
@@ -277,6 +285,9 @@ impl fmt::Display for Step {
             Self::ExpectWindow(title) => write!(formatter, "expect-window {title}"),
             Self::ExpectPanel(text) => write!(formatter, "expect-panel {text}"),
             Self::WaitForPanel(text) => write!(formatter, "wait-for-panel {text}"),
+            Self::ExpectView(text) => write!(formatter, "expect-view {text}"),
+            Self::WaitForView(text) => write!(formatter, "wait-for-view {text}"),
+            Self::ExpectNoView => write!(formatter, "expect-no-view"),
             Self::ExpectNoPanel => write!(formatter, "expect-no-panel"),
             Self::WaitForOtherFrame => write!(formatter, "wait-for-other-frame"),
             Self::ExpectOtherStart(text) => write!(formatter, "expect-other-start {text}"),
@@ -451,6 +462,8 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "expect-window" => Step::ExpectWindow,
         "expect-panel" => Step::ExpectPanel,
         "wait-for-panel" => Step::WaitForPanel,
+        "expect-view" => Step::ExpectView,
+        "wait-for-view" => Step::WaitForView,
         "expect-other-start" => Step::ExpectOtherStart,
         "wait-for-other-status" => Step::WaitForOtherStatus,
         "type-other" => Step::TypeOther,
@@ -493,6 +506,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "expect-modified" => Step::ExpectModified,
         "wait-for-checkpoint" => Step::WaitForCheckpoint,
         "expect-no-panel" => Step::ExpectNoPanel,
+        "expect-no-view" => Step::ExpectNoView,
         "expect-no-palette" => Step::ExpectNoPalette,
         "wait-for-other-frame" => Step::WaitForOtherFrame,
         "blur" => Step::Blur,
@@ -526,7 +540,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -585,6 +599,9 @@ mod tests {
                 Step::ExpectPanel("Line breaks".to_owned()),
                 Step::WaitForPanel("a.png 2x1".to_owned()),
                 Step::ExpectNoPanel,
+                Step::ExpectView("split a | b".to_owned()),
+                Step::WaitForView("preview a".to_owned()),
+                Step::ExpectNoView,
                 Step::WaitForOtherFrame,
                 Step::ExpectOtherStart("on disk".to_owned()),
                 Step::WaitForOtherStatus("Read-only".to_owned()),

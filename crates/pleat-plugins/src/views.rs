@@ -127,9 +127,10 @@ impl PluginHost {
             view.mode = mode;
             return Ok(id);
         }
-        let id = new.id;
+        let new_id = new.id;
         *view = new;
-        Ok(id)
+        self.cancel_render(id);
+        Ok(new_id)
     }
 
     /// Closes a view, if it is open. Its handle becomes stale, and its render

@@ -199,7 +199,10 @@ impl Shell {
         }
         for pane in 0..self.layout.panes() {
             let editor = &self.tabs[self.layout.shown(pane)].editor;
-            editor.update(cx, |editor, cx| editor.complete_colors(window, cx));
+            editor.update(cx, |editor, cx| {
+                editor.complete_colors(window, cx);
+                editor.complete_view(window, cx);
+            });
         }
     }
 
