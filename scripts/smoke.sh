@@ -756,6 +756,44 @@ config=$'[files]\nreload = "prompt"\nautosav = true\n' run_case config-unknown "
 printf 'original text\n' >"$work/config-broken.txt"
 printf 'Xtheirs\n' >"$work/config-broken-expected.txt"
 config=$'[files]\nreload = "prompt"\nautosave = 1\n' run_case config-broken "$work/config-broken.txt" "$work/config-broken-expected.txt" "$here/../tests/smoke/config-broken.script"
+# A saved file applies while Pleat runs. Usage, with $settings of run_case:
+# save_settings <text>. The file is replaced, as most editors do.
+save_settings() {
+  printf '%s\n' "$1" >"$settings.before"
+  cp "$settings.before" "$settings.new"
+  mv "$settings.new" "$settings"
+}
+printf 'original\n' >"$work/config-reload.txt"
+printf 'last\n' >"$work/config-reload-expected.txt"
+change_settings() {
+  wait_for_signal "$1" 'prompt and autosave'
+  save_settings $'[files]\nautosave = true\nautosave_delay = 1\nreload = "prompt"'
+  wait_for_signal "$1" broken
+  save_settings $'[files]\nautosave = 1'
+  wait_for_signal "$1" gone
+  rm "$settings"
+  wait_for_signal "$1" good
+  save_settings ''
+  wait_for_signal "$1" cap
+  save_settings 'recovery.cap = 1'
+}
+table=no launches=change_settings run_case config-reload "$work/config-reload.txt" "$work/config-reload-expected.txt" "$here/../tests/smoke/config-reload.script"
+printf 'abc\n' >"$work/plugin-revoked.txt"
+cp "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt"
+change_plugin() {
+  local good revoked
+  good=$(<"$settings")
+  revoked=${good/\"document.edit\", /}
+  wait_for_signal "$1" revoked
+  save_settings "$revoked"
+  wait_for_signal "$1" granted
+  save_settings "$good"
+  wait_for_signal "$1" disabled
+  save_settings "${good/lazy/disabled}"
+  wait_for_signal "$1" enabled
+  save_settings "$good"
+}
+launches=change_plugin run_case plugin-revoked "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt" "$here/../tests/smoke/plugin-revoked.script"
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
   status=0

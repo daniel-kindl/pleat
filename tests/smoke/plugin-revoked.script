@@ -1,0 +1,31 @@
+# What pleat.toml says of a plugin while Pleat runs (plan increment 12c1,
+# R-027): a revoked grant holds from the next call, a disabled plugin is gone at
+# once, and it is back only after a restart. The text stays.
+
+key shift-end
+key f5
+expect-start ABC
+key ctrl-z
+expect-start abc
+signal revoked
+wait 1000
+key f5
+expect-status configuration does not grant `document.edit`
+expect-start abc
+signal granted
+wait 1000
+key f5
+expect-start ABC
+signal disabled
+wait 1000
+expect-status-not Restart
+key ctrl-z
+key f5
+expect-status The sample plugin failed: no plugin has registered the command
+expect-start abc
+signal enabled
+wait 1000
+expect-status Restart Pleat to apply: plugins."example.upper"
+key f5
+expect-start abc
+close

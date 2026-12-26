@@ -495,12 +495,12 @@ Until now, the prototype takes its settings and its one plugin from environment 
 
 For each slice: tests first; a smoke case for what the user sees, run on Xvfb and Weston before the pull request leaves draft; the size and instruction gates; the configuration reference for each new key.
 
-Questions for the owner, with the recommended answer:
+Answers of the owner (2026-12-26):
 
-1. **The look of the shell**, before 12e: tabs, panes, palette, banners and the two themes. Recommended: two or three directions as mockups, from which the owner selects one. It is then recorded in `DESIGN.md`.
-2. **Names and form of the configuration**, before a release: the table in 12a. Recommended: as there. No Pleat is released, so a name can change until then.
-3. **Command-line flags** (R-026): one flag for each setting, or one for all. Recommended: `--set <key>=<value>`, which can be given several times.
-4. **Storage for plugins**, before 13: an addition to the plugin API, so that a WASM provider keeps its workspaces. Recommended: a proposal as for 0.2, after 12c.
+1. **The look of the shell** (tabs, panes, palette, banners, the two themes): two or three directions as mockups before 12e, from which the owner selects one. It is then recorded in `DESIGN.md`.
+2. **Names and form of the configuration**: as in the tables of 12a and 12b. No Pleat is released, so a name can still change until then.
+3. **Command-line flags** (R-026): one for all, `--set <key>=<value>`, which can be given several times.
+4. **Storage for plugins**, an addition to the plugin API, so that a WASM provider keeps its workspaces: a proposal as for 0.2, after 12c and before 13.
 
 | Slice | What someone can do after it | Depends on |
 | --- | --- | --- |
@@ -560,6 +560,17 @@ Keys:
 
 Not in 12b: a change while Pleat runs, and the settings of a plugin (12c); a window that lists the plugins.
 Verification: `cargo test -p pleat-config`; the plugin cases of the smoke suite, with new ones for two plugins, an eager one, a disabled one, one without a table, and two without a good signature under `signed` (the good one is in the tests of `pleat-plugins`); `scripts/check-guide.sh`.
+Needs OK: none.
+
+#### 12c. A saved configuration applies at once (R-026, R-027)
+Depends on: 12b
+Three parts, each with its own pull request:
+
+- **12c1: `pleat.toml` while Pleat runs.** Tests first: a saved change of autosave, its delay, the reload prompt, the undo budget or a grant applies within 1 s in every window, and no text is lost. A broken or missing file changes nothing, and the window says so until the file is good again. A revoked grant holds from the next call. A plugin that is disabled, or whose table goes, loses its commands and panel at once. What needs a restart is named in the window and does not apply before, also not in a new window: the recovery cap, the trust policy and its publishers, a plugin that is new or enabled again, and the mode, digest, native trust and limits of one. The flags of the start go on winning over the file. Work: `Settings::reloaded` in `pleat-config` gives the settings that hold and the ones that wait; the app watches the file and tells the windows.
+- **12c2: a replaced plugin file.** The window asks for a restart when a file of a loaded plugin changes, and nothing unloads (the rest of AC-027 but for theme and shortcut).
+- **12c3: the settings of a plugin** from `config/plugins/<id>.toml`, through `settings_get` of the ABI (the rest of AC-026).
+
+Verification: tests of `pleat-config`, `pleat-plugins` and `pleat`; smoke cases that change the file while Pleat runs.
 Needs OK: none.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
