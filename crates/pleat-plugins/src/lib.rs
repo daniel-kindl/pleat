@@ -88,7 +88,7 @@ pub use diagnostics::{Diagnostic, PluginError, Problem};
 pub use file_types::FilePattern;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
-pub use jobs::JobCall;
+pub use jobs::{Highlighted, JobCall};
 pub use limits::{Limit, Limits};
 pub use manifest::{
     Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,

@@ -133,7 +133,9 @@ impl Call {
 
     /// Refuses what needs the host, which is not there in a job.
     fn check_no_job(&self) -> Answer<()> {
-        self.job.as_ref().map_or(Ok(()), |_| Err(not_in_a_job()))
+        self.cancelled
+            .as_ref()
+            .map_or(Ok(()), |_| Err(not_in_a_job()))
     }
 
     pub(super) fn job_spawn(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -173,7 +175,7 @@ impl Call {
         let mut fields = Fields::new("the input of `job_cancel`", object);
         let handle = json_handle(&fields.string("job")?)?;
         fields.end()?;
-        if self.job.as_ref().is_some_and(|(own, _)| *own == handle) {
+        if self.job == Some(handle) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
                 "a job cannot cancel itself: it returns".to_owned(),

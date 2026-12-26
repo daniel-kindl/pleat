@@ -1,4 +1,5 @@
-//! Background jobs of plugins (R-019, R-036; `docs/abi/v1.md`, section 11.7).
+//! Calls of plugins beside the user: background jobs (R-019, R-036;
+//! `docs/abi/v1.md`, section 11.7) and highlighters.
 //!
 //! The host queues what plugins spawn. [`PluginHost::start_job`] gives the
 //! next call to the caller, which runs it on another thread, and
@@ -8,6 +9,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
 use crate::runtime::{Function, Program, Stop};
-use crate::{Active, Kind, Plugin, PluginError, PluginHost, Problem, RenderReason};
+use crate::{Active, Highlights, Kind, Plugin, PluginError, PluginHost, Problem, RenderReason};
 
 /// The most jobs of one plugin that wait.
 pub const MAX_JOBS: usize = 100;
@@ -41,18 +43,48 @@ pub struct Jobs {
     due: VecDeque<(usize, String, Vec<u8>)>,
     /// How many documents have closed.
     closed: u64,
+    /// The answers of highlighters that nobody has taken yet.
+    highlighted: Vec<Highlighted>,
 }
 
 struct Running {
     plugin: usize,
-    job: StagedJob,
+    work: Work,
     /// [`Jobs::closed`] when it began.
     closed: u64,
     slot: Arc<Slot>,
 }
 
-/// Where the call of a job is handed over.
+/// What a call beside the user is for.
+enum Work {
+    Job(StagedJob),
+    Highlight(Asked),
+}
+
+/// What a highlighter was asked.
+struct Asked {
+    highlighter: String,
+    tag: u64,
+    /// The revision of the buffer.
+    revision: u64,
+    /// Whether the text is the one of the open document.
+    is_open: bool,
+}
+
+/// What a highlighter that ran beside the user answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlighted {
+    /// What [`PluginHost::start_highlight`] was given.
+    pub tag: u64,
+    /// The revision of the text that it saw.
+    pub revision: u64,
+    /// Nothing if it was cancelled.
+    pub result: Option<Result<Highlights, PluginError>>,
+}
+
+/// Where a call is handed over.
 struct Slot {
+    function: Function,
     state: Mutex<State>,
     ended: Condvar,
     cancelled: Arc<AtomicBool>,
@@ -158,7 +190,7 @@ impl JobCall {
         drop(state);
         // A panic of the host in the call must not leave the window waiting.
         let _ends = Ends(slot);
-        let (call, result, fuel) = program.call(Function::Invoke(invoke::JOB), *call);
+        let (call, result, fuel) = program.call(slot.function, *call);
         let mut state = slot.lock();
         // The host may have given it up.
         if matches!(*state, State::Running) {
@@ -303,13 +335,77 @@ impl PluginHost {
             r#"{{"job":"{:016x}","name":"{}","params":{}}}"#,
             job.handle, job.name, job.params
         );
-        let cancelled = Arc::new(AtomicBool::new(false));
         let call = self
             .call(plugin, input.into_bytes(), Transaction::on(document))
-            .with_output()
-            .for_job(job.handle, Arc::clone(&cancelled));
+            .for_job(job.handle);
+        Some(self.hand_over(plugin, Work::Job(job), program, call))
+    }
+
+    /// Asks a highlighter, as [`highlight`](Self::highlight), but on another
+    /// thread: [`finish_jobs`](Self::finish_jobs) has the answer for
+    /// [`take_highlighted`](Self::take_highlighted), with this `tag`. Unless
+    /// `buffer` `is_open`, it is another text than the open document.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Busy`] if something of the plugin runs, or another
+    /// [`PluginError`].
+    pub fn start_highlight(
+        &mut self,
+        (id, language): (&str, &str),
+        range: Range<usize>,
+        tag: u64,
+        is_open: bool,
+        buffer: &Buffer,
+    ) -> Result<JobCall, PluginError> {
+        let (plugin, input, transaction) =
+            self.highlight_call(id, language, range, is_open, buffer)?;
+        let active = self.plugins[plugin].active_mut();
+        let Some(program) = active.and_then(|active| active.program.take()) else {
+            return Err(PluginError::Busy);
+        };
+        let call = self.call(plugin, input, transaction);
+        let asked = Asked {
+            highlighter: id.to_owned(),
+            tag,
+            revision: buffer.revision(),
+            is_open,
+        };
+        Ok(self.hand_over(plugin, Work::Highlight(asked), program, call))
+    }
+
+    /// Tells the highlighter that was asked with `tag` that its answer is of
+    /// no use any more. It does not wait for it.
+    pub fn cancel_highlight(&mut self, tag: u64) {
+        for running in &self.jobs.running {
+            if matches!(&running.work, Work::Highlight(asked) if asked.tag == tag) {
+                running.slot.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The answers of highlighters since the last time.
+    pub fn take_highlighted(&mut self) -> Vec<Highlighted> {
+        std::mem::take(&mut self.jobs.highlighted)
+    }
+
+    /// Makes a call of a plugin ready for another thread.
+    fn hand_over(
+        &mut self,
+        plugin: usize,
+        work: Work,
+        program: Box<dyn Program>,
+        call: Call,
+    ) -> JobCall {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let call = call.with_output().beside(Arc::clone(&cancelled));
+        let kind = match work {
+            Work::Job(_) => invoke::JOB,
+            Work::Highlight(_) => invoke::HIGHLIGHT,
+        };
         let cancelled_jobs = call.cancelled_jobs();
         let slot = Arc::new(Slot {
+            function: Function::Invoke(kind),
             state: Mutex::new(State::Waiting(program, Box::new(call))),
             ended: Condvar::new(),
             cancelled,
@@ -317,11 +413,11 @@ impl PluginHost {
         });
         self.jobs.running.push(Running {
             plugin,
-            job,
+            work,
             closed: self.jobs.closed,
             slot: Arc::clone(&slot),
         });
-        Some(JobCall(slot))
+        JobCall(slot)
     }
 
     /// Commits the jobs that have ended to `buffer`, the open document, and
@@ -331,7 +427,7 @@ impl PluginHost {
         while let Some(running) = self.jobs.running.get(place) {
             if let Some(ended) = running.slot.take_ended() {
                 let running = self.jobs.running.remove(place);
-                self.end_job(running, *ended, Some(buffer));
+                self.end(running, *ended, Some(buffer));
             } else if running.slot.is_gone() {
                 let plugin = running.plugin;
                 self.take_back(plugin);
@@ -382,32 +478,48 @@ impl PluginHost {
             return;
         };
         let running = self.jobs.running.remove(place);
-        // Nothing can stop native code, and its library is there only once.
-        let grace = (self.plugins[index].manifest.kind == Kind::Wasm).then_some(GRACE);
+        // Nothing can stop native code, and its library is there only once. The
+        // fuel of a highlighter ends it soon.
+        let is_wasm = self.plugins[index].manifest.kind == Kind::Wasm;
+        let is_job = matches!(running.work, Work::Job(_));
+        let grace = (is_wasm && is_job).then_some(GRACE);
         match running.slot.take_back(grace) {
             TakenBack::Unused(program) => {
                 if let Some(active) = self.active_mut(index) {
                     active.program = Some(program);
                 }
-                self.jobs.queued.push_front((index, running.job));
+                match running.work {
+                    Work::Job(job) => self.jobs.queued.push_front((index, job)),
+                    Work::Highlight(asked) => self.jobs.highlighted.push(asked.cancelled()),
+                }
             }
-            TakenBack::Ended(ended) => self.end_job(running, *ended, None),
+            TakenBack::Ended(ended) => self.end(running, *ended, None),
             TakenBack::Lost(program) => {
                 // What it cancelled stays so.
                 self.cancel_queued(index, &running.slot.cancelled_jobs.take());
+                let was_dropped = program.is_some();
                 if let (Some(program), Some(active)) = (program, self.active_mut(index)) {
                     active.program = Some(program);
-                } else if self.plugins[index].manifest.kind == Kind::Native {
-                    // A panic of the host lost its only instance.
-                    self.report(index, Problem::JobLost(running.job.name));
-                    self.stop_one(index);
-                    return;
-                } else {
+                } else if is_wasm {
                     self.drop_instance(index, &mut Transaction::default());
                 }
-                let end = End::Failed(Status::Cancelled.code());
-                self.jobs.finished(index, &running.job, &end);
-                self.report(index, Problem::JobLost(running.job.name));
+                match running.work {
+                    Work::Job(job) => {
+                        let end = End::Failed(Status::Cancelled.code());
+                        self.jobs.finished(index, &job, &end);
+                        self.report(index, Problem::JobLost(job.name));
+                    }
+                    Work::Highlight(asked) => {
+                        let mut answer = asked.cancelled();
+                        // To ask again at once would not help.
+                        answer.result = was_dropped.then_some(Err(PluginError::Busy));
+                        self.jobs.highlighted.push(answer);
+                    }
+                }
+                if !is_wasm && !was_dropped {
+                    // A panic of the host lost its only instance.
+                    self.stop_one(index);
+                }
             }
         }
     }
@@ -442,14 +554,14 @@ impl PluginHost {
         }
     }
 
-    /// Takes the program of a job back and commits what it staged to `buffer`.
-    /// Without one the job was cancelled.
-    fn end_job(&mut self, running: Running, ended: Ended, buffer: Option<&mut Buffer>) {
+    /// Takes the program of a call back and commits what it staged to `buffer`.
+    /// Without one the call was cancelled.
+    fn end(&mut self, running: Running, ended: Ended, buffer: Option<&mut Buffer>) {
         let Running {
             plugin,
-            job,
+            work,
             closed,
-            ..
+            slot,
         } = running;
         let Ended {
             program,
@@ -457,9 +569,67 @@ impl PluginHost {
             result,
             fuel,
         } = ended;
-        let function = Function::Invoke(invoke::JOB);
-        let (mut transaction, result) = self.completed(plugin, function, call, result, fuel);
+        let (mut transaction, result) = self.completed(plugin, slot.function, call, result, fuel);
         self.put_back(plugin, program, &mut transaction, &result);
+        let is_open = closed == self.jobs.closed;
+        match work {
+            Work::Job(job) => self.end_job(plugin, &job, transaction, result, is_open, buffer),
+            Work::Highlight(asked) => {
+                // The answer to a question that nobody asks any more.
+                let is_cancelled = slot.cancelled.load(Ordering::Relaxed);
+                let buffer = buffer.filter(|_| !is_cancelled);
+                self.end_highlight(plugin, &asked, transaction, result, is_open, buffer);
+            }
+        }
+    }
+
+    fn end_highlight(
+        &mut self,
+        plugin: usize,
+        asked: &Asked,
+        mut transaction: Transaction,
+        result: Result<Vec<u8>, PluginError>,
+        is_open: bool,
+        buffer: Option<&mut Buffer>,
+    ) {
+        let mut answer = asked.cancelled();
+        let is_wanted = buffer.is_some();
+        let result = result.and_then(|_| {
+            let Some(buffer) = buffer else {
+                return Ok(None);
+            };
+            transaction
+                .commit_later(is_open && asked.is_open, buffer)
+                .map_err(PluginError::Commit)?;
+            Ok(Some(std::mem::take(&mut transaction.spans)))
+        });
+        answer.result = match result {
+            Ok(None) => None,
+            Ok(Some(spans)) => {
+                self.commit(transaction);
+                let revision = asked.revision;
+                Some(Ok(Highlights { revision, spans }))
+            }
+            // It may say that it was cancelled.
+            Err(error) if !is_wanted && !error.stopped_plugin() => None,
+            Err(error) => {
+                let problem = Problem::Highlight(asked.highlighter.clone(), error.clone());
+                self.report_once(plugin, problem);
+                Some(Err(error))
+            }
+        };
+        self.jobs.highlighted.push(answer);
+    }
+
+    fn end_job(
+        &mut self,
+        plugin: usize,
+        job: &StagedJob,
+        mut transaction: Transaction,
+        result: Result<Vec<u8>, PluginError>,
+        is_open: bool,
+        buffer: Option<&mut Buffer>,
+    ) {
         let limit = self.plugins[plugin].limits.message;
         let result = result.and_then(|output| {
             check_wrapped(&output, limit).map_err(PluginError::Output)?;
@@ -479,23 +649,30 @@ impl PluginHost {
                 self.report(plugin, Problem::Job(job.name.clone(), error));
                 End::Failed(status)
             }
-            (Ok(output), Some(buffer)) => {
-                let is_open = closed == self.jobs.closed;
-                match transaction.commit_later(is_open, buffer) {
-                    Ok(()) => {
-                        self.commit(transaction);
-                        End::Output(output)
-                    }
-                    Err(refusal) => {
-                        let status = refusal.status().code();
-                        let error = PluginError::Commit(refusal);
-                        self.report(plugin, Problem::Job(job.name.clone(), error));
-                        End::Failed(status)
-                    }
+            (Ok(output), Some(buffer)) => match transaction.commit_later(is_open, buffer) {
+                Ok(()) => {
+                    self.commit(transaction);
+                    End::Output(output)
                 }
-            }
+                Err(refusal) => {
+                    let status = refusal.status().code();
+                    let error = PluginError::Commit(refusal);
+                    self.report(plugin, Problem::Job(job.name.clone(), error));
+                    End::Failed(status)
+                }
+            },
         };
-        self.jobs.finished(plugin, &job, &end);
+        self.jobs.finished(plugin, job, &end);
+    }
+}
+
+impl Asked {
+    fn cancelled(&self) -> Highlighted {
+        Highlighted {
+            tag: self.tag,
+            revision: self.revision,
+            result: None,
+        }
     }
 }
 
@@ -518,6 +695,6 @@ fn job_status(error: &PluginError) -> i32 {
 pub fn not_in_a_job() -> Refusal {
     Refusal::new(
         Status::Unsupported,
-        "a background job cannot use services yet".to_owned(),
+        "a call beside the user cannot use services yet".to_owned(),
     )
 }

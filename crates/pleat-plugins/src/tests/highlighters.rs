@@ -7,8 +7,8 @@ use pleat_kernel::Buffer;
 use super::events::{Code, TEXTS, grants_but, host_with, problems, started};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
-    Highlighter, Highlights, Limit, Limits, Mode, PluginError, PluginHost, Policy, Problem,
-    Quarantine, Settings, Status, StyledRange,
+    Highlighter, Highlights, JobCall, Limit, Limits, Mode, PluginError, PluginHost, Policy,
+    Problem, Quarantine, Settings, Status, StyledRange,
 };
 
 const UPPER: &str = "example.upper";
@@ -565,4 +565,121 @@ fn the_message_says_what_is_missing() {
         error.to_string(),
         "no plugin has registered the highlighter \"example.upper.syntax\" for \"json\""
     );
+}
+
+/// Asks for the highlights of the whole text beside the user, as `tag`.
+fn beside(
+    host: &mut PluginHost,
+    tag: u64,
+    is_open: bool,
+    buffer: &Buffer,
+) -> Result<JobCall, PluginError> {
+    host.start_highlight((SYNTAX, "rust"), 0..buffer.len(), tag, is_open, buffer)
+}
+
+fn begin(
+    host: &mut PluginHost,
+    tag: u64,
+    is_open: bool,
+    buffer: &Buffer,
+) -> std::thread::JoinHandle<()> {
+    let call = beside(host, tag, is_open, buffer);
+    let call = call.unwrap_or_else(|error| panic!("{error}"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(move || call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    worker
+}
+
+/// The tag and the result of each answer.
+type Answers = Vec<(u64, Option<Result<Highlights, PluginError>>)>;
+
+fn answers(host: &mut PluginHost, buffer: &mut Buffer) -> Answers {
+    host.finish_jobs(buffer);
+    let answers = host.take_highlighted().into_iter();
+    answers.map(|answer| (answer.tag, answer.result)).collect()
+}
+
+fn alone(code: &Code) -> PluginHost {
+    started(&[code.build(UPPER)])
+}
+
+#[test]
+fn a_highlighter_beside_the_user_gives_the_same_answer() {
+    let mut host = alone(&highlights(&answer(&[(0, 1, 0), (1, 3, 1)])));
+    let mut buffer = abc();
+    let expected = all(&mut host, &mut buffer);
+    assert!(expected.is_ok());
+    for (tag, is_open) in [(7, true), (8, false)] {
+        assert!(begin(&mut host, tag, is_open, &buffer).join().is_ok());
+        let expected = vec![(tag, Some(expected.clone()))];
+        assert_eq!(answers(&mut host, &mut buffer), expected);
+        assert_eq!(answers(&mut host, &mut buffer), []);
+    }
+    // The text may have changed meanwhile: the revision says so.
+    let worker = begin(&mut host, 9, true, &buffer);
+    buffer.insert("x");
+    assert!(worker.join().is_ok());
+    assert_eq!(answers(&mut host, &mut buffer), [(9, Some(expected))]);
+    assert_eq!(host.diagnostics(), []);
+}
+
+/// Returns when it is cancelled, with that status.
+const UNTIL_CANCELLED: &str = "(loop $again
+      (br_if $again (i32.eqz (call $is_cancelled (local.get $call)))))
+    (return (i32.const -12))";
+
+#[test]
+fn a_highlighter_of_no_use_ends_without_an_answer() {
+    let mut host = alone(&highlights(UNTIL_CANCELLED));
+    let mut buffer = abc();
+    let worker = begin(&mut host, 1, true, &buffer);
+    let busy = beside(&mut host, 2, true, &buffer).map(drop);
+    assert_eq!(busy, Err(PluginError::Busy));
+    // Another one's.
+    host.cancel_highlight(2);
+    assert_eq!(answers(&mut host, &mut buffer), []);
+    host.cancel_highlight(1);
+    assert!(worker.join().is_ok());
+    assert_eq!(answers(&mut host, &mut buffer), [(1, None)]);
+
+    // A command of the plugin does not wait for it either.
+    let worker = begin(&mut host, 3, true, &buffer);
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert!(worker.join().is_ok());
+    assert_eq!(answers(&mut host, &mut buffer), [(3, None)]);
+    // Nor for one that has not begun.
+    let call = beside(&mut host, 4, true, &buffer);
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert_eq!(answers(&mut host, &mut buffer), [(4, None)]);
+    call.unwrap_or_else(|error| panic!("{error}")).run();
+    assert_eq!(answers(&mut host, &mut buffer), []);
+    assert_eq!(host.diagnostics(), []);
+}
+
+#[test]
+fn a_highlighter_that_fails_beside_the_user_is_named_once() {
+    let mut host = alone(&highlights("(return (i32.const 5))"));
+    let mut buffer = abc();
+    let error = PluginError::Failed {
+        status: 5,
+        message: String::new(),
+    };
+    for tag in 0..3 {
+        assert!(begin(&mut host, tag, true, &buffer).join().is_ok());
+        let failed = vec![(tag, Some(Err(error.clone())))];
+        assert_eq!(answers(&mut host, &mut buffer), failed);
+    }
+    let problem = Problem::Highlight(SYNTAX.to_owned(), error);
+    assert_eq!(problems(&host), [(UPPER, &problem)]);
+
+    // An edit makes its own answer stale, and changes nothing.
+    let mut host = alone(&highlights(&format!("{EDIT}{}", answer(&[(0, 1, 0)]))));
+    let worker = begin(&mut host, 1, true, &buffer);
+    assert!(worker.join().is_ok());
+    let failed = answers(&mut host, &mut buffer);
+    assert!(matches!(failed[..], [(1, Some(Err(_)))]), "{failed:?}");
+    assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
 }
