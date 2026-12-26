@@ -96,7 +96,7 @@ fn places(id: &str) -> &'static [Place] {
 
 impl Shortcuts {
     /// Those of `settings`, of Pleat and of `proposals`.
-    fn new(settings: &Settings, proposals: Vec<(String, String)>) -> Self {
+    pub fn new(settings: &Settings, proposals: Vec<(String, String)>) -> Self {
         let user = settings.keys.iter().flat_map(|(shortcut, command)| {
             // Wherever the command works: there, the user wins over the others.
             let command = command.clone().unwrap_or_default();
@@ -241,18 +241,15 @@ impl Editor {
     fn run_by_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(command) = COMMANDS.iter().find(|command| command.id == id) {
             window.dispatch_action((command.action)(), cx);
-        } else if id.starts_with("pleat.") {
-            self.report(format!("Pleat has no command {id}"), cx);
-        } else if self.has_transform(id) {
+            return;
+        }
+        let host = self.plugins.as_ref();
+        let transforms = host.map_or_default(PluginHost::transforms);
+        if transforms.iter().any(|transform| transform.id == id) {
             self.run_transform(id, window, cx);
         } else {
             self.run_command(id, window, cx);
         }
-    }
-
-    fn has_transform(&self, id: &str) -> bool {
-        let transforms = self.plugins.as_ref().map_or_default(PluginHost::transforms);
-        transforms.iter().any(|transform| transform.id == id)
     }
 }
 

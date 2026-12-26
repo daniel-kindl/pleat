@@ -118,6 +118,13 @@ impl Palette {
         entries.collect()
     }
 
+    /// The shortcut on the selected line, for the smoke driver.
+    pub fn selected_keys(&self) -> SharedString {
+        let matching = self.matching();
+        let entry = matching.get(self.selected);
+        entry.map_or_default(|entry| entry.keys.clone())
+    }
+
     /// The titles that match, for the smoke driver, and the selected one.
     pub fn listed(&self) -> (Vec<String>, usize) {
         let entries = self.matching().into_iter();
@@ -539,8 +546,17 @@ mod tests {
 
     #[test]
     fn without_plugins_it_lists_the_commands_of_pleat() {
-        let entries = entries(None, &Shortcuts::default());
-        assert!(entries.iter().any(|entry| entry.title == "Save"));
+        let settings = pleat_config::read(b"[keys]\n\"f2\" = \"pleat.redo\"\n\"ctrl+x\" = \"\"");
+        let settings = settings.unwrap_or_else(|e| panic!("{e:?}")).settings;
+        let entries = entries(None, &Shortcuts::new(&settings, Vec::new()));
+        for (title, keys) in [("Save", "Ctrl+S"), ("Redo", "F2"), ("Cut", "")] {
+            let entry = entries.iter().find(|entry| entry.title == title);
+            assert_eq!(
+                entry.map(|entry| entry.keys.as_ref()),
+                Some(keys),
+                "{title}"
+            );
+        }
         assert!(entries.iter().all(|entry| entry.from.is_empty()));
     }
 }

@@ -43,7 +43,7 @@ The table `[keys]` says which command a shortcut runs, by its identifier. An emp
 "ctrl+w" = ""
 ```
 
-A shortcut is `ctrl`, `alt` and `shift`, in any order, and a key, with `+` between them. It needs `ctrl` or `alt`, or is a function key, `f1` to `f24`: the other keys write text or move the caret. A key is a character, or one of `backspace`, `delete`, `down`, `end`, `enter`, `escape`, `home`, `insert`, `left`, `pagedown`, `pageup`, `right`, `space`, `tab` and `up`.
+A shortcut is `ctrl`, `alt` and `shift`, in any order, and a key, with `+` between them. It needs `ctrl` or `alt`, or is a function key, `f1` to `f24`: the other keys write text or move the caret. A key is a letter, a digit or a sign of ASCII, or one of `backspace`, `delete`, `down`, `end`, `enter`, `escape`, `home`, `insert`, `left`, `pagedown`, `pageup`, `right`, `space`, `tab` and `up`. For a sign that needs Shift, write the sign without `shift`, such as `ctrl+!`.
 
 These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands of plugins with their identifiers. Their text transforms can have a shortcut too, which works once the plugin runs.
 

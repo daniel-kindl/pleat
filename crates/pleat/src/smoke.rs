@@ -287,6 +287,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectUnbound(_)
         | Step::ExpectPalette(_)
         | Step::ExpectPaletteNot(_)
+        | Step::ExpectPaletteKeys(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
@@ -611,6 +612,14 @@ fn perform_window_step(
         Step::Run(command) => run
             .editor
             .update(cx, |editor, cx| editor.run_command(command, window, cx)),
+        Step::ExpectPaletteKeys(keys) => {
+            let palette = run.editor.read(cx).palette();
+            let shown = palette.map(|palette| palette.read(cx).selected_keys());
+            let shown = shown.ok_or("the palette is closed")?;
+            if shown != keys.strip_prefix("none").unwrap_or(keys) {
+                return Err(format!("the palette shows {shown:?}"));
+            }
+        }
         Step::ExpectPalette(_) | Step::ExpectPaletteNot(_) | Step::ExpectNoPalette => {
             expect_palette(run, step, cx)?;
         }

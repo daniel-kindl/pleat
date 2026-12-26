@@ -17,8 +17,9 @@ expect-start cba
 key ctrl-z
 expect-start abc
 key f2
-type undo
-expect-palette Undo
+type upper
+expect-palette Upper case selection
+expect-palette-keys Ctrl+Shift+U
 key f2
 expect-no-palette
 key ctrl-s
@@ -30,9 +31,16 @@ expect-status line 2: `keys."ctrl+"` is not a shortcut such as `ctrl+shift+u`, `
 key ctrl-shift-u
 expect-start ABC
 key ctrl-z
-# Without the other plugin, there is no tie, and the defaults are back.
+# Without the other plugin, there is no tie, and the defaults are back, also in
+# the open palette.
+key f2
+type save
+expect-palette Save
+expect-palette-keys none
 signal disabled
 wait 1000
+expect-palette-keys Ctrl+S
+key escape
 expect-status-not does nothing
 expect-unbound ctrl-shift-r
 expect-unbound f2

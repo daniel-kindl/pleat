@@ -36,11 +36,22 @@ pub struct Shortcut {
 
 /// What a text has to be to be a [`Shortcut`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoShortcut;
+pub enum NoShortcut {
+    /// It is none.
+    Form,
+    /// It has Shift and a digit or a sign. A keyboard gives another character
+    /// then, and which one depends on its layout.
+    Shift,
+}
 
 impl fmt::Display for NoShortcut {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a shortcut such as `ctrl+shift+u`, `alt+up` or `f5`")
+        formatter.write_str(match self {
+            Self::Form => "a shortcut such as `ctrl+shift+u`, `alt+up` or `f5`",
+            Self::Shift => {
+                "a shortcut: without `shift`, write the character that it gives, such as `ctrl+!`"
+            }
+        })
     }
 }
 
@@ -68,20 +79,24 @@ impl FromStr for Shortcut {
                 "ctrl" => &mut shortcut.ctrl,
                 "alt" => &mut shortcut.alt,
                 "shift" => &mut shortcut.shift,
-                _ => return Err(NoShortcut),
+                _ => return Err(NoShortcut::Form),
             };
             if std::mem::replace(held, true) {
-                return Err(NoShortcut);
+                return Err(NoShortcut::Form);
             }
             rest = after;
         }
         let mut characters = rest.chars();
         let character = characters.next().filter(|_| characters.next().is_none());
-        let written = character.is_some_and(|c| !c.is_whitespace() && !c.is_control());
+        // Of others, the UI toolkit gives a name that depends on the system.
+        let written = character.is_some_and(|c| c.is_ascii_graphic());
         let function = (1..=24).any(|number| rest == format!("f{number}"));
         let named = NAMED.iter().any(|(name, _)| *name == rest);
         if !function && !((written || named) && (shortcut.ctrl || shortcut.alt)) {
-            return Err(NoShortcut);
+            return Err(NoShortcut::Form);
+        }
+        if shortcut.shift && character.is_some_and(|c| !c.is_ascii_alphabetic()) {
+            return Err(NoShortcut::Shift);
         }
         rest.clone_into(&mut shortcut.key);
         Ok(shortcut)
@@ -126,7 +141,7 @@ impl fmt::Display for Shortcut {
 
 #[cfg(test)]
 mod tests {
-    use super::Shortcut;
+    use super::{NoShortcut, Shortcut};
 
     #[test]
     fn a_shortcut_is_read_and_shown() {
@@ -142,7 +157,13 @@ mod tests {
             ("ctrl+-", "ctrl+-", "ctrl--", "Ctrl+-"),
             ("alt+PageUp", "alt+pageup", "alt-pageup", "Alt+Page Up"),
             ("shift+f12", "shift+f12", "shift-f12", "Shift+F12"),
-            ("alt+\u{c9}", "alt+\u{e9}", "alt-\u{e9}", "Alt+\u{c9}"),
+            ("alt+!", "alt+!", "alt-!", "Alt+!"),
+            (
+                "ctrl+shift+Tab",
+                "ctrl+shift+tab",
+                "ctrl-shift-tab",
+                "Ctrl+Shift+Tab",
+            ),
         ] {
             let shortcut: Shortcut = text.parse().unwrap_or_else(|e| panic!("{text}: {e}"));
             assert_eq!(shortcut.to_string(), file);
@@ -172,8 +193,12 @@ mod tests {
             "ctrl-a",
             "ctrl + a",
             "ctrl+a ",
+            "alt+\u{e9}",
         ] {
-            assert!(text.parse::<Shortcut>().is_err(), "{text:?}");
+            assert_eq!(text.parse::<Shortcut>(), Err(NoShortcut::Form), "{text:?}");
+        }
+        for text in ["ctrl+shift+!", "ctrl+shift+1", "alt+shift++"] {
+            assert_eq!(text.parse::<Shortcut>(), Err(NoShortcut::Shift), "{text:?}");
         }
     }
 }
