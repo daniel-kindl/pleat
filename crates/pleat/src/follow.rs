@@ -252,7 +252,12 @@ mod tests {
             hinted && !followed.misses
         };
         assert!(hinted());
-        for (number, swapped) in [&folder, &root.join("config")].into_iter().enumerate() {
+        let mut swaps = vec![folder.clone()];
+        // Windows refuses to rename a folder while one in it is watched.
+        if cfg!(not(windows)) {
+            swaps.push(root.join("config"));
+        }
+        for (number, swapped) in swaps.iter().enumerate() {
             let new = root.join(format!("new-{number}"));
             let below = folder.strip_prefix(swapped).unwrap_or(&folder);
             fs::create_dir_all(new.join(below))?;
