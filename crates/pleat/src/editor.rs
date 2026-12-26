@@ -676,7 +676,9 @@ impl Editor {
             Some(view) if self.has_preview() => self.preview_area(view, cx),
             view => {
                 let content = div().flex_1().min_h_0().w_full().flex().flex_row();
-                let content = content.child(self.text_area(cx));
+                // Around it, so its margins do not make it wider than the view.
+                let text = div().flex_1().min_w_0().flex().child(self.text_area(cx));
+                let content = content.child(text);
                 content.children(view).into_any_element()
             }
         }
