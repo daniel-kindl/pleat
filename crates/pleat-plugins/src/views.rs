@@ -1,0 +1,290 @@
+//! Views of a document that the renderers of plugins show (R-016;
+//! `docs/abi/v1.md`, sections 11.3 and 11.8).
+
+use std::fmt;
+
+use pleat_kernel::Buffer;
+use pleat_plugin_api::invoke;
+
+use crate::call::{Document, Transaction};
+use crate::surfaces::Rendering;
+use crate::{
+    Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger, next,
+};
+
+/// How a renderer shows a document. The source is always Pleat's own view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewMode {
+    /// In place of the text.
+    Preview,
+    /// Beside the text.
+    Split,
+}
+
+impl ViewMode {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Split => "split",
+        }
+    }
+
+    /// The mode that a plugin names so.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        [Self::Preview, Self::Split]
+            .into_iter()
+            .find(|mode| mode.name() == name)
+    }
+}
+
+/// As a plugin names it.
+impl fmt::Display for ViewMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// Which [`View`] of a host. Each is used once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewId(u64);
+
+/// A view of the open document, which a renderer shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct View {
+    /// Which one it is.
+    pub id: ViewId,
+    /// The identifier of the renderer.
+    pub renderer: String,
+    /// The mode it is in.
+    pub mode: ViewMode,
+    /// The language of the document.
+    pub language: String,
+    /// The theme tokens of its styles; a node has the index of one.
+    pub styles: Vec<String>,
+    /// What it shows; none before the first tree, and after its plugin
+    /// stopped.
+    pub tree: Option<Tree>,
+    /// The index of the plugin.
+    pub(crate) plugin: usize,
+    /// The handle that the plugin's instance has; none before the first
+    /// render in it.
+    pub(crate) handle: Option<u64>,
+}
+
+impl PluginHost {
+    /// The registered renderers. Only a plugin that has started has any.
+    #[must_use]
+    pub fn renderers(&self) -> Vec<&Renderer> {
+        let active = self.plugins.iter().filter_map(Plugin::active);
+        active.flat_map(|active| &active.renderers).collect()
+    }
+
+    /// The open views, with what they show.
+    #[must_use]
+    pub fn views(&self) -> &[View] {
+        &self.views
+    }
+
+    /// Opens a view of the open document `buffer`, which is in `language`. It
+    /// shows nothing before [`render_view`](Self::render_view). The plugins
+    /// that have the language or the mode as a trigger start first, so a lazy
+    /// one and an eager one give the same renderer. If several plugins have
+    /// one, the lowest identifier decides, and the others get a diagnostic.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::NoRenderer`].
+    pub fn open_view(
+        &mut self,
+        language: &str,
+        mode: ViewMode,
+        buffer: &mut Buffer,
+    ) -> Result<ViewId, PluginError> {
+        let view = self.new_view(language, mode, buffer)?;
+        let id = view.id;
+        self.views.push(view);
+        Ok(id)
+    }
+
+    /// Changes the mode of a view. It stays the same view if the renderer
+    /// does; otherwise it closes, and the one that is returned takes its
+    /// place. Either way, it then needs a
+    /// [`render_view`](Self::render_view) for its new size.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`]; the view is as it was.
+    pub fn change_view(
+        &mut self,
+        id: ViewId,
+        mode: ViewMode,
+        buffer: &mut Buffer,
+    ) -> Result<ViewId, PluginError> {
+        let place = self.place(id)?;
+        let language = self.views[place].language.clone();
+        let new = self.new_view(&language, mode, buffer)?;
+        let view = &mut self.views[place];
+        if (view.plugin, &view.renderer) == (new.plugin, &new.renderer) {
+            view.mode = mode;
+            return Ok(id);
+        }
+        let id = new.id;
+        *view = new;
+        Ok(id)
+    }
+
+    /// Closes a view, if it is open. Its handle becomes stale.
+    pub fn close_view(&mut self, id: ViewId) {
+        self.views.retain(|view| view.id != id);
+    }
+
+    /// Asks the renderer of a view for a new tree of the open document
+    /// `buffer`. The view is `width` by `height` logical pixels. For an
+    /// instance of the plugin that does not know the view yet, the reason is
+    /// always [`RenderReason::Open`].
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`]; the view stays open. It shows what it did before,
+    /// or nothing if the plugin had to start anew.
+    pub fn render_view(
+        &mut self,
+        id: ViewId,
+        reason: RenderReason,
+        (width, height): (u32, u32),
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        let result = self.only_render_view(id, reason, (width, height), buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`render_view`](Self::render_view) without the events that follow.
+    fn only_render_view(
+        &mut self,
+        id: ViewId,
+        reason: RenderReason,
+        (width, height): (u32, u32),
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        self.begin();
+        self.settle();
+        let place = self.place(id)?;
+        let view = &mut self.views[place];
+        let index = view.plugin;
+        let active = self.plugins[index].active_mut();
+        let has = |renderer: &&Renderer| {
+            renderer.id == view.renderer && renderer.shows(&view.language, view.mode)
+        };
+        let Some((active, styles)) = active.and_then(|active| {
+            // A new instance may have registered it with other styles.
+            let styles = active.renderers.iter().find(has)?.styles.clone();
+            Some((active, styles))
+        }) else {
+            return Err(PluginError::NoRenderer {
+                language: view.language.clone(),
+                mode: view.mode,
+            });
+        };
+        view.styles = styles;
+        let handles = &mut self.next_handle;
+        let shown = *active.document.get_or_insert_with(|| next(handles));
+        let reason = match view.handle {
+            Some(_) => reason,
+            None => RenderReason::Open,
+        };
+        let surface = *view.handle.get_or_insert_with(|| next(handles));
+        let document = Document::new(shown, buffer);
+        // Identifiers need no escapes in JSON.
+        let input = format!(
+            r#"{{"surface":"{surface:016x}","reason":"{}","width":{width},"height":{height},"document":"{shown:016x}","revision":{},"renderer":"{}","mode":"{}","language":"{}"}}"#,
+            reason.name(),
+            document.revision(),
+            view.renderer,
+            view.mode,
+            view.language
+        );
+        let transaction = Transaction::on(document).rendering(Rendering {
+            surface,
+            document_bound: true,
+        });
+        let result = self.invoke(
+            index,
+            invoke::RENDER,
+            input.into_bytes(),
+            transaction,
+            buffer,
+        );
+        self.stop_quarantined();
+        result.map(drop)
+    }
+
+    /// Where the view `id` is.
+    fn place(&self, id: ViewId) -> Result<usize, PluginError> {
+        let place = self.views.iter().position(|view| view.id == id);
+        place.ok_or(PluginError::ViewClosed)
+    }
+
+    /// A view that is not open yet, with the renderer for `language` and
+    /// `mode`.
+    fn new_view(
+        &mut self,
+        language: &str,
+        mode: ViewMode,
+        buffer: &mut Buffer,
+    ) -> Result<View, PluginError> {
+        let triggers = [Trigger::Language(language), Trigger::View(mode.name())];
+        self.start_for_any(&triggers);
+        self.deliver_events(buffer);
+        let mut found = Vec::new();
+        for (index, plugin) in self.plugins.iter().enumerate() {
+            let renderers = plugin.active().map_or(&[][..], |active| &active.renderers);
+            let fits = |renderer: &&Renderer| renderer.shows(language, mode);
+            // Only the first of a plugin can be the one.
+            let first = renderers.iter().filter(fits).min_by_key(|r| &r.id);
+            found.extend(first.map(|renderer| (index, renderer)));
+        }
+        found.sort_by_key(|(index, _)| &self.plugins[*index].manifest.id);
+        let mut found = found.into_iter();
+        let Some((plugin, used)) = found.next() else {
+            return Err(PluginError::NoRenderer {
+                language: language.to_owned(),
+                mode,
+            });
+        };
+        let view = View {
+            id: ViewId(next(&mut self.next_handle)),
+            renderer: used.id.clone(),
+            mode,
+            language: language.to_owned(),
+            styles: used.styles.clone(),
+            tree: None,
+            plugin,
+            handle: None,
+        };
+        let conflicts: Vec<_> = found
+            .map(|(index, other)| {
+                let problem = Problem::Renderer {
+                    id: other.id.clone(),
+                    language: language.to_owned(),
+                    mode,
+                    used: used.id.clone(),
+                };
+                (index, problem)
+            })
+            .collect();
+        for (index, problem) in conflicts {
+            self.report_once(index, problem);
+        }
+        Ok(view)
+    }
+
+    /// Takes the views from an instance of a plugin that is gone: they show
+    /// nothing, and their handles are stale.
+    pub(crate) fn leave_views(&mut self, index: usize) {
+        for view in self.views.iter_mut().filter(|view| view.plugin == index) {
+            view.handle = None;
+            view.tree = None;
+        }
+    }
+}

@@ -5,7 +5,7 @@ use std::fmt;
 use pleat_plugin_api::Refusal;
 
 use crate::running::MAX_EVENT_CALLS;
-use crate::{DependencyProblem, Distrust, FilePattern, Limit};
+use crate::{DependencyProblem, Distrust, FilePattern, Limit, ViewMode};
 
 /// What the user reads about a plugin in quarantine.
 const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
@@ -49,6 +49,15 @@ pub enum PluginError {
         /// The language.
         language: String,
     },
+    /// No plugin has a renderer for this language with this mode.
+    NoRenderer {
+        /// The language.
+        language: String,
+        /// The mode.
+        mode: ViewMode,
+    },
+    /// The view is not open any more.
+    ViewClosed,
     /// No plugin has registered this panel or surface.
     UnknownSurface(String),
     /// The selection is longer than the plugin can receive in one message of
@@ -104,6 +113,10 @@ impl fmt::Display for PluginError {
                 formatter,
                 "no plugin has registered the highlighter {id:?} for {language:?}"
             ),
+            Self::NoRenderer { language, mode } => {
+                write!(formatter, "no plugin shows {language:?} as {mode}")
+            }
+            Self::ViewClosed => formatter.write_str("the view is closed"),
             Self::UnknownSurface(id) => {
                 write!(formatter, "no plugin has registered the surface {id:?}")
             }
@@ -177,6 +190,18 @@ pub enum Problem {
         /// The file type that Pleat uses.
         used: String,
     },
+    /// Pleat does not use its renderer for a language and a mode, because one
+    /// of another plugin has them too and comes first. Said once for each.
+    Renderer {
+        /// The renderer.
+        id: String,
+        /// The language.
+        language: String,
+        /// The mode.
+        mode: ViewMode,
+        /// The renderer that Pleat uses.
+        used: String,
+    },
     /// It uses a host request that a later plugin API will not have. Said
     /// once each time the plugin starts.
     Deprecated {
@@ -232,6 +257,16 @@ impl fmt::Display for Problem {
                 "Pleat does not use its file type {id:?} for {:?}: {used:?} of another \
                  plugin is for the same files",
                 pattern.to_string()
+            ),
+            Self::Renderer {
+                id,
+                language,
+                mode,
+                used,
+            } => write!(
+                formatter,
+                "Pleat does not use its renderer {id:?} for {language:?} as {mode}: {used:?} \
+                 of another plugin is for the same documents"
             ),
             Self::Deprecated {
                 request,

@@ -5,6 +5,7 @@
 use pleat_plugin_api::{ABI_VERSION, MAX_ID_LENGTH, Refusal, Status};
 use semver::{Version, VersionReq};
 
+use crate::ViewMode;
 use crate::json::{self, Object, Value};
 use crate::section::{self, Target};
 use crate::versions::{API, Api, ApiVersion};
@@ -119,6 +120,38 @@ impl FileType {
         self.id.len()
             + self.title.len()
             + self.language.len()
+            + lists
+                .map(|text| size_of::<String>() + text.len())
+                .sum::<usize>()
+    }
+}
+
+/// A renderer that the plugin registers: it shows a document in a view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renderer {
+    /// Its identifier.
+    pub id: String,
+    /// What the user sees.
+    pub title: String,
+    /// The languages of the documents.
+    pub languages: Vec<String>,
+    /// The modes it has.
+    pub modes: Vec<ViewMode>,
+    /// The theme tokens of its styles; a node has the index of one.
+    pub styles: Vec<String>,
+}
+
+impl Renderer {
+    /// Whether it has `mode` for documents in `language`.
+    pub(crate) fn shows(&self, language: &str, mode: ViewMode) -> bool {
+        self.modes.contains(&mode) && self.languages.iter().any(|known| known == language)
+    }
+
+    /// The bytes of its texts and of the lists, whose texts may be short.
+    pub(crate) fn size(&self) -> usize {
+        let lists = self.languages.iter().chain(&self.styles);
+        self.id.len()
+            + self.title.len()
             + lists
                 .map(|text| size_of::<String>() + text.len())
                 .sum::<usize>()

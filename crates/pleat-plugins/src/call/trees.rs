@@ -124,6 +124,16 @@ impl Call {
                 ));
             }
         }
+        if self.surfaces[place].view {
+            let document = self.transaction.document.as_ref();
+            let shown = document.and_then(|document| document.handle);
+            if Some(tree.document) != shown {
+                return Err(Refusal::new(
+                    Status::InvalidArgument,
+                    "the tree is not of the document of the view".to_owned(),
+                ));
+            }
+        }
         if tree.document != 0 {
             let document = self.transaction.document.as_ref();
             let document = document.ok_or_else(stale_document)?;

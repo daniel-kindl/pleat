@@ -6,7 +6,7 @@ use std::fmt;
 
 use pleat_kernel::Buffer;
 
-use crate::{Diagnostic, FileType, Plugin, PluginHost, Problem, Restart, Trigger};
+use crate::{FileType, Plugin, PluginHost, Problem, Trigger};
 
 /// What of a file's name a file type matches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,11 +72,8 @@ impl PluginHost {
     /// plugins have an equally near file type, the lowest identifier decides,
     /// and the others get a diagnostic.
     pub fn language_of(&mut self, name: &str, buffer: &mut Buffer) -> Option<String> {
-        self.begin();
-        self.start_where(|plugin| {
-            plugin.restart == Restart::Now
-                || extensions(name).any(|extension| plugin.answers(Trigger::Extension(extension)))
-        });
+        let triggers: Vec<_> = extensions(name).map(Trigger::Extension).collect();
+        self.start_for_any(&triggers);
         self.deliver_events(buffer);
         self.nearest(name)
     }
@@ -84,16 +81,17 @@ impl PluginHost {
     /// The language of the nearest file type for the file `name`.
     fn nearest(&mut self, name: &str) -> Option<String> {
         let mut found = Vec::new();
-        for plugin in &self.plugins {
+        for (index, plugin) in self.plugins.iter().enumerate() {
             let types = plugin.active().map_or(&[][..], |active| &active.file_types);
             for file_type in types {
                 if let Some(pattern) = file_type.pattern(name) {
-                    found.push((pattern, plugin.manifest.id.as_str(), file_type));
+                    found.push((pattern, index, file_type));
                 }
             }
         }
         found.sort_by_key(|(pattern, plugin, file_type)| {
-            (pattern.distance(), *plugin, file_type.id.as_str())
+            let plugin = self.plugins[*plugin].manifest.id.as_str();
+            (pattern.distance(), plugin, file_type.id.as_str())
         });
         let mut found = found.into_iter();
         let (nearest, owner, used) = found.next()?;
@@ -103,21 +101,21 @@ impl PluginHost {
             .filter(|(_, plugin, _)| *plugin != owner)
             .collect();
         others.dedup_by_key(|(_, plugin, _)| *plugin);
-        let conflicts = others
+        let conflicts: Vec<_> = others
             .into_iter()
-            .map(|(pattern, plugin, other)| Diagnostic {
-                plugin: plugin.to_owned(),
-                problem: Problem::FileType {
+            .map(|(pattern, plugin, other)| {
+                let problem = Problem::FileType {
                     id: other.id.clone(),
                     pattern,
                     used: used.id.clone(),
-                },
-            });
-        for conflict in conflicts {
-            if !self.diagnostics.contains(&conflict) {
-                self.diagnostics.push(conflict);
-            }
+                };
+                (plugin, problem)
+            })
+            .collect();
+        let language = used.language.clone();
+        for (index, problem) in conflicts {
+            self.report_once(index, problem);
         }
-        Some(used.language.clone())
+        Some(language)
     }
 }

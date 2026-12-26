@@ -3,6 +3,7 @@
 use pleat_kernel::Buffer;
 
 use super::events::{Code, grants, grants_but, host_with, problems, started};
+use super::services::providing;
 use super::surfaces::{
     TREE, aim, batch, bind, hex, overlapping, shown, store, update, word, write,
 };
@@ -338,6 +339,60 @@ fn a_new_instance_gets_a_new_handle() {
     let third = received(&mut host, id, RenderReason::Update, &mut buffer);
     assert_eq!(handle(&second), handle(&third));
     assert!(third.contains(r#""reason":"update""#), "{third}");
+}
+
+/// `example.aaaaa`, whose service says how often it was called.
+fn counter() -> Vec<u8> {
+    let mut code = providing(A);
+    code.bytes(9_500, br#"{"n":0}"#);
+    code.service = format!(
+        "(i32.store8 (i32.const 9505)
+           (i32.add (i32.load8_u (i32.const 9505)) (i32.const 1)))
+         {}",
+        write(9_500, 7)
+    );
+    code.build(A)
+}
+
+/// The next instance may register something else under the same name: it asks
+/// another plugin whether it is the first one.
+#[test]
+fn a_view_follows_what_a_new_instance_registers() {
+    for (old, new, styles) in [
+        (r#""text","code""#, r#""text"       "#, Some(1)),
+        (r#"["markdown"]"#, r#"["markdowm"]"#, None),
+        (BOTH, r#""split"          "#, None),
+    ] {
+        assert_eq!(old.len(), new.len());
+        let first = input("view", BOTH);
+        let mut code = renders(BOTH, ECHO);
+        code.activate = String::new();
+        let one = code.request(REGISTER, &first);
+        let two = code.request(REGISTER, &first.replace(old, new));
+        let find = code.find("example.aaaaa.echo", "^1");
+        let call = code.call("next", "{}");
+        code.activate = format!(
+            "{find} {call}
+             (drop (call $result_read (local.get $call) (i32.const 0) (i32.const 9000)
+               (i32.const 100) (i32.const 1000)))
+             (if (i32.eq (i32.load8_u (i32.const 9005)) (i32.const 49))
+               (then {one}) (else {two}))"
+        );
+        code.command = "unreachable".to_owned();
+        let mut host = started(&[counter(), code.build(UPPER)]);
+        let mut buffer = abc();
+        let id = open(&mut host, ViewMode::Preview, &mut buffer);
+        let _ = received(&mut host, id, RenderReason::Open, &mut buffer);
+        assert_eq!(view(&host, id).styles.len(), 2);
+        assert!(host.run_command(RUN, &mut buffer).is_err());
+        if let Some(styles) = styles {
+            let _ = received(&mut host, id, RenderReason::Update, &mut buffer);
+            assert_eq!(view(&host, id).styles.len(), styles);
+        } else {
+            let result = host.render_view(id, RenderReason::Update, SIZE, &mut buffer);
+            assert_eq!(result, Err(none(ViewMode::Preview)), "{new}");
+        }
+    }
 }
 
 #[test]

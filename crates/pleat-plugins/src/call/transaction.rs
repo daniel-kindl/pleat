@@ -6,7 +6,7 @@ use pleat_kernel::RopeStorage;
 use pleat_plugin_api::{Refusal, Status};
 
 use super::Document;
-use crate::manifest::{Command, FileType, Highlighter, Transform};
+use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
 use crate::surfaces::{Rendering, StagedTree, Surface};
 use crate::{Service, StyledRange};
 
@@ -24,6 +24,8 @@ pub struct Transaction {
     pub highlighters: Vec<(usize, Highlighter)>,
     /// The file types it registered.
     pub file_types: Vec<(usize, FileType)>,
+    /// The renderers it registered.
+    pub renderers: Vec<(usize, Renderer)>,
     /// The panels and surfaces it registered.
     pub surfaces: Vec<(usize, Surface)>,
     /// The trees it sent, in order: a later one replaces an earlier one of
@@ -57,6 +59,7 @@ pub struct Savepoint {
     transforms: usize,
     highlighters: usize,
     file_types: usize,
+    renderers: usize,
     surfaces: usize,
     trees: usize,
     services: usize,
@@ -113,6 +116,7 @@ impl Transaction {
             transforms: self.transforms.len(),
             highlighters: self.highlighters.len(),
             file_types: self.file_types.len(),
+            renderers: self.renderers.len(),
             surfaces: self.surfaces.len(),
             trees: self.trees.len(),
             services: self.services.len(),
@@ -132,6 +136,7 @@ impl Transaction {
         self.transforms.truncate(savepoint.transforms);
         self.highlighters.truncate(savepoint.highlighters);
         self.file_types.truncate(savepoint.file_types);
+        self.renderers.truncate(savepoint.renderers);
         self.surfaces.truncate(savepoint.surfaces);
         self.trees.truncate(savepoint.trees);
         self.services.truncate(savepoint.services);
@@ -149,6 +154,7 @@ impl Transaction {
         let transforms = self.transforms.iter_mut().map(|(owner, _)| owner);
         let highlighters = self.highlighters.iter_mut().map(|(owner, _)| owner);
         let file_types = self.file_types.iter_mut().map(|(owner, _)| owner);
+        let renderers = self.renderers.iter_mut().map(|(owner, _)| owner);
         let surfaces = self.surfaces.iter_mut().map(|(owner, _)| owner);
         let trees = self.trees.iter_mut().map(|(owner, _)| owner);
         let services = self.services.iter_mut().map(|(owner, _)| owner);
@@ -157,6 +163,7 @@ impl Transaction {
             .chain(transforms)
             .chain(highlighters)
             .chain(file_types)
+            .chain(renderers)
             .chain(surfaces)
             .chain(trees)
             .chain(services)

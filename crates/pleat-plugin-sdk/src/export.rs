@@ -387,6 +387,7 @@ mod tests {
             width: 1,
             height: 1,
             document: None,
+            view: None,
         };
         let call = ServiceCall {
             service: some(),

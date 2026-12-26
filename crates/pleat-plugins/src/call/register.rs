@@ -1,16 +1,20 @@
 //! What a call registers with the `register` request (section 11.3).
 
-use pleat_plugin_api::{MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_STYLES, Refusal, Status};
+use std::collections::HashSet;
+
+use pleat_plugin_api::{
+    MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_RENDERER_LANGUAGES, MAX_STYLES, Refusal, Status,
+};
 
 use super::messages::no_host;
 use super::transaction::owned;
 use super::{Answer, Call, Transaction, utf8};
 use crate::manifest::{
-    Command, Fields, FileType, Highlighter, Transform, bad, identifier, own_identifier, strings,
-    version,
+    Command, Fields, FileType, Highlighter, Renderer, Transform, bad, identifier, own_identifier,
+    strings, version,
 };
 use crate::surfaces::{OwnSurface, Surface, SurfaceKind};
-use crate::{Service, json, next};
+use crate::{Service, ViewMode, json, next};
 
 impl Call {
     pub(super) fn register(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -20,6 +24,7 @@ impl Call {
             "command" => &["commands.register"],
             "highlighter" | "file_type" => &["document.read"],
             "transform" => &["document.read", "document.edit"],
+            "renderer" => &["document.read", "ui.render"],
             "panel" | "surface" => &["ui.render"],
             "service" => &["services.provide"],
             _ => &[],
@@ -60,6 +65,9 @@ impl Call {
         }
         if point == "file_type" {
             return self.register_file_type(id, title, fields);
+        }
+        if point == "renderer" {
+            return self.register_renderer(id, title, fields);
         }
         if point == "transform" {
             fields.end()?;
@@ -154,6 +162,48 @@ impl Call {
         Ok(b"{}".to_vec())
     }
 
+    fn register_renderer(
+        &mut self,
+        id: String,
+        title: String,
+        mut fields: Fields,
+    ) -> Answer<Vec<u8>> {
+        let languages = strings("languages", fields.required("languages")?)?;
+        let modes = strings("modes", fields.required("modes")?)?;
+        let styles = strings("styles", fields.required("styles")?)?;
+        fields.end()?;
+        if languages.len() > MAX_RENDERER_LANGUAGES {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                format!("there are more than {MAX_RENDERER_LANGUAGES} languages"),
+            ));
+        }
+        let languages = languages.into_iter().map(identifier);
+        let languages = languages.collect::<Answer<Vec<_>>>()?;
+        check_distinct("languages", &languages)?;
+        check_distinct("modes", &modes)?;
+        check_styles(&styles)?;
+        let modes = modes.iter().map(|name| {
+            ViewMode::named(name).ok_or_else(|| {
+                Refusal::new(
+                    Status::InvalidArgument,
+                    "a mode is neither \"preview\" nor \"split\"".to_owned(),
+                )
+            })
+        });
+        let renderer = Renderer {
+            id,
+            title,
+            languages,
+            modes: modes.collect::<Answer<_>>()?,
+            styles,
+        };
+        self.check_new(&renderer.id)?;
+        self.own_size = self.kept(renderer.size())?;
+        self.transaction.renderers.push((self.plugin, renderer));
+        Ok(b"{}".to_vec())
+    }
+
     fn register_service(&mut self, service: Service) -> Answer<Vec<u8>> {
         self.check_new(&service.id)?;
         self.own_size = self.kept(service.id.len())?;
@@ -169,6 +219,7 @@ impl Call {
             + self.transaction.transforms.len()
             + self.transaction.highlighters.len()
             + self.transaction.file_types.len()
+            + self.transaction.renderers.len()
             + self.transaction.surfaces.len()
             + self.transaction.services.len();
         self.charge(count as u64)?;
@@ -177,6 +228,7 @@ impl Call {
             transforms,
             highlighters,
             file_types,
+            renderers,
             surfaces,
             services,
             ..
@@ -187,6 +239,7 @@ impl Call {
             .chain(owned(transforms).map(|transform| &transform.id))
             .chain(owned(highlighters).map(|highlighter| &highlighter.id))
             .chain(owned(file_types).map(|file_type| &file_type.id))
+            .chain(owned(renderers).map(|renderer| &renderer.id))
             .chain(owned(surfaces).map(|surface| &surface.id))
             .chain(self.services.iter().map(|service| &service.id))
             .chain(owned(services).map(|service| &service.id));
@@ -198,6 +251,18 @@ impl Call {
         }
         Ok(())
     }
+}
+
+/// Checks that a list of a renderer has something, and nothing twice.
+fn check_distinct(key: &str, texts: &[String]) -> Answer<()> {
+    let mut known = HashSet::new();
+    if !texts.is_empty() && texts.iter().all(|text| known.insert(text)) {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        Status::InvalidArgument,
+        format!("`{key}` is empty or has a value twice"),
+    ))
 }
 
 fn check_styles(styles: &[String]) -> Answer<()> {

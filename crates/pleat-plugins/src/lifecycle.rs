@@ -171,8 +171,16 @@ impl PluginHost {
     /// Begins an action with `trigger`. Returns the plugins that did not
     /// start. One that has to start anew and answers it gets one try.
     pub(crate) fn start_for(&mut self, trigger: Trigger<'_>) -> Vec<(usize, PluginError)> {
+        self.start_for_any(&[trigger])
+    }
+
+    /// The same with each of `triggers`.
+    pub(crate) fn start_for_any(&mut self, triggers: &[Trigger<'_>]) -> Vec<(usize, PluginError)> {
         self.begin();
-        self.start_where(|plugin| plugin.restart == Restart::Now || plugin.answers(trigger))
+        self.start_where(|plugin| {
+            plugin.restart == Restart::Now
+                || triggers.iter().any(|&trigger| plugin.answers(trigger))
+        })
     }
 
     /// Loads and activates a plugin that has not started.
@@ -216,6 +224,7 @@ impl PluginHost {
             transforms: Vec::new(),
             highlighters: Vec::new(),
             file_types: Vec::new(),
+            renderers: Vec::new(),
             surfaces: Vec::new(),
             services: Vec::new(),
             subscriptions: Vec::new(),
@@ -241,6 +250,7 @@ impl PluginHost {
             plugin.restart = Restart::Now;
         }
         self.drop_service_handles(index);
+        self.leave_views(index);
         transaction.disown(index);
     }
 
@@ -325,6 +335,7 @@ impl PluginHost {
         self.plugins[index].restart = Restart::No;
         // Also if it never started: others may have found its services.
         self.drop_service_handles(index);
+        self.leave_views(index);
         let Some((transaction, result)) = ran else {
             return;
         };

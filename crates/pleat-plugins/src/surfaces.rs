@@ -7,7 +7,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{NodeKind, invoke};
 
 use crate::call::{Document, Transaction};
-use crate::{Plugin, PluginError, PluginHost, next};
+use crate::{Plugin, PluginError, PluginHost, View, next};
 
 /// How many times its message limit the trees of one plugin may take in
 /// memory: each surface keeps one, and a plugin can have many surfaces.
@@ -96,21 +96,40 @@ pub struct OwnSurface {
     pub handle: u64,
     /// How many styles it has.
     pub styles: usize,
+    /// Whether it is a view of a renderer, which always shows its document.
+    pub view: bool,
     /// The bytes of the tree it shows, until the call stages another one.
     pub shown: usize,
 }
 
+impl Tree {
+    /// The bytes that it takes in memory.
+    fn size(&self) -> usize {
+        let texts = self.nodes.iter().map(|node| node.text.len());
+        tree_size(self.nodes.len(), texts.sum())
+    }
+}
+
 impl From<&Surface> for OwnSurface {
     fn from(surface: &Surface) -> Self {
-        let size = |tree: &Tree| {
-            let texts = tree.nodes.iter().map(|node| node.text.len());
-            tree_size(tree.nodes.len(), texts.sum())
-        };
         Self {
             handle: surface.handle,
             styles: surface.styles.len(),
-            shown: surface.tree.as_ref().map_or(0, size),
+            view: false,
+            shown: surface.tree.as_ref().map_or(0, Tree::size),
         }
+    }
+}
+
+impl OwnSurface {
+    /// The same for a view, if the plugin has a handle of it.
+    pub fn of_view(view: &View) -> Option<Self> {
+        Some(Self {
+            handle: view.handle?,
+            styles: view.styles.len(),
+            view: true,
+            shown: view.tree.as_ref().map_or(0, Tree::size),
+        })
     }
 }
 
@@ -135,7 +154,7 @@ pub enum RenderReason {
 }
 
 impl RenderReason {
-    const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Open => "open",
             Self::Resize => "resize",
@@ -154,14 +173,16 @@ impl PluginHost {
         active.flat_map(|active| &active.surfaces).collect()
     }
 
-    /// The folder of the plugin whose panel or surface is `id`, where its
-    /// images are.
+    /// The folder of the plugin whose panel, surface or renderer is `id`, where
+    /// its images are.
     #[must_use]
     pub fn folder_of(&self, id: &str) -> Option<&Path> {
         let mut plugins = self.plugins.iter();
         let plugin = plugins.find(|plugin| {
-            let surfaces = plugin.active().map(|active| &active.surfaces);
-            surfaces.is_some_and(|surfaces| surfaces.iter().any(|surface| surface.id == id))
+            plugin.active().is_some_and(|active| {
+                active.surfaces.iter().any(|surface| surface.id == id)
+                    || active.renderers.iter().any(|renderer| renderer.id == id)
+            })
         })?;
         plugin.path.parent()
     }
@@ -238,6 +259,13 @@ impl PluginHost {
     /// Shows the trees that a successful call staged.
     pub(crate) fn show(&mut self, trees: Vec<(usize, StagedTree)>) {
         for (index, staged) in trees {
+            let mut views = self.views.iter_mut();
+            if let Some(view) =
+                views.find(|view| view.plugin == index && view.handle == Some(staged.surface))
+            {
+                view.tree = Some(staged.tree);
+                continue;
+            }
             let Some(active) = self.active_mut(index) else {
                 continue;
             };
