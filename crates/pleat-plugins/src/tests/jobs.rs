@@ -490,7 +490,7 @@ fn a_render_that_nobody_asked_for_waits_for_the_job() {
 
 /// Code that cancels the job that the last request spawned.
 fn cancel_it() -> String {
-    keep_it() + &cancel_kept()
+    keep_it() + &cancel_kept() + "(if (global.get $status) (then (return (global.get $status))))"
 }
 
 /// Keeps the answer to the last request, which names the job that it spawned.
