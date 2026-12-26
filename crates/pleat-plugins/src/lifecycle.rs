@@ -241,7 +241,7 @@ impl PluginHost {
     /// with everything it registered: its memory may be half changed, so it
     /// is not deactivated either. Only the plugins that require it stay. A
     /// new instance starts when the plugin is needed or in
-    /// [`settle`](Self::settle).
+    /// [`settle`](Self::settle), but not if it is to stop for good.
     pub(crate) fn drop_instance(&mut self, index: usize, transaction: &mut Transaction) {
         let plugin = &mut self.plugins[index];
         if let State::Active(active) = &mut plugin.state {
@@ -251,6 +251,10 @@ impl PluginHost {
             plugin.stopped_services = std::mem::take(&mut active.services);
             plugin.state = State::Ready(Source::Code(code));
             plugin.restart = Restart::Now;
+        }
+        if plugin.leaving {
+            plugin.state = State::Off;
+            plugin.restart = Restart::No;
         }
         self.drop_service_handles(index);
         self.leave_views(index);
@@ -340,8 +344,12 @@ impl PluginHost {
         }
         // One that stops may call a service: that must not start any of these.
         for &index in &stopping {
-            if self.plugins[index].is_waiting() {
-                self.plugins[index].state = State::Off;
+            let plugin = &mut self.plugins[index];
+            plugin.leaving = true;
+            if plugin.is_waiting() {
+                plugin.state = State::Off;
+                plugin.restart = Restart::No;
+                self.drop_service_handles(index);
             }
         }
         for index in stopping.into_iter().rev() {
