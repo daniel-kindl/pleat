@@ -705,6 +705,28 @@ fn the_handle_of_a_provider_that_never_started_becomes_stale() {
     assert_eq!(host.stores_created(), 1);
 }
 
+/// One configuration disables both: the one that stops first starts no other
+/// one, and none stops because of the other (R-015, R-027).
+#[test]
+fn plugins_that_are_disabled_together_do_not_start_each_other() {
+    let mut code = Code::default();
+    code.deactivate = ignore(&code.use_service(ECHO));
+    let disabled = Settings {
+        mode: Mode::Disabled,
+        grants: grants(),
+        ..Settings::default()
+    };
+    for provider in [waiting(A, "", "1.2.0"), waiting_with(A, UPPER)] {
+        let mut host = lazy(&[code.build(UPPER), provider]);
+        assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+        assert_eq!(host.stores_created(), 1);
+        host.configure(|_| Some(&disabled), &mut abc());
+        assert_eq!(host.stores_created(), 1);
+        assert_eq!(problems(&host), []);
+        assert_eq!(host.commands().len(), 0);
+    }
+}
+
 /// A plugin that stops calls another one, which calls it back.
 #[test]
 fn a_plugin_that_stops_is_not_called_again() {
