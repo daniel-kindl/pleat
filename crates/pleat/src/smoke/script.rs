@@ -24,6 +24,13 @@
 //!   tabs, with `>` before the line that the keyboard is on. That one is in
 //!   view. Both steps check that the last frame drew each part.
 //! - `expect-no-list`: the window shows no document list.
+//! - `expect-banner <text>`, `expect-banner-not <text>`, `wait-for-banner <text>`:
+//!   the banners of the document contain this or not: the text of each one and its
+//!   choices with their shortcuts, with ` | ` between them, and ` || ` between two
+//!   banners. The first and the last one also check where the last frame drew them.
+//! - `click-banner <pane> <choice>`, `click-banner-twice <pane> <choice>`: clicks a
+//!   choice in a banner of this pane, or clicks it twice before the window draws a
+//!   frame again.
 //! - `expect-dialog <question> | [<answer>] | <answer>`: the window asks this, with
 //!   brackets around the answer that the keyboard is on.
 //! - `expect-no-dialog`: the window asks nothing.
@@ -156,6 +163,9 @@ pub enum Step {
     Open(String),
     ExpectStatus(String),
     ExpectStatusNot(String),
+    ExpectBanner(String),
+    ExpectBannerNot(String),
+    WaitForBanner(String),
     ExpectPath(String),
     ExpectUnmodified,
     ExpectModified,
@@ -226,6 +236,9 @@ impl fmt::Display for Step {
             Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
             Self::ExpectStatus(text) => write!(formatter, "expect-status {text}"),
             Self::ExpectStatusNot(text) => write!(formatter, "expect-status-not {text}"),
+            Self::ExpectBanner(text) => write!(formatter, "expect-banner {text}"),
+            Self::ExpectBannerNot(text) => write!(formatter, "expect-banner-not {text}"),
+            Self::WaitForBanner(text) => write!(formatter, "wait-for-banner {text}"),
             Self::ExpectPath(name) => write!(formatter, "expect-path {name}"),
             Self::ExpectUnmodified => write!(formatter, "expect-unmodified"),
             Self::ExpectModified => write!(formatter, "expect-modified"),
@@ -404,6 +417,9 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "open" => Step::Open,
         "expect-status" => Step::ExpectStatus,
         "expect-status-not" => Step::ExpectStatusNot,
+        "expect-banner" => Step::ExpectBanner,
+        "expect-banner-not" => Step::ExpectBannerNot,
+        "wait-for-banner" => Step::WaitForBanner,
         "expect-path" => Step::ExpectPath,
         "expect-start" => Step::ExpectStart,
         "write-file" => Step::WriteFile,

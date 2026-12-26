@@ -1,16 +1,18 @@
-# Edits and a change on disk: Alt+R twice discards the edits and shows the
-# file as it is on disk, in step with it (plan increment 8e, R-011,
-# AC-011).
+# Edits and a change on disk: Alt+R and the dialog discard the edits and
+# show the file as it is on disk, in step with it (plan increments 8e and
+# 12h2, R-011, AC-011).
 
 type mine 
 write-file theirs
-wait-for-status changed on disk: Alt+C compare
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as
 key alt-r
-expect-status Alt+R again discards the edits
+expect-dialog Discard the edits of external-conflict-reload.txt and reload it? | Discard and reload | [Cancel]
 expect-start mine base
-key alt-r
+key left
+expect-dialog Discard the edits of external-conflict-reload.txt and reload it? | [Discard and reload] | Cancel
+key enter
 expect-status Reloaded
 expect-start theirs
 expect-unmodified
-expect-status-not changed on disk
+expect-banner-not changed on disk
 close

@@ -1,12 +1,12 @@
 # Edits and a change on disk: the edits stay, Ctrl+S does not save, and the
 # conflict offers Compare, Reload, Save As and Overwrite. Compare opens the
-# file as it is on disk in another window; a first Alt+R asks; Overwrite
+# file as it is on disk in another window; Alt+R asks in a dialog; Overwrite
 # saves (plan increment 8e, R-011, AC-011).
 
 type mine 
 expect-modified
 write-file theirs
-wait-for-status changed on disk: Alt+C compare, Alt+R reload, Ctrl+Shift+S save as, Alt+O overwrite
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as Ctrl+Shift+S | Overwrite Alt+O
 expect-start mine base
 key ctrl-s
 expect-status Not saved
@@ -21,27 +21,25 @@ wait-for-other-status Read-only: this window shows the file as it is on disk
 expect-other-start theirs
 expect-start mine base
 key alt-r
-expect-status Alt+R again discards the edits
+expect-dialog Discard the edits of external-conflict.txt and reload it? | Discard and reload | [Cancel]
 expect-start mine base
-# An edit withdraws the confirmation: Alt+R asks again.
+# Enter takes the answer that loses nothing.
+key enter
+expect-no-dialog
+expect-start mine base
 type Y
 key alt-r
-expect-status Alt+R again discards the edits
-expect-start mine Ybase
-# So does Esc.
+expect-dialog Discard the edits of external-conflict.txt and reload it? | Discard and reload | [Cancel]
 key escape
-key alt-r
-expect-status Alt+R again discards the edits
+expect-no-dialog
 expect-start mine Ybase
-# And so does any other message, such as a save that did not go through.
+# Another message leaves the banner.
 key ctrl-s
 expect-status Not saved
-key alt-r
-expect-status Alt+R again discards the edits
-expect-start mine Ybase
+expect-banner changed on disk
 key alt-o
 expect-status Saved
-expect-status-not changed on disk
+expect-banner-not changed on disk
 # A window closes with its last tab.
 key-other ctrl-w
 wait-for-windows 1

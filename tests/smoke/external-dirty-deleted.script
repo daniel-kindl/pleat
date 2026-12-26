@@ -2,7 +2,7 @@
 # offered (plan increment 8e, R-009, R-011). scripts/smoke.sh edits,
 # deletes the file, edits again and crashes the first launch.
 
-expect-status from an earlier session: F9 recover
+expect-banner from an earlier session | Recover F9
 key f9
 expect-start dirty more kept
 key ctrl-s

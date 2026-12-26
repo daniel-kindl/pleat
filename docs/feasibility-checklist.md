@@ -38,11 +38,11 @@ and Windows:
 | Ctrl+Shift+P | The palette: all commands, also those of plugins. Type to narrow the list, Up and Down select, Enter runs, Esc closes |
 | F6 | Reopen the file with the next encoding (UTF-8, UTF-16LE, UTF-16BE, Windows-1252, Shift_JIS, GB18030, EUC-KR); refused with unsaved edits |
 | F7, Shift+F7 | After two failed starts, when Pleat offers safe mode: keep plugins off, or turn them on |
-| F8 | After a save the file's encoding cannot represent: save there as UTF-8 without a BOM. Does nothing once another message replaced the offer |
-| Esc | Dismiss the offer in the status line |
-| F9 | Recover the edits a crashed session left, offered in the status line at launch; refused with unsaved edits |
+| F8 | After a save the file's encoding cannot represent: save there as UTF-8 without a BOM. Does nothing once an edit or Esc withdrew the offer |
+| Esc | Close the banner of a save that failed, or a message |
+| F9 | Recover the edits a crashed session left, offered in a banner at launch; refused with unsaved edits |
 | Shift+F9 | Discard the offered edits for good |
-| Alt+R | Reload a file that changed on disk; with edits, a second Alt+R discards them |
+| Alt+R | Reload a file that changed on disk; with edits, a dialog asks first |
 | Alt+O | Save over a file that changed on disk |
 | Alt+C | Show the file as it is on disk, read-only, in another window |
 | Ctrl+W | Close the window |

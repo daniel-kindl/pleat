@@ -1,4 +1,5 @@
-//! The dialog for edits that a close would lose (plan increment 12h1, R-011).
+//! The dialog for edits that a close or a reload would lose (plan increment 12h,
+//! R-011).
 //!
 //! Pleat draws it itself: a dialog of the system blocks the window on Windows.
 //! The view of the window puts it beside everything else, so no command of the
@@ -19,18 +20,27 @@ use crate::theme::color;
 
 const WIDTH: Pixels = px(440.);
 
-/// In the order of the buttons.
-const ANSWERS: [(Answer, &str); 3] = [
+/// The answers in the order of the buttons. The last one is a cancel.
+const CLOSE: &[(Answer, &str)] = &[
     (Answer::Save, "Save"),
     (Answer::GiveUp, "Don't save"),
     (Answer::Cancel, "Cancel"),
 ];
+const RELOAD: &[(Answer, &str)] = &[
+    (Answer::Reload, "Discard and reload"),
+    (Answer::Cancel, "Cancel"),
+];
+
+/// More than any question has.
+const MOST_ANSWERS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
     Save,
     /// The edits are lost.
     GiveUp,
+    /// The edits are lost.
+    Reload,
     Cancel,
 }
 
@@ -38,10 +48,20 @@ enum Answer {
 /// this revision. A cancel keeps them all.
 type GivenUp = Vec<(EntityId, u64)>;
 
-/// What closes after the answer.
-enum Closing {
-    Tab,
-    Window(GivenUp),
+/// What goes on after the answer.
+enum Then {
+    CloseTab,
+    CloseWindow(GivenUp),
+    Reload,
+}
+
+impl Then {
+    const fn answers(&self) -> &'static [(Answer, &'static str)] {
+        match self {
+            Self::CloseTab | Self::CloseWindow(_) => CLOSE,
+            Self::Reload => RELOAD,
+        }
+    }
 }
 
 /// Asks about the edits of the shown document.
@@ -50,7 +70,7 @@ pub struct Question {
     number: usize,
     document: EntityId,
     text: SharedString,
-    closing: Closing,
+    then: Then,
     /// The answer that the keyboard is on.
     selected: usize,
 }
@@ -65,7 +85,7 @@ impl Shell {
     ) -> bool {
         let loses = self.tabs[index].editor.read(cx).loses_edits_at_close();
         if loses {
-            self.ask(index, Closing::Tab, window, cx);
+            self.ask(index, Then::CloseTab, window, cx);
         }
         !loses
     }
@@ -88,22 +108,39 @@ impl Shell {
             !given_up && editor.loses_edits_at_close()
         });
         if let Some(index) = loses {
-            self.ask(index, Closing::Window(given_up), window, cx);
+            self.ask(index, Then::CloseWindow(given_up), window, cx);
         }
         loses.is_none()
     }
 
+    /// Asks before `document` is read from its file again.
+    pub(super) fn ask_to_reload(
+        &mut self,
+        document: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.index_of(document) {
+            self.ask(index, Then::Reload, window, cx);
+        }
+    }
+
     /// Shows the document that the question is about.
-    fn ask(&mut self, index: usize, closing: Closing, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask(&mut self, index: usize, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         self.show(index, window, cx);
         let editor = self.editor();
         let name = editor.read(cx).name();
+        // The keyboard starts on the answer that loses nothing.
+        let (text, selected) = match then {
+            Then::CloseTab | Then::CloseWindow(_) => (format!("Save the edits of {name}?"), 0),
+            Then::Reload => (format!("Discard the edits of {name} and reload it?"), 1),
+        };
         self.question = Some(Question {
             number: self.asked,
             document: editor.entity_id(),
-            text: format!("Save the edits of {name}?").into(),
-            closing,
-            selected: 0,
+            text: text.into(),
+            then,
+            selected,
         });
         window.focus(&self.question_focus, cx);
     }
@@ -123,10 +160,11 @@ impl Shell {
         cx.notify();
         let editor = self.editor().clone();
         window.focus(&editor.focus_handle(cx), cx);
-        match ANSWERS[answer].0 {
+        match question.then.answers()[answer].0 {
             Answer::Cancel => {}
+            Answer::Reload => editor.update(cx, |editor, cx| editor.reload_now(window, cx)),
             Answer::GiveUp => {
-                if let Closing::Window(given_up) = &mut question.closing {
+                if let Then::CloseWindow(given_up) = &mut question.then {
                     given_up.push((question.document, editor.read(cx).buffer.revision()));
                     self.go_on(question, window, cx);
                 } else if let Some(index) = self.index_of(question.document) {
@@ -175,9 +213,10 @@ impl Shell {
     /// Closes what the question was about, unless there are other edits to ask
     /// for, such as the ones made while a file name was chosen.
     fn go_on(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
-        match question.closing {
-            Closing::Tab => self.close(question.document, window, cx),
-            Closing::Window(given_up) => {
+        match question.then {
+            Then::CloseTab => self.close(question.document, window, cx),
+            Then::Reload => {}
+            Then::CloseWindow(given_up) => {
                 if self.ask_for_each(given_up, window, cx) {
                     window.remove_window();
                 }
@@ -187,7 +226,8 @@ impl Shell {
 
     fn select_answer(&mut self, step: usize, cx: &mut Context<Self>) {
         if let Some(question) = &mut self.question {
-            question.selected = (question.selected + step) % ANSWERS.len();
+            let count = question.then.answers().len();
+            question.selected = (question.selected + step) % count;
             cx.notify();
         }
     }
@@ -196,8 +236,9 @@ impl Shell {
     /// the smoke driver. None if the last frame has no dialog.
     pub fn dialog(&self) -> Option<String> {
         let question = self.question.as_ref()?;
-        let drawn = self.drawn.borrow().answers.len() == ANSWERS.len();
-        let answers = ANSWERS.iter().enumerate().map(|(index, (_, name))| {
+        let answers = question.then.answers();
+        let drawn = self.drawn.borrow().answers.len() == answers.len();
+        let answers = answers.iter().enumerate().map(|(index, (_, name))| {
             if index == question.selected {
                 format!("[{name}]")
             } else {
@@ -217,9 +258,10 @@ impl Shell {
         self.drawn.borrow_mut().answers.clear();
         let question = self.question.as_ref()?;
         let number = question.number;
+        let last = question.then.answers().len() - 1;
         let next = |shell: &mut Self, cx: &mut Context<Self>| shell.select_answer(1, cx);
-        let previous = |shell: &mut Self, cx: &mut Context<Self>| {
-            shell.select_answer(ANSWERS.len() - 1, cx);
+        let previous = move |shell: &mut Self, cx: &mut Context<Self>| {
+            shell.select_answer(last, cx);
         };
         let dialog = div()
             .key_context("Dialog")
@@ -236,7 +278,7 @@ impl Shell {
                 }
             }))
             .on_action(cx.listener(move |shell, _: &Dismiss, window, cx| {
-                shell.answer(number, ANSWERS.len() - 1, window, cx);
+                shell.answer(number, last, window, cx);
             }))
             .w_full()
             .max_w(WIDTH)
@@ -272,7 +314,8 @@ impl Shell {
     fn answers(&self, question: &Question, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (number, selected) = (question.number, question.selected);
         let drawn = Rc::clone(&self.drawn);
-        let answers = ANSWERS.iter().enumerate().map(|(index, (_, name))| {
+        let answers = question.then.answers().iter().enumerate();
+        let answers = answers.map(|(index, (_, name))| {
             let edge = if index == selected {
                 Token::Accent
             } else {
@@ -280,7 +323,7 @@ impl Shell {
             };
             div()
                 // A press on an earlier question is none on this one.
-                .id(("answer", number * ANSWERS.len() + index))
+                .id(("answer", number * MOST_ANSWERS + index))
                 .px(px(12.))
                 .py(px(4.))
                 .bg(color(Token::Background, cx))
