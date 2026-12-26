@@ -225,8 +225,8 @@ fn a_file_with_more_bytes_than_allowed_is_not_read() -> io::Result<()> {
     let file = folder("at-most")?.join("a.toml");
     fs::write(&file, "12345")?;
     assert_eq!(read_at_most(&file, 5)?.0, b"12345");
-    let error = read_at_most(&file, 4).expect_err("it has 5 bytes");
-    assert_eq!(error.to_string(), "it has more than 4 bytes");
+    let error = read_at_most(&file, 4).err().map(|error| error.to_string());
+    assert_eq!(error.as_deref(), Some("it has more than 4 bytes"));
     Ok(())
 }
 
