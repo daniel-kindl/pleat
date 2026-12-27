@@ -82,7 +82,8 @@ impl Window {
             roots: Roots::default(),
             handles: Handles::default(),
         };
-        assert!(window.roots.set(roots));
+        let is_other = !roots.is_empty();
+        assert_eq!(window.roots.set(roots), is_other);
         window
     }
 
