@@ -19,16 +19,18 @@ pub(super) struct Folder {
     pub state: FolderState,
     /// It was not there at the last look.
     is_missing: bool,
-    /// The number of that look.
+    /// The number of that look, or of the last one before the window had it.
     look: u64,
 }
 
 impl Folder {
-    pub const fn new(state: FolderState) -> Self {
+    /// A folder that the window gets after `looks` looks. None of these is news of
+    /// it: the window may have had the same folder before.
+    pub const fn new(state: FolderState, looks: u64) -> Self {
         Self {
             state,
             is_missing: false,
-            look: 0,
+            look: looks,
         }
     }
 
@@ -92,7 +94,7 @@ impl Shell {
         }
         let known = self.folders.iter().position(|f| f.state.path == path);
         let index = known.unwrap_or(self.folders.len());
-        let folder = Folder::new(FolderState { path, opened: true });
+        let folder = Folder::new(FolderState { path, opened: true }, self.looks.get());
         if known.is_some() {
             self.folders[index] = folder;
         } else {
@@ -265,19 +267,20 @@ mod tests {
     use crate::session::FolderState;
 
     fn folder(path: &str) -> Folder {
-        Folder::new(FolderState {
-            path: path.into(),
-            opened: true,
-        })
+        let path = path.into();
+        Folder::new(FolderState { path, opened: true }, 1)
     }
 
     #[test]
     fn an_older_look_that_ends_later_says_nothing() {
         let mut folder = folder("/a");
-        folder.take(2, true);
-        folder.take(1, false);
+        // It began before the window had the folder.
+        folder.take(1, true);
+        assert!(!folder.is_missing);
+        folder.take(3, true);
+        folder.take(2, false);
         assert!(folder.is_missing);
-        folder.take(3, false);
+        folder.take(4, false);
         assert!(!folder.is_missing);
     }
 
