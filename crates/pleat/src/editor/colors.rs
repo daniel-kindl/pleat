@@ -338,6 +338,7 @@ impl Editor {
         let Some(range) = self.wanted_colors() else {
             return;
         };
+        let old = self.colors.cancel(offer.host);
         let Some(Known {
             language: Some(language),
             highlighter: Some((highlighter, tokens)),
@@ -349,7 +350,6 @@ impl Editor {
         };
         let id = cx.entity_id();
         let is_read_only = self.is_read_only();
-        let old = self.colors.cancel(offer.host);
         let started = self.tools.update(cx, |tools, cx| {
             let asked = (highlighter.as_str(), language.as_str());
             let is_open = tools.shows(id) && !is_read_only;
@@ -643,7 +643,11 @@ mod tests {
             assert_eq!(colors.cancel(5), Some(0));
             // Nothing else is asked while the plugin is busy with it.
             assert!(colors.asked.is_none());
-            let answer = |tag, result| Highlighted { tag, result };
+            let answer = |tag, result| Highlighted {
+                tag,
+                revision: 0,
+                result,
+            };
             colors.end_cancelled(&[answer(9, trap()), answer(0, end)]);
             assert_eq!(colors.given_up, given_up);
             assert_eq!(colors.cancelled, []);
