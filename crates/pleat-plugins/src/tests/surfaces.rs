@@ -591,7 +591,7 @@ fn a_render_receives_its_place_and_answers_with_a_tree() {
     let text = says(VIEW, RenderReason::Open, (320, 200));
     let end = r#","reason":"open","width":320,"height":200,"document":"00000000000000"#;
     assert!(text[29..].starts_with(end), "{text}");
-    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2,"texts":{}}"#);
+    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2}"#);
 
     // The plugin has a handle of the document now, but the panel has not.
     let text = says(PANEL, RenderReason::Open, (320, 200));
