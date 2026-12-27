@@ -178,11 +178,17 @@ impl Editor {
             }
         };
         let is_new_mode = old.as_ref().is_some_and(|old| old.mode != mode);
+        let is_same_renderer = old.as_ref().is_some_and(|old| old.panel == panel);
         let given_up = old.as_ref().and_then(|old| old.given_up);
         let mut rendering = old.map_or_default(|old| old.rendering);
         rendering.go_on();
         if !is_same {
             rendering.start_anew();
+        }
+        // Another renderer has not failed.
+        let given_up = given_up.filter(|_| is_same_renderer);
+        if !is_same_renderer {
+            rendering.problem = None;
         }
         self.view = Some(DocumentView {
             mode,
