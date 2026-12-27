@@ -56,7 +56,8 @@ pub fn stamp(time: SystemTime) -> String {
 
 /// Whether `text` is what [`stamp`] gives.
 pub fn is_stamp(text: &str) -> bool {
-    let part = |range| text.get(range).and_then(|part| part.parse::<u32>().ok());
+    let part =
+        |range: std::ops::Range<usize>| text.get(range).and_then(|part| part.parse::<u32>().ok());
     let is_in = |range, all: std::ops::RangeInclusive<u32>| {
         part(range).is_some_and(|part| all.contains(&part))
     };
