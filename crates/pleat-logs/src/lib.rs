@@ -262,8 +262,10 @@ impl Log {
             let Some(name) = name.to_str().filter(|name| is_log(name)) else {
                 continue;
             };
-            // Of the entry itself: a link is no log of Pleat.
-            match entry.metadata() {
+            // Of the file itself and not of what a link names, which is no log of
+            // Pleat. The folder's own record of the size is out of date on
+            // Windows as long as a process has the file open.
+            match std::fs::symlink_metadata(entry.path()) {
                 Ok(metadata) if metadata.is_file() => {
                     files.push((metadata.modified()?, name.to_owned(), metadata.len()));
                 }
