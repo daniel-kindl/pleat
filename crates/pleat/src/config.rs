@@ -11,6 +11,8 @@ use gpui::{App, Global};
 use pleat_config::{Reading, Settings, read, read_values};
 use pleat_plugins::{Values, is_identifier};
 
+use crate::log::{self, Field};
+
 /// Names another file than the one of the installation: see
 /// [`crate::data::installed`].
 const FILE_ENV: &str = "PLEAT_CONFIG_FILE";
@@ -165,6 +167,7 @@ impl PluginConfig {
                 for problem in &problems {
                     eprintln!("pleat: {}, {problem}", self.path.display());
                 }
+                log_problems(&self.path, problems.len());
                 problems.first().map(|first| {
                     let more = more(problems.len());
                     let id = &self.id;
@@ -251,6 +254,9 @@ impl Config {
         for problem in &read.file {
             eprintln!("pleat: {}, {problem}", path.display());
         }
+        if !read.file.is_empty() {
+            log_problems(path, read.file.len());
+        }
         for problem in &read.flags {
             eprintln!("pleat: {problem}");
         }
@@ -261,6 +267,11 @@ impl Config {
     pub fn folder(cx: &App) -> Option<PathBuf> {
         let file = cx.try_global::<Self>()?.file.as_deref()?;
         Some(file.parent().unwrap_or(Path::new("")).to_owned())
+    }
+
+    /// The settings that this holds, before the windows have it.
+    pub const fn current(&self) -> &Settings {
+        &self.settings
     }
 
     /// The settings that hold now.
@@ -313,6 +324,7 @@ pub fn follow(config: Config, cx: &mut App) {
         if cx.global::<Config>().is_news(&read) {
             // This tells the windows.
             cx.global_mut::<Config>().reload(read);
+            log::keep(cx.global::<Config>().current());
         }
     };
     crate::follow::follow(watched, root.clone(), look, tell, cx).detach();
@@ -340,6 +352,17 @@ fn follow_plugins(reads: Vec<PluginRead>, cx: &mut App) {
         // This tells the windows.
         cx.global_mut::<Config>().plugins = plugins;
     }
+}
+
+/// Only how many: a problem can quote a setting, which may be a password that
+/// a plugin needs.
+pub fn log_problems(file: &Path, count: usize) {
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    let fields = [
+        ("file", Field::Path(file)),
+        ("problems", Field::Number(count)),
+    ];
+    log::warning("a file with settings has problems", &fields);
 }
 
 /// Counts the problems after the first one of `count`.

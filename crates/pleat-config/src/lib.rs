@@ -37,6 +37,10 @@ pub struct Settings {
     pub undo_budget: usize,
     /// The most bytes of all recovery checkpoints.
     pub recovery_cap: u64,
+    /// How long a log is kept (R-040).
+    pub log_age: Duration,
+    /// The most bytes of all logs.
+    pub log_size: u64,
     /// Whether a plugin needs a signature of a publisher (R-025).
     pub signed: bool,
     /// The publishers whose signature counts then.
@@ -59,6 +63,8 @@ impl Default for Settings {
             reload: Reload::Auto,
             undo_budget: 64_000_000,
             recovery_cap: 256_000_000,
+            log_age: Duration::from_hours(7 * 24),
+            log_size: 25_000_000,
             signed: false,
             publishers: Vec::new(),
             plugins: BTreeMap::new(),
@@ -186,6 +192,28 @@ const KEYS: &[Key<Settings>] = &[
         set: |settings, value| {
             let megabytes = whole(value, "MB", 65_536)?;
             settings.recovery_cap = u64::from(megabytes) * u64::from(MB);
+            Ok(())
+        },
+    },
+    Key {
+        name: "logs.days",
+        values: "whole number of days, 1 to 365",
+        default: Some("7"),
+        meaning: "How long Pleat keeps its logs.",
+        set: |settings, value| {
+            let days = whole(value, "days", 365)?;
+            settings.log_age = Duration::from_hours(u64::from(days) * 24);
+            Ok(())
+        },
+    },
+    Key {
+        name: "logs.size",
+        values: "whole number of MB, 1 to 1000",
+        default: Some("25"),
+        meaning: "The most disk space for the logs. The oldest go first.",
+        set: |settings, value| {
+            let megabytes = whole(value, "MB", 1_000)?;
+            settings.log_size = u64::from(megabytes) * u64::from(MB);
             Ok(())
         },
     },

@@ -47,6 +47,7 @@ use pleat_files::ReadOnlyReason;
 use pleat_kernel::{Buffer, Clipboard, Selection};
 
 use crate::config::Config;
+use crate::log;
 use crate::save_target::SaveTarget;
 use autosave::AutosaveState;
 use colors::Colors;
@@ -595,6 +596,7 @@ impl Editor {
     fn set_selection(&mut self, selection: Selection) {
         if let Err(error) = self.buffer.set_selection(selection) {
             eprintln!("pleat: rejected selection {selection:?}: {error}");
+            log::error("rejected a selection", &[]);
         }
     }
 

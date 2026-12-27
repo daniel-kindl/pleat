@@ -10,8 +10,9 @@
 //! have several lines. Its renderer (12l) shows these files as the panel does,
 //! under a line with the mode and the language. Its custom surface (12m) shows
 //! why it was drawn and how often. The panel and the renderer fail for a text
-//! that begins with `fail`, and stop for one that begins with `trap`. Another
-//! renderer shows the files `*.pix`, whatever they have.
+//! that begins with `fail`, or with `quote`, which they put in their message,
+//! and stop for one that begins with `trap`. Another renderer shows the files
+//! `*.pix`, whatever they have.
 
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, FileType, HighlightRequest, HighlightSpan, Host,
@@ -206,6 +207,10 @@ impl Plugin for Pictures {
         let lines = text(host, document, revision)?;
         if lines.starts_with("fail") {
             let message = "the text begins with fail".to_owned();
+            return Err(Error::new(Status::InvalidArgument, message));
+        }
+        if lines.starts_with("quote") {
+            let message = lines.lines().next().unwrap_or_default().to_owned();
             return Err(Error::new(Status::InvalidArgument, message));
         }
         assert!(!lines.starts_with("trap"), "the text begins with trap");

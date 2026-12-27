@@ -8,6 +8,8 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, Task};
 use pleat_files::external::FileWatch;
 
+use crate::log::{self, Field};
+
 /// The files are read once nothing has happened to them for this long: a save
 /// is often several writes, and half a file could disable a plugin.
 const SETTLE: Duration = Duration::from_millis(100);
@@ -134,6 +136,10 @@ impl Followed {
         self.misses = self.linked || !failed.is_empty();
         for (path, error) in &failed {
             eprintln!("pleat: cannot watch {}: {error}", path.display());
+            log::warning(
+                "cannot watch a file",
+                &[("file", Field::Path(path)), ("error", Field::Io(error))],
+            );
         }
     }
 

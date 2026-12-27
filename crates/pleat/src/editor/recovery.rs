@@ -18,6 +18,7 @@ use pleat_kernel::Buffer;
 use super::banner::{self, Banner};
 use super::windows::documents;
 use super::{DiscardRecovery, Editor, Recover};
+use crate::log::{self, Field};
 
 /// Names the store's folder in place of `data/recovery` in the installation
 /// directory, for the smoke suite and the benchmark harness, whose runs must
@@ -77,6 +78,10 @@ impl Sessions {
                 });
             if let Err(error) = started {
                 eprintln!("pleat: cannot close the recovery session: {error}");
+                log::warning(
+                    "cannot close the recovery session",
+                    &[("error", Field::Io(&error))],
+                );
                 started_all = false;
             }
         }
@@ -106,14 +111,28 @@ impl Kept {
         // removes their checkpoints may still wait for the store.
         if let Err(error) = store.forget_before(self.document) {
             eprintln!("pleat: cannot remove a recovery checkpoint: {error}");
+            log::warning(
+                "cannot remove a recovery checkpoint",
+                &[("error", Field::Io(&error))],
+            );
         }
         match store.checkpoint(self.document, self.revision, self.checkpoint) {
             // Stale: this text has its checkpoint already.
             Ok(Outcome::Written | Outcome::Stale) => {}
             Ok(Outcome::Skipped(_)) => {
                 eprintln!("pleat: cannot keep the latest edits: the recovery storage is full");
+                log::error(
+                    "cannot keep the latest edits: the recovery storage is full",
+                    &[],
+                );
             }
-            Err(error) => eprintln!("pleat: cannot keep the latest edits: {error}"),
+            Err(error) => {
+                eprintln!("pleat: cannot keep the latest edits: {error}");
+                log::error(
+                    "cannot keep the latest edits",
+                    &[("error", Field::Io(&error))],
+                );
+            }
         }
     }
 }
@@ -138,6 +157,7 @@ pub fn end_at_quit(cx: &App) {
                  launch may offer discarded edits, or an older state of kept ones",
                 CLOSE_LIMIT.as_secs()
             );
+            log::warning("a recovery session did not end in time", &[]);
         }
         std::future::ready(())
     })
@@ -193,6 +213,10 @@ impl Recovery {
                 let orphans = if with_offers {
                     store.orphans().unwrap_or_else(|error| {
                         eprintln!("pleat: cannot read the recovery checkpoints: {error}");
+                        log::warning(
+                            "cannot read the recovery checkpoints",
+                            &[("error", Field::Io(&error))],
+                        );
                         Vec::new()
                     })
                 } else {
@@ -324,6 +348,10 @@ fn close(store: &Shared) {
         && let Err(error) = store.close()
     {
         eprintln!("pleat: cannot close the recovery session: {error}");
+        log::warning(
+            "cannot close the recovery session",
+            &[("error", Field::Io(&error))],
+        );
     }
 }
 
@@ -421,6 +449,16 @@ impl Editor {
         outcome: &io::Result<Outcome>,
         cx: &mut Context<Self>,
     ) {
+        match outcome {
+            Err(error) => log::error(
+                "cannot write a recovery checkpoint",
+                &[("error", Field::Io(error))],
+            ),
+            Ok(Outcome::Skipped(_)) => {
+                log::warning("no recovery checkpoint: the recovery storage is full", &[]);
+            }
+            Ok(Outcome::Written | Outcome::Stale) => {}
+        }
         if document != self.recovery.document {
             return;
         }
@@ -491,6 +529,10 @@ impl Editor {
                     && let Err(error) = store.forget(document, revision)
                 {
                     eprintln!("pleat: cannot remove a recovery checkpoint: {error}");
+                    log::warning(
+                        "cannot remove a recovery checkpoint",
+                        &[("error", Field::Io(&error))],
+                    );
                 }
             })
             .detach();
@@ -580,6 +622,7 @@ impl Editor {
                 return;
             }
             Taken::Failed(error) => {
+                log::error("cannot recover the edits", &[("error", Field::Io(&error))]);
                 self.report(format!("Cannot recover the edits: {error}"), cx);
                 return;
             }

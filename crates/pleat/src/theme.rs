@@ -74,6 +74,9 @@ impl Current {
         for problem in &problems {
             eprintln!("pleat: {file}, {problem}");
         }
+        if !problems.is_empty() {
+            crate::config::log_problems(file.as_ref(), problems.len());
+        }
         self.notice = problems.first().map(|first| {
             let more = more(problems.len());
             format!("Warning: {file}, {first}{more}{consequence}")

@@ -9,6 +9,7 @@ use pleat_kernel::Buffer;
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
 use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, file_picker};
 use crate::config::Config;
+use crate::log::{self, Field};
 use crate::save_target::SaveError;
 
 /// Whether the text is in its file after a save.
@@ -106,7 +107,13 @@ impl Editor {
             });
         match read_file_as(&path, Some(next)) {
             Ok(document) => self.show_document(document, path, window, cx),
-            Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
+            Err(error) => {
+                log::error(
+                    "cannot open a file",
+                    &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
+                );
+                self.report(format!("Cannot open {}: {error}", path.display()), cx);
+            }
         }
     }
 
@@ -222,7 +229,10 @@ impl Editor {
                         return if saved { SavedAs::Yes } else { SavedAs::No };
                     }
                     Ok(None) => return SavedAs::Canceled,
-                    Err(problem) => problem,
+                    Err(problem) => {
+                        log::error("cannot show the save dialog", &[]);
+                        problem
+                    }
                 };
                 editor.report(problem, cx);
                 SavedAs::No
@@ -291,10 +301,22 @@ impl Editor {
                 self.save_conflicted(cx);
             }
             Err(SaveError::Unrepresentable(error)) => {
+                // The error has a part of the text.
+                log::error(
+                    "cannot save a file in its encoding",
+                    &[("file", Field::Path(&path))],
+                );
                 self.save_failed(error.to_string(), cx);
                 self.target.refused(path, overwrite);
             }
             Err(SaveError::Write(error)) => {
+                log::error(
+                    "cannot save a file",
+                    &[
+                        ("file", Field::Path(Path::new(&shown))),
+                        ("error", Field::Io(&error)),
+                    ],
+                );
                 // The text stays unsaved, so nothing is lost: R-011.
                 self.target.withdraw_offer();
                 self.save_failed(format!("Cannot save {shown}: {error}"), cx);

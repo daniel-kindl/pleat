@@ -87,11 +87,12 @@ native_path() {
   fi
 }
 
-# No launch reads the settings or the plugins of the installation. Neither path
-# exists.
+# No launch reads the settings or the plugins of the installation, or writes its
+# logs. None of the paths exists.
 PLEAT_CONFIG_FILE=$(native_path "$work/no-settings.toml")
 PLEAT_PLUGIN_FOLDER=$(native_path "$work/no-plugins")
-export PLEAT_CONFIG_FILE PLEAT_PLUGIN_FOLDER
+PLEAT_LOG_DIR=$(native_path "$work/logs")
+export PLEAT_CONFIG_FILE PLEAT_PLUGIN_FOLDER PLEAT_LOG_DIR
 
 # Fails unless every recovery session in a store ended cleanly: after a
 # window closes, the next launch offers nothing, and no lock file is left.
@@ -1280,6 +1281,48 @@ config=$(printf '[ui]\ntheme = "example.pictures.dusk"\n' && plugin_table lines.
 printf 'fail\nthe end\n' >"$work/panels-tabs.txt"
 cp "$work/panels-tabs.txt" "$work/panels-tabs-expected.txt"
 mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case panels-tabs "$work/panels-tabs.txt" "$work/panels-tabs-expected.txt" "$here/../tests/smoke/panels-tabs.script"
+
+# The local logs (plan increment 14a, R-040, a part of AC-040): the entries are
+# there without the text of the document or of a setting, which standard error
+# has. An old log goes, and another file of that age stays.
+printf 's3cr3t-text\n' >"$work/local-logs.txt"
+cp "$work/local-logs.txt" "$work/local-logs-expected.txt"
+mkdir -p "$work/config/plugins" "$work/own-logs"
+printf 's3cr3t_setting = inf\n' >"$work/config/plugins/example.pictures.toml"
+old_log=$work/own-logs/pleat-20200101T000000Z-1-1.jsonl
+touch -d '10 days ago' "$old_log" "$work/own-logs/notes.jsonl"
+PLEAT_LOG_DIR=$(native_path "$work/own-logs") mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render \
+  run_case local-logs "$work/local-logs.txt" "$work/local-logs-expected.txt" "$here/../tests/smoke/local-logs.script"
+rm -r "$work/config"
+for text in s3cr3t-text s3cr3t_setting; do
+  if ! grep -q "$text" "$work/local-logs.log"; then
+    echo "smoke: FAIL (local-logs): standard error does not have $text, so the case proves nothing" >&2
+    exit 1
+  fi
+  if grep -r "$text" "$work/own-logs"; then
+    echo "smoke: FAIL (local-logs): the log has $text" >&2
+    exit 1
+  fi
+done
+for entry in \
+  '"message":"a file with settings has problems","file":".*example.pictures.toml","problems":1}$' \
+  '"message":"a problem with a plugin","plugin":"example.pictures","problem":"panel failed","error":"error of the plugin","status":-1}$'; do
+  if ! grep -q "^{\"time\":\"[0-9T:.-]*Z\",\"process\":[0-9]*,\"level\":\"warning\",$entry" "$work/own-logs"/pleat-*.jsonl; then
+    echo "smoke: FAIL (local-logs): no entry has $entry" >&2
+    exit 1
+  fi
+done
+if [[ -e $old_log || ! -e $work/own-logs/notes.jsonl ]]; then
+  echo "smoke: FAIL (local-logs): the wrong old files are gone" >&2
+  exit 1
+fi
+# Pleat runs without a folder for them, as in a read-only installation.
+PLEAT_LOG_DIR=$(native_path "$work/local-logs.txt/logs") mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render \
+  run_case local-logs-none "$work/local-logs.txt" "$work/local-logs-expected.txt" "$here/../tests/smoke/local-logs.script"
+if [[ $(grep -c '^pleat: cannot write the log: ' "$work/local-logs-none.log") != 1 ]]; then
+  echo "smoke: FAIL (local-logs-none): standard error does not say once that there is no log" >&2
+  exit 1
+fi
 
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"

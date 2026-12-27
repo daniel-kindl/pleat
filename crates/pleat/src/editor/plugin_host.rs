@@ -9,6 +9,7 @@ use pleat_plugins::{Diagnostic, Highlighted, PluginError, PluginHost, Problem};
 use super::plugin_folder::{self, Installed};
 use super::{Editor, Plugins, quarantine};
 use crate::config::{Config, more};
+use crate::log;
 
 impl Editor {
     /// Runs the command `id` of a plugin. When it fails, the status line says
@@ -38,6 +39,9 @@ impl Editor {
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         let result = run(&mut host, id, &mut self.buffer);
+        if let Err(error) = &result {
+            log::command_failed(host.plugin_of(id).unwrap_or("unknown"), error);
+        }
         self.put_host(host, cx);
         let said = result.as_ref().err().map(ToString::to_string);
         let said = said.unwrap_or_default();
@@ -107,6 +111,11 @@ impl Editor {
             missing,
         } = plugin_folder::installed(cx.global(), &Config::settings(cx), &quarantine);
         host.set_values(|id| Config::plugin_values(id, cx));
+        let absent = i64::try_from(problems.len() + missing.len()).unwrap_or(i64::MAX);
+        if absent > 0 {
+            let count = ("files", log::Field::Number(absent));
+            log::warning("files of plugins are missing or cannot be read", &[count]);
+        }
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         if self.is_read_only() {
@@ -117,6 +126,7 @@ impl Editor {
             host.start(&mut self.buffer);
         }
         for diagnostic in host.diagnostics() {
+            log::diagnostic(diagnostic);
             if diagnostic.problem == Problem::Quarantined {
                 // It has a banner.
                 eprintln!("pleat: {diagnostic}");
@@ -222,6 +232,7 @@ impl Editor {
         };
         body(&mut host, buffer, cx);
         let new = host.diagnostics()[known..].iter();
+        let new = new.inspect(|diagnostic| log::diagnostic(diagnostic));
         let problems: Vec<_> = new.map(ToString::to_string).collect();
         for problem in &problems {
             eprintln!("pleat: {problem}");

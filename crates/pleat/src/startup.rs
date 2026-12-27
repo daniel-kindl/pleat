@@ -9,6 +9,8 @@ use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::log::{self, Field};
+
 /// Names the file in place of `data/startup`.
 const FILE_ENV: &str = "PLEAT_STARTUP_FILE";
 
@@ -32,6 +34,7 @@ impl Startup {
         let begun = crate::data::path(FILE_ENV, "startup").and_then(Self::begin_in);
         begun.unwrap_or_else(|error| {
             eprintln!("pleat: cannot count this start: {error}");
+            log::warning("cannot count this start", &[("error", Field::Io(&error))]);
             Self {
                 file: None,
                 failed_before: 0,
@@ -89,6 +92,10 @@ impl Drop for Startup {
 fn report(file: &Path, result: io::Result<()>) {
     if let Err(error) = result {
         eprintln!("pleat: cannot update {}: {error}", file.display());
+        log::warning(
+            "cannot count this start",
+            &[("file", Field::Path(file)), ("error", Field::Io(&error))],
+        );
     }
 }
 

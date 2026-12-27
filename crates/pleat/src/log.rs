@@ -1,0 +1,238 @@
+//! The log of this process (spec R-040, plan increment 14a). Standard error
+//! has the full text of what went wrong. The log has the same without what a
+//! plugin, a document or a setting can put in such a text.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use gpui::App;
+use pleat_config::Settings;
+use pleat_logs::{Entry, Level, Limits, Log};
+use pleat_plugins::{Diagnostic, PluginError};
+
+pub use pleat_logs::Field;
+
+/// Names the folder in place of `logs/`.
+const FOLDER_ENV: &str = "PLEAT_LOG_DIR";
+
+/// How often old logs are looked for.
+const LOOK: Duration = Duration::from_hours(1);
+
+/// What an entry says besides its message.
+type Fields<'a> = &'a [(&'static str, Field<'a>)];
+
+/// How many entries can wait for the disk. More are lost.
+const WAITING: usize = 1024;
+
+/// How long the end of the process waits for the disk.
+const END: Duration = Duration::from_secs(1);
+
+/// A thread that writes the entries, so that no window waits for the disk.
+struct Writer {
+    orders: Sender<Order>,
+    /// How many entries wait.
+    waiting: Arc<AtomicUsize>,
+}
+
+enum Order {
+    Write(Entry),
+    /// Tells when all before it is written.
+    Tell(Sender<()>),
+}
+
+impl Writer {
+    /// `write` gets each entry on a thread of its own.
+    fn begin(mut write: impl FnMut(&Entry) + Send + 'static) -> std::io::Result<Self> {
+        let (orders, received) = channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let left = Arc::clone(&waiting);
+        let run = move || {
+            for order in received {
+                match order {
+                    Order::Write(entry) => {
+                        write(&entry);
+                        left.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    // Nobody may wait any more.
+                    Order::Tell(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .name("log".to_owned())
+            .spawn(run)?;
+        Ok(Self { orders, waiting })
+    }
+
+    /// The entry is lost if too many wait, so only if the disk does not answer.
+    fn write(&self, entry: Entry) {
+        if self.waiting.fetch_add(1, Ordering::Relaxed) >= WAITING
+            || self.orders.send(Order::Write(entry)).is_err()
+        {
+            self.waiting.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Waits for all entries before it, but not for long.
+    fn finish(&self) {
+        let (done, is_done) = channel();
+        if self.orders.send(Order::Tell(done)).is_ok() {
+            let _ = is_done.recv_timeout(END);
+        }
+    }
+}
+
+/// The log of the process, and the thread that writes it.
+struct Own {
+    log: Arc<Log>,
+    writer: Writer,
+}
+
+static LOG: OnceLock<Own> = OnceLock::new();
+
+/// From now on, this process has a log. Nothing is written yet, and nothing is
+/// deleted before [`keep`].
+pub fn start() {
+    let folder = match crate::data::installed(FOLDER_ENV, "logs".as_ref()) {
+        Ok(folder) => folder,
+        Err(error) => return eprintln!("pleat: there is no log: {error}"),
+    };
+    let log = Arc::new(Log::new(folder, std::process::id()));
+    let to = Arc::clone(&log);
+    let writer = Writer::begin(move |entry| {
+        if let Err(error) = to.write(entry) {
+            say_once(&error);
+        }
+    });
+    match writer {
+        Ok(writer) => {
+            LOG.get_or_init(|| Own { log, writer });
+        }
+        Err(error) => eprintln!("pleat: there is no log: {error}"),
+    }
+}
+
+/// Waits until what was said before is written, but not for long. The process
+/// ends after this.
+pub fn finish() {
+    if let Some(own) = LOG.get() {
+        own.writer.finish();
+    }
+}
+
+/// The user wants this much of the logs. The next look applies it.
+pub fn keep(settings: &Settings) {
+    if let Some(own) = LOG.get() {
+        own.log.set_limits(Limits {
+            age: settings.log_age,
+            size: settings.log_size,
+        });
+    }
+}
+
+/// Deletes old logs now and then, as long as the app runs.
+pub fn delete_old(cx: &App) {
+    let background = cx.background_executor().clone();
+    let look = async move {
+        while let Some(own) = LOG.get() {
+            if let Err(error) = own.log.prune(SystemTime::now()) {
+                say_once(&error);
+            }
+            background.timer(LOOK).await;
+        }
+    };
+    cx.background_executor().spawn(look).detach();
+}
+
+/// Something that the user asked for, or that Pleat owes them, failed.
+pub fn error(message: &'static str, fields: Fields<'_>) {
+    write(Level::Error, message, fields);
+}
+
+/// Pleat goes on without something.
+pub fn warning(message: &'static str, fields: Fields<'_>) {
+    write(Level::Warning, message, fields);
+}
+
+/// Something about a plugin.
+pub fn diagnostic(diagnostic: &Diagnostic) {
+    let problem = &diagnostic.problem;
+    let mut fields = vec![
+        ("plugin", Field::Name(&diagnostic.plugin)),
+        ("problem", Field::Name(problem.kind())),
+    ];
+    add(&mut fields, problem.error());
+    warning("a problem with a plugin", &fields);
+}
+
+/// A command or a transform of this plugin failed. Which one is not said, since
+/// the plugin gives it a name while it runs.
+pub fn command_failed(plugin: &str, failure: &PluginError) {
+    let mut fields = vec![("plugin", Field::Name(plugin))];
+    add(&mut fields, Some(failure));
+    error("a command of a plugin failed", &fields);
+}
+
+fn add(fields: &mut Vec<(&'static str, Field<'_>)>, error: Option<&PluginError>) {
+    if let Some(error) = error {
+        fields.push(("error", Field::Name(error.kind())));
+        let status = error.status();
+        fields.extend(status.map(|status| ("status", Field::Number(status.into()))));
+    }
+}
+
+fn write(level: Level, message: &'static str, fields: Fields<'_>) {
+    if let Some(own) = LOG.get() {
+        own.writer
+            .write(Entry::new(SystemTime::now(), level, message, fields));
+    }
+}
+
+/// A folder that cannot be written fails with every entry.
+fn say_once(error: &std::io::Error) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        eprintln!("pleat: cannot write the log: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, SystemTime};
+
+    use pleat_logs::{Entry, Level};
+
+    use super::{WAITING, Writer};
+
+    #[test]
+    fn the_end_waits_also_when_as_many_entries_wait_as_can() {
+        let written = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&written);
+        let (answer, answers) = channel();
+        let writer = Writer::begin(move |_| {
+            if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                // Until then, the disk does not answer.
+                let _ = answers.recv();
+            }
+        });
+        let writer = writer.unwrap_or_else(|error| panic!("{error}"));
+        for _ in 0..WAITING + 10 {
+            writer.write(Entry::new(SystemTime::now(), Level::Error, "failed", &[]));
+        }
+        let disk = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            answer.send(())
+        });
+        writer.finish();
+        assert!(disk.join().is_ok_and(|sent| sent.is_ok()));
+        // The others were too many.
+        assert_eq!(written.load(Ordering::Relaxed), WAITING);
+    }
+}

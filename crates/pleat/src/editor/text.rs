@@ -12,6 +12,7 @@ use pleat_kernel::Selection;
 
 use super::Editor;
 use crate::caret::{LineGeometry, shaping_text};
+use crate::log;
 use crate::theme::color;
 
 /// The lines laid out in the last frame.
@@ -221,6 +222,7 @@ impl Element for TextElement {
                 if let Err(error) = line.paint(layout.line_height, plain, window) {
                     line.painted = false;
                     eprintln!("pleat: cannot paint a line: {error:#}");
+                    log::warning("cannot paint a line", &[]);
                 }
             }
             for quad in prepainted.marked.drain(..) {

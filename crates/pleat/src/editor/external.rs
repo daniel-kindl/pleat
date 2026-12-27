@@ -19,6 +19,7 @@ use pleat_files::external::{Change, FileWatch, Known};
 use super::banner::{self, Banner};
 use super::document::read_file_as;
 use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk, Shell};
+use crate::log::{self, Field};
 
 /// Hints of the watcher that arrive this close together are looked at once:
 /// a save by another program is often several writes.
@@ -131,6 +132,10 @@ impl Editor {
                 // Without the watch, the check before each save and on
                 // window activation still sees a change.
                 eprintln!("pleat: cannot watch {}: {error}", path.display());
+                log::warning(
+                    "cannot watch a file",
+                    &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
+                );
                 return;
             }
         };
@@ -158,6 +163,16 @@ impl Editor {
             Ok(None) => return,
             Err(error) => {
                 eprintln!("pleat: cannot look at {}: {error}", self.path_display());
+                log::warning(
+                    "cannot look at a file",
+                    &[
+                        (
+                            "file",
+                            Field::Path(self.target.path().unwrap_or(Path::new(""))),
+                        ),
+                        ("error", Field::Io(&error)),
+                    ],
+                );
                 return;
             }
         };
@@ -262,6 +277,10 @@ impl Editor {
                 true
             }
             Err(error) => {
+                log::error(
+                    "cannot reload a file",
+                    &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
+                );
                 self.report(format!("Cannot reload {}: {error}", path.display()), cx);
                 false
             }
@@ -346,7 +365,13 @@ impl Editor {
         };
         match read_file_as(&path, Some(self.target.format().encoding)) {
             Ok(document) => open_comparison(document, path, cx),
-            Err(error) => self.report(format!("Cannot read {}: {error}", path.display()), cx),
+            Err(error) => {
+                log::error(
+                    "cannot read a file",
+                    &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
+                );
+                self.report(format!("Cannot read {}: {error}", path.display()), cx);
+            }
         }
     }
 
@@ -381,6 +406,7 @@ fn open_comparison(document: super::Document, path: PathBuf, cx: &mut App) {
     cx.spawn(async move |_| {
         if let Err(error) = opened.await {
             eprintln!("pleat: cannot open the comparison window: {error:#}");
+            log::error("cannot open the comparison window", &[]);
         }
     })
     .detach();

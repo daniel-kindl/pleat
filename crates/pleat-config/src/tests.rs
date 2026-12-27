@@ -30,6 +30,8 @@ fn without_a_text_the_settings_are_those_of_the_spec() {
         reload: Reload::Auto,
         undo_budget: 64_000_000,
         recovery_cap: 256_000_000,
+        log_age: Duration::from_hours(168),
+        log_size: 25_000_000,
         ..Settings::default()
     };
     assert_eq!(Settings::default(), expected);
@@ -40,13 +42,16 @@ fn without_a_text_the_settings_are_those_of_the_spec() {
 #[test]
 fn the_text_changes_each_setting() {
     let text = "[files]\nautosave = true\nautosave_delay = 5\nreload = 'prompt'\n\
-        [editor]\nundo_budget = 0x10\n[recovery]\ncap = 1_000\n";
+        [editor]\nundo_budget = 0x10\n[recovery]\ncap = 1_000\n\
+        [logs]\ndays = 2\nsize = 3\n";
     let expected = Settings {
         autosave: true,
         autosave_delay: Duration::from_secs(5),
         reload: Reload::Prompt,
         undo_budget: 16_000_000,
         recovery_cap: 1_000_000_000,
+        log_age: Duration::from_hours(48),
+        log_size: 3_000_000,
         ..Settings::default()
     };
     assert_eq!(settings(text), expected);

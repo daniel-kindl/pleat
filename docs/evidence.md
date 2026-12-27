@@ -48,7 +48,7 @@ whole criterion is checked.
 | AC-036 | Initial | concurrency and performance tests | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 12j1): a synthetic 500 ms render job begins again with each of 100 typed characters, and only the result for the last text is shown; with 20 jobs that no edit cancels, no stale result is shown (smoke cases `render-cancelled` and `render-stale`). Left: `keystroke_during_render_p95` on the reference machine (15) | | |
 | AC-038a | Foundation | signing tests | NOT RUN | | |
 | AC-039a | Initial | accessibility E2E and lint | NOT RUN | | |
-| AC-040 | Initial | diagnostics and privacy E2E | NOT RUN | | |
+| AC-040 | Initial | diagnostics and privacy E2E | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 14a): a plugin that fails and a wrong setting each leave an entry in `logs/`, without the text of the document and of the setting that standard error has (smoke case `local-logs`); a file is full at a tenth of the limit, and files that are too old or too many go (tests of `pleat-logs`) | | |
 | AC-041 | Foundation | reference benchmark suite | NOT RUN | | |
 | AC-042 | Foundation | CI regression gate | NOT RUN | | |
 | AC-043 | Foundation | dependency audit | NOT RUN | | |

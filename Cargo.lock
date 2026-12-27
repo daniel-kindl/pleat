@@ -3847,6 +3847,7 @@ dependencies = [
  "pleat-instance",
  "pleat-instrument",
  "pleat-kernel",
+ "pleat-logs",
  "pleat-plugins",
  "pleat-workers",
  "unicode-bidi",
@@ -3932,6 +3933,14 @@ dependencies = [
  "iai-callgrind",
  "pleat-fixtures",
  "pleat-kernel",
+]
+
+[[package]]
+name = "pleat-logs"
+version = "0.0.0"
+dependencies = [
+ "pleat-os",
+ "serde_json",
 ]
 
 [[package]]

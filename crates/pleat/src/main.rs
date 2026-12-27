@@ -14,6 +14,7 @@ mod data;
 mod editor;
 mod follow;
 mod launch;
+mod log;
 mod save_target;
 mod smoke;
 mod startup;
@@ -22,7 +23,7 @@ mod theme;
 
 use std::cell::RefCell;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Instant;
@@ -30,13 +31,20 @@ use std::time::Instant;
 use gpui::{App, QuitMode};
 
 use config::Config;
-use editor::Plugins;
+use editor::{Document, Plugins};
+use log::Field;
 use pleat_config::Settings;
 use startup::Startup;
 
 const USAGE: &str = "pleat [--safe-mode] [--set KEY=VALUE]... [FILE]";
 
 fn main() -> ExitCode {
+    let code = run();
+    log::finish();
+    code
+}
+
+fn run() -> ExitCode {
     let process_start = Instant::now();
     let mut words = std::env::args_os().skip(1).peekable();
     // Another process of Pleat asks for one picture: no window, no plugin and
@@ -77,7 +85,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    log::start();
     let config = Config::at_start(flags);
+    log::keep(config.current());
     let startup = Startup::begin();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));
@@ -91,13 +101,8 @@ fn main() -> ExitCode {
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }
-    let document = match path.as_deref().map(editor::load).transpose() {
-        Ok(document) => document.unwrap_or_default(),
-        Err(error) => {
-            let shown = path.as_deref().unwrap_or_else(|| "".as_ref()).display();
-            eprintln!("pleat: cannot open {shown}: {error}");
-            return ExitCode::FAILURE;
-        }
+    let Some(document) = document_at_start(path.as_deref()) else {
+        return ExitCode::FAILURE;
     };
     let steps = match std::env::var_os("PLEAT_SMOKE_SCRIPT") {
         Some(script) => match smoke::load(script.as_ref()) {
@@ -150,6 +155,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The document of the first window, unless its file cannot be read.
+fn document_at_start(path: Option<&Path>) -> Option<Document> {
+    let Some(path) = path else {
+        return Some(Document::default());
+    };
+    let document = editor::load(path);
+    if let Err(error) = &document {
+        eprintln!("pleat: cannot open {}: {error}", path.display());
+        let fields = [("file", Field::Path(path)), ("error", Field::Io(error))];
+        log::error("cannot open a file", &fields);
+    }
+    document.ok()
 }
 
 /// What the user asks for.

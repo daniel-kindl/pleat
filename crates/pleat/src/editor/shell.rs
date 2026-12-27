@@ -38,6 +38,7 @@ use super::{
     SplitPane, plugin_folder, read_file,
 };
 use crate::config::Config;
+use crate::log::{self, Field};
 use crate::theme::color;
 
 /// The widest tab, in logical pixels.
@@ -319,6 +320,7 @@ impl Shell {
                 }
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
+                    log::error("cannot show the open dialog", &[]);
                     shell.report(format!("Cannot show the open dialog: {error:#}"), cx);
                 }
                 Err(_) => shell.report("The open dialog closed without an answer".to_owned(), cx),
@@ -344,7 +346,13 @@ impl Shell {
         }
         match read_file(&path) {
             Ok(document) => self.open_document(document, path, window, cx),
-            Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
+            Err(error) => {
+                log::error(
+                    "cannot open a file",
+                    &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
+                );
+                self.report(format!("Cannot open {}: {error}", path.display()), cx);
+            }
         }
     }
 

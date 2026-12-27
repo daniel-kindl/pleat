@@ -8,6 +8,7 @@ use gpui::{
 use pleat_kernel::Selection;
 
 use super::Editor;
+use crate::log;
 
 impl EntityInputHandler for Editor {
     fn text_for_range(
@@ -174,6 +175,7 @@ impl Editor {
     fn replace(&mut self, range: Range<usize>, text: &str) {
         if let Err(error) = self.buffer.replace(range, text) {
             eprintln!("pleat: rejected edit: {error}");
+            log::error("rejected an edit", &[]);
         }
         self.status = SharedString::default();
         self.withdraw_utf8_offer();
