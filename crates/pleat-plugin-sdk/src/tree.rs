@@ -100,6 +100,18 @@ impl Node {
         self
     }
 
+    /// The text of a text node, or the path of an image; empty for others.
+    #[must_use]
+    pub fn content(&self) -> &str {
+        &self.text
+    }
+
+    /// The nodes inside it.
+    #[must_use]
+    pub fn children(&self) -> &[Self] {
+        &self.children
+    }
+
     /// The record of the tree with this root. `document` is the handle and
     /// the revision of the document it was built from.
     pub(crate) fn write(&self, surface: u64, document: Option<(u64, u64)>) -> Vec<u8> {

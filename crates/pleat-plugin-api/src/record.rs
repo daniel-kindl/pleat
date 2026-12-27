@@ -7,7 +7,7 @@ mod render;
 use crate::{MAX_BATCH_COUNT, MAX_EDIT_ENTRIES, Refusal, Status};
 use bytes::{HEADER_SIZE, View, Writer, word};
 
-pub use render::{ImageFolder, NodeKind, RenderNode, RenderTree, TextStyle};
+pub use render::{ImageFolder, NodeKind, RenderNode, RenderTree, TextStyle, is_image_path};
 
 const BATCH: [u8; 4] = *b"PBAT";
 const BATCH_SIZE: usize = 24;

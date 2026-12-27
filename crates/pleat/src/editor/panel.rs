@@ -54,6 +54,9 @@ const MOST_OF_ROW: f32 = 0.75;
 /// can wrap, and an icon beside a long label keeps its size.
 const TEXT_GIVES: f32 = 1000.;
 
+/// The most characters of a text that keeps its width in a row.
+const MOST_MARK: usize = 8;
+
 /// What the window draws of a tree. A plugin may send much more, but GPUI
 /// lays out a tree with one call inside another, and every node of it: a deep
 /// one would overflow the stack, and a large one would stop the window.
@@ -326,7 +329,11 @@ impl Panel {
                 _ => self.node(nodes, node, inside, (style, line)),
             };
             let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
-                let gives = if has_text[index] { TEXT_GIVES } else { 1. };
+                let gives = if has_text[index] && !is_mark(node) {
+                    TEXT_GIVES
+                } else {
+                    1.
+                };
                 let mut element = element.min_w_0();
                 element.style().flex_shrink = Some(gives);
                 element.when_some(most[index], |element, most| element.max_w(relative(most)))
@@ -453,6 +460,12 @@ fn have_text(nodes: &[Node]) -> Vec<bool> {
         }
     }
     have
+}
+
+/// Whether `node` is a text so short that it keeps its width beside a longer
+/// one, such as the number of an item in a list.
+fn is_mark(node: &Node) -> bool {
+    matches!(node.kind, NodeKind::Text(_)) && node.text.chars().nth(MOST_MARK).is_none()
 }
 
 /// The most of its row that each node takes: only one without text beside one

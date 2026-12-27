@@ -346,7 +346,8 @@ impl<'a> RenderTree<'a> {
 
 /// Whether `path` is one that an image may have (section 7.8). A backslash or
 /// a colon could lead out of the folder on Windows, so no path has one.
-fn is_image_path(path: &str) -> bool {
+#[must_use]
+pub fn is_image_path(path: &str) -> bool {
     let relative = !path.starts_with(['/', '\u{feff}']) && !path.contains(['\\', ':', '\0']);
     let inside = path.split('/').all(|part| part != "..");
     let end = path.rsplit_once('.').map(|(_, end)| end);
