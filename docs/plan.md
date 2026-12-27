@@ -697,6 +697,35 @@ Not in 12i: the undo history; what an untitled document holds, unless recovery h
 Verification: smoke cases on X11, Wayland and Windows.
 Needs OK: none open.
 
+#### 12n. Folders and workspaces (R-016, R-028)
+Depends on: 12h, 12i2
+
+- **12n1: a window has folders.** The command "Open folder…" (`pleat.open-folder`) asks for a folder and adds it to the window, and "Close folder" takes one away. The document list shows the folders under the documents. They come back with the session. Pleat remembers each folder that the user opened this way.
+- **12n2: workspaces of a provider.** "Open workspace…" lists the workspaces of all providers in the palette, with the provider beside each. The chosen one takes the place of the folders of the window; the documents stay. "Save workspace…" takes a title in the palette and saves the folders of the window with a provider; if the window has a workspace, it is saved under its name again. Without a provider the two commands are not in the palette.
+
+Tests first: the round trip of the file, one that is broken and one of another version. As smoke cases: a folder comes back after a restart; a workspace with a known and an unknown folder asks once for the unknown one, not again after a restart, and again for the same path from another provider; "Leave out" opens the rest; a folder that is gone is shown as missing; before the answer, Pleat does not touch the unknown path (`strace` in the container).
+
+Decided here:
+
+- A provider only names a folder (decision 3 of plugin API 0.2). If the user opened exactly this path himself before, it opens at once and plugins with `workspace.read` can read it. Otherwise a dialog shows the path and the provider. After "Show" the folder is in the list, without access for plugins, until the user opens it with "Open folder…". So a workspace file from somebody else gives no plugin a file.
+- The dialog has all unknown folders of the workspace at once, each on its own line, with "Show", "Leave out" and "Cancel". It starts on "Leave out".
+- Pleat compares a path byte by byte and follows no link before it is confirmed.
+
+The file `data/folders.toml`, next to `session.toml` and written the same way:
+
+```toml
+version = 1
+opened = ["/home/user/notes"] # by the user, the one used last at the end
+
+[confirmed] # what the user said "Show" to, for each provider
+"pleat.workspace.workspaces" = ["/srv/shared"]
+```
+
+It has at most 1,000 folders for each list; the oldest goes. In `session.toml`, a window gets the optional keys `folders` (paths, as for a tab), and `workspace`: `{ provider, id, title }`. A version of Pleat without them ignores them, so `version` stays 1.
+
+Not in 12n: a tree of the files, which is the plugin `file-explorer` (13); a workspace that also has its documents and panes, as the session of the window has them.
+Needs OK: the two additions to stored files above.
+
 #### 12j. The worker pool (AC-036, R-036, the rest of R-019)
 Depends on: 12c
 
@@ -748,7 +777,25 @@ Needs OK: none.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
-Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
+
+[Plugin API 0.3](abi/api-0.3.md) has what they need beyond 0.2. The owner asked the agent on 2026-12-27 to design and build it.
+
+| Slice | What someone can do after it | Depends on |
+| --- | --- | --- |
+| 13a | See Rust, Markdown, TOML and JSON in colors with the plugin `syntax-highlight` (AC-046) | 12k |
+| 13b | Read a Markdown document as a preview and in the split view (AC-033); text styles and paragraphs of API 0.3 | 12l |
+| 13c | Keep workspaces with the plugin `workspace`; private storage of API 0.3 | 12n |
+| 13d | Go through the folders of a workspace and open a file with `file-explorer` (AC-028); folders, buttons and opening of API 0.3 | 12n, 13c |
+| 13e | Search a document or a workspace, plain or with a regular expression, and go to a result (AC-032a, the rest of AC-039a); files and the input line of API 0.3 | 13d |
+
+The plugins are crates in `plugins/`, members of the workspace, that use only the SDK. All five are WASM modules: the sandbox costs speed, and 13e measures whether `search` stays usable with it on the fixture of AC-032a.
+
+#### 13a. Colors for four languages (AC-046, R-046)
+Depends on: 12k
+Evidence first: pinned fixtures for each language: the tokens of a file, the same after each of a series of edits, and the same for each part of the file that the shell can ask for. As a smoke case: a Rust file has colors, an edit changes them, and with the plugin off the saved bytes are the same.
+Work: the plugin `pleat.syntax-highlight`: its file types for `rs`, `md`, `markdown`, `toml` and `json`, one highlighter for each language, written by hand and without a dependency. A part of a file needs the state at its start, such as an open comment, so the plugin keeps the state at the start of some lines for the shown revision, and goes on from the nearest one.
+Not in 13a: a grammar that a user can add; colors inside the code blocks of Markdown.
+Needs OK: none.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
