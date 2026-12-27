@@ -143,6 +143,8 @@ impl Files {
 
     /// What was read of a folder.
     pub fn set(&mut self, place: &Place, mut entries: Vec<Entry>, skipped: u64, has_more: bool) {
+        let has_more = has_more || entries.len() > MOST_READ;
+        entries.truncate(MOST_READ);
         entries.sort_by_cached_key(|entry| {
             let is_folder = entry.kind == EntryKind::Folder;
             (Reverse(is_folder), entry.name.to_lowercase())
@@ -234,7 +236,9 @@ impl Files {
             lines.add(level, &text, MUTED, None);
         }
         if open.skipped > 0 {
-            let text = format!("{} names that are not UTF-8", open.skipped);
+            let count = open.skipped;
+            let names = if count == 1 { "name" } else { "names" };
+            let text = format!("{count} {names} not in UTF-8");
             lines.add(level, &text, WARNING, None);
         }
         for entry in &open.entries {
@@ -478,10 +482,7 @@ mod tests {
             assert!(lines.len() <= MOST_LINES + 1);
             assert!(lines.iter().map(String::len).sum::<usize>() < 64 * 1024);
             // What the user cannot see otherwise is at the start.
-            let first = [
-                "!  Only the first 10000 entries",
-                "!  2 names that are not UTF-8",
-            ];
+            let first = ["!  Only the first 10000 entries", "!  2 names not in UTF-8"];
             assert_eq!(lines[1..3], first);
             let left = count + 4 - (lines.len() - 1);
             let last = format!("!{left} more lines do not fit");
