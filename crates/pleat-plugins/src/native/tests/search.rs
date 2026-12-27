@@ -244,7 +244,7 @@ fn a_workspace_gives_each_result_in_its_order() {
     // expression that needs much work.
     window.act(Did::Press(EXPRESSION), "");
     window.settle();
-    for query in ["e", r"(e|f).{60}e", r"(\w+\s+){1,12}e"] {
+    for query in ["e", r"(e|f).{60}e", r"(\w+\s+){1,12}[a-f]"] {
         window.act(Did::Submit(QUERY), query);
         for _ in 0..4 {
             window.next_job();

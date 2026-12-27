@@ -11,6 +11,8 @@ use crate::matcher::{Found, Later, take};
 /// can begin no match.
 const COST_OF_LOOK: usize = 4;
 const BYTES_FOR_ONE: usize = 8;
+/// So many ranges of bytes, of the many in a class like `\w`, cost one.
+const RANGES_FOR_ONE: usize = 8;
 
 /// See the module.
 #[derive(Debug)]
@@ -146,6 +148,9 @@ impl Exact {
         take(left, now.len() + 1);
         for thread in now.drain(..) {
             let state = self.expression.state(thread.state);
+            if let State::Sparse(parts) = state {
+                take(left, parts.transitions.len() / RANGES_FOR_ONE);
+            }
             if matches!(state, State::Match { .. }) {
                 search.found = Some((thread.start, at));
                 break;

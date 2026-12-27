@@ -48,6 +48,10 @@ opt-level = "z"
 [profile.release.package.tiny-skia-path]
 opt-level = "z"
 
+# It goes through many megabytes in an interpreter.
+[profile.release.package.pleat-search]
+opt-level = 3
+
 # Callgrind needs symbols to find each benchmark function (plan increment
 # 7d). Without them every instruction count reads 0.
 [profile.bench]
