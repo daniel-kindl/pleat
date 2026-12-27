@@ -12,5 +12,10 @@ type */ "x"
 wait-for-color #a3c08a "x"
 wait-for-color #9ba1ab "last"
 key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
 wait-for-color #9ba1ab "last"
 close
