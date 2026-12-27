@@ -35,6 +35,8 @@ fn ask(answer: &str) -> Node {
 struct Spaces {
     /// The panel with the buttons.
     keys: u64,
+    /// Its line of text and its last button.
+    shown: (String, u16),
     /// The one with the input line.
     ask: Option<u64>,
     /// Provider, title and roots of each. The place is the identifier.
@@ -61,6 +63,7 @@ impl Plugin for Spaces {
         });
         Ok(Self {
             keys,
+            shown: ("press one".to_owned(), KEYS),
             ask: ask.transpose()?,
             saved: Vec::new(),
         })
@@ -70,7 +73,7 @@ impl Plugin for Spaces {
         if self.ask == Some(render.surface) {
             return Ok(ask("ask"));
         }
-        Ok(keys("press one", 1..=KEYS))
+        Ok(keys(&self.shown.0, 1..=self.shown.1))
     }
 
     /// Says which one it was. After the last one, only the first ones are left. With
@@ -93,7 +96,9 @@ impl Plugin for Spaces {
         let has_document = action.document.is_some();
         let line = format!("pressed {} {has_document}", action.action);
         let last = if action.action == KEYS { 2 } else { KEYS };
-        host.update_surface(self.keys, None, &keys(&line, 1..=last))
+        let tree = keys(&line, 1..=last);
+        self.shown = (line, last);
+        host.update_surface(self.keys, None, &tree)
     }
 
     fn workspace(&mut self, host: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {
