@@ -882,6 +882,14 @@ Decided here:
 1. The text of an input line belongs to the user: it stays when the plugin draws a tree, unless the plugin gives the line another start.
 2. Undo and the other commands on the selection of the document do nothing in an input line. It has no undo and no selection of its own.
 3. "Stop" shows after 200 ms, since most jobs are shorter. `Escape` stops the work only while the title says "Stop"; otherwise it gives the keyboard back to the text.
+4. The panel of `search` stands on the left (`Ctrl+Shift+F`). It searches the folders of the window if there are any, or else the document, until the user chooses.
+5. A match never goes over the end of a line, and an empty match is no result.
+6. The folders `.git`, `.hg` and `.svn` are left out, and Pleat follows no link. Every other file is searched, also one that `.gitignore` names.
+7. A search in folders reads the disk, so edits that are not saved are not in it. A result opens the file at the place that it had on the disk.
+8. The panel shows columns as the status line of Pleat does.
+
+Not in 13e: replacing, a history of searches, and results that follow edits: another text needs another search.
+A limit of this: an expression that is slow on one very long line can use up the fuel of a job. The panel then says that the search failed, and Pleat goes on.
 
 Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
 
