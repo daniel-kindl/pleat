@@ -712,7 +712,7 @@ Work:
 1. Crate `pleat-logs`, without a UI. A message is a constant of the source. A field is a path, a number, an identifier or the kind of a system error. Text that a plugin, a document or a settings file can fill has no kind of field, so it stays out: only standard error shows it, as before.
 2. A process writes its own file in `logs/`, named by its start in UTC and its number, so that two processes never share one. It makes the file at its first entry: a launch that hands its file over, the decoder of images and a process with nothing to say leave none. A folder that cannot be written changes nothing else.
 3. A file takes at most a tenth of the total, then the process starts another. At that time, after the first window is there and once an hour, Pleat deletes its own files that are older than the limit or over the total.
-4. Keys `logs.days` (1 to 365, default 7) and `logs.size` (whole MB, 1 to 1000, default 25). They apply at once.
+4. Keys `logs.days` (1 to 365, default 7) and `logs.size` (whole MB, 1 to 1000, default 25). A change applies at the next look for old files.
 5. `PLEAT_LOG_DIR` names another folder, for the smoke suite.
 
 Decided here: Pleat never reads an entry, so the format can change. The same message with the same fields is written once a minute at most, and the next one has the count of the ones left out, since a failure to paint comes with every frame.

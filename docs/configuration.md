@@ -147,6 +147,10 @@ These wait for the next start, and the window names them:
 - Each key of a plugin but `grants`. The mode `"disabled"` applies at once too: the plugin stops, and so it does when its table is gone.
 - The files of plugins. When one of them, or its signature, is replaced or deleted, Pleat goes on with the plugins that it read at its start. A file that it could not read then needs a restart too.
 
+## Logs
+
+What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each entry. The entries name files, plugins and kinds of errors. They have no text of a document, of the clipboard or of a setting. Pleat sends them nowhere. A change of `logs.days` or `logs.size` applies within an hour.
+
 ## Keys
 
 1 MB is 1,000,000 bytes.

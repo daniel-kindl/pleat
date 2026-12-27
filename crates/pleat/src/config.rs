@@ -269,8 +269,8 @@ impl Config {
         Some(file.parent().unwrap_or(Path::new("")).to_owned())
     }
 
-    /// The settings of a process without a window yet.
-    pub const fn at_first(&self) -> &Settings {
+    /// The settings that this holds, before the windows have it.
+    pub const fn current(&self) -> &Settings {
         &self.settings
     }
 
@@ -324,7 +324,7 @@ pub fn follow(config: Config, cx: &mut App) {
         if cx.global::<Config>().is_news(&read) {
             // This tells the windows.
             cx.global_mut::<Config>().reload(read);
-            log::keep(cx.global::<Config>().at_first());
+            log::keep(cx.global::<Config>().current());
         }
     };
     crate::follow::follow(watched, root.clone(), look, tell, cx).detach();

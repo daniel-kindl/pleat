@@ -35,7 +35,7 @@ pub fn start() {
     }
 }
 
-/// The user wants this much of the logs.
+/// The user wants this much of the logs. The next look applies it.
 pub fn keep(settings: &Settings) {
     if let Some(log) = LOG.get() {
         log.set_limits(limits(settings));

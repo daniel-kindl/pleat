@@ -81,7 +81,7 @@ fn main() -> ExitCode {
     };
     log::start();
     let config = Config::at_start(flags);
-    log::keep(config.at_first());
+    log::keep(config.current());
     let startup = Startup::begin();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));

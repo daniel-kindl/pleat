@@ -301,7 +301,10 @@ impl Editor {
             Err(SaveError::Write(error)) => {
                 log::error(
                     "cannot save a file",
-                    &[("file", Field::Name(&shown)), ("error", Field::Io(&error))],
+                    &[
+                        ("file", Field::Path(Path::new(&shown))),
+                        ("error", Field::Io(&error)),
+                    ],
                 );
                 // The text stays unsaved, so nothing is lost: R-011.
                 self.target.withdraw_offer();
