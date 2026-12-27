@@ -3939,6 +3939,7 @@ dependencies = [
 name = "pleat-logs"
 version = "0.0.0"
 dependencies = [
+ "pleat-os",
  "serde_json",
 ]
 

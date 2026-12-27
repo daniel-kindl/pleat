@@ -11,5 +11,9 @@ publish.workspace = true
 [dependencies]
 serde_json = "1.0.157"
 
+# Which file an open one is.
+[target.'cfg(windows)'.dependencies]
+pleat-os = { path = "../pleat-os", version = "0.0.0" }
+
 [lints]
 workspace = true
