@@ -2,11 +2,12 @@
 //! (AC-032a, plan increment 13e).
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use pleat_kernel::Buffer;
 
-use super::{WASM_TARGET, cargo_plugin, host_with, library_path, written};
+use super::{WASM_TARGET, built, cargo_plugin, host_with, written};
 use crate::tests::folders::Place;
 use crate::{Did, Grants, JobState, Limits, NodeKind, PluginHost, RenderReason, Showing, Tree};
 
@@ -28,10 +29,12 @@ struct Window {
 
 impl Window {
     fn new(places: &[&Place], text: &str) -> Self {
-        let path = library_path("search");
-        let plugin = ("../../plugins/search", "pleat_search");
-        cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
-        let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+        // One build for all tests, which run at the same time.
+        static PLUGIN: OnceLock<Vec<u8>> = OnceLock::new();
+        let bytes = built(&PLUGIN, "search", |out| {
+            let plugin = ("../../plugins/search", "pleat_search");
+            cargo_plugin(plugin, Some(WASM_TARGET), out)
+        });
         let grants = Grants::new([
             "document.read",
             "workspace.read",
@@ -334,6 +337,7 @@ fn the_search_has_enough_fuel() {
         ] {
             window.most = (0, 0);
             window.search(query);
+            eprintln!("zz {query} {:?}", window.most);
             let (job, call) = window.most;
             if job > limits.background_fuel / 2 || call > limits.fuel / 5 * 4 {
                 over.push((query, window.most));
@@ -369,6 +373,7 @@ fn a_slow_expression_has_enough_fuel() {
             r"(\w{1,8} ?){1,3}Q",
         ] {
             window.act(Did::Submit(QUERY), query);
+            let mut zz = 0;
             for _ in 0..8 {
                 let before = window.fuel();
                 let Some(call) = window.host.start_job(&window.buffer) else {
@@ -378,10 +383,32 @@ fn a_slow_expression_has_enough_fuel() {
                 window.host.finish_jobs(&mut window.buffer);
                 assert_eq!(window.host.diagnostics(), [], "{query}");
                 let used = window.fuel() - before;
+                zz = zz.max(used);
                 if used > most {
                     over.push((query, used));
                 }
             }
+            eprintln!("zz slow {query} {zz}");
+        }
+    }
+    assert!(over.is_empty(), "{over:#?}");
+}
+
+/// The longest line that is searched, from its start to its end and back.
+#[test]
+fn the_longest_line_has_enough_fuel() {
+    let line = "a".repeat(15_999_999) + "b\n";
+    let most = Limits::default().background_fuel / 4 * 3;
+    let mut over = Vec::new();
+    let mut window = Window::new(&[], &line);
+    window.act(Did::Press(EXPRESSION), "");
+    window.settle();
+    for query in ["b", "a*b", "[^x]*b$", "a{1000}", "a.*?b", "c"] {
+        window.most = (0, 0);
+        window.search(query);
+        eprintln!("zz {query} {:?}", window.most);
+        if window.most.0 > most {
+            over.push((query, window.most));
         }
     }
     assert!(over.is_empty(), "{over:#?}");

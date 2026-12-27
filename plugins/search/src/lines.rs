@@ -56,6 +56,15 @@ pub struct Lines {
     pub too_slow: Vec<usize>,
 }
 
+/// The first place from here on whose line can have a match.
+#[derive(Clone, Copy, Debug, Default)]
+enum Candidate {
+    #[default]
+    Unknown,
+    At(usize),
+    Nowhere,
+}
+
 /// Where the search of the whole lines is.
 #[derive(Debug, Default)]
 struct Place {
@@ -63,8 +72,7 @@ struct Place {
     start: usize,
     /// Where it ends, and where the next one starts.
     ends: Option<(usize, usize)>,
-    /// The first place from here on whose line can have a match, once it is known.
-    candidate: Option<Option<usize>>,
+    candidate: Candidate,
     /// Where in the line the search goes on.
     from: usize,
     /// The start of the last match, and the units of UTF-16 before it.
@@ -144,12 +152,18 @@ impl Lines {
             let (end, next) = *at.ends.get_or_insert_with(|| line_end(text, start));
             if end - start > MOST_LINE {
                 self.too_long.push(self.line + 1);
-                at.candidate = None;
-            } else if at
-                .candidate
-                .get_or_insert_with(|| matcher.candidate(text, start))
-                .is_some_and(|at| at < next)
-            {
+                at.candidate = Candidate::Unknown;
+            } else if match at.candidate {
+                Candidate::At(place) => place < next,
+                Candidate::Nowhere => false,
+                Candidate::Unknown => {
+                    let Ok(found) = matcher.candidate(text, start) else {
+                        return false;
+                    };
+                    at.candidate = found.map_or(Candidate::Nowhere, Candidate::At);
+                    found.is_some_and(|place| place < next)
+                }
+            } {
                 let content = &text[start..end];
                 loop {
                     let (from, to) = match matcher.next(content, at.from) {
@@ -179,7 +193,7 @@ impl Lines {
                         return true;
                     }
                 }
-                at.candidate = None;
+                at.candidate = Candidate::Unknown;
             }
             self.line += usize::from(end < next);
             self.at = Place {
@@ -399,7 +413,7 @@ mod tests {
         assert_eq!(found, expected);
         // The fast engine gives up when it has to go through all of the text.
         let mut matcher = matcher(r"(e|f).{13}Q");
-        assert_eq!(matcher.candidate(text, 0), Some(0));
+        assert_eq!(matcher.candidate(text, 0), Ok(Some(0)));
         assert_eq!(matcher.left, 0);
     }
 

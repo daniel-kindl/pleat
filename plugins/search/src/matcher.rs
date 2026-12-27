@@ -4,16 +4,23 @@
 use regex_automata::hybrid::{dfa, regex as fast};
 use regex_automata::nfa::thompson::{self, State, Transition, WhichCaptures, pikevm as slow};
 use regex_automata::util::syntax;
-use regex_automata::{Input, MatchErrorKind, MatchKind};
+use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind};
 
 /// The most bytes of a compiled expression: a larger one would be slow.
 const MOST_COMPILED: usize = 1_000_000;
 
-/// What a byte costs in the slow engine, as bytes in the fast one that have the same
+/// What a byte costs in the slow engine, as bytes that are read and have the same
 /// fuel: so much, and so much for each place in the expression, since a match can be
 /// at each of them.
 const COST: usize = 24;
 const COST_OF_PLACE: usize = 8;
+
+/// What the fast engine costs: so much for each search, and one for so many bytes.
+const COST_OF_SEARCH: usize = 64;
+const BYTES_FOR_ONE: usize = 4;
+/// Half of a job. A search that could cost more than what is left of it waits for the
+/// next job, so that one with many matches in a long line still finds many.
+const RESERVE: usize = 2_000_000;
 
 /// The fast engine keeps the states that it has met. A new one costs as much as some
 /// bytes in the slow engine, so the memory for them is smaller for a large expression.
@@ -47,9 +54,15 @@ pub struct Matcher {
     by_line: bool,
     /// What a byte costs in the slow engine.
     cost: usize,
-    /// What the slow engine may cost until the end of the job.
+    /// The end of a match whose start is not known yet. The way back is another
+    /// search, which can be long too.
+    end: Option<usize>,
+    /// What it may cost until the end of the job.
     pub left: usize,
 }
+
+/// The start and the end of a match, if there is one.
+type Found = Option<(usize, usize)>;
 
 /// What the slow engine would cost for a line is more than [`Matcher::left`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,17 +89,17 @@ impl Matcher {
             last.trim_start_matches("error: ").to_owned()
         })?;
         let too_large = || "the expression is too large".to_owned();
-        let states = |is_reverse, captures| {
+        let expression = |is_reverse, captures| {
             let limits = thompson::Config::new()
                 .nfa_size_limit(Some(MOST_COMPILED))
                 .reverse(is_reverse)
                 .which_captures(captures);
             let mut compiler = thompson::NFA::compiler();
-            let compiled = compiler.configure(limits).build_from_hir(&parsed);
-            compiled.map_err(|_| too_large())
+            let states = compiler.configure(limits).build_from_hir(&parsed);
+            states.map_err(|_| too_large())
         };
-        let forward = states(false, WhichCaptures::Implicit)?;
-        let reverse = states(true, WhichCaptures::None)?;
+        let forward = expression(false, WhichCaptures::Implicit)?;
+        let backward = expression(true, WhichCaptures::None)?;
         let cost = COST + COST_OF_PLACE * places(&forward);
         let engine = |states, kind| {
             let limits = dfa::Config::new()
@@ -101,7 +114,7 @@ impl Matcher {
         };
         let fast = fast::Builder::new().build_from_dfas(
             engine(forward.clone(), MatchKind::LeftmostFirst)?,
-            engine(reverse, MatchKind::All)?,
+            engine(backward, MatchKind::All)?,
         );
         Ok(Self {
             fast_cache: fast.create_cache(),
@@ -111,21 +124,33 @@ impl Matcher {
             is_slow: false,
             by_line: query.is_expression && looks_at_ends(&query.text),
             cost,
+            end: None,
             left: usize::MAX,
         })
     }
 
     /// The first place from `from` on whose line can have a match: no line before it
     /// has one. `text` is whole lines.
-    pub fn candidate(&mut self, text: &[u8], from: usize) -> Option<usize> {
+    ///
+    /// # Errors
+    ///
+    /// [`Costs`] if nobody looked.
+    pub fn candidate(&mut self, text: &[u8], from: usize) -> Result<Option<usize>, Costs> {
         if !self.by_line {
-            let input = Input::new(text).range(from..);
-            if let Ok(found) = self.fast.try_search(&mut self.fast_cache, &input) {
-                return Some(found?.start());
+            self.has_left(text.len() - from)?;
+            // Of all matches, the end that comes first: none ends in a line before it,
+            // also if this match began there.
+            let input = Input::new(text).range(from..).earliest(true);
+            let cache = self.fast_cache.as_parts_mut().0;
+            if let Ok(found) = self.fast.forward().try_search_fwd(cache, &input) {
+                // An empty match can be at the end of the line before it.
+                let end = found.map(|found| found.offset().saturating_sub(1).max(from));
+                self.took(end.unwrap_or(text.len()) - from);
+                return Ok(end);
             }
             self.give_up();
         }
-        (from < text.len()).then_some(from)
+        Ok((from < text.len()).then_some(from))
     }
 
     /// The next match from `from` on in a line without its end, as its start and its
@@ -134,7 +159,7 @@ impl Matcher {
     /// # Errors
     ///
     /// [`Costs`] if nobody looked.
-    pub fn next(&mut self, line: &[u8], mut from: usize) -> Result<Option<(usize, usize)>, Costs> {
+    pub fn next(&mut self, line: &[u8], mut from: usize) -> Result<Found, Costs> {
         while from <= line.len() {
             let Some((start, end)) = self.find(line, from)? else {
                 return Ok(None);
@@ -155,13 +180,28 @@ impl Matcher {
         self.left = 0;
     }
 
-    fn find(&mut self, line: &[u8], from: usize) -> Result<Option<(usize, usize)>, Costs> {
+    /// Whether the fast engine may go over so many bytes.
+    fn has_left(&self, bytes: usize) -> Result<(), Costs> {
+        let costs = COST_OF_SEARCH + bytes / BYTES_FOR_ONE;
+        if costs.min(RESERVE) > self.left {
+            return Err(Costs(0));
+        }
+        Ok(())
+    }
+
+    /// The fast engine went over so many bytes.
+    const fn took(&mut self, bytes: usize) {
+        let costs = COST_OF_SEARCH + bytes / BYTES_FOR_ONE;
+        self.left = self.left.saturating_sub(costs);
+    }
+
+    fn find(&mut self, line: &[u8], from: usize) -> Result<Found, Costs> {
         let input = Input::new(line).range(from..);
         if !self.is_slow {
-            match self.fast.try_search(&mut self.fast_cache, &input) {
-                Ok(found) => return Ok(found.map(|found| (found.start(), found.end()))),
+            match self.find_fast(line, &input)? {
+                Ok(found) => return Ok(found),
                 // It knows the ends of words in ASCII alone, but the next line may be.
-                Err(error) if matches!(error.kind(), MatchErrorKind::Quit { .. }) => {}
+                Err(MatchErrorKind::Quit { .. }) => {}
                 Err(_) => self.give_up(),
             }
         }
@@ -175,6 +215,44 @@ impl Matcher {
         let seen = found.map_or(line.len(), |found| found.end());
         self.left -= (seen - from) * self.cost;
         Ok(found.map(|found| (found.start(), found.end())))
+    }
+
+    /// Goes on to the end of a match, and then back to its start, as the engine does it
+    /// itself in one search. The inner error is why it gave up.
+    fn find_fast(
+        &mut self,
+        line: &[u8],
+        input: &Input,
+    ) -> Result<Result<Found, MatchErrorKind>, Costs> {
+        let from = input.start();
+        let end = if let Some(end) = self.end {
+            end
+        } else {
+            self.has_left(line.len() - from)?;
+            let cache = self.fast_cache.as_parts_mut().0;
+            let end = match self.fast.forward().try_search_fwd(cache, input) {
+                Ok(end) => end.map(|end| end.offset()),
+                Err(error) => return Ok(Err(error.kind().clone())),
+            };
+            self.took(end.unwrap_or(line.len()) - from);
+            let Some(end) = end else {
+                return Ok(Ok(None));
+            };
+            end
+        };
+        self.end = Some(end);
+        self.has_left(end - from)?;
+        self.end = None;
+        let back = Input::new(line).range(from..end).anchored(Anchored::Yes);
+        let cache = self.fast_cache.as_parts_mut().1;
+        Ok(match self.fast.reverse().try_search_rev(cache, &back) {
+            Ok(start) => {
+                let start = start.map_or(end, |start| start.offset());
+                self.took(end - start);
+                Ok(Some((start, end)))
+            }
+            Err(error) => Err(error.kind().clone()),
+        })
     }
 }
 
