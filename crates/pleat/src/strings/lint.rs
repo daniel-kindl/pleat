@@ -156,11 +156,9 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
 }
 
 /// Whether the group after `before` gives a child its text: it is the argument of
-/// `.child(..)`, or stands in one that is no call of another method. Such a call
-/// builds an element: `.child(div().id("panel"))`.
+/// `.child(..)`, or it stands in one and does not name the element.
 fn is_in_child(before: &[TokenTree], is_child: bool) -> bool {
-    let is_call = matches!(before, [.., dot, TokenTree::Ident(_)] if is_punct(dot, '.'));
-    is_method(before, "child") || is_child && !is_call
+    is_method(before, "child") || is_child && !is_method(before, "id")
 }
 
 /// Whether `before` ends with `.method`.
@@ -292,6 +290,10 @@ mod tests {
             ),
             (
                 r#"fn a() { div().child(SharedString::from("untitled")) }"#,
+                "untitled",
+            ),
+            (
+                r#"fn a() { div().child(b.unwrap_or("untitled")) }"#,
                 "untitled",
             ),
             (r#"fn a() { b("OK") }"#, "OK"),
