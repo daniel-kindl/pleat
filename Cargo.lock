@@ -3848,6 +3848,7 @@ dependencies = [
  "pleat-instrument",
  "pleat-kernel",
  "pleat-plugins",
+ "pleat-workers",
  "unicode-bidi",
  "unicode-segmentation",
 ]
@@ -3978,6 +3979,13 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "wasmi",
  "wat",
+]
+
+[[package]]
+name = "pleat-workers"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
 ]
 
 [[package]]

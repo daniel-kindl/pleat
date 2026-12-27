@@ -3,13 +3,13 @@
 //! text waits for them.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::{Context, RenderImage, SharedString, Task};
+use gpui::{Context, Global, RenderImage, SharedString, Task};
 use pleat_images::{Picture, Space, load};
 use pleat_plugins::{ImageFolder, Node, NodeKind};
+use pleat_workers::Workers;
 
 use super::{Panel, one_line};
 
@@ -20,43 +20,16 @@ const MOST_PICTURES: usize = 64;
 const MOST_BYTES: usize = 64 * 1024 * 1024;
 
 /// One image at a time is loaded, whatever the number of windows: a decoder
-/// takes a lot of memory. The panels take turns.
-static LOADING: Queue = Queue::new();
+/// takes a lot of memory. This is a pool of its own, as its thread only waits
+/// for the decoder. A panel asks for its next image once it has the one
+/// before, so the panels take turns.
+struct Decoder(Workers);
 
-/// Gives the turns in the order in which they were asked for. A mutex alone
-/// may give the next turn to the thread that just had one, again and again.
-struct Queue {
-    /// The number of the next turn to give out, and of the one that runs.
-    turns: Mutex<(u64, u64)>,
-    ended: Condvar,
-}
+impl Global for Decoder {}
 
-impl Queue {
-    const fn new() -> Self {
-        Self {
-            turns: Mutex::new((0, 0)),
-            ended: Condvar::new(),
-        }
-    }
-
-    /// Waits for all the turns before this one. It ends when it is dropped.
-    fn turn(&self) -> Turn<'_> {
-        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
-        let mine = turns.0;
-        turns.0 += 1;
-        let waiting = self.ended.wait_while(turns, |turns| turns.1 != mine);
-        drop(waiting.unwrap_or_else(PoisonError::into_inner));
-        Turn(self)
-    }
-}
-
-struct Turn<'a>(&'a Queue);
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        let turns = self.0.turns.lock();
-        turns.unwrap_or_else(PoisonError::into_inner).1 += 1;
-        self.0.ended.notify_all();
+impl Default for Decoder {
+    fn default() -> Self {
+        Self(Workers::new(1))
     }
 }
 
@@ -84,7 +57,7 @@ pub enum Shown {
 #[derive(Default)]
 pub struct Pictures {
     shown: HashMap<Name, Shown>,
-    /// Takes them from the thread, which stops once this is gone.
+    /// Takes them one after the other, and stops once this is gone.
     #[expect(dead_code, reason = "to drop it ends the loading")]
     loading: Option<Task<()>>,
 }
@@ -100,10 +73,20 @@ impl Pictures {
     pub fn of(nodes: &[Node], folders: &Folders, space: Space, cx: &mut Context<Panel>) -> Self {
         let (shown, wanted) = begin(nodes, folders);
         let loading = (!wanted.is_empty()).then(|| {
-            let (sender, loaded) = async_channel::unbounded();
-            thread::spawn(move || load_all(wanted, space, &sender));
             cx.spawn(async move |panel, cx| {
-                while let Ok((name, shown)) = loaded.recv().await {
+                let mut room = Room(MOST_BYTES);
+                for (name, folder) in wanted {
+                    let path = name.1.clone();
+                    let job = cx.update(|cx| {
+                        let Decoder(decoder) = cx.default_global();
+                        decoder.spawn(move |_| load_one(&folder, &path, space))
+                    });
+                    let picture = job.result().await;
+                    let picture = picture.unwrap_or_else(|| Err("cannot be loaded".to_owned()));
+                    let shown = match picture {
+                        Ok(picture) => room.take(picture, &name.1),
+                        Err(reason) => Shown::Text(failure(&name.1, &reason)),
+                    };
                     let taken = panel.update(cx, |panel, cx| {
                         panel.pictures.shown.insert(name, shown);
                         cx.notify();
@@ -155,31 +138,11 @@ fn names(nodes: &[Node]) -> Vec<Name> {
     names
 }
 
-/// Loads each image and sends what to show, until nobody takes it any more.
-fn load_all(
-    wanted: Vec<(Name, PathBuf)>,
-    space: Space,
-    sender: &async_channel::Sender<(Name, Shown)>,
-) {
+/// Loads the image in the folder, with a decoder that is Pleat itself.
+fn load_one(folder: &Path, path: &str, space: Space) -> Result<Picture, String> {
     let program = std::env::current_exe();
-    let mut room = Room(MOST_BYTES);
-    for (name, folder) in wanted {
-        let _turn = LOADING.turn();
-        if sender.is_closed() {
-            return;
-        }
-        let picture = match &program {
-            Ok(program) => load(program, &folder, &name.1, space),
-            Err(error) => Err(format!("cannot find the program: {error}")),
-        };
-        let shown = match picture {
-            Ok(picture) => room.take(picture, &name.1),
-            Err(reason) => Shown::Text(failure(&name.1, &reason)),
-        };
-        if sender.send_blocking((name, shown)).is_err() {
-            return;
-        }
-    }
+    let program = program.map_err(|error| format!("cannot find the program: {error}"))?;
+    load(&program, folder, path, space)
 }
 
 /// The bytes that the pixels of a panel's next images may have.
@@ -209,13 +172,10 @@ fn failure(path: &str, reason: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, PoisonError};
-    use std::thread;
-
     use pleat_images::{Frame, Picture, RgbaImage};
     use pleat_plugins::{ImageFolder, Node, NodeKind};
 
-    use super::{Folders, MOST_BYTES, MOST_PICTURES, Queue, Room, Shown, begin, failure, names};
+    use super::{Folders, MOST_BYTES, MOST_PICTURES, Room, Shown, begin, failure, names};
 
     #[test]
     fn each_image_is_loaded_once() {
@@ -294,35 +254,6 @@ mod tests {
             let shown = room.take(picture, "a.png");
             assert_eq!(matches!(shown, Shown::Picture(..)), fits, "{index}");
         }
-    }
-
-    #[test]
-    fn panels_take_turns() {
-        let queue = Queue::new();
-        let order = Mutex::new(Vec::new());
-        let note = |who| {
-            let mut order = order.lock().unwrap_or_else(PoisonError::into_inner);
-            order.push(who);
-        };
-        let asked = || {
-            let turns = queue.turns.lock();
-            turns.unwrap_or_else(PoisonError::into_inner).0
-        };
-        thread::scope(|scope| {
-            let first = queue.turn();
-            scope.spawn(|| {
-                let _turn = queue.turn();
-                note("another panel");
-            });
-            while asked() < 2 {
-                thread::yield_now();
-            }
-            drop(first);
-            let _turn = queue.turn();
-            note("the same panel");
-        });
-        let order = order.into_inner().unwrap_or_else(PoisonError::into_inner);
-        assert_eq!(order, ["another panel", "the same panel"]);
     }
 
     #[test]

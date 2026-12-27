@@ -52,6 +52,8 @@ pub enum Group {
     Size,
     /// Keystroke-to-display.
     Keystrokes,
+    /// Keystroke-to-display while a slow renderer runs (AC-036).
+    Render,
     /// Scrolling frame time.
     Scroll,
     /// Opening the 100 MB fixture.
@@ -60,11 +62,12 @@ pub enum Group {
 
 impl Group {
     /// Every group, in run order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Size,
         Self::Startup,
         Self::Idle,
         Self::Keystrokes,
+        Self::Render,
         Self::Scroll,
         Self::Open,
     ];
@@ -77,6 +80,7 @@ impl Group {
             Self::Idle => "idle",
             Self::Size => "size",
             Self::Keystrokes => "keystrokes",
+            Self::Render => "render",
             Self::Scroll => "scroll",
             Self::Open => "open",
         }
@@ -210,10 +214,10 @@ pub fn run(options: &Options) -> Result<Report, String> {
     }
     manifest.cache_eviction = options.eviction.describe();
     pleat_fixtures::VERSION.clone_into(&mut manifest.fixtures_version);
-    let needs_fixtures = options
-        .groups
-        .iter()
-        .any(|group| matches!(group, Group::Keystrokes | Group::Scroll | Group::Open));
+    let needs_fixtures = options.groups.iter().any(|group| match group {
+        Group::Keystrokes | Group::Render | Group::Scroll | Group::Open => true,
+        Group::Startup | Group::Idle | Group::Size => false,
+    });
     if needs_fixtures {
         manifest.fixture_hashes =
             environment::verify_fixtures(&options.fixtures).map_err(|error| error.to_string())?;
@@ -470,7 +474,12 @@ impl Runner<'_> {
             Group::Startup => self.startup(),
             Group::Idle => self.idle(),
             Group::Size => self.size(),
-            Group::Keystrokes => vec![self.keystrokes()],
+            Group::Keystrokes => {
+                vec![self.keystrokes(Mode::Keystrokes, "keystroke_to_display_p95")]
+            }
+            Group::Render => {
+                vec![self.keystrokes(Mode::Render, "keystroke_during_render_p95")]
+            }
             Group::Scroll => vec![self.scroll()],
             Group::Open => self.open(),
         }
@@ -696,13 +705,13 @@ impl Runner<'_> {
             .collect()
     }
 
-    fn keystrokes(&mut self) -> Metric {
+    fn keystrokes(&mut self, mode: Mode, name: &str) -> Metric {
         let expected = self.options.protocol.keystrokes;
         let latencies = match self.options.input {
             Input::Program => self
-                .mode_run(Mode::Keystrokes, KEYSTROKE_FIXTURE, Duration::ZERO)
+                .mode_run(mode, KEYSTROKE_FIXTURE, Duration::ZERO)
                 .and_then(|events| Self::values(&events, "keystroke", "latency_ns")),
-            Input::Os => self.os_keystrokes(u64::from(expected)),
+            Input::Os => self.os_keystrokes(mode, u64::from(expected)),
         };
         let result = latencies.and_then(|latencies| {
             if latencies.len() == usize::try_from(expected).unwrap_or(usize::MAX) {
@@ -714,22 +723,17 @@ impl Runner<'_> {
                 ))
             }
         });
-        metric(
-            "keystroke_to_display_p95",
-            "ms",
-            Limit::Maximum(16.0),
-            percentiles_ms(&result).0,
-        )
+        metric(name, "ms", Limit::Maximum(16.0), percentiles_ms(&result).0)
     }
 
     /// Types `expected` keys through the OS into the program, each after the
     /// previous one is presented, and gives their latencies.
-    fn os_keystrokes(&mut self, expected: u64) -> Result<Vec<u64>, String> {
+    fn os_keystrokes(&mut self, mode: Mode, expected: u64) -> Result<Vec<u64>, String> {
         // Created before the launch, so the compositor has the keyboard by
         // the time the program is armed.
         let mut injector = pleat_os::Injector::new()?;
         let fixture = self.fixture(KEYSTROKE_FIXTURE);
-        let mut launch = self.launch(Mode::Keystrokes, Some(&fixture))?;
+        let mut launch = self.launch(mode, Some(&fixture))?;
         launch.wait_ready(self.options.ready_timeout)?;
         launch.wait_until("armed", self.options.ready_timeout, |events| {
             events.iter().any(|event| event.kind == "armed")
@@ -943,7 +947,8 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     }
     // With program input, the program injects its keystrokes itself, so the
     // OS and compositor input path is not in the latency.
-    if options.groups.contains(&Group::Keystrokes) && options.input == Input::Program {
+    let types = |group| matches!(group, &Group::Keystrokes | &Group::Render);
+    if options.groups.iter().any(types) && options.input == Input::Program {
         reasons.push("keystrokes are injected in the program, not through the OS".to_owned());
     }
     reasons

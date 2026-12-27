@@ -1354,6 +1354,26 @@ if [[ -e $work/startup-early && $(<"$work/startup-early") != .. ]]; then
   echo "smoke: FAIL (early-close): a closed window counts as a failed start" >&2
   exit 1
 fi
+# Typing does not wait for a renderer that takes 500 ms, and no result for an
+# older text is shown (plan increment 12j, AC-036). In the second case an edit
+# cancels no job, so that each stale result arrives.
+printf 'abc\n' >"$work/render.txt"
+{
+  printf 'render 500\n'
+  for _ in {1..100}; do printf 'type x\n'; done
+  printf 'wait-for-render\nkey ctrl-s\nexpect-status Saved\nclose\n'
+} >"$work/render.script"
+printf '%sabc\n' "$(printf 'x%.0s' {1..100})" >"$work/render-expected.txt"
+run_case render-cancelled "$work/render.txt" "$work/render-expected.txt" "$work/render.script"
+printf 'abc\n' >"$work/render-all.txt"
+{
+  printf 'render-all 100\n'
+  for _ in {1..20}; do printf 'type x\n'; done
+  printf 'wait-for-render\nkey ctrl-s\nexpect-status Saved\nclose\n'
+} >"$work/render-all.script"
+printf '%sabc\n' "$(printf 'x%.0s' {1..20})" >"$work/render-all-expected.txt"
+run_case render-stale "$work/render-all.txt" "$work/render-all-expected.txt" "$work/render-all.script"
+
 # `--safe-mode` starts without plugins.
 printf 'abc\n' >"$work/safe-mode.txt"
 printf 'xabc\n' >"$work/safe-mode-expected.txt"

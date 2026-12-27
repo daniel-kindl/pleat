@@ -644,6 +644,16 @@ Not in 12h: a list of all problems, a history of messages, "Save all".
 Verification: smoke cases on X11, Wayland and Windows; tests of the order of the questions without a window; screenshots of both themes.
 Needs OK: none.
 
+#### 12j. The worker pool (AC-036, R-036, the rest of R-019)
+Depends on: 12c
+
+- **12j1: the pool.** Tests first, without a window: no more work runs at once than there are threads, by default min(4, logical cores - 1) and at least 1; a thread starts only for work that would wait; work runs in its order; to drop a job cancels it, and one that still waits never runs; a panic ends only its job. As smoke cases: 100 characters while a renderer that takes 500 ms begins again with each, and then its result for the last text; 20 characters while no job is cancelled, and no result for an older text is shown. The benchmark gets the group `render`: the keystrokes of AC-036, within the ceiling of R-041. Work: the crate `pleat-workers`; `Editor::compute`, which gives work the text and drops a result for another revision; the images of a panel move to a pool of one thread, since a decoder takes a lot of memory. The first renderer that uses the pool of the windows is the highlighting of 12k.
+- **12j2: jobs of plugins.** The requests `job_spawn` and `job_cancel` and the event `pleat.job.finished` (`docs/abi/v1.md`, section 11.7), on the pool.
+
+Not in 12j: search, which comes with 13; recovery and the watch on files stay on the threads of GPUI, as they wait for a disk.
+Verification: tests of the pool; smoke cases on X11, Wayland and Windows; the benchmark on the reference machine by the owner, in 15.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.

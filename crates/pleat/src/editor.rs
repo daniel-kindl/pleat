@@ -28,6 +28,7 @@ mod status;
 mod text;
 mod window_tools;
 mod windows;
+mod work;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};

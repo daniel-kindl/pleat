@@ -45,7 +45,7 @@ whole criterion is checked.
 | AC-032a | Initial | search integration and resource tests | NOT RUN | | |
 | AC-033 | Initial | Markdown E2E and network audit | NOT RUN | | |
 | AC-035 | Foundation | differential and resource tests | NOT RUN | | |
-| AC-036 | Initial | concurrency and performance tests | NOT RUN | | |
+| AC-036 | Initial | concurrency and performance tests | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 12j1): a synthetic 500 ms render job begins again with each of 100 typed characters, and only the result for the last text is shown; with 20 jobs that no edit cancels, no stale result is shown (smoke cases `render-cancelled` and `render-stale`). Left: `keystroke_during_render_p95` on the reference machine (15) | | |
 | AC-038a | Foundation | signing tests | NOT RUN | | |
 | AC-039a | Initial | accessibility E2E and lint | NOT RUN | | |
 | AC-040 | Initial | diagnostics and privacy E2E | NOT RUN | | |

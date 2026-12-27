@@ -22,5 +22,6 @@ pleat-instance = { path = "../pleat-instance", version = "0.0.0" }
 pleat-instrument = { path = "../pleat-instrument", version = "0.0.0" }
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
 pleat-plugins = { path = "../pleat-plugins", version = "0.0.0" }
+pleat-workers = { path = "../pleat-workers", version = "0.0.0" }
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.13.3"

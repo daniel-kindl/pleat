@@ -20,7 +20,7 @@ The report goes to `target/bench/report.json`; a summary goes to standard
 output. Exit status: 0 when every metric was measured and is within its limit,
 1 when a metric failed or is above its limit, 2 for a usage or setup error.
 
-Options: `--only <groups>` (`size,startup,idle,keystrokes,scroll,open`),
+Options: `--only <groups>` (`size,startup,idle,keystrokes,render,scroll,open`),
 `--distribution <dir>` and `--archive <file>` for the distribution sizes,
 `--set <field>=<value>` for a manifest field that cannot be detected,
 `--fixtures <dir>`, `--out <file>`, `--quick` (short values for testing the
@@ -39,7 +39,7 @@ target/release/pleat-bench --app target/release/pleat-bench-target --quick --evi
 
 `pleat` itself is a benchmark program: when `PLEAT_BENCH_EVENTS` is set, it
 runs the mode the launcher asks for and writes the events below (plan
-increment 4d, `crates/pleat/src/bench.rs`). In `keystrokes` and `scroll` it
+increment 4d, `crates/pleat/src/bench.rs`). In `keystrokes`, `render` and `scroll` it
 opens the fixture at startup.
 
 - Presentation times come from the GPUI fork (see
@@ -61,11 +61,13 @@ opens the fixture at startup.
   touch the machine during the run. On Linux the user needs write access to
   `/dev/uinput` (Bazzite grants it to the seat user). Headless Weston reads no
   uinput device, so CI uses `--input program`.
+- `render` is `keystrokes` while a renderer that takes 500 ms on the worker pool
+  begins again with each character (AC-036, `crates/pleat/src/synthetic.rs`).
 - `scroll` scrolls three lines each drawn frame and wraps to the top at the
   end; `open` opens the fixture through the same path as Ctrl+O.
 
 `scripts/bench-hooks.sh <pleat> <pleat-bench>` checks the hooks with the quick
-protocol: every metric of the startup, idle, keystrokes, scroll and open groups
+protocol: every metric of the startup, idle, keystrokes, render, scroll and open groups
 must get a value; a value above its limit does not fail it. On X11 it checks
 the refusal instead. It needs the fixtures in `target/fixtures` of the working
 folder and `python3`. CI runs it on Weston and Xvfb:
@@ -135,6 +137,7 @@ and does not affect gate evidence.
 | `distribution_size` | total bytes under `--distribution` | ≤ 50 MB |
 | `distribution_archive_size` | size of `--archive` | reported |
 | `keystroke_to_display_p95` | `keystroke` events of 1,000 keystrokes into the 10,000-line fixture | ≤ 16 ms |
+| `keystroke_during_render_p95` | the same in `render` mode | ≤ 16 ms |
 | `scroll_frame_time_p95` | differences of `frame` times over 30 s of scrolling through the 100,000-line fixture | ≤ 16.7 ms |
 | `open_100mb_p95` | `open` viewport time of 20 cold opens of the 100 MB fixture | ≤ 1000 ms |
 | `open_100mb_full_load_p95` | `open` full-load time of the same runs | reported |
@@ -190,9 +193,9 @@ The launcher sets these variables for the measured program:
 | Variable | Value |
 | --- | --- |
 | `PLEAT_BENCH_EVENTS` | path of the event file to write |
-| `PLEAT_BENCH_MODE` | `idle`, `keystrokes`, `scroll` or `open` |
-| `PLEAT_BENCH_FIXTURE` | fixture path for `keystrokes`, `scroll` and `open` |
-| `PLEAT_BENCH_COUNT` | keystroke count for `keystrokes` |
+| `PLEAT_BENCH_MODE` | `idle`, `keystrokes`, `render`, `scroll` or `open` |
+| `PLEAT_BENCH_FIXTURE` | fixture path for `keystrokes`, `render`, `scroll` and `open` |
+| `PLEAT_BENCH_COUNT` | keystroke count for `keystrokes` and `render` |
 | `PLEAT_BENCH_DURATION_MS` | scrolling time for `scroll` |
 | `PLEAT_BENCH_INPUT` | `program` or `os`: who types the keystrokes |
 

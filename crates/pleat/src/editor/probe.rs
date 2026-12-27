@@ -76,6 +76,11 @@ impl Editor {
         self.painted_viewport
     }
 
+    /// The whole text.
+    pub fn text(&self) -> String {
+        self.buffer.text()
+    }
+
     /// Whether the text starts with `prefix`, for the smoke driver.
     pub fn text_starts_with(&self, prefix: &str) -> bool {
         self.buffer.text().starts_with(prefix)

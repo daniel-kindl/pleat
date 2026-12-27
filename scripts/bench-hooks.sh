@@ -31,7 +31,7 @@ if [[ -z ${WAYLAND_DISPLAY:-} && -n ${DISPLAY:-} ]]; then
 fi
 
 status=0
-"$bench" --app "$pleat" --quick --evict none --only startup,idle,keystrokes,scroll,open \
+"$bench" --app "$pleat" --quick --evict none --only startup,idle,keystrokes,render,scroll,open \
   --out "$work/report.json" || status=$?
 # 0: every metric within its limit; 1: a metric failed or is above its limit.
 if ((status > 1)); then
@@ -44,7 +44,7 @@ import json, sys
 # Every metric of the requested groups must have a value.
 expected = [
     "cold_startup_p95", "warm_startup_p95", "idle_memory_max", "idle_cpu",
-    "keystroke_to_display_p95", "scroll_frame_time_p95", "open_100mb_p95",
+    "keystroke_to_display_p95", "keystroke_during_render_p95", "scroll_frame_time_p95", "open_100mb_p95",
     "open_100mb_full_load_p95",
 ]
 report = json.load(open(sys.argv[1]))

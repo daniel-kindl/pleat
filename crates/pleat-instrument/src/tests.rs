@@ -156,7 +156,13 @@ fn format_writes_kind_and_fields() {
 
 #[test]
 fn modes_round_trip() {
-    for mode in [Mode::Idle, Mode::Keystrokes, Mode::Scroll, Mode::Open] {
+    for mode in [
+        Mode::Idle,
+        Mode::Keystrokes,
+        Mode::Render,
+        Mode::Scroll,
+        Mode::Open,
+    ] {
         assert_eq!(Mode::parse(mode.as_str()), Some(mode));
     }
     assert_eq!(Mode::parse("Idle"), None);
