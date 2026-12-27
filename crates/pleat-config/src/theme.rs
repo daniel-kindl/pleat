@@ -8,6 +8,7 @@ use toml::Spanned;
 use toml::de::{DeString, DeValue};
 
 use crate::{Problem, Reader, not, parse, quoted, unknown};
+use pleat_strings::config as strings;
 
 /// The name of the theme of a fresh start.
 pub(crate) const DARK: &str = "pleat-dark";
@@ -178,8 +179,7 @@ pub fn read_theme(bytes: &[u8]) -> Result<ThemeReading, Vec<Problem>> {
             "appearance" => {
                 let named = value.get_ref().as_str().and_then(Appearance::named);
                 if named.is_none() {
-                    let expected = "`\"dark\"` or `\"light\"`";
-                    let problem = reader.problem(value, not("appearance", expected));
+                    let problem = reader.problem(value, not("appearance", strings::APPEARANCE));
                     reader.errors.push(problem);
                 }
                 appearance = Some(named.unwrap_or(Appearance::Dark));
@@ -198,7 +198,7 @@ pub fn read_theme(bytes: &[u8]) -> Result<ThemeReading, Vec<Problem>> {
     }
     let Some(appearance) = appearance else {
         // Of the whole file.
-        let reason = "there is no `appearance`, `\"dark\"` or `\"light\"`".to_owned();
+        let reason = strings::NO_APPEARANCE.to_owned();
         reader.errors.push(Problem { line: 1, reason });
         reader.errors.sort_by_key(|error| error.line);
         return Err(reader.errors);
@@ -225,14 +225,12 @@ fn color(
 ) -> Option<(String, Color)> {
     let name = format!("tokens.{}", quoted(key.get_ref()));
     if !is_identifier(key.get_ref()) {
-        let expected = "a token: small letters and digits, with `.`, `_` or `-` between them";
-        let problem = reader.problem(key, not(&name, expected));
+        let problem = reader.problem(key, not(&name, strings::TOKEN));
         reader.errors.push(problem);
     }
     let color = value.get_ref().as_str().and_then(Color::parse);
     if color.is_none() {
-        let expected = "a color such as `\"#e0a458\"` or, half transparent, `\"#e0a45880\"`";
-        let problem = reader.problem(value, not(&name, expected));
+        let problem = reader.problem(value, not(&name, strings::COLOR));
         reader.errors.push(problem);
     }
     Some((key.get_ref().to_string(), color?))

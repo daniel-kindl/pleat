@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use pleat_strings::instance as strings;
 use sha2::{Digest, Sha256};
 
 #[cfg(target_os = "linux")]
@@ -78,16 +79,10 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OtherUser => {
-                formatter.write_str("another user runs Pleat from this installation")
-            }
+            Self::OtherUser => formatter.write_str(strings::OTHER_USER),
             Self::Refused(message) => formatter.write_str(message),
-            Self::NoAnswer => formatter
-                .write_str("Pleat already runs from this installation, but does not answer"),
-            Self::Endpoint(error) => write!(
-                formatter,
-                "cannot reach the Pleat that runs from this installation: {error}"
-            ),
+            Self::NoAnswer => formatter.write_str(strings::NO_ANSWER),
+            Self::Endpoint(error) => formatter.write_str(&strings::cannot_reach(error)),
         }
     }
 }

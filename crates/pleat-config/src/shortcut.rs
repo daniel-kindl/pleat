@@ -1,26 +1,28 @@
 //! The keys that run a command (R-030, plan increment 12d2).
 
+use pleat_strings::config as strings;
+use pleat_strings::config::key;
 use std::fmt;
 use std::str::FromStr;
 
 /// The keys with a name instead of a character: as in the file, and as a window
 /// shows them.
 const NAMED: &[(&str, &str)] = &[
-    ("backspace", "Backspace"),
-    ("delete", "Delete"),
-    ("down", "Down"),
-    ("end", "End"),
-    ("enter", "Enter"),
-    ("escape", "Esc"),
-    ("home", "Home"),
-    ("insert", "Insert"),
-    ("left", "Left"),
-    ("pagedown", "Page Down"),
-    ("pageup", "Page Up"),
-    ("right", "Right"),
-    ("space", "Space"),
-    ("tab", "Tab"),
-    ("up", "Up"),
+    ("backspace", key::BACKSPACE),
+    ("delete", key::DELETE),
+    ("down", key::DOWN),
+    ("end", key::END),
+    ("enter", key::ENTER),
+    ("escape", key::ESCAPE),
+    ("home", key::HOME),
+    ("insert", key::INSERT),
+    ("left", key::LEFT),
+    ("pagedown", key::PAGE_DOWN),
+    ("pageup", key::PAGE_UP),
+    ("right", key::RIGHT),
+    ("space", key::SPACE),
+    ("tab", key::TAB),
+    ("up", key::UP),
 ];
 
 /// A key with the modifiers that are held, such as `ctrl+shift+u`. It has Ctrl
@@ -47,10 +49,8 @@ pub enum NoShortcut {
 impl fmt::Display for NoShortcut {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::Form => "a shortcut such as `ctrl+shift+u`, `alt+up` or `f5`",
-            Self::Shift => {
-                "a shortcut: without `shift`, write the character that it gives, such as `ctrl+!`"
-            }
+            Self::Form => strings::SHORTCUT,
+            Self::Shift => strings::SHORTCUT_WITH_SHIFT,
         })
     }
 }
@@ -128,7 +128,7 @@ impl Shortcut {
     pub fn label(&self) -> String {
         let named = NAMED.iter().find(|(name, _)| *name == self.key);
         let key = named.map_or_else(|| self.key.to_uppercase(), |(_, label)| (*label).to_owned());
-        self.joined(["Ctrl", "Alt", "Shift"], '+', &key)
+        self.joined([key::CTRL, key::ALT, key::SHIFT], '+', &key)
     }
 }
 

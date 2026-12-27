@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
+use pleat_strings::files as strings;
 
 /// A file's modification time and size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +105,7 @@ pub fn read_at_most(path: &Path, most: u64) -> io::Result<(Vec<u8>, Known)> {
             .take(most.saturating_add(1))
             .read_to_end(&mut bytes)?;
         if u64::try_from(read).is_ok_and(|read| read > most) {
-            let reason = format!("it has more than {most} bytes");
+            let reason = strings::more_than(&most);
             return Err(io::Error::new(io::ErrorKind::FileTooLarge, reason));
         }
         if Stamp::of_file(&file)? == before {
@@ -219,7 +220,7 @@ fn open_regular(path: &Path) -> io::Result<File> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "it is not a regular file",
+            strings::NOT_A_REGULAR_FILE,
         ));
     }
     Ok(file)
@@ -248,7 +249,7 @@ struct ChangedOnDisk;
 
 impl std::fmt::Display for ChangedOnDisk {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("the file changed on disk")
+        formatter.write_str(strings::CHANGED_ON_DISK)
     }
 }
 

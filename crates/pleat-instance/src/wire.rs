@@ -4,6 +4,7 @@
 //! on Windows), so a name that is not valid Unicode arrives as it is.
 //! A change here needs a new version in the endpoint's name.
 
+use pleat_strings::instance as strings;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -33,7 +34,7 @@ fn path_from(bytes: &[u8]) -> io::Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let (units, rest) = bytes.as_chunks::<2>();
     if !rest.is_empty() {
-        return Err(invalid("half a UTF-16 unit"));
+        return Err(invalid(strings::HALF_A_UNIT));
     }
     let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
     Ok(std::ffi::OsString::from_wide(&units).into())
@@ -61,14 +62,14 @@ pub fn request(files: &[PathBuf]) -> io::Result<Vec<u8>> {
     let count = u32::try_from(files.len())
         .ok()
         .filter(|&count| count <= MOST_PATHS)
-        .ok_or_else(|| invalid("too many files"))?;
+        .ok_or_else(|| invalid(strings::TOO_MANY_FILES))?;
     let mut bytes = count.to_le_bytes().to_vec();
     for file in files {
         let path = path_bytes(file);
         let length = u32::try_from(path.len())
             .ok()
             .filter(|&length| length <= MOST_BYTES)
-            .ok_or_else(|| invalid("a path is too long"))?;
+            .ok_or_else(|| invalid(strings::PATH_TOO_LONG))?;
         bytes.extend_from_slice(&length.to_le_bytes());
         bytes.extend_from_slice(&path);
     }
@@ -78,7 +79,7 @@ pub fn request(files: &[PathBuf]) -> io::Result<Vec<u8>> {
 pub fn read_request(from: &mut impl Read) -> io::Result<Vec<PathBuf>> {
     let count = read_number(from)?;
     if count > MOST_PATHS {
-        return Err(invalid("too many files"));
+        return Err(invalid(strings::TOO_MANY_FILES));
     }
     (0..count)
         .map(|_| {
@@ -87,7 +88,7 @@ pub fn read_request(from: &mut impl Read) -> io::Result<Vec<PathBuf>> {
                 Ok(path)
             } else {
                 // Relative to which folder? The launch makes them absolute.
-                Err(invalid("a path is not absolute"))
+                Err(invalid(strings::PATH_NOT_ABSOLUTE))
             }
         })
         .collect()
@@ -114,7 +115,7 @@ pub fn read_answer(from: &mut impl Read) -> io::Result<Result<(), String>> {
     match kind[0] {
         OPENED => Ok(Ok(())),
         REFUSED => Ok(Err(message)),
-        _ => Err(invalid("an unknown answer")),
+        _ => Err(invalid(strings::UNKNOWN_ANSWER)),
     }
 }
 
@@ -127,7 +128,7 @@ fn read_number(from: &mut impl Read) -> io::Result<u32> {
 fn read_bytes(from: &mut impl Read) -> io::Result<Vec<u8>> {
     let length = read_number(from)?;
     if length > MOST_BYTES {
-        return Err(invalid("too many bytes"));
+        return Err(invalid(strings::TOO_MANY_BYTES));
     }
     let mut bytes = vec![0; length as usize];
     from.read_exact(&mut bytes)?;

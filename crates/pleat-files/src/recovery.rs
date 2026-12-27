@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::FileFormat;
 use format::{damaged, decode, decode_header, encode};
+use pleat_strings::files as strings;
 
 /// The default cap of the store's size: 256 MB (spec R-009).
 pub const DEFAULT_CAP: u64 = 256_000_000;
@@ -324,10 +325,7 @@ impl Store {
             // Never created through a link, which would create a file
             // somewhere else.
             if fs::symlink_metadata(&path).is_ok() {
-                return Err(io::Error::other(format!(
-                    "{} is not a plain file",
-                    path.display()
-                )));
+                return Err(io::Error::other(strings::not_a_plain_file(&path.display())));
             }
             match File::options()
                 .read(true)
@@ -822,9 +820,8 @@ fn real_folder(folder: &Path) -> io::Result<()> {
     if fs::symlink_metadata(folder)?.is_dir() {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "{} is not a plain folder",
-            folder.display()
+        Err(io::Error::other(strings::not_a_plain_folder(
+            &folder.display(),
         )))
     }
 }
@@ -838,9 +835,8 @@ fn refuse_link(path: &Path) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     if metadata.file_type().is_symlink() {
-        Err(io::Error::other(format!(
-            "{} is a link: the recovery store must not move",
-            path.display()
+        Err(io::Error::other(strings::recovery_is_a_link(
+            &path.display(),
         )))
     } else {
         Ok(())

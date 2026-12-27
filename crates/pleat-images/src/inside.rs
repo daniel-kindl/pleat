@@ -1,13 +1,12 @@
 //! Reads a file of a folder and nothing outside it.
 
+use pleat_strings::images as strings;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
 
 /// The most bytes that the file of a picture has.
 pub const MOST_BYTES: u64 = 16 * 1024 * 1024;
-
-const NO_FILE: &str = "not a file";
 
 /// Reads the file at `path`, relative to `folder`.
 ///
@@ -16,23 +15,23 @@ const NO_FILE: &str = "not a file";
 /// a checked part for a link, but can read the user's files already.
 pub fn read(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
     if !path.split('/').all(is_name) {
-        return Err("not a path in the folder".to_owned());
+        return Err(strings::NOT_A_PATH.to_owned());
     }
     let folder = std::fs::canonicalize(folder).map_err(|error| reason(&error))?;
     let file = std::fs::canonicalize(folder.join(path)).map_err(|error| reason(&error))?;
     if !file.starts_with(&folder) {
-        return Err("outside the folder".to_owned());
+        return Err(strings::OUTSIDE_THE_FOLDER.to_owned());
     }
     // Before it is opened, which has an effect on some devices.
     let about = std::fs::metadata(&file).map_err(|error| reason(&error))?;
     if !about.is_file() {
-        return Err(NO_FILE.to_owned());
+        return Err(strings::NOT_A_FILE.to_owned());
     }
     let mut bytes = Vec::new();
     let read = open(&file)?.take(MOST_BYTES + 1).read_to_end(&mut bytes);
     read.map_err(|error| reason(&error))?;
     if bytes.len() as u64 > MOST_BYTES {
-        return Err("too large".to_owned());
+        return Err(strings::TOO_LARGE.to_owned());
     }
     Ok(bytes)
 }
@@ -50,7 +49,7 @@ fn open(path: &Path) -> Result<File, String> {
     let file = options.open(path).map_err(|error| reason(&error))?;
     let about = file.metadata().map_err(|error| reason(&error))?;
     if !about.is_file() {
-        return Err(NO_FILE.to_owned());
+        return Err(strings::NOT_A_FILE.to_owned());
     }
     Ok(file)
 }
@@ -67,8 +66,8 @@ fn is_name(part: &str) -> bool {
 
 fn reason(error: &io::Error) -> String {
     match error.kind() {
-        io::ErrorKind::NotFound => "not found".to_owned(),
-        io::ErrorKind::PermissionDenied => "no permission".to_owned(),
+        io::ErrorKind::NotFound => strings::NOT_FOUND.to_owned(),
+        io::ErrorKind::PermissionDenied => strings::NO_PERMISSION.to_owned(),
         _ => error.to_string(),
     }
 }

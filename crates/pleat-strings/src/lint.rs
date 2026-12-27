@@ -1,6 +1,7 @@
-//! Fails on a text for the user that stands outside the table (R-039a).
+//! Fails on a text for the user that stands outside the table (R-039a), and on
+//! one of the table that nothing uses.
 //!
-//! It reads the tokens of each source file of this crate, so it also sees what
+//! It reads the tokens of each source file of the crates, so it also sees what
 //! is inside of a macro. A literal is a text for the user when a word in it
 //! begins with a capital letter or when it has a space between words, and each
 //! word that an expression gives an element as its child. The rest names
@@ -12,18 +13,57 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
-/// What has no text for the user, or only the table's: the smoke driver, the
-/// benchmark, the messages of the log and the table itself.
-const LEFT_OUT: &[&str] = &[
-    "bench.rs",
-    "editor/probe.rs",
-    "log.rs",
-    "smoke.rs",
-    "smoke/",
-    "strings.rs",
-    "strings/",
-    "synthetic.rs",
+/// The crates whose texts are in the table.
+const CRATES: &[&str] = &[
+    "pleat",
+    "pleat-config",
+    "pleat-files",
+    "pleat-images",
+    "pleat-instance",
+    "pleat-native",
 ];
+
+/// What has no text for the user: the smoke driver, the benchmark, the messages
+/// of the log.
+const LEFT_OUT: &[&str] = &[
+    "pleat/src/bench.rs",
+    "pleat/src/editor/probe.rs",
+    "pleat/src/log.rs",
+    "pleat/src/smoke.rs",
+    "pleat/src/smoke/",
+    "pleat/src/synthetic.rs",
+];
+
+/// What is the same in each language: encodings and fonts, a part of a file of
+/// Pleat and of one of Linux.
+const NAMES: &[&str] = &[
+    "UTF-8",
+    "UTF-16LE",
+    "UTF-16BE",
+    "Windows-1252",
+    "GB18030",
+    "EUC-KR",
+    "Arial",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Cantarell",
+    "Times New Roman",
+    "Noto Serif",
+    "DejaVu Serif",
+    "Liberation Serif",
+    "Courier New",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
+    "VmRSS:",
+    " kB",
+];
+
+/// Fields of a struct that only a test reads: what the reference says about a
+/// setting.
+const FIELDS: &[&str] = &["meaning", "values"];
 
 /// Macros that write for a developer: to standard error or to the end of a
 /// broken program.
@@ -79,7 +119,7 @@ fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
             TokenTree::Group(group) if !is_for_developers(&tokens[..at], group) => {
                 look(group.stream(), is_in_child(&tokens[..at], is_child), found);
             }
-            TokenTree::Literal(literal) => {
+            TokenTree::Literal(literal) if !is_for_a_test(&tokens[..at]) => {
                 let text = content(&literal.to_string());
                 let is_text = |text: &String| {
                     is_text(text) || is_child && plain(text).contains(char::is_alphabetic)
@@ -155,6 +195,12 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
     }
 }
 
+/// Whether the literal after `before` is the value of one of [`FIELDS`].
+fn is_for_a_test(before: &[TokenTree]) -> bool {
+    matches!(before, [.., TokenTree::Ident(field), colon]
+        if is_punct(colon, ':') && FIELDS.iter().any(|name| field == name))
+}
+
 /// Whether the group after `before` gives a child its text: it is the argument of
 /// `.child(..)`, or it stands in one and does not name the element.
 fn is_in_child(before: &[TokenTree], is_child: bool) -> bool {
@@ -177,7 +223,8 @@ fn content(literal: &str) -> Option<String> {
 }
 
 fn is_text(literal: &str) -> bool {
-    if PREFIXES.iter().any(|prefix| literal.starts_with(prefix)) {
+    let has_prefix = PREFIXES.iter().any(|prefix| literal.starts_with(prefix));
+    if has_prefix || NAMES.contains(&literal) {
         return false;
     }
     let mut words = 0;
@@ -226,9 +273,13 @@ fn plain(literal: &str) -> String {
     plain
 }
 
+/// Notes the sources in `folder` that are no tests.
 fn sources(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
+        if path.file_stem().is_some_and(|name| name == "tests") {
+            continue;
+        }
         if path.is_dir() {
             sources(&path, files)?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
@@ -238,35 +289,90 @@ fn sources(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The sources of [`CRATES`], each with its name and its text.
+fn all_sources() -> Result<Vec<(String, String)>, String> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for name in CRATES {
+        let folder = crates.join(name).join("src");
+        sources(&folder, &mut files).map_err(|error| format!("{name}: {error}"))?;
+    }
+    files.sort();
+    let read = files.into_iter().map(|file| {
+        let name = file.strip_prefix(&crates).unwrap_or(&file);
+        let name = name.to_string_lossy().replace('\\', "/");
+        let text = fs::read_to_string(&file).map_err(|error| format!("{name}: {error}"))?;
+        Ok((name, text))
+    });
+    read.collect()
+}
+
 #[test]
 fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    sources(&root, &mut files).map_err(|error| error.to_string())?;
-    files.sort();
-    let (mut read, mut wrong) = (0, Vec::new());
-    for file in files {
-        let name = file
-            .strip_prefix(&root)
-            .map_err(|error| error.to_string())?;
-        let name = name.to_string_lossy().replace('\\', "/");
+    let mut wrong = Vec::new();
+    for (name, source) in all_sources()? {
         if LEFT_OUT.iter().any(|left_out| {
             name == *left_out || left_out.ends_with('/') && name.starts_with(left_out)
         }) {
             continue;
         }
-        let source = fs::read_to_string(&file).map_err(|error| format!("{name}: {error}"))?;
-        read += 1;
         for (line, text) in texts(&source).map_err(|error| format!("{name}: {error}"))? {
             wrong.push(format!("{name}:{line}: {text:?}"));
         }
     }
-    assert!(read > 20, "only {read} files were read");
     assert!(
         wrong.is_empty(),
-        "move each text for the user to crates/pleat/src/strings.rs:\n{}",
+        "move each text for the user to crates/pleat-strings:\n{}",
         wrong.join("\n")
     );
+    Ok(())
+}
+
+/// The names in the tables of `tokens`: what stands in a `texts!` before `=`,
+/// with or without values.
+fn names(tokens: TokenStream, is_table: bool, found: &mut Vec<String>) {
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            TokenTree::Group(group) => {
+                let before = &tokens[..at];
+                let is_table = matches!(before, [.., TokenTree::Ident(called), mark]
+                    if called == "texts" && is_punct(mark, '!'));
+                names(group.stream(), is_table, found);
+            }
+            TokenTree::Ident(name) if is_table => found.push(name.to_string()),
+            _ => {}
+        }
+    }
+}
+
+/// The compiler does not tell, as the table is the interface of its crate.
+#[test]
+fn each_text_of_the_table_is_used() -> Result<(), String> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let used: Vec<_> = all_sources()?.into_iter().map(|(_, text)| text).collect();
+    let is_used = |name: &str| {
+        let path = format!("::{name}");
+        let ends = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        let mut places = used.iter().flat_map(|text| text.split(&path).skip(1));
+        places.any(ends)
+    };
+    let (mut read, mut unused) = (0, Vec::new());
+    let mut files = Vec::new();
+    sources(&folder, &mut files).map_err(|error| error.to_string())?;
+    for file in files {
+        if file.ends_with("lib.rs") || file.ends_with("lint.rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+        let tokens: TokenStream = source.parse().map_err(|error| format!("{error}"))?;
+        let mut found = Vec::new();
+        names(tokens, false, &mut found);
+        read += found.len();
+        unused.extend(found.into_iter().filter(|name| !is_used(name)));
+    }
+    assert!(read > 250, "only {read} texts were read");
+    assert!(unused.is_empty(), "nothing uses {unused:?}");
     Ok(())
 }
 
@@ -336,6 +442,7 @@ mod tests {
             r#"const A: &[u8] = b"It is open";"#,
             r#"fn a() { div().key_context("Editor") }"#,
             r#"fn a() { div().child(div().id("panel")) }"#,
+            r#"const A: Key = Key { values: "a list", meaning: "It is on." };"#,
             r#"const A: B = KeyBinding::new("tab", Right, Some("Dialog"));"#,
         ] {
             assert_eq!(found(source), [""; 0], "{source}");

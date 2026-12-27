@@ -17,7 +17,6 @@ mod log;
 mod save_target;
 mod smoke;
 mod startup;
-mod strings;
 mod synthetic;
 mod theme;
 
@@ -34,6 +33,7 @@ use config::Config;
 use editor::{Document, Plugins};
 use log::Field;
 use pleat_config::Settings;
+use pleat_strings::shell as strings;
 use startup::Startup;
 
 fn main() -> ExitCode {

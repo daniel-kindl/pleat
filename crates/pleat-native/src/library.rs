@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::table::Entry;
 use crate::{ENTRY_SYMBOL, LoadError};
+use pleat_strings::native as strings;
 
 /// A loaded library, which nothing unloads.
 #[cfg(any(target_os = "linux", windows))]
@@ -44,7 +45,7 @@ pub fn load(_file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     use std::mem::ManuallyDrop;
     use std::os::fd::AsRawFd;
 
-    let copy_failed = |error: std::io::Error| failed("cannot copy the library", &error);
+    let copy_failed = |error: std::io::Error| failed(strings::CANNOT_COPY, &error);
     let mut copy = memory_file().map_err(copy_failed)?;
     copy.write_all(checked).map_err(copy_failed)?;
     let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
@@ -59,7 +60,7 @@ pub fn load(_file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     // SAFETY: this runs the library's load-time code. The caller loads only
     // what the user trusts to run in this process.
     let library = unsafe { libloading::Library::new(path) };
-    let library = library.map_err(|error| failed("the library cannot load", &error))?;
+    let library = library.map_err(|error| failed(strings::CANNOT_LOAD, &error))?;
     // The loader knows a library by its path: with the number of this file
     // free again, the next library would get this one's code.
     let _ = ManuallyDrop::new(copy);
@@ -128,16 +129,14 @@ pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library as WindowsLibrary,
     };
 
-    let read_failed = |error: std::io::Error| failed("cannot read the library", &error);
+    let read_failed = |error: std::io::Error| failed(strings::CANNOT_READ, &error);
     // Without links, so none can lead elsewhere later.
     let file = crate::image::resolved(file).map_err(read_failed)?;
     let (file, new) = crate::image::own_file(&file, checked)
-        .map_err(|error| failed("cannot copy the library", &error))?;
+        .map_err(|error| failed(strings::CANNOT_COPY, &error))?;
     let held = hold(&file, new).map_err(read_failed)?;
     if !crate::image::holds(&held, checked).map_err(read_failed)? {
-        return Err(LoadError::Load(
-            "the library changed on disk after Pleat checked it: restart Pleat".to_owned(),
-        ));
+        return Err(LoadError::Load(strings::CHANGED_AFTER_CHECK.to_owned()));
     }
     // Not the current folder and not PATH: only the plugin's own folder and
     // the system's have libraries that it may need.
@@ -146,7 +145,7 @@ pub fn load(file: &Path, checked: &[u8]) -> Result<Library, LoadError> {
     // SAFETY: this runs the library's load-time code. The caller loads only
     // what the user trusts to run in this process.
     let library = unsafe { WindowsLibrary::load_with_flags(&file, folders) };
-    let library = library.map_err(|error| failed("the library cannot load", &error))?;
+    let library = library.map_err(|error| failed(strings::CANNOT_LOAD, &error))?;
     drop(held);
     Ok(Library(ManuallyDrop::new(library.into())))
 }
@@ -164,7 +163,5 @@ impl Library {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn load(_file: &Path, _checked: &[u8]) -> Result<Library, LoadError> {
-    Err(LoadError::Load(
-        "native plugins need Linux or Windows".to_owned(),
-    ))
+    Err(LoadError::Load(strings::NO_NATIVE_PLUGINS.to_owned()))
 }
