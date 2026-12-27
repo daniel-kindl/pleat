@@ -8,7 +8,8 @@
 use std::path::Path;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Pixels, StyleRefinement, Window, canvas, div, prelude::*,
+    App, Bounds, Context, Div, Entity, Pixels, SharedString, StyleRefinement, Window, canvas, div,
+    prelude::*,
 };
 use pleat_config::Token;
 use pleat_kernel::Buffer;
@@ -149,7 +150,7 @@ impl Editor {
         });
         // Only its own message.
         if self.status.starts_with(NOT_OPENED) {
-            self.status = gpui::SharedString::default();
+            self.status = SharedString::default();
         }
         // What it showed last, until its plugin answers.
         self.sync_panels(window, cx);
@@ -280,8 +281,8 @@ impl Editor {
             mode: None,
         };
         let reason = match open.rendering.reason(wanted)? {
-            // It has nothing that could be up to date.
-            RenderReason::Update if !open.has_tree => RenderReason::Open,
+            // Its plugin may have started anew, and has shown nothing since.
+            RenderReason::Update | RenderReason::Resize if !open.has_tree => RenderReason::Open,
             reason => reason,
         };
         Some((wanted, reason))
