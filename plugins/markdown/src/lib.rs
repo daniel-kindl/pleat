@@ -18,6 +18,9 @@ plugin!(Markdown, include_str!("../plugin.json"));
 /// text, and a call has only some fuel.
 const MOST_SOURCE: usize = 64 * 1024;
 
+/// The bytes of a line that is shown also if its end is not read.
+const LONG_LINE: usize = 4 * 1024;
+
 struct Markdown;
 
 impl Plugin for Markdown {
@@ -54,12 +57,19 @@ impl Plugin for Markdown {
         let source = if is_whole {
             &text.text
         } else {
-            // A part of a line could mean something else.
-            let end = text.text.rfind('\n').map_or(0, |end| end + 1);
-            &text.text[..end]
+            beginning(&text.text)
         };
         let cancelled = || Error::new(Status::Cancelled, String::new());
         tree::draw(source, is_whole, || host.is_cancelled()).ok_or_else(cancelled)
+    }
+}
+
+/// `text` without its last line, which is only a part of one and could mean
+/// something else. A part that is this long still says what the line is.
+fn beginning(text: &str) -> &str {
+    match text.rfind('\n') {
+        Some(end) if text.len() - end < LONG_LINE => &text[..=end],
+        _ => text,
     }
 }
 

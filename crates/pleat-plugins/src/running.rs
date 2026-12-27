@@ -201,6 +201,9 @@ impl PluginHost {
         if ![invoke::COMMAND, invoke::EVENT].contains(&kind) {
             call = call.with_output();
         }
+        if kind == invoke::RENDER {
+            call = call.with_background_fuel();
+        }
         let (mut transaction, result) =
             self.run(index, &mut *program, Function::Invoke(kind), call);
         self.put_back(index, program, &mut transaction, &result);

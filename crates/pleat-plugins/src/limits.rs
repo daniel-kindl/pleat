@@ -17,7 +17,7 @@ pub struct Limits {
     /// The fuel of one interactive call: about one unit for each WASM
     /// instruction, and some for the work that the host does for it.
     pub fuel: u64,
-    /// The fuel of one background job.
+    /// The fuel of one background job or one render.
     pub background_fuel: u64,
     /// The bytes of one message to or from the host.
     pub message: usize,

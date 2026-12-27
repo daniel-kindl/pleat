@@ -394,7 +394,7 @@ fn the_bundled_highlighter_has_enough_fuel() {
 }
 
 /// R-033: the bundled renderer shows as much of a text as the window draws,
-/// within the fuel of a call.
+/// within the fuel of a render.
 #[test]
 fn the_bundled_renderer_has_enough_fuel() {
     let path = library_path("markdown");
@@ -405,7 +405,7 @@ fn the_bundled_renderer_has_enough_fuel() {
     let grants = grants.unwrap_or_else(|error| panic!("{error}"));
     let mut host = host_with(written("markdown-run", bytes), &grants);
     // Some to spare: the next release of the compiler can need more.
-    let most = Limits::default().fuel / 5 * 4;
+    let most = Limits::default().background_fuel / 5 * 4;
     let fuel = |host: &PluginHost| {
         host.metrics()
             .filter_map(|(_, used)| used.fuel)

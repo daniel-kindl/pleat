@@ -718,6 +718,7 @@ fn a_tree_costs_fuel() {
             let length = bytes.len();
             let limits = |_: &str| Limits {
                 fuel,
+                background_fuel: fuel,
                 ..Limits::default()
             };
             let mut code = plugin();

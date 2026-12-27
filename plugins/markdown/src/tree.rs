@@ -41,8 +41,14 @@ pub fn draw(source: &str, is_whole: bool, is_cancelled: impl Fn() -> bool) -> Op
         if index % LOOK == 0 && is_cancelled() {
             return None;
         }
-        if drawing.nodes > MOST_NODES || drawing.text + event_size(&event) > MOST_TEXT {
+        let room = MOST_TEXT.saturating_sub(drawing.text);
+        if drawing.nodes > MOST_NODES || event_size(&event) > room {
             has_room = false;
+            // A line can be longer than a view.
+            if let Event::Text(text) = event {
+                let beginning = &text[..text.floor_char_boundary(room)];
+                drawing.event(Event::Text(beginning.into()));
+            }
             break;
         }
         drawing.text += event_size(&event);

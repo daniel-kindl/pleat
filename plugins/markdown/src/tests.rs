@@ -275,3 +275,15 @@ fn a_view_says_that_the_text_goes_on() {
     assert_eq!(tree::draw("a\n", false, || false), Some(expected));
     assert_eq!(tree::draw("a\n", true, || true), None);
 }
+
+#[test]
+fn a_line_that_is_longer_than_a_view_shows_its_beginning() {
+    assert_eq!(crate::beginning("a\nb"), "a\n");
+    for text in ["b".repeat(65_536), "a\n".to_owned() + &"b".repeat(5_000)] {
+        assert_eq!(crate::beginning(&text), text);
+    }
+    let source = "\u{e9}".repeat(32_768);
+    let tree = tree::draw(&source, false, || false);
+    let (_, _, text) = size(&tree.unwrap_or_else(|| Node::text("")));
+    assert!((59_000..=60_100).contains(&text), "{text} bytes");
+}

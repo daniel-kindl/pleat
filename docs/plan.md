@@ -834,6 +834,19 @@ A limit of this: the first jump to the end of a long file reads all of it before
 Not in 13a2: a grammar that a user can add; colors inside the code blocks of Markdown.
 Needs OK: none.
 
+#### 13b. Markdown as a preview and in the split view (AC-033, R-033)
+Depends on: 12l, 13a1
+Evidence first: golden payloads of each new kind and flag, and of each wrong use of them; all 652 examples of the CommonMark suite 0.31.2 through the parser; the look of each part of GitHub Flavored Markdown as a tree; a raw script, a `javascript:` address and an image from the network are text and load nothing; ten long texts of different kinds stay under the limits of a view and under four fifths of the fuel. As a smoke case: a preview and a split view follow an edit.
+Work: text styles, paragraphs and the left border of API 0.3, in the host, the SDK and the window; the plugin `pleat.markdown` with its file type and a renderer for both modes. The parser is `pulldown-cmark` without its default features.
+Decided here:
+
+1. A render has the fuel of a background job. No window waits for one: it runs on another thread and a newer one cancels it. A parser that is not written for the sandbox needs 100 to 400 million units for 64 KiB of Markdown, and a call that a user waits for has 10 million.
+2. Raw HTML is shown as text. An image shows only if it lies beside the document, as section 7.8 of `v1.md` has it for each image. An address is shown and cannot be followed.
+3. The view shows the first 64 KiB of the text at most, and says at its end that the document goes on. This is what a tree of a view can hold.
+
+Not in 13b: links that the user can follow, check boxes that change the text, colors inside blocks of code, and a preview that scrolls with the text.
+Needs OK: none.
+
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
