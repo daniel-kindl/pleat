@@ -95,7 +95,8 @@ impl Call {
             result += &entry;
         }
         let skipped = listing.skipped;
-        let _ = write!(result, r#"],"skipped":{skipped},"more":{more}}}"#);
+        let _ = write!(result, r#"],"skipped":{skipped}"#);
+        let _ = write!(result, r#","more":{more}}}"#);
         self.charge(fuel_for(result.len() as u64))?;
         Ok(result.into_bytes())
     }
