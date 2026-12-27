@@ -201,8 +201,9 @@ pub fn changed(cx: &mut App) {
     .detach();
 }
 
-/// A window has closed, or closes with the app.
-pub fn window_closed(window: WindowState, cx: &mut App) {
+/// A window closes now. After it, nobody can ask it for its state: the app can
+/// end before the view of the window does.
+pub fn window_closes(window: WindowState, cx: &mut App) {
     if cx.has_global::<Keeper>() {
         cx.global_mut::<Keeper>().closed = Some(window);
         changed(cx);
@@ -216,23 +217,24 @@ fn next(cx: &mut App) -> Option<(Arc<File>, u64, String)> {
         return None;
     }
     let keeper = cx.global_mut::<Keeper>();
+    let text = session_of(windows, keeper.closed.as_ref())?.to_text();
     keeper.number += 1;
-    let text = session_of(windows, keeper.closed.as_ref()).to_text();
     Some((Arc::clone(&keeper.file), keeper.number, text))
 }
 
-/// The session with these open windows. A window without a file or a
-/// folder comes back only if there is no other one, and the one that `closed` last if none is open.
-fn session_of(mut windows: Vec<WindowState>, closed: Option<&WindowState>) -> Session {
+/// The session with these open windows. A window without a file or a folder
+/// comes back only if there is no other one, and the one that `closed` last if none
+/// is open. None if nobody told of any: the file keeps what it has.
+fn session_of(mut windows: Vec<WindowState>, closed: Option<&WindowState>) -> Option<Session> {
     if windows.is_empty() {
         windows.extend(closed.cloned());
     }
-    let last = windows.last().cloned();
+    let last = windows.last()?.clone();
     windows.retain(|window| !(window.panes.is_empty() && window.folders.is_empty()));
     if windows.is_empty() {
-        windows.extend(last);
+        windows.push(last);
     }
-    Session { windows }
+    Some(Session { windows })
 }
 
 impl WindowState {
@@ -335,7 +337,9 @@ mod tests {
 
     #[test]
     fn a_window_without_a_file_comes_back_only_alone() {
-        let windows = |windows, closed: Option<&WindowState>| session_of(windows, closed).windows;
+        let windows = |windows, closed: Option<&WindowState>| {
+            session_of(windows, closed).map_or_default(|session| session.windows)
+        };
         let (empty, full) = (window(1, 0), window(2, 1));
         assert_eq!(
             windows(vec![empty.clone(), full.clone(), empty.clone()], None),
@@ -358,7 +362,7 @@ mod tests {
         let closed = window(4, 1);
         assert_eq!(windows(Vec::new(), Some(&closed)), from_ref(&closed));
         assert_eq!(windows(vec![full.clone()], Some(&closed)), from_ref(&full));
-        assert_eq!(windows(Vec::new(), None), []);
+        assert_eq!(session_of(Vec::new(), None), None);
     }
 
     #[test]

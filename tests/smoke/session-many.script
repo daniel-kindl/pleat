@@ -5,4 +5,5 @@ expect-start xxx
 key ctrl-tab
 expect-files-read 2
 expect-start xxx
-close
+close-window
+expect-closed
