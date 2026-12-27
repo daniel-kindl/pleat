@@ -1066,7 +1066,7 @@ fn a_surface_that_renders_beside_the_user_shows_the_same_tree() {
         code.bytes(TREE, &word("hello"));
         code.render = render;
         let code = code.build(UPPER);
-        let mut host = started(&[code.clone()]);
+        let mut host = started(std::slice::from_ref(&code));
         let mut buffer = abc();
         let worker = begin(&mut host, id, &buffer);
         let busy = host.start_surface(id, RenderReason::Open, (320, 200), &buffer);
@@ -1082,7 +1082,7 @@ fn a_surface_that_renders_beside_the_user_shows_the_same_tree() {
         let is_bound = id == VIEW;
         let result = || (!is_bound).then_some(Ok(()));
         let kept = || (!is_bound).then_some(&expected);
-        let mut host = started(&[code.clone()]);
+        let mut host = started(std::slice::from_ref(&code));
         let worker = begin(&mut host, id, &buffer);
         buffer.insert("x");
         assert!(worker.join().is_ok());

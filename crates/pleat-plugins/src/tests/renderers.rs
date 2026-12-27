@@ -10,7 +10,7 @@ use super::surfaces::{
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     JobCall, Limits, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, RenderReason,
-    Renderer, Settings, Status, View, ViewId, ViewMode,
+    RenderTarget, Renderer, Settings, Status, View, ViewId, ViewMode,
 };
 
 const UPPER: &str = "example.upper";

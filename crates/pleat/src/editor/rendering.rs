@@ -46,6 +46,15 @@ impl Rendering {
         }
     }
 
+    /// Forgets what was asked: another plugin or a new view answers. What was
+    /// wrong stays until it does.
+    pub fn start_anew(&mut self) {
+        *self = Self {
+            problem: self.problem.take(),
+            ..Self::default()
+        };
+    }
+
     pub const fn is_running(&self) -> bool {
         self.is_running
     }

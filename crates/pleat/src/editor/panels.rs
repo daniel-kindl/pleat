@@ -318,10 +318,11 @@ impl Editor {
 
     /// Follows the ends of renders. The plugins may be free now.
     pub(super) fn take_rendered_panels(&self, rendered: &[Rendered], cx: &mut Context<Self>) {
-        let mut is_due = self.tools.update(cx, |tools, _| {
-            let open = tools.panels.open.iter_mut();
-            // Each one goes on, not only the first.
-            open.fold(false, |waited, open| open.rendering.go_on() || waited)
+        let mut is_due = false;
+        self.tools.update(cx, |tools, _| {
+            for open in &mut tools.panels.open {
+                is_due |= open.rendering.go_on();
+            }
         });
         for end in rendered {
             let RenderTarget::Surface(id) = &end.target else {

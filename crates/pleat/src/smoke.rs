@@ -271,6 +271,17 @@ fn expect_selection(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// The steps about what plugins show.
+fn perform_plugin_step(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<Flow, String> {
+    match step {
+        Step::WaitForPanel(_) => return wait_for(run, expect_panel(run, step, window, cx)),
+        Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
+        Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
+        _ => expect_panel(run, step, window, cx)?,
+    }
+    Ok(Flow::Next)
+}
+
 fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<Flow, String> {
     match step {
         Step::Compositor(expected) => {
@@ -358,13 +369,13 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
         }
-        Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
-        Step::ExpectPanels(titles) => expect_panels(run, titles, cx)?,
-        Step::WaitForPanel(_) => {
-            return wait_for(run, expect_panel(run, step, window, cx));
-        }
-        Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
-        Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
+        Step::ExpectPanel(_)
+        | Step::ExpectPanels(_)
+        | Step::ExpectNoPanel
+        | Step::WaitForPanel(_)
+        | Step::ExpectView(_)
+        | Step::ExpectNoView
+        | Step::WaitForView(_) => return perform_plugin_step(run, step, window, cx),
         Step::Render(_) | Step::RenderAll(_) | Step::WaitForRender => {
             return render(run, step, cx);
         }
@@ -463,6 +474,7 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
     let width = window.viewport_size().width;
     let panels = editor.painted_panels(cx);
     match step {
+        Step::ExpectPanels(titles) => expect_titles(&panels, titles),
         Step::ExpectPanel(_) | Step::WaitForPanel(_) if panels.is_empty() => {
             Err("there is no panel".to_owned())
         }
@@ -507,8 +519,10 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
 }
 
 /// Checks which panels are open, by their titles from the top.
-fn expect_panels(run: &Run, titles: &str, cx: &App) -> Result<(), String> {
-    let panels = run.editor(cx).read(cx).painted_panels(cx);
+fn expect_titles(
+    panels: &[(Bounds<Pixels>, Vec<PaintedText>)],
+    titles: &str,
+) -> Result<(), String> {
     let first = panels.iter().filter_map(|(_, painted)| painted.first());
     let open: Vec<_> = first.map(|title| title.text.as_ref()).collect();
     if open.join(" | ") == titles {

@@ -7,8 +7,8 @@
 //! showing its last tree.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, Pixels, SharedString,
-    StyleRefinement, Window, canvas, div, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, Pixels, StyleRefinement, Window,
+    canvas, div, point, prelude::*, px, size,
 };
 use pleat_config::Token;
 use pleat_plugins::{
@@ -179,13 +179,10 @@ impl Editor {
         };
         let is_new_mode = old.as_ref().is_some_and(|old| old.mode != mode);
         let given_up = old.as_ref().and_then(|old| old.given_up);
-        let mut rendering = old.map(|old| old.rendering).unwrap_or_default();
+        let mut rendering = old.map_or_default(|old| old.rendering);
         rendering.go_on();
         if !is_same {
-            rendering = Rendering {
-                problem: rendering.problem,
-                ..Rendering::default()
-            };
+            rendering.start_anew();
         }
         self.view = Some(DocumentView {
             mode,
