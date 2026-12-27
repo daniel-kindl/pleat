@@ -27,8 +27,8 @@ plugin!(Syntax, include_str!("../plugin.json"));
 const HIGHLIGHTER: &str = "pleat.syntax-highlight.colors";
 
 /// How much text one call goes through, at most, so that the fuel is enough:
-/// the longest part that Pleat asks for, 40 KiB, and two steps before it.
-const MOST: usize = 40_960 + 2 * WINDOW;
+/// the longest part that Pleat asks for, 16 KiB, and two steps before it.
+const MOST: usize = 16_384 + 2 * WINDOW;
 /// How far two marks are from each other. Pleat keeps no closer ones.
 const SPACING: usize = 16_384;
 
