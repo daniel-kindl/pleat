@@ -100,9 +100,9 @@ fn run() -> ExitCode {
     };
     // A session that Pleat cannot start with must not come back in safe mode. The
     // file then stays as it is.
-    let session = (!is_safe && bench.is_none())
-        .then(|| session::Store::at_start(driven))
-        .flatten();
+    let keeps = !is_safe && bench.is_none();
+    let session = keeps.then(|| session::Store::at_start(driven)).flatten();
+    let folders = keeps.then(|| session::Folders::at_start(driven)).flatten();
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }
@@ -134,6 +134,9 @@ fn run() -> ExitCode {
             editor::end_at_quit(cx);
             config::follow(config, cx);
             cx.set_global(plugins);
+            if let Some(folders) = folders {
+                folders.keep(cx);
+            }
             launch::open_first_window(document, path, start, cx);
         });
 

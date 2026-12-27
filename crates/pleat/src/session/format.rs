@@ -94,12 +94,7 @@ impl Mode {
 impl Session {
     /// Reads the text of the file. A key that it does not know changes nothing.
     pub fn parse(text: &str) -> Result<Self, Unusable> {
-        let table: Table = text.parse().map_err(|_| Unusable::Broken)?;
-        match table.get("version").and_then(Value::as_integer) {
-            Some(VERSION) => {}
-            Some(_) => return Err(Unusable::Version),
-            None => return Err(Unusable::Broken),
-        }
+        let table = read_version(text, VERSION)?;
         let windows = read_each(&table, "windows", read_window);
         windows
             .map(|windows| Self { windows })
@@ -116,9 +111,23 @@ impl Session {
     }
 }
 
+/// The keys of a file that has to have this version.
+pub(super) fn read_version(text: &str, version: i64) -> Result<Table, Unusable> {
+    let table: Table = text.parse().map_err(|_| Unusable::Broken)?;
+    match table.get("version").and_then(Value::as_integer) {
+        Some(known) if known == version => Ok(table),
+        Some(_) => Err(Unusable::Version),
+        None => Err(Unusable::Broken),
+    }
+}
+
 /// The tables of the list `key`; none if there is no such list. None at all if
 /// one of them is wrong.
-fn read_each<T>(table: &Table, key: &str, read: fn(&Table) -> Option<T>) -> Option<Vec<T>> {
+pub(super) fn read_each<T>(
+    table: &Table,
+    key: &str,
+    read: fn(&Table) -> Option<T>,
+) -> Option<Vec<T>> {
     let Some(list) = table.get(key) else {
         return Some(Vec::new());
     };
@@ -186,7 +195,7 @@ fn read_pane(table: &Table) -> Option<PaneState> {
     })
 }
 
-fn read_path(table: &Table) -> Option<PathBuf> {
+pub(super) fn read_path(table: &Table) -> Option<PathBuf> {
     let path = match table.get("path") {
         Some(path) => PathBuf::from(path.as_str()?),
         None => path_of_bytes(table.get("path_bytes")?.as_str()?)?,
@@ -206,7 +215,7 @@ fn read_tab(table: &Table) -> Option<TabState> {
     })
 }
 
-fn to_table<const N: usize>(entries: [(&str, Value); N]) -> Table {
+pub(super) fn to_table<const N: usize>(entries: [(&str, Value); N]) -> Table {
     let entries = entries.into_iter();
     entries
         .map(|(key, value)| (key.to_owned(), value))
@@ -274,7 +283,7 @@ pub fn can_name(path: &Path) -> bool {
     path.is_absolute() && path_entry(path).is_some()
 }
 
-fn path_entry(path: &Path) -> Option<(&'static str, String)> {
+pub(super) fn path_entry(path: &Path) -> Option<(&'static str, String)> {
     if let Some(path) = path.to_str() {
         return Some(("path", path.to_owned()));
     }

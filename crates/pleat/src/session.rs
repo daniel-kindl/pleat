@@ -5,22 +5,23 @@
 //! later and when Pleat ends. It never has the text of a document.
 
 mod format;
+mod kept;
+mod known_folders;
 
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Bounds, Global, Pixels, WindowBounds, point, px, size};
 
 use format::{FARTHEST, LEAST};
 pub use format::{FolderState, Mode, PaneState, Place, Session, TabState, WindowState, can_name};
+use kept::Kept;
+pub use known_folders::{Folders, Trust, opened, shown, trust};
 
 use crate::editor;
-use crate::log::{self, Field};
 
-/// Names the file in place of `data/session.toml`, for the smoke suite.
-const FILE_ENV: &str = "PLEAT_SESSION_FILE";
+/// What names the file in the environment, for the smoke suite, and in `data/`.
+const FILE: (&str, &str) = ("PLEAT_SESSION_FILE", "session.toml");
 
 /// From a change to the write, which has the changes after it too.
 const DELAY: Duration = Duration::from_secs(2);
@@ -32,25 +33,12 @@ const VISIBLE: f32 = 50.;
 pub struct Store {
     /// The session of the last start.
     pub session: Session,
-    file: Arc<File>,
-}
-
-struct File {
-    path: PathBuf,
-    written: Mutex<Written>,
-}
-
-#[derive(Default)]
-struct Written {
-    /// What the file holds, as far as anyone knows.
-    text: String,
-    /// The number of the last text that was to be written.
-    number: u64,
+    file: Arc<Kept>,
 }
 
 /// What the process keeps while it runs. Without it, nothing is written.
 struct Keeper {
-    file: Arc<File>,
+    file: Arc<Kept>,
     /// Whether a write is due.
     is_due: bool,
     /// Counts the texts to write.
@@ -67,53 +55,13 @@ impl Store {
     /// suite names its file. None in safe mode and while Pleat offers it, which
     /// neither read nor write the file.
     pub fn at_start(is_driven: bool) -> Option<Self> {
-        if is_driven && std::env::var_os(FILE_ENV).is_none() {
-            return None;
-        }
-        match crate::data::path(FILE_ENV, "session.toml") {
-            Ok(path) => Self::read(path),
-            Err(error) => {
-                eprintln!("pleat: cannot find the session: {error}");
-                log::warning("cannot find the session", &[("error", Field::Io(&error))]);
-                None
-            }
-        }
+        let (session, file) = Kept::at_start(is_driven, FILE, Session::parse)?;
+        Some(Self::new(session, file))
     }
 
-    /// None if the file cannot be used and cannot get another name either: this
-    /// start then leaves it alone.
-    fn read(path: PathBuf) -> Option<Self> {
-        let (session, text) = match std::fs::read_to_string(&path) {
-            Ok(text) => match Session::parse(&text) {
-                Ok(session) => (session, text),
-                Err(problem) => {
-                    let file = [("file", Field::Path(&path))];
-                    match problem {
-                        format::Unusable::Version => {
-                            log::warning("another version of Pleat wrote the session", &file);
-                        }
-                        format::Unusable::Broken => log::warning("the session is broken", &file),
-                    }
-                    eprintln!(
-                        "pleat: cannot use the session, so it gets another name: {}",
-                        path.display()
-                    );
-                    put_aside(&path)?;
-                    Default::default()
-                }
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
-            Err(error) => {
-                log::warning("cannot read the session", &failure(&path, &error));
-                put_aside(&path)?;
-                Default::default()
-            }
-        };
-        let written = Mutex::new(Written { text, number: 0 });
-        Some(Self {
-            session,
-            file: Arc::new(File { path, written }),
-        })
+    fn new(session: Session, file: Kept) -> Self {
+        let file = Arc::new(file);
+        Self { session, file }
     }
 
     /// Keeps the session of this process in the file from now on.
@@ -133,46 +81,6 @@ impl Store {
         })
         .detach();
         self.session
-    }
-}
-
-/// Another start may read a file that this one cannot use.
-fn put_aside(path: &Path) -> Option<()> {
-    let old = path.with_added_extension("old");
-    let kept = std::fs::rename(path, old);
-    kept.map_err(|error| log::warning("cannot keep the old session", &failure(path, &error)))
-        .ok()
-}
-
-/// Tells on standard error that the file failed; what it gives is for the log.
-fn failure<'a>(path: &'a Path, error: &'a io::Error) -> [(&'static str, Field<'a>); 2] {
-    eprintln!("pleat: the session: {}: {error}", path.display());
-    [("file", Field::Path(path)), ("error", Field::Io(error))]
-}
-
-impl File {
-    /// Writes the text with this number, unless a later one came before it or
-    /// the file holds it already.
-    fn write(&self, number: u64, text: String) {
-        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        if number < written.number {
-            return;
-        }
-        written.number = number;
-        if written.text == text {
-            return;
-        }
-        match self.replace(&text) {
-            Ok(()) => written.text = text,
-            Err(error) => log::warning("cannot write the session", &failure(&self.path, &error)),
-        }
-    }
-
-    fn replace(&self, text: &str) -> io::Result<()> {
-        if let Some(folder) = self.path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        pleat_files::save(&self.path, text.as_bytes()).map(|_| ())
     }
 }
 
@@ -211,7 +119,7 @@ pub fn window_closes(window: WindowState, cx: &mut App) {
 }
 
 /// What to write now, with its number.
-fn next(cx: &mut App) -> Option<(Arc<File>, u64, String)> {
+fn next(cx: &mut App) -> Option<(Arc<Kept>, u64, String)> {
     let windows = editor::window_states(cx);
     if !cx.has_global::<Keeper>() {
         return None;
@@ -303,7 +211,7 @@ mod tests {
 
     use gpui::{Bounds, Pixels, point, px, size};
 
-    use super::{FolderState, Mode, PaneState, Place, Session, Store, TabState, WindowState};
+    use super::{FolderState, Kept, Mode, PaneState, Place, Session, Store, TabState, WindowState};
     use super::{is_on_one, session_of};
 
     /// A file in a new folder that does not exist yet.
@@ -313,7 +221,9 @@ mod tests {
     }
 
     fn read(path: &Path) -> Store {
-        Store::read(path.to_path_buf()).unwrap_or_else(|| panic!("{}", path.display()))
+        let read = Kept::read(path.to_path_buf(), Session::parse);
+        let (session, file) = read.unwrap_or_else(|| panic!("{}", path.display()));
+        Store::new(session, file)
     }
 
     fn window(left: i64, tabs: usize) -> WindowState {
