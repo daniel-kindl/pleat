@@ -14,6 +14,9 @@ pub const MOST_LINE: usize = 16_000_000;
 /// How many bytes are counted at once, and how many cost as much as one step.
 const PART: usize = 65_536;
 const BYTES_FOR_ONE: usize = 8;
+/// What a line and a match cost, however short they are.
+const COST_OF_LINE: usize = 4;
+const COST_OF_HIT: usize = 16;
 
 /// The byte order mark, which is no part of the text.
 const MARK: &[u8] = b"\xef\xbb\xbf";
@@ -72,6 +75,8 @@ enum Candidate {
 struct Place {
     /// The start of the line in `kept`.
     start: usize,
+    /// How many bytes from there on have no line end.
+    looked: usize,
     /// Where it ends, and where the next one starts.
     ends: Option<(usize, usize)>,
     candidate: Candidate,
@@ -87,6 +92,28 @@ struct Place {
 }
 
 impl Place {
+    /// Where the line ends, and where the next one starts.
+    fn ends(&mut self, matcher: &mut Matcher, text: &[u8]) -> Result<(usize, usize), Later> {
+        while self.ends.is_none() {
+            if matcher.left == 0 {
+                return Err(Later);
+            }
+            let from = self.start + self.looked;
+            let part = &text[from..text.len().min(from + PART)];
+            take(&mut matcher.left, COST_OF_LINE);
+            if let Some(end) = memchr2(b'\n', b'\r', part).map(|end| from + end) {
+                let is_pair = text[end] == b'\r' && text.get(end + 1) == Some(&b'\n');
+                self.ends = Some((end, end + 1 + usize::from(is_pair)));
+            } else if from + part.len() == text.len() {
+                self.ends = Some((text.len(), text.len()));
+            } else {
+                self.looked += part.len();
+                take(&mut matcher.left, part.len() / BYTES_FOR_ONE);
+            }
+        }
+        Ok(self.ends.unwrap_or_default())
+    }
+
     /// Whether the line, which ends before `next`, can have a match.
     fn is_candidate(
         &mut self,
@@ -184,21 +211,18 @@ impl Lines {
         Ok(())
     }
 
-    /// Finds the matches in the whole lines, at most about `most` of them. Returns
-    /// whether that were all: false if it has to go on later, also since the matcher
-    /// has nothing left. `hit` says whether it takes more.
-    pub fn search(
-        &mut self,
-        matcher: &mut Matcher,
-        mut most: usize,
-        mut hit: impl FnMut(Hit) -> bool,
-    ) -> bool {
+    /// Finds the matches in the whole lines. Returns whether that were all: false if
+    /// the matcher has nothing left and this has to go on later. `hit` says whether it
+    /// takes more.
+    pub fn search(&mut self, matcher: &mut Matcher, mut hit: impl FnMut(Hit) -> bool) -> bool {
         let number = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
         let text = &self.kept[..self.whole];
         while self.at.start < text.len() {
             let at = &mut self.at;
             let start = at.start;
-            let (end, next) = *at.ends.get_or_insert_with(|| line_end(text, start));
+            let Ok((end, next)) = at.ends(matcher, text) else {
+                return false;
+            };
             if end - start > MOST_LINE {
                 self.too_long.push(self.line + 1);
                 at.candidate = Candidate::Unknown;
@@ -213,10 +237,7 @@ impl Lines {
                             at.candidate = Candidate::Unknown;
                             break;
                         };
-                        if most == 0 {
-                            return false;
-                        }
-                        most -= 1;
+                        take(&mut matcher.left, COST_OF_HIT);
                         at.from = to;
                         at.found = None;
                         let takes_more = hit(Hit {
@@ -270,15 +291,6 @@ impl Lines {
     }
 }
 
-/// Where the line at `start` ends, and where the next one starts.
-fn line_end(text: &[u8], start: usize) -> (usize, usize) {
-    let Some(end) = memchr2(b'\n', b'\r', &text[start..]).map(|end| start + end) else {
-        return (text.len(), text.len());
-    };
-    let is_pair = text[end] == b'\r' && text.get(end + 1) == Some(&b'\n');
-    (end, end + 1 + usize::from(is_pair))
-}
-
 /// How many units of UTF-16 this text has: one for each character, and one more for
 /// one of four bytes.
 fn units(text: &[u8]) -> usize {
@@ -310,8 +322,7 @@ mod tests {
             left -= part.len();
             assert_eq!(lines.feed(part, left), Ok(()));
             let mut jobs = 0;
-            // One match at a time, each in a new job.
-            while !lines.search(&mut matcher, 1, |hit| {
+            while !lines.search(&mut matcher, |hit| {
                 hits.push(hit);
                 true
             }) {
@@ -382,7 +393,7 @@ mod tests {
         ] {
             let mut lines = Lines::default();
             assert_eq!(lines.feed(parts[0], parts[1].len()), Ok(()));
-            assert!(lines.search(&mut matcher, 9, |_| true));
+            assert!(lines.search(&mut matcher, |_| true));
             assert_eq!(lines.feed(parts[1], 0), expected);
         }
     }
@@ -441,7 +452,7 @@ mod tests {
             loop {
                 matcher.left = 4_000_000;
                 jobs += 1;
-                if lines.search(&mut matcher, usize::MAX, |_| {
+                if lines.search(&mut matcher, |_| {
                     hits += 1;
                     true
                 }) {
@@ -472,7 +483,7 @@ mod tests {
             for part in text.chunks(MOST_LINE / 4 + 1) {
                 left -= part.len();
                 assert_eq!(lines.feed(part, left), Ok(()));
-                let all = lines.search(&mut matcher, 9, |hit| {
+                let all = lines.search(&mut matcher, |hit| {
                     hits.push((hit.line, hit.column, hit.length as usize));
                     true
                 });

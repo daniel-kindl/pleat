@@ -74,7 +74,7 @@ impl Matcher {
         let expression = compiler.configure(limits).build_from_hir(&parsed);
         let expression = expression.map_err(|_| too_large())?;
         Ok(Self {
-            filter: Some(Filter::new(expression.clone()).map_err(|_| too_large())?),
+            filter: Some(Filter::new(expression.clone()).ok_or_else(too_large)?),
             exact: Exact::new(expression),
             by_line: query.is_expression && looks_at_ends(&query.text),
             left: usize::MAX,

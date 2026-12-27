@@ -2,7 +2,7 @@
 //! states that it has met, and each new one costs as much as many bytes.
 
 use regex_automata::Input;
-use regex_automata::hybrid::{BuildError, LazyStateID, dfa};
+use regex_automata::hybrid::{LazyStateID, dfa};
 use regex_automata::nfa::thompson::{NFA, State, Transition};
 
 use crate::matcher::take;
@@ -49,10 +49,8 @@ pub enum NoAnswer {
 }
 
 impl Filter {
-    /// # Errors
-    ///
-    /// If the expression is too large.
-    pub fn new(expression: NFA) -> Result<Self, BuildError> {
+    /// None if the expression is too large.
+    pub fn new(expression: NFA) -> Option<Self> {
         let cost = COST_OF_STATE + COST_OF_PLACE * places(&expression);
         let limits = dfa::Config::new()
             .unicode_word_boundary(true)
@@ -60,8 +58,9 @@ impl Filter {
             .cache_capacity(MEMORY);
         let engine = dfa::DFA::builder()
             .configure(limits)
-            .build_from_nfa(expression)?;
-        Ok(Self {
+            .build_from_nfa(expression)
+            .ok()?;
+        Some(Self {
             cache: engine.create_cache(),
             engine,
             cost,
@@ -99,7 +98,9 @@ impl Filter {
                 return Err(NoAnswer::Unknown);
             }
             let begin = at;
-            let stop = text.len().min(at + left.saturating_mul(BYTES_FOR_ONE));
+            let stop = text
+                .len()
+                .min(at.saturating_add(left.saturating_mul(BYTES_FOR_ONE)));
             let mut next = state;
             while at < stop {
                 next = self
@@ -158,7 +159,7 @@ mod tests {
 
     fn filter(expression: &str) -> Filter {
         let expression = NFA::new(expression).unwrap_or_else(|error| panic!("{error}"));
-        Filter::new(expression).unwrap_or_else(|error| panic!("{error}"))
+        Filter::new(expression).unwrap_or_else(|| panic!("too large"))
     }
 
     #[test]

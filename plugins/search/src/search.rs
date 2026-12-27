@@ -12,9 +12,8 @@ use crate::walk::{Next, Walk};
 /// The bytes of one step: the plugin asks after each one whether it is cancelled.
 const PART: u64 = 65_536;
 
-/// The most results of one step, and what a step costs at most: a small part of the time
-/// that Pleat waits for a job which it cancels.
-const HITS: usize = 500;
+/// What a step costs at most: a small part of the time that Pleat waits for a job which
+/// it cancels.
 const STEP: usize = 100_000;
 
 /// The most bytes of a file: the results have an offset of 32 bits.
@@ -23,8 +22,7 @@ const MOST_FILE: u64 = u32::MAX as u64;
 /// The most problems that the panel names.
 const MOST_PROBLEMS: usize = 50;
 
-/// What a result and a request cost, as the bytes that take as long to search.
-const COST_OF_HIT: usize = 128;
+/// What a request costs.
 const COST_OF_REQUEST: usize = 4_096;
 
 /// Where a search is.
@@ -295,24 +293,22 @@ impl Search {
         let (Some(reads), Some(matcher)) = (&mut self.reads, &mut self.matcher) else {
             return 0;
         };
-        let before = self.results.found();
         matcher.left = STEP;
         let mut has_room = true;
         let results = &mut self.results;
-        reads.is_searched = reads.lines.search(matcher, HITS, |hit| {
+        reads.is_searched = reads.lines.search(matcher, |hit| {
             has_room = results.push(hit);
             has_room
         });
         let ends = reads.is_searched && reads.is_read;
         let costs = STEP - matcher.left;
-        let hits = self.results.found() - before;
         if !has_room {
             self.end(State::Full);
         } else if ends {
             self.end_text();
         }
         // Also a step that found nothing to do ends some time.
-        hits * COST_OF_HIT + costs + 1
+        costs + 1
     }
 
     /// The text was searched to its end.

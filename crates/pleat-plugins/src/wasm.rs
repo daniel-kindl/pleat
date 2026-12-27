@@ -499,32 +499,6 @@ fn with_bytes(
     }
 }
 
-/// The most fuel that a plugin used on this thread between two calls of the host. Each
-/// of them tells it whether its job is cancelled.
-#[cfg(test)]
-pub(crate) mod polls {
-    use std::cell::Cell;
-
-    thread_local! {
-        static LAST: Cell<u64> = const { Cell::new(0) };
-        static MOST: Cell<u64> = const { Cell::new(0) };
-    }
-
-    pub(super) fn begin(fuel: u64) {
-        LAST.set(fuel);
-    }
-
-    pub(super) fn met(left: u64) {
-        let used = LAST.replace(left).saturating_sub(left);
-        MOST.set(MOST.get().max(used));
-    }
-
-    /// The most since the last time.
-    pub fn take_most() -> u64 {
-        MOST.take()
-    }
-}
-
 /// Takes `cost` from the plugin's fuel, or traps it if it has too little
 /// left.
 fn charge(caller: &mut Caller<'_, State>, cost: u64) -> Result<(), Error> {
@@ -570,4 +544,30 @@ fn write_length(memory: &mut [u8], out: Range<usize>, length: usize) {
 
 fn code(answer: Answer<()>) -> i32 {
     answer.map_or_else(|refusal| refusal.status().code(), |()| 0)
+}
+
+/// The most fuel that a plugin used on this thread between two calls of the host. Each
+/// of them tells it whether its job is cancelled.
+#[cfg(test)]
+pub(crate) mod polls {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LAST: Cell<u64> = const { Cell::new(0) };
+        static MOST: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn begin(fuel: u64) {
+        LAST.set(fuel);
+    }
+
+    pub(super) fn met(left: u64) {
+        let used = LAST.replace(left).saturating_sub(left);
+        MOST.set(MOST.get().max(used));
+    }
+
+    /// The most since the last time.
+    pub fn take_most() -> u64 {
+        MOST.take()
+    }
 }

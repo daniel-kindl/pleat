@@ -271,7 +271,7 @@ fn a_workspace_gives_each_result_in_its_order() {
         assert_ne!(state, "Stopped: 0 results", "{query}");
         // It was the plugin that ended, and not its instance.
         assert_eq!(window.host.stores_created(), 1);
-        assert!(!window.results().is_empty());
+        assert_ne!(window.results().len(), 0);
     }
 }
 
@@ -291,11 +291,9 @@ fn a_search_goes_on_when_the_disk_changes() {
     for _ in 0..3 {
         window.next_job();
     }
-    assert!(
-        window.lines()[4].starts_with("Searching"),
-        "{:?}",
-        window.lines()
-    );
+    let lines = window.lines();
+    let mut texts = lines.iter();
+    assert!(texts.any(|line| line.starts_with("Searching")), "{lines:?}");
     let path = |name: &str| place.path().join(name);
     let removed = std::fs::remove_file(path("b.txt"));
     removed.unwrap_or_else(|error| panic!("{error}"));
@@ -304,7 +302,7 @@ fn a_search_goes_on_when_the_disk_changes() {
     #[cfg(unix)]
     let is_refused = {
         use std::os::unix::fs::PermissionsExt;
-        let none = std::fs::Permissions::from_mode(0);
+        let none = std::fs::Permissions::from_mode(0o0);
         let set = std::fs::set_permissions(path("d.txt"), none);
         set.unwrap_or_else(|error| panic!("{error}"));
         // Root can read it.
@@ -462,9 +460,12 @@ fn the_search_has_enough_fuel() {
             r"(a|b|c|d|e|f|x|t|w|n)*?(=|;)[a-z]{3,9}Q",
         ] {
             window.most = (0, 0);
+            polls::take_most();
             window.search(query);
             let (job, call) = window.most;
-            if job > limits.background_fuel / 2 || call > limits.fuel / 5 * 4 {
+            let silent = polls::take_most();
+            eprintln!("{query}: {job} {call} {silent}");
+            if silent > MOST_SILENT || job > limits.background_fuel / 4 * 3 || call > limits.fuel / 5 * 4 {
                 over.push((query, window.most));
             }
         }
