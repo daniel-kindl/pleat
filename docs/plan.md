@@ -859,6 +859,20 @@ Decided here:
 Not in 13c: renaming and removing a workspace. The interface of a provider has no such action.
 Needs OK: none. The owner approved the files on 2026-12-27.
 
+#### 13d. The file explorer (AC-028, R-028)
+Depends on: 12m, 13c
+Evidence first: in `pleat-files`, a folder that a link replaces while a plugin reads it: nothing outside of the opened folder is listed or opened. In the host, each rule of sections 11.12 to 11.14 of `docs/abi/v1.md`: a plugin has the folders of its window alone, a button is pressed only in the tree that shows it, and a file opens only in the call that a user asked for. Golden payloads of a tree with buttons and of each wrong one. As smoke cases: each button with the keyboard alone, a file that opens at a place, and AC-028: files of two folders in two panes that are there after a restart.
+Work: the requests `workspace_roots`, `folder_read` and `document_open`, buttons in a panel, and panels on the left with a shortcut, in the host, the SDK and the window; the plugin `pleat.file-explorer` with one panel (`Ctrl+Shift+E`).
+Decided here:
+
+1. A press of a folder only says that it is open. A job reads the folder and draws the panel, since a press has 10 million units of fuel and a large folder needs more. Pleat stops a job when the user does something with its plugin, and the plugin then starts the next one.
+2. The panel shows 1,900 lines and 60,000 bytes of names at most, and says how many more there are. This is what a tree of a panel can hold.
+3. A link is shown and does not open, because Pleat follows none out of a folder.
+4. The plugin has to start with Pleat (`mode = "eager"`), as the plugin `workspace`.
+
+Not in 13d: a tree that follows changes on the disk (a folder that is closed and opened is read again), and making, renaming or removing files.
+Needs OK: none.
+
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
