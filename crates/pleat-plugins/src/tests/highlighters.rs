@@ -197,6 +197,31 @@ fn a_highlighter_receives_the_place_and_reads_the_text() {
     assert_eq!(toml, Err(failed));
 }
 
+/// A line can be longer than what a highlighter is asked about at once: the parts
+/// that follow each other have all of it, and none cuts a character.
+#[test]
+fn a_long_line_comes_in_parts() {
+    let code = fill(&[(0, 0, 0)])
+        + "(drop (call $input_read (local.get $call) (i32.const 32)
+             (i32.const 14040) (i32.const 16) (i32.const 1000)))"
+        + &write(size(1));
+    let mut host = started(&[highlights(&code).build(UPPER)]);
+    // Two bytes for each character after the first one, so a cut falls into one.
+    let mut buffer = Buffer::from_text(&format!("a{}", "\u{e9}".repeat(100_000)));
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while start < buffer.len() {
+        let result = host.highlight(SYNTAX, "rust", start..buffer.len(), &mut buffer);
+        let found = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(found.spans, [styled(found.range.clone(), 0)]);
+        assert_eq!(found.range.start, start);
+        assert!(buffer.storage().is_char_boundary(found.range.end));
+        start = found.range.end;
+        parts.push(found.range.len());
+    }
+    assert_eq!(parts, [65_535, 65_536, 65_536, 3_394]);
+}
+
 #[test]
 fn a_range_outside_the_text_is_empty() {
     // It fails unless the range that it receives is empty.

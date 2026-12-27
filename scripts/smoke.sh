@@ -1274,13 +1274,24 @@ for name in explorer-open explorer-again; do
     run_case "$name" "$work/explorer/start.txt" "$work/explorer/start.txt" "$here/../tests/smoke/$name.script"
 done
 rm -r "$work/config"
+# A session that names a file twice, once with another spelling, has one tab for it.
+{
+  printf 'version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n'
+  printf '[[windows.panes]]\nshown = 0\n'
+  printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/one.txt")" \
+    "$(native_path "$work/session/four.txt")"
+  printf '[[windows.panes]]\nshown = 1\n'
+  printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session")/../session/one.txt" \
+    "$(native_path "$work/session/three.txt")" "$(native_path "$work/session/three.txt")"
+} >"$work/session/twice.toml"
+alone=yes session_case twice session-twice
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
-head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/many/1.txt"
+head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/x.txt"
 {
   printf 'version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n[[windows.panes]]\nshown = 49\n'
   for i in $(seq 1 100); do
-    [[ $i == 1 ]] || cp "$work/session/many/1.txt" "$work/session/many/$i.txt"
+    { printf 'file %s ' "$i" && cat "$work/session/x.txt"; } >"$work/session/many/$i.txt"
     printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/many/$i.txt")"
   done
 } >"$work/session/many.toml"
@@ -1433,6 +1444,7 @@ mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render la
   run_case plugin-opens "$work/opens/text.txt" "$work/opens/text.txt" "$here/../tests/smoke/plugin-opens.script"
 
 # A panel with an input line and jobs that the user stops (plan increment 13e).
+mkdir -p "$work/config/plugins"
 printf 'ask = true\n' >"$work/config/plugins/example.spaces.toml"
 printf 'text\n' >"$work/input.txt"
 printf 'atext\n' >"$work/input-expected.txt"
@@ -1445,6 +1457,7 @@ if [[ $compositor != Wayland || -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
     grants=workspace.read,workspace.write,ui.render \
     run_case plugin-input-paste "$work/input-paste.txt" "$work/input-paste-expected.txt" "$here/../tests/smoke/plugin-input-paste.script"
 fi
+rm -r "$work/config"
 
 # The bundled plugin search finds a word in a folder and in a document (plan
 # increment 13e, R-032a, AC-039a).

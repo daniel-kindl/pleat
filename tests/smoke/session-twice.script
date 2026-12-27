@@ -1,0 +1,7 @@
+# Each file of the session has one tab, however often and in whatever spelling the
+# session names it (plan increment 12i2).
+
+expect-tabs [one.txt] | four.txt || (three.txt)
+expect-files-read 2
+close-window
+expect-closed

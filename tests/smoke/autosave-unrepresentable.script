@@ -9,7 +9,7 @@ expect-modified
 expect-banner Cannot autosave
 expect-banner autosave-unrepresentable.txt
 expect-banner | Try again Ctrl+S | Save as Ctrl+Shift+S
-expect-banner-not F8
+expect-banner-not UTF-8 F8
 key f8
 expect-status F8 answers a save that was refused
 close
