@@ -264,7 +264,8 @@ fn a_plugin_reads_parts_of_a_file() {
         (0, 3, "012"),
         (199_998, 10, "89"),
         (200_000, 10, ""),
-        (i64::MAX, 10, ""),
+        // The largest number of JSON.
+        (9_007_199_254_740_991_i64, 10, ""),
         (5, 0, ""),
     ] {
         let more = format!(r#""offset":{offset},"length":{length}"#);
@@ -297,7 +298,8 @@ fn a_plugin_reads_parts_of_a_file() {
 fn a_call_of_the_user_selects_a_range() {
     let window = Window::new(Vec::new());
     let buffer = Buffer::from_text("a\u{e9}b");
-    let revision = buffer.revision();
+    // The first revision of the ABI is 1.
+    let revision = buffer.revision() + 1;
     let with_document = || {
         let document = crate::call::Document::new(9, &buffer);
         let transaction = crate::call::Transaction::on(document);
@@ -426,11 +428,12 @@ fn only_what_the_user_asked_for_opens_a_file_and_only_if_it_succeeds() {
     }
     let denied = Status::Denied.code();
     // An event that the command causes.
+    let mut hears = Code::default();
+    hears.activate = hears.subscribe("example.upper.ran");
+    hears.event = opens_a(&mut hears);
     let mut code = Code::default();
-    code.activate = code.subscribe("example.upper.ran");
-    code.event = opens_a(&mut code);
     code.command = code.publish("example.upper.ran", "{}");
-    let mut host = started(&[code.build("example.upper")]);
+    let mut host = started(&[hears.build(OTHER), code.build("example.upper")]);
     host.set_roots(vec![place.root()], &mut Buffer::new());
     assert_eq!(host.run_command(super::RUN, &mut abc()), Ok(()));
     let problems = problems(&host);
