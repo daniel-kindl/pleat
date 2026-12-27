@@ -99,8 +99,11 @@ and never one that only a provider named (11.9), also not after a restart.
   runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
   the cancellation before each request, between the entries of a folder and after
   each 64 KiB of a file, and the plugin polls `is_cancelled` at least once for each
-  64 KiB that it works on. A system call that hangs, as on a network drive, can end
-  later: Pleat shows the job as stopped at once and drops what it still gives.
+  64 KiB that it works on. If the job has not ended after 250 ms, Pleat drops the
+  instance of the plugin, as after a trap, but does not count a failure. The next call
+  gets a new one. So a plugin that does not poll, and a read that hangs on a network
+  drive, block nothing. No program can end such a read: its thread ends with it, and
+  no other request follows.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
@@ -135,8 +138,8 @@ and never one that only a provider named (11.9), also not after a restart.
 
 ## 4. Buttons and an input line
 
-Two new node kinds of a render tree (7.8), for panels and surfaces. In the view of
-a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
+Two new node kinds of a render tree (7.8), for panels alone. In a surface and in the
+view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
 
 | Kind | Value | `value` | `text` | Children |
 | --- | --- | --- | --- | --- |
@@ -160,7 +163,8 @@ a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
   where typing does nothing, and the next arrow key goes to a control. A new tree
   never moves the keyboard into a panel.
 - The text of an input line belongs to the user. It is one line of at most 4,096
-  bytes: more is not taken. A new tree with the same input line keeps it, unless the
+  bytes, and the input of an `action` with all texts of the panel fits one message of
+  the plugin: typing and pasting take no more than that, and the line shows it. A new tree with the same input line keeps it, unless the
   node has another `text` than in the tree before: then it has that one. An input
   line that a tree does not have is forgotten.
 - Input methods, selection and clipboard work in it as in the palette.
@@ -174,13 +178,17 @@ A new invocation tells the plugin:
 
 ```json
 {"surface": "0000000300000001", "action": 7, "kind": "press",
- "texts": {"1": "needle"}}
+ "texts": {"1": "needle"}, "document": "0000000100000002", "revision": 7}
 ```
 
 - `kind` is `"press"` for a button, and `"submit"` for `Enter` in an input line.
   There is none for each typed character in 0.3.
 - `texts` has the text of each input line of the surface. Each key is its action
   number in decimal digits without a leading zero.
+- `document` and `revision` are the active document of the window and its revision, as
+  for a `command` (7.9), or null and 0 if there is none. So `document_select` works
+  for it. A plugin that shows results of a document compares both: the user may have
+  gone to another one or changed the text since.
 - An action belongs to the tree that was shown when the user did it. If that tree,
   the surface or the window is gone before the call begins, it is dropped.
 - The call can do what a `command` can. Its answer is normally a
