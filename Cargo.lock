@@ -3935,6 +3935,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-logs"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "pleat-native"
 version = "0.0.0"
 dependencies = [

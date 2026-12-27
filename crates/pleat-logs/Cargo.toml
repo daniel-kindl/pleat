@@ -1,0 +1,15 @@
+[package]
+name = "pleat-logs"
+description = "The local logs of Pleat: entries, rotation and limits, without a UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

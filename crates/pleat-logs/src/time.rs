@@ -1,0 +1,98 @@
+//! Times in UTC, as the entries and the names of the files have them.
+
+use std::time::{Duration, SystemTime};
+
+const DAY: u64 = 86_400;
+
+fn since_1970(time: SystemTime) -> Duration {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// The days since 1970.
+pub fn day(time: SystemTime) -> u64 {
+    since_1970(time).as_secs() / DAY
+}
+
+/// Year, month and day of a day since 1970 in the Gregorian calendar. The year
+/// begins in March here, so that a leap day is the last one.
+const fn date(day: u64) -> (u64, u64, u64) {
+    /// The days of 400 years, after which the calendar repeats.
+    const ERA: u64 = 146_097;
+    // From 0000-03-01 to 1970-01-01.
+    let day = day + 719_468;
+    let era = day / ERA;
+    let in_era = day % ERA;
+    let year = (in_era - in_era / 1_460 + in_era / 36_524 - in_era / 146_096) / 365;
+    let in_year = in_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * in_year + 2) / 153;
+    let in_month = in_year - (153 * month + 2) / 5 + 1;
+    let year = era * 400 + year;
+    if month < 10 {
+        (year, month + 3, in_month)
+    } else {
+        (year + 1, month - 9, in_month)
+    }
+}
+
+/// As in RFC 3339, with milliseconds: `2026-12-27T01:42:03.250Z`.
+pub fn utc(time: SystemTime) -> String {
+    let since = since_1970(time);
+    let (year, month, day) = date(since.as_secs() / DAY);
+    let second = since.as_secs() % DAY;
+    let (hour, minute, second) = (second / 3_600, second / 60 % 60, second % 60);
+    let milliseconds = since.subsec_millis();
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milliseconds:03}Z")
+}
+
+/// The same without what a file name on Windows cannot have:
+/// `20261227T014203Z`.
+pub fn stamp(time: SystemTime) -> String {
+    let mut stamp = utc(time);
+    stamp.truncate(stamp.find('.').unwrap_or(stamp.len()));
+    stamp.retain(|letter| !matches!(letter, '-' | ':'));
+    stamp + "Z"
+}
+
+/// Whether `text` is what [`stamp`] gives.
+pub fn is_stamp(text: &str) -> bool {
+    text.len() == 16
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            8 => byte == b'T',
+            15 => byte == b'Z',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::{is_stamp, stamp, utc};
+
+    #[test]
+    fn a_time_has_its_date_in_utc() {
+        // The seconds are those of `date -u -d <time> +%s`.
+        for (seconds, expected) in [
+            (0, "1970-01-01T00:00:00.250Z"),
+            (951_782_399, "2000-02-28T23:59:59.250Z"),
+            (951_782_400, "2000-02-29T00:00:00.250Z"),
+            (951_868_800, "2000-03-01T00:00:00.250Z"),
+            (1_798_335_723, "2026-12-27T01:42:03.250Z"),
+            (4_107_542_400, "2100-03-01T00:00:00.250Z"),
+        ] {
+            let time = SystemTime::UNIX_EPOCH + Duration::from_millis(seconds * 1_000 + 250);
+            assert_eq!(utc(time), expected);
+        }
+    }
+
+    #[test]
+    fn a_stamp_can_be_in_a_file_name() {
+        let stamp = stamp(SystemTime::UNIX_EPOCH + Duration::from_secs(951_782_399));
+        assert_eq!(stamp, "20000228T235959Z");
+        assert!(is_stamp(&stamp));
+        for other in ["", "20000228T235959", "20000228-235959Z", "2000022éT23595Z"] {
+            assert!(!is_stamp(other), "{other}");
+        }
+    }
+}
