@@ -1,7 +1,7 @@
 //! The parts of a Rust source file.
 
 use crate::Style;
-use crate::cursor::{Cursor, Set};
+use crate::cursor::{Cursor, Set, is_line_break};
 use crate::state::{Open, State};
 
 const KEYWORDS: &[&str] = &[
@@ -84,7 +84,7 @@ fn slash(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn line_comment(state: &mut State, cursor: &mut Cursor) {
     cursor.skip_line();
-    if cursor.peek(0) == b'\n' {
+    if cursor.is_at_line_break() {
         *state = State::default();
     }
 }
@@ -168,7 +168,7 @@ fn quote(cursor: &mut Cursor) {
         0xC0.. => 2,
         _ => 1,
     };
-    if next != b'\'' && next != b'\n' && cursor.peek(character) == b'\'' {
+    if next != b'\'' && !is_line_break(next) && cursor.peek(character) == b'\'' {
         cursor.pass(character + 1);
         cursor.note(start, Style::Literal);
     } else {
