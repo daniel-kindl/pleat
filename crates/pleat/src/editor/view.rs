@@ -205,6 +205,10 @@ impl Editor {
                 (panel, None, old.as_ref().and_then(|old| old.bounds))
             }
         };
+        // Another renderer has not failed.
+        let same_renderer = old.as_ref().filter(|old| old.panel == panel);
+        let given_up = same_renderer.and_then(|old| old.given_up);
+        let problem = same_renderer.and_then(|old| old.problem.clone());
         let same = old.as_ref().filter(|_| is_same);
         let is_new_mode = old.as_ref().is_some_and(|old| old.mode != mode);
         let asked = same.and_then(|old| old.asked);
@@ -219,8 +223,8 @@ impl Editor {
             is_running,
             waits: false,
             shown,
-            given_up: old.as_ref().and_then(|old| old.given_up),
-            problem: old.and_then(|old| old.problem),
+            given_up,
+            problem,
             // The other mode has another place.
             bounds: bounds.filter(|_| !is_new_mode),
         });
