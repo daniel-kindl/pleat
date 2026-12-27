@@ -70,7 +70,7 @@ impl PluginHost {
     /// the plugins that have one of the file's extensions as a trigger first,
     /// so a lazy plugin and an eager one give the same answer. If several
     /// plugins have an equally near file type, the lowest identifier decides,
-    /// and the others get a diagnostic.
+    /// and the others get a diagnostic if theirs has another language.
     pub fn language_of(&mut self, name: &str, buffer: &mut Buffer) -> Option<String> {
         let triggers: Vec<_> = extensions(name).map(Trigger::Extension).collect();
         self.start_for_any(&triggers);
@@ -98,7 +98,7 @@ impl PluginHost {
         // As near as that one, so for the same files. One for each plugin.
         let mut others: Vec<_> = found
             .take_while(|(pattern, ..)| *pattern == nearest)
-            .filter(|(_, plugin, _)| *plugin != owner)
+            .filter(|(_, plugin, other)| *plugin != owner && other.language != used.language)
             .collect();
         others.dedup_by_key(|(_, plugin, _)| *plugin);
         let conflicts: Vec<_> = others
