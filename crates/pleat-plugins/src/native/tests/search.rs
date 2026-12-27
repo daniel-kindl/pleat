@@ -110,7 +110,10 @@ impl Window {
             if let NodeKind::Text(_) = node.kind {
                 match own {
                     Some(line) if lines[line].is_empty() => lines[line].clone_from(&node.text),
-                    Some(line) => lines[line] += &format!(" {}", node.text),
+                    Some(line) => {
+                        lines[line].push(' ');
+                        lines[line] += &node.text;
+                    }
                     None => lines.push(node.text.clone()),
                 }
             }
@@ -216,7 +219,8 @@ fn a_workspace_gives_each_result_in_its_order() {
     let last = window.lines().pop();
     let problem = format!("{}/wrong.bin: not UTF-8", places[0].name());
     assert_eq!(last, Some(problem));
-    println!("100 MB in {time:?}, fuel {:?}", window.most);
+    // Far below the time that a slow computer takes, to notice a search that grew slow.
+    assert!(time < Duration::from_secs(60), "{time:?} {:?}", window.most);
 
     // The user stops it in the middle, and the results so far stay.
     window.act(Did::Submit(QUERY), "e");
@@ -326,7 +330,6 @@ fn the_search_has_enough_fuel() {
         ] {
             window.most = (0, 0);
             window.search(query);
-            println!("{query}: {:?}", window.most);
             let (job, call) = window.most;
             if job > limits.background_fuel / 2 || call > limits.fuel / 5 * 4 {
                 over.push((query, window.most));

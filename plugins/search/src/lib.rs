@@ -300,19 +300,18 @@ impl Plugin for Finder {
             return Ok(());
         }
         self.job = None;
-        let search = self.search.as_mut();
         if job.is_stopped {
-            if let Some(search) = search {
+            if let Some(search) = &mut self.search {
                 search.end(State::Stopped);
             }
             return self.draw(host);
         }
         match job.result {
-            Ok(_) if search.is_some_and(|search| search.runs()) => self.show(host),
+            Ok(_) if self.search.as_ref().is_some_and(Search::runs) => self.show(host),
             Ok(_) => Ok(()),
             Err(Status::Cancelled) => self.show(host),
             Err(status) => {
-                if let Some(search) = search {
+                if let Some(search) = &mut self.search {
                     search.end(State::Failed(format!("The search failed: {status:?}")));
                 }
                 self.draw(host)

@@ -178,13 +178,13 @@ mod tests {
         let mut walk = Walk::new(roots.iter().copied());
         let mut found = Vec::new();
         while let Some(next) = walk.step() {
-            let (root, path, after) = match next {
+            let (path, after) = match next {
                 Next::File { root, path, size } => {
                     assert_eq!(size, 7);
                     found.push(format!("{root} {path}"));
                     continue;
                 }
-                Next::Folder { root, path, after } => (root, path, after),
+                Next::Folder { path, after, .. } => (path, after),
             };
             let inside = files.iter().filter_map(|file| {
                 let rest = match &*path {
