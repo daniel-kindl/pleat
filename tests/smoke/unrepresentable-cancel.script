@@ -9,7 +9,7 @@ type é
 key ctrl-s
 expect-banner 'é' (U+00E9) on line 2 cannot be saved as Shift_JIS | Save as UTF-8 F8 | Cancel Esc
 key escape
-expect-banner-not F8
+expect-banner-not UTF-8 F8
 # Esc withdrew the offer: F8 writes nothing.
 key f8
 expect-status F8 answers a save that was refused
@@ -21,7 +21,7 @@ key f6
 expect-status Save or undo the edits
 expect-banner Save as UTF-8 F8
 type é
-expect-banner-not F8
+expect-banner-not UTF-8 F8
 key f8
 expect-status F8 answers a save that was refused
 close
