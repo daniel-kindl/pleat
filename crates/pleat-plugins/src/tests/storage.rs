@@ -221,7 +221,7 @@ fn a_storage_that_cannot_be_read_stays_as_it_is() {
     // A plugin that keeps nothing never asks.
     assert_eq!(run(&[provider(A, ""), asking(&[])], &storages), Ok(()));
     assert_eq!(asked.load(Ordering::Relaxed), 1);
-    assert!(storages.take_changed().is_empty());
+    assert!(!storages.is_changed());
 }
 
 #[test]
