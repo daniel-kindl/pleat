@@ -16,6 +16,7 @@ use super::quarantine;
 use super::rendering::Asked;
 use super::shortcuts::Shortcuts;
 use super::work;
+use crate::log;
 
 /// See the module.
 #[derive(Default)]
@@ -222,9 +223,11 @@ impl WindowTools {
         // No window is left to show them.
         for diagnostic in &host.diagnostics()[known..] {
             eprintln!("pleat: {diagnostic}");
+            log::diagnostic(diagnostic);
         }
         if let Err(error) = quarantine::save(cx) {
             eprintln!("pleat: {error}");
+            log::error("cannot write which plugins are disabled", &[]);
         }
     }
 }

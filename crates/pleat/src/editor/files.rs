@@ -9,6 +9,7 @@ use pleat_kernel::Buffer;
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
 use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, file_picker};
 use crate::config::Config;
+use crate::log::{self, Field};
 use crate::save_target::SaveError;
 
 /// Whether the text is in its file after a save.
@@ -106,7 +107,13 @@ impl Editor {
             });
         match read_file_as(&path, Some(next)) {
             Ok(document) => self.show_document(document, path, window, cx),
-            Err(error) => self.report(format!("Cannot open {}: {error}", path.display()), cx),
+            Err(error) => {
+                log::error(
+                    "cannot open a file",
+                    &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
+                );
+                self.report(format!("Cannot open {}: {error}", path.display()), cx);
+            }
         }
     }
 
@@ -292,6 +299,10 @@ impl Editor {
                 self.target.refused(path, overwrite);
             }
             Err(SaveError::Write(error)) => {
+                log::error(
+                    "cannot save a file",
+                    &[("file", Field::Name(&shown)), ("error", Field::Io(&error))],
+                );
                 // The text stays unsaved, so nothing is lost: R-011.
                 self.target.withdraw_offer();
                 self.save_failed(format!("Cannot save {shown}: {error}"), cx);

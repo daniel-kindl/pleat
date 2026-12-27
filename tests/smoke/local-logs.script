@@ -1,0 +1,17 @@
+# The local logs (plan increment 14a). The panel fails with the text of the
+# document in its message. scripts/smoke.sh looks at the log.
+
+key f4
+wait-for-panel Pictures | s3cr3t-text
+key home
+type quote
+wait-for-panel Pictures | (out of date) | The plugin failed: the plugin returned error -1: quotes3cr3t-text | s3cr3t-text
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+wait-for-panel Pictures | s3cr3t-text
+key ctrl-s
+expect-status Saved
+close

@@ -123,6 +123,7 @@ pub fn open_first_window(
             if let Some(startup) = startup.take() {
                 startup.failed();
             }
+            crate::log::error("cannot open the window", &[]);
             *outcome.borrow_mut() = Some(Err(format!("cannot open the window: {error:#}")));
             cx.update(|cx| cx.quit());
             return;
@@ -140,12 +141,13 @@ pub fn open_first_window(
 
 /// Ends the start when the window has drawn a frame.
 fn ready_when_drawn(startup: Rc<RefCell<Option<Startup>>>, window: &Window) {
-    window.on_next_frame(move |window, _| {
+    window.on_next_frame(move |window, cx| {
         if window.frames_drawn() == 0 {
             window.refresh();
             ready_when_drawn(startup, window);
         } else if let Some(startup) = startup.take() {
             startup.ready();
+            crate::log::delete_old(cx);
         }
     });
 }

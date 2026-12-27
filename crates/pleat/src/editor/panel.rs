@@ -21,6 +21,7 @@ use pleat_config::Token;
 use pleat_images::Space;
 use pleat_plugins::{ImageFolder, Node, NodeKind, Surface, Tree};
 
+use crate::log;
 use crate::theme::{color, named};
 
 /// The width of the panels in logical pixels.
@@ -257,7 +258,10 @@ impl Panel {
                                 let text = format!("{path} {width}x{height}");
                                 note(&painted, text.into(), bounds, window);
                             }
-                            Err(error) => eprintln!("pleat: cannot paint an image: {error:#}"),
+                            Err(error) => {
+                                eprintln!("pleat: cannot paint an image: {error:#}");
+                                log::warning("cannot paint an image", &[]);
+                            }
                         }
                     },
                 )

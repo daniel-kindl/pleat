@@ -18,6 +18,7 @@ use super::{
     AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
     ShowPalette, Up, quarantine,
 };
+use crate::log;
 use crate::theme::color;
 
 const WIDTH: Pixels = px(560.);
@@ -246,6 +247,7 @@ impl Palette {
         let start = range.start;
         if let Err(error) = self.query.replace(range, &text) {
             eprintln!("pleat: rejected edit: {error}");
+            log::error("rejected an edit of the palette", &[]);
         }
         start..start + text.len()
     }

@@ -3847,6 +3847,7 @@ dependencies = [
  "pleat-instance",
  "pleat-instrument",
  "pleat-kernel",
+ "pleat-logs",
  "pleat-plugins",
  "pleat-workers",
  "unicode-bidi",

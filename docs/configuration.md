@@ -159,6 +159,8 @@ These wait for the next start, and the window names them:
 | `editor.undo_budget` | whole number of MB, 1 to 4096 | `64` | The most memory for the undo history of one document. The oldest changes go first. |
 | `ui.theme` | `"pleat-dark"`, `"pleat-light"` or the name of a theme file or of a plugin's theme | `"pleat-dark"` | The colors of the windows. |
 | `recovery.cap` | whole number of MB, 1 to 65536 | `256` | The most disk space for the checkpoints of unsaved edits. |
+| `logs.days` | whole number of days, 1 to 365 | `7` | How long Pleat keeps its logs. |
+| `logs.size` | whole number of MB, 1 to 1000 | `25` | The most disk space for the logs. The oldest go first. |
 | `trust.policy` | `"digest"` or `"signed"` | `"digest"` | What makes a plugin trusted: the SHA-256 in its table, or a signature of a publisher. |
 | `trust.publishers` | list of public keys of minisign | `[]` | The publishers whose signature counts with the policy `"signed"`. |
 | `plugins."<id>".mode` | `"disabled"`, `"eager"` or `"lazy"` | `"lazy"` | When it starts: never, with each window, or when something needs it. |

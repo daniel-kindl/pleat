@@ -12,10 +12,11 @@ const LIMITS: Limits = Limits {
     size: 1_000,
 };
 
-/// A file has room for several entries.
+/// A file has room for several entries, and none is too old, whatever the
+/// clock says.
 const WIDE: Limits = Limits {
+    age: Duration::from_hours(24 * 36_500),
     size: 10_000,
-    ..LIMITS
 };
 
 /// A folder that does not exist yet, and is gone after the test.
