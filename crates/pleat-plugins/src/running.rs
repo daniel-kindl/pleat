@@ -88,7 +88,7 @@ impl PluginHost {
         function: Function,
         mut call: Call,
         result: Result<i32, Stop>,
-        used: Used,
+        mut used: Used,
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         self.report_deprecated(index, call.deprecated());
         let mut output = Ok(call.take_output());
@@ -103,6 +103,9 @@ impl PluginHost {
                 Err(_) if call.is_out_of_fuel() => Err(PluginError::Limit(Limit::Fuel(limit))),
                 Err(refusal) => Err(PluginError::Output(refusal)),
             });
+            if self.plugins[index].manifest.kind == Kind::Wasm {
+                used.fuel = limit.saturating_sub(call.fuel().unwrap_or(0));
+            }
         }
         // A native plugin cannot be stopped, so its call fails now.
         let exhausted = call.exhausted();
@@ -137,7 +140,9 @@ impl PluginHost {
     ) -> Result<Reply, PluginError> {
         let (transaction, result) = self.enter(index, kind, input, transaction);
         result?;
-        self.take_effect(transaction, buffer)
+        let effect = self.take_effect(transaction, buffer);
+        self.count_refused(index, true, &effect);
+        effect
     }
 
     /// The same for a render, which cannot edit the document.
@@ -149,9 +154,11 @@ impl PluginHost {
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
         let (transaction, result) = self.enter(index, invoke::RENDER, input, transaction);
+        let returned = result.is_ok();
         let result = result
             .and_then(|_| refuse_edits(&transaction))
             .and_then(|()| self.take_effect(transaction, buffer));
+        self.count_refused(index, returned, &result);
         self.stop_quarantined();
         result.map(drop)
     }

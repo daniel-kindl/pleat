@@ -1169,6 +1169,8 @@ fn the_render_of_a_surface_cannot_edit() {
         }
         assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
         assert_eq!(tree(&host, VIEW), None);
+        let metrics: Vec<_> = host.metrics().collect();
+        assert_eq!((metrics[0].1.calls, metrics[0].1.failed), (1, 1));
     }
 }
 

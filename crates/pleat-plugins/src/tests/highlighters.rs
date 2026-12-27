@@ -348,6 +348,15 @@ fn the_spans_cost_fuel() {
                 assert_eq!(result, Err(PluginError::Limit(Limit::Fuel(fuel))));
             }
         }
+        let metrics: Vec<_> = host.metrics().collect();
+        let metrics = metrics[0].1;
+        assert_eq!(metrics.failed, if enough { 0 } else { 3 });
+        let used = metrics.fuel.unwrap_or_default() / 3;
+        assert!(if enough {
+            (23_005..fuel).contains(&used)
+        } else {
+            used == fuel
+        });
         // It starts anew after each but the last.
         assert_eq!(host.stores_created(), if enough { 1 } else { 3 });
         // It counts, as in a request.
