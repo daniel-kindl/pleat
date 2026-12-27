@@ -40,6 +40,8 @@ struct Spaces {
     shown: (String, u16),
     /// The one with the input line.
     ask: Option<u64>,
+    /// Its line of text.
+    answer: String,
     /// Provider, title and roots of each. The place is the identifier.
     saved: Vec<(String, String, Vec<String>)>,
 }
@@ -66,13 +68,14 @@ impl Plugin for Spaces {
             keys,
             shown: ("press one".to_owned(), KEYS),
             ask: ask.transpose()?,
+            answer: "ask".to_owned(),
             saved: Vec::new(),
         })
     }
 
     fn render(&mut self, _: &Host, render: &Render) -> Result<Node, Error> {
         if self.ask == Some(render.surface) {
-            return Ok(ask("ask"));
+            return Ok(ask(&self.answer));
         }
         Ok(keys(&self.shown.0, 1..=self.shown.1))
     }
@@ -85,8 +88,8 @@ impl Plugin for Spaces {
             if action.action == 3 {
                 host.spawn_job("example.spaces.work", "{}")?;
             }
-            let answer = format!("{:?} {}: {text}", action.kind, action.action);
-            return host.update_surface(action.surface, None, &ask(&answer));
+            self.answer = format!("{:?} {}: {text}", action.kind, action.action);
+            return host.update_surface(action.surface, None, &ask(&self.answer));
         }
         let place = TextPlace {
             line: 2,
@@ -117,7 +120,10 @@ impl Plugin for Spaces {
     /// Another job follows, as in a long search, until the user stops it.
     fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
         match self.ask {
-            Some(panel) if job.is_stopped => host.update_surface(panel, None, &ask("stopped")),
+            Some(panel) if job.is_stopped => {
+                self.answer = "stopped".to_owned();
+                host.update_surface(panel, None, &ask(&self.answer))
+            }
             _ => host.spawn_job("example.spaces.work", "{}").map(drop),
         }
     }
