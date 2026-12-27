@@ -100,6 +100,8 @@ These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands
 | Recover edits | `pleat.recover` | `f9` |
 | Discard recovered edits | `pleat.discard-recovery` | `shift+f9` |
 | Show or hide the panel | `pleat.show-panel` | `f4` |
+| Show or hide the preview | `pleat.show-preview` | `ctrl+shift+v` |
+| Show or hide the split view | `pleat.show-split-view` | `alt+v` |
 | Keep plugins off | `pleat.keep-plugins-off` | `f7` |
 | Turn plugins on | `pleat.turn-plugins-on` | `shift+f7` |
 | Close tab | `pleat.close` | `ctrl+w` |

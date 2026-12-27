@@ -88,7 +88,7 @@ pub use diagnostics::{Diagnostic, PluginError, Problem};
 pub use file_types::FilePattern;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
-pub use jobs::{Highlighted, JobCall};
+pub use jobs::{Highlighted, JobCall, Rendered};
 pub use limits::{Limit, Limits};
 pub use manifest::{
     Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,
@@ -550,6 +550,7 @@ impl PluginHost {
     /// its place: the handles that plugins hold of it become stale, its views
     /// close, and no surface shows it any more.
     pub fn close_document(&mut self) {
+        self.cancel_renders(|_| true);
         self.views.clear();
         self.jobs.close_document();
         for active in self.plugins.iter_mut().filter_map(Plugin::active_mut) {

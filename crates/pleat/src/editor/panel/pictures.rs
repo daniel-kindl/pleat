@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{Context, Global, RenderImage, SharedString, Task};
+use gpui::{App, Context, Global, RenderImage, SharedString, Task};
 use pleat_images::{Picture, Space, load};
 use pleat_plugins::{ImageFolder, Node, NodeKind};
 use pleat_workers::Workers;
@@ -37,7 +37,7 @@ impl Default for Decoder {
 type Name = (ImageFolder, String);
 
 /// Where the images of a tree are.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folders {
     pub plugin: Option<PathBuf>,
     /// None for a document without a file.
@@ -51,6 +51,16 @@ pub enum Shown {
     Picture(Arc<RenderImage>, f32, f32),
     /// That it is not there yet, or why it is not.
     Text(SharedString),
+}
+
+impl Shown {
+    /// How many bytes its pixels have.
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Picture(image, ..) => image.as_bytes(0).map_or(0, <[u8]>::len),
+            Self::Text(_) => 0,
+        }
+    }
 }
 
 /// The images of the tree that a panel shows.
@@ -69,26 +79,36 @@ impl Pictures {
     }
 
     /// Begins to load the images of `nodes`, in the order they have there.
-    /// The ones of an older tree go.
-    pub fn of(nodes: &[Node], folders: &Folders, space: Space, cx: &mut Context<Panel>) -> Self {
-        let (shown, wanted) = begin(nodes, folders);
+    /// The ones of the tree before stay until they are loaded anew, so a view
+    /// does not flicker with each edit. The rest of them go.
+    pub fn follow(
+        &mut self,
+        nodes: &[Node],
+        folders: &Folders,
+        space: Space,
+        cx: &mut Context<Panel>,
+    ) {
+        let (mut shown, wanted) = begin(nodes, folders);
+        for (name, _) in &wanted {
+            if let Some(Shown::Picture(..)) = self.shown.get(name) {
+                shown.extend(self.shown.remove_entry(name));
+            }
+        }
+        self.release(cx);
         let loading = (!wanted.is_empty()).then(|| {
             cx.spawn(async move |panel, cx| {
-                let mut room = Room(MOST_BYTES);
-                for (name, folder) in wanted {
-                    let path = name.1.clone();
+                for (index, (name, folder)) in wanted.iter().enumerate() {
+                    let (folder, path) = (folder.clone(), name.1.clone());
                     let job = cx.update(|cx| {
                         let Decoder(decoder) = cx.default_global();
                         decoder.spawn(move |_| load_one(&folder, &path, space))
                     });
                     let picture = job.result().await;
                     let picture = picture.unwrap_or_else(|| Err("cannot be loaded".to_owned()));
-                    let shown = match picture {
-                        Ok(picture) => room.take(picture, &name.1),
-                        Err(reason) => Shown::Text(failure(&name.1, &reason)),
-                    };
                     let taken = panel.update(cx, |panel, cx| {
-                        panel.pictures.shown.insert(name, shown);
+                        let shown = &mut panel.pictures.shown;
+                        let later = &wanted[index + 1..];
+                        free(put(shown, name, picture, later), cx);
                         cx.notify();
                     });
                     if taken.is_err() {
@@ -97,8 +117,70 @@ impl Pictures {
                 }
             })
         });
-        Self { shown, loading }
+        *self = Self { shown, loading };
     }
+
+    /// Shows none of them any more. GPUI keeps the pixels of what a window
+    /// painted until it hears that.
+    pub fn release(&mut self, cx: &mut App) {
+        let shown = std::mem::take(&mut self.shown);
+        free(shown.into_values().filter_map(image), cx);
+    }
+}
+
+fn image(shown: Shown) -> Option<Arc<RenderImage>> {
+    match shown {
+        Shown::Picture(image, ..) => Some(image),
+        Shown::Text(_) => None,
+    }
+}
+
+fn free(images: impl IntoIterator<Item = Arc<RenderImage>>, cx: &mut App) {
+    for image in images {
+        cx.drop_image(image, None);
+    }
+}
+
+/// Shows what was loaded for `name`, if there is room for it beside the other
+/// new ones. The images of the tree before that are `later` loaded anew stay as
+/// far as there is room for them too. Returns the images that went.
+fn put(
+    shown: &mut HashMap<Name, Shown>,
+    name: &Name,
+    loaded: Result<Picture, String>,
+    later: &[(Name, PathBuf)],
+) -> Vec<Arc<RenderImage>> {
+    let mut gone = Vec::new();
+    gone.extend(shown.remove(name).and_then(image));
+    let is_old = |name: &Name| later.iter().any(|(old, _)| old == name);
+    let new = shown.iter().filter(|(name, _)| !is_old(name));
+    let new: usize = new.map(|(_, shown)| shown.bytes()).sum();
+    let now = match loaded {
+        Err(reason) => Shown::Text(failure(&name.1, &reason)),
+        Ok(Picture {
+            frame,
+            width,
+            height,
+        }) => {
+            let size = frame.buffer().as_raw().len();
+            if let Some(mut room) = MOST_BYTES.checked_sub(new.saturating_add(size)) {
+                for (name, _) in later {
+                    let old = shown.get(name).map_or(0, Shown::bytes);
+                    if let Some(rest) = room.checked_sub(old) {
+                        room = rest;
+                    } else {
+                        let old = shown.insert(name.clone(), Shown::Text(loading(&name.1)));
+                        gone.extend(old.and_then(image));
+                    }
+                }
+                Shown::Picture(Arc::new(RenderImage::new(vec![frame])), width, height)
+            } else {
+                Shown::Text(failure(&name.1, "too large with the other images"))
+            }
+        }
+    };
+    shown.insert(name.clone(), now);
+    gone
 }
 
 /// What to show for the images of `nodes` until they are there, and the ones to
@@ -115,7 +197,7 @@ fn begin(nodes: &[Node], folders: &Folders) -> (HashMap<Name, Shown>, Vec<(Name,
             failure(&name.1, "too many images")
         } else if let Some(folder) = folder {
             wanted.push((name.clone(), folder.clone()));
-            format!("Loading {}", one_line(&name.1)).into()
+            loading(&name.1)
         } else {
             failure(&name.1, "the document has no folder yet")
         };
@@ -145,23 +227,9 @@ fn load_one(folder: &Path, path: &str, space: Space) -> Result<Picture, String> 
     load(&program, folder, path, space)
 }
 
-/// The bytes that the pixels of a panel's next images may have.
-struct Room(usize);
-
-impl Room {
-    /// The picture, or why it is not shown, when there is no room for it.
-    fn take(&mut self, picture: Picture, path: &str) -> Shown {
-        let Picture {
-            frame,
-            width,
-            height,
-        } = picture;
-        let Some(rest) = self.0.checked_sub(frame.buffer().as_raw().len()) else {
-            return Shown::Text(failure(path, "too large with the other images"));
-        };
-        self.0 = rest;
-        Shown::Picture(Arc::new(RenderImage::new(vec![frame])), width, height)
-    }
+/// What to show in the place of an image until it is there.
+fn loading(path: &str) -> SharedString {
+    format!("Loading {}", one_line(path)).into()
 }
 
 /// What to show in the place of the image. Both parts may have a text of the
@@ -172,10 +240,13 @@ fn failure(path: &str, reason: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
     use pleat_images::{Frame, Picture, RgbaImage};
     use pleat_plugins::{ImageFolder, Node, NodeKind};
 
-    use super::{Folders, MOST_BYTES, MOST_PICTURES, Room, Shown, begin, failure, names};
+    use super::{Folders, MOST_BYTES, MOST_PICTURES, Name, Shown, begin, failure, names, put};
 
     #[test]
     fn each_image_is_loaded_once() {
@@ -233,9 +304,25 @@ mod tests {
         assert_eq!(first, "0.png: the document has no folder yet");
     }
 
+    fn picture(width: u32, height: u32) -> Picture {
+        Picture {
+            frame: Frame::new(RgbaImage::new(width, height)),
+            width: 1.,
+            height: 1.,
+        }
+    }
+
+    fn name(path: &str) -> Name {
+        (ImageFolder::Plugin, path.to_owned())
+    }
+
+    fn is_picture(shown: &HashMap<Name, Shown>, path: &str) -> bool {
+        matches!(shown.get(&name(path)), Some(Shown::Picture(..)))
+    }
+
     #[test]
     fn the_images_of_a_panel_have_limited_pixels() {
-        let mut room = Room(MOST_BYTES);
+        let mut shown = HashMap::new();
         // 4 bytes for a pixel. The first two leave 4 bytes, and what is too
         // large takes nothing of them.
         let sizes = [
@@ -246,14 +333,49 @@ mod tests {
             (1, 1, false),
         ];
         for (index, (width, height, fits)) in sizes.into_iter().enumerate() {
-            let picture = Picture {
-                frame: Frame::new(RgbaImage::new(width, height)),
-                width: 1.,
-                height: 1.,
-            };
-            let shown = room.take(picture, "a.png");
-            assert_eq!(matches!(shown, Shown::Picture(..)), fits, "{index}");
+            let path = format!("{index}.png");
+            put(&mut shown, &name(&path), Ok(picture(width, height)), &[]);
+            assert_eq!(is_picture(&shown, &path), fits, "{index}");
         }
+    }
+
+    /// The images of the tree before count too, and make room.
+    #[test]
+    fn old_and_new_images_have_limited_pixels_together() {
+        let later = |paths: &[&str]| {
+            let paths = paths.iter().map(|path| (name(path), PathBuf::new()));
+            paths.collect::<Vec<_>>()
+        };
+        let mut shown = HashMap::new();
+        // Half of the room each.
+        for path in ["a.png", "b.png"] {
+            put(&mut shown, &name(path), Ok(picture(4096, 2048)), &[]);
+        }
+        // An image before both: the last one makes room.
+        let old = later(&["a.png", "b.png"]);
+        let gone = put(&mut shown, &name("new.png"), Ok(picture(4096, 2048)), &old);
+        assert_eq!(gone.len(), 1);
+        assert!(is_picture(&shown, "new.png") && is_picture(&shown, "a.png"));
+        assert!(matches!(shown.get(&name("b.png")), Some(Shown::Text(_))));
+        let bytes: usize = shown.values().map(Shown::bytes).sum();
+        assert_eq!(bytes, MOST_BYTES);
+        // One that is loaded anew takes the room that it had.
+        let gone = put(
+            &mut shown,
+            &name("a.png"),
+            Ok(picture(4096, 2048)),
+            &old[1..],
+        );
+        assert_eq!(gone.len(), 1);
+        assert!(is_picture(&shown, "new.png") && is_picture(&shown, "a.png"));
+        // The new ones have all the room.
+        put(&mut shown, &name("b.png"), Ok(picture(1, 1)), &[]);
+        assert!(!is_picture(&shown, "b.png"));
+        // One that is gone leaves its room.
+        let gone = put(&mut shown, &name("a.png"), Err("gone".to_owned()), &[]);
+        assert_eq!(gone.len(), 1);
+        put(&mut shown, &name("b.png"), Ok(picture(1, 1)), &[]);
+        assert!(is_picture(&shown, "b.png"));
     }
 
     #[test]

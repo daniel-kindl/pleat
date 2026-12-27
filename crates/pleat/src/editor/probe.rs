@@ -1,7 +1,7 @@
 //! What the smoke driver and the benchmark hooks read from the view, and the
 //! scrolling of the benchmark.
 
-use gpui::{Bounds, Context, Pixels, Size};
+use gpui::{Bounds, Context, Pixels, Size, Window};
 
 use super::Editor;
 use super::text::line_to_f32;
@@ -31,9 +31,24 @@ impl Editor {
         })
     }
 
-    /// Where the text was laid out in the last frame.
+    /// Where the text was laid out in the last frame, or the preview in place
+    /// of it.
     pub fn text_bounds(&self) -> Option<Bounds<Pixels>> {
+        if self.has_preview() {
+            return self.preview_bounds();
+        }
         self.layout.as_ref().map(|layout| layout.bounds)
+    }
+
+    /// Notes that a frame shows the document as it is now.
+    pub(super) fn note_frame(&mut self, window: &Window) {
+        let key = self.content_key();
+        if self.painted_content.0 != key {
+            // This paint ends up in the window's next frame.
+            self.painted_content = (key, window.frames_drawn() + 1);
+        }
+        self.painted_viewport = window.viewport_size();
+        self.paint_count += 1;
     }
 
     /// Where the last frame drew the caret.

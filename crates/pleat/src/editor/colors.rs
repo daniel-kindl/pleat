@@ -340,19 +340,25 @@ impl Editor {
     /// The first and the last line of the last frame, if it showed the text as
     /// it is now.
     fn visible_lines(&self) -> Option<(usize, usize)> {
+        if self.has_preview() {
+            return None;
+        }
         let lines = &self.layout.as_ref()?.lines;
         let is_current = self.painted_content.0 == self.content_key();
         let (first, last) = (lines.first()?, lines.last()?);
         is_current.then_some((first.line, last.line))
     }
 
-    fn ask_for_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(offer) = self.tools.read(cx).offer() else {
-            return;
-        };
-        if self.must_learn(offer, cx) {
+    /// Finds the language out, unless it is known.
+    pub(super) fn learn_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let offer = self.tools.read(cx).offer();
+        if offer.is_some_and(|offer| self.must_learn(offer, cx)) {
             self.learn_language(window, cx);
         }
+    }
+
+    fn ask_for_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.learn_if_needed(window, cx);
         self.move_colors();
         let Some(range) = self.wanted_colors() else {
             return;
@@ -476,7 +482,8 @@ impl Editor {
     /// The color of `text` where the last frame first shows it, for the smoke
     /// driver. `None` if it is not there or has several colors.
     pub fn painted_color(&self, text: &str, cx: &App) -> Option<Rgba> {
-        let shown = self.layout.as_ref()?.lines.iter().find_map(|line| {
+        let layout = self.layout.as_ref().filter(|_| !self.has_preview())?;
+        let shown = layout.lines.iter().find_map(|line| {
             let whole = self.buffer.slice(line.range.clone()).ok()?;
             let start = whole.find(text)?;
             Some((line, start..start + text.len()))

@@ -199,6 +199,8 @@ pub enum Problem {
     Job(String, PluginError),
     /// Its highlighter with this identifier failed. Said once for each reason.
     Highlight(String, PluginError),
+    /// Its renderer with this identifier failed. Said once for each reason.
+    Render(String, PluginError),
     /// Its background job with this name did not end when it was cancelled, so
     /// the plugin starts anew, or no thread ran it to its end.
     JobLost(String),
@@ -279,6 +281,7 @@ impl fmt::Display for Problem {
             Self::Highlight(id, error) => {
                 write!(formatter, "the highlighter {id:?} failed: {error}")
             }
+            Self::Render(id, error) => write!(formatter, "the renderer {id:?} failed: {error}"),
             Self::JobLost(name) => write!(
                 formatter,
                 "Pleat lost the job {name:?}: it did not end when it was cancelled, or \

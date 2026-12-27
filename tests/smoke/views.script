@@ -1,0 +1,94 @@
+# A renderer shows the document beside the text or in place of it (plan
+# increment 12l, R-016). scripts/smoke.sh writes the file.
+
+wait-for-color #d9dce1 one
+expect-no-view
+key alt-v
+wait-for-view split Picture view | split of pictures | one | two
+# It follows the text.
+type x
+wait-for-view split split of pictures | xone | two
+key shift-left
+key ctrl-shift-v
+wait-for-view preview Picture view | preview of pictures | xone | two
+# No key edits a text that is not there to see.
+expect-unbound y
+expect-unbound backspace
+key ctrl-x
+expect-start xone
+key ctrl-z
+wait-for-view preview preview of pictures | one | two
+key ctrl-shift-z
+wait-for-view preview preview of pictures | xone | two
+key end
+wait-for-view preview line | the end
+key home
+wait-for-view preview preview of pictures | xone | two
+resize 700 500
+wait-for-view preview preview of pictures | xone | two
+key ctrl-shift-p
+type split view
+expect-palette Show or hide the split view
+key enter
+wait-for-view split split of pictures | xone | two
+# Another document has its own, also in another pane.
+open views-other.pic
+expect-no-view
+key ctrl-shift-v
+wait-for-view preview preview of pictures | other
+key ctrl-\
+wait-for-view preview preview of pictures | other
+key alt-left
+wait-for-view split split of pictures | xone | two
+type y
+wait-for-view split split of pictures | xyone | two
+key alt-right
+wait-for-view preview preview of pictures | other
+key ctrl-shift-v
+expect-no-view
+wait-for-color #d9dce1 other
+key ctrl-w
+wait-for-view split split of pictures | xyone | two
+# A renderer that fails says so, and the text goes on.
+key home
+type fail
+wait-for-view split The renderer failed: the plugin returned error -1: the text begins with fail
+type s
+wait-for-view split The renderer failed: the plugin returned error -1: the text begins with fail
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+wait-for-view split split of pictures | xyone | two
+# One that stops its plugin is not asked again for each key, which would
+# disable the plugin, but when the user asks.
+type trap abc
+wait 500
+expect-start trap abcxyone
+expect-no-window-banner
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key alt-v
+expect-no-view
+key alt-v
+wait-for-view split split of pictures | xyone | two
+# That one renderer stopped its plugin does not hold up another one.
+key home
+type trap
+wait-for-view split The renderer failed: the plugin trapped: wasm `unreachable` instruction executed
+save-as views-saved.pix
+wait-for-view split Other view | the other renderer
+# Without a language there is nothing to show.
+save-as views-saved.txt
+wait-for-status The split view closed: no plugin knows its language
+expect-no-view
+key ctrl-shift-v
+expect-status The preview did not open: no plugin knows its language
+close

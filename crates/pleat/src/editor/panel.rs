@@ -2,7 +2,8 @@
 //! The plugin describes it as a tree, and the window draws the tree.
 //!
 //! The panel is a view of its own that GPUI caches, so typing does not draw
-//! it again. It never calls the plugin: the editor does, from its actions.
+//! it again. It never calls the plugin: the editor does, from its actions. The
+//! views of a renderer (12l) are drawn in the same way.
 
 mod pictures;
 
@@ -12,8 +13,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, SharedString, Size,
-    StyleRefinement, Styled, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, ScrollHandle,
+    SharedString, Size, StyleRefinement, Styled, Window, canvas, div, prelude::*, px, relative,
 };
 use pictures::{Folders, Pictures, Shown};
 use pleat_config::Token;
@@ -59,6 +60,7 @@ const MOST_TEXT: usize = 64 * 1024;
 
 /// What the panel shows in place of a tree that is over a limit.
 const TOO_LARGE: &str = "This panel is too large to show";
+const VIEW_TOO_LARGE: &str = "This document is too large for a view";
 
 /// The most characters of a panel's title that the window draws: the text
 /// comes from the plugin and may be as long as a message.
@@ -72,6 +74,7 @@ const NOT_OPENED: &str = "The panel did not open";
 
 /// What it shows without a tree, as after another document opened.
 const EMPTY: &str = "Nothing to show";
+const VIEW_EMPTY: &str = "Rendering\u{2026}";
 
 /// A text that a frame painted. An image has its path and its size.
 #[derive(Clone, Debug)]
@@ -97,44 +100,143 @@ fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &
     }
 }
 
-/// The view of one panel.
+/// What a tree is drawn for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    Panel,
+    /// A view of the document (R-016).
+    Document,
+}
+
+/// The view of one panel, or of one renderer.
 pub struct Panel {
+    purpose: Purpose,
     id: String,
     title: SharedString,
     /// The theme tokens of the styles; a node has the index of one.
     styles: Vec<String>,
     tree: Option<Tree>,
     pictures: Pictures,
+    /// The width and the folders that `pictures` were loaded for.
+    space: f32,
+    folders: Folders,
     /// Whether the text has changed since the tree was built (R-036).
     outdated: bool,
+    /// Why there is no newer tree.
+    problem: Option<SharedString>,
+    scroll: ScrollHandle,
     painted: Painted,
 }
 
 impl Panel {
     fn of(surface: &Surface) -> Self {
+        Self::new(Purpose::Panel, &surface.id, &surface.title, &surface.styles)
+    }
+
+    /// The one for the renderer `id` with this title.
+    pub(super) fn of_renderer(id: &str, title: &str) -> Self {
+        Self::new(Purpose::Document, id, title, &[])
+    }
+
+    fn new(purpose: Purpose, id: &str, title: &str, styles: &[String]) -> Self {
         Self {
-            id: surface.id.clone(),
-            title: one_line(&surface.title).into(),
-            styles: surface.styles.clone(),
+            purpose,
+            id: id.to_owned(),
+            title: one_line(title).into(),
+            styles: styles.to_vec(),
             tree: None,
             pictures: Pictures::default(),
+            space: 0.,
+            folders: Folders::default(),
             outdated: false,
+            problem: None,
+            scroll: ScrollHandle::new(),
             painted: Painted::default(),
         }
     }
 
+    /// The view of it, which lets its images go when it closes.
+    pub(super) fn open(self, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            cx.on_release(|panel: &mut Self, cx| panel.pictures.release(cx))
+                .detach();
+            self
+        })
+    }
+
     /// Shows this tree, whose images are in `folders`, on a display with
-    /// `scale` pixels for a logical one.
-    fn show(&mut self, tree: Option<Tree>, folders: &Folders, scale: f32, cx: &mut Context<Self>) {
+    /// `scale` pixels for a logical one, in a panel of this width.
+    fn show(
+        &mut self,
+        tree: Option<Tree>,
+        folders: &Folders,
+        (width, scale): (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        self.space = width;
+        self.folders = folders.clone();
         let space = Space {
-            width: f32::from(WIDTH - BORDER - 2 * MARGIN),
+            width: (width - f32::from(BORDER + 2 * MARGIN)).max(1.),
             scale,
         };
         let nodes = tree.as_ref().map(|tree| &tree.nodes[..]);
         let nodes = nodes.filter(|nodes| is_drawable(nodes));
-        self.pictures = Pictures::of(nodes.unwrap_or_default(), folders, space, cx);
+        self.pictures
+            .follow(nodes.unwrap_or_default(), folders, space, cx);
         self.tree = tree;
         cx.notify();
+    }
+
+    /// Whether it is for the renderer or the surface `id`.
+    pub(super) fn is_of(&self, id: &str) -> bool {
+        self.id == id
+    }
+
+    /// Shows the tree of a view, if it is another one or has another width or
+    /// other folders now, as after Save As.
+    /// `styles` are the theme tokens of its nodes.
+    pub(super) fn show_view(
+        &mut self,
+        tree: &Tree,
+        styles: &[String],
+        folders: &Folders,
+        (width, scale): (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        let is_same = self.tree.as_ref() == Some(tree) && self.styles == styles;
+        #[expect(clippy::float_cmp, reason = "it is the same number until a resize")]
+        if !is_same || self.space != width || self.folders != *folders {
+            self.styles = styles.to_vec();
+            self.show(Some(tree.clone()), folders, (width, scale), cx);
+        }
+    }
+
+    /// Says whether the tree is of an older text, and why there is no newer one.
+    pub(super) fn mark(
+        &mut self,
+        outdated: bool,
+        problem: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.outdated, &self.problem) != (outdated, &problem) {
+            self.outdated = outdated;
+            self.problem = problem;
+            cx.notify();
+        }
+    }
+
+    /// Scrolls down by this much, or up, as far as there is something.
+    pub(super) fn scroll_by(&self, distance: Pixels, cx: &mut Context<Self>) {
+        let mut offset = self.scroll.offset();
+        let most = self.scroll.max_offset().y;
+        offset.y = (offset.y - distance).clamp(-most, px(0.));
+        self.scroll.set_offset(offset);
+        cx.notify();
+    }
+
+    /// The texts that the last frame painted, for the smoke driver.
+    pub(super) fn painted(&self) -> Vec<PaintedText> {
+        self.painted.borrow().clone()
     }
 
     /// A text that notes where a frame painted it.
@@ -348,25 +450,37 @@ impl Render for Panel {
             .flex_row()
             .gap(px(4.))
             .px(px(8.))
+            .text_size(px(13.))
             .bg(color(Token::Surface, cx))
             .child(self.text(self.title.clone()).min_w_0().truncate())
             .children(
                 self.outdated
                     .then(|| self.text(OUTDATED.into()).flex_none().whitespace_nowrap()),
             );
+        let (too_large, empty) = match self.purpose {
+            Purpose::Panel => (TOO_LARGE, EMPTY),
+            Purpose::Document if self.problem.is_some() => (VIEW_TOO_LARGE, ""),
+            Purpose::Document => (VIEW_TOO_LARGE, VIEW_EMPTY),
+        };
         let content = match &self.tree {
             Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, cx),
-            Some(_) => self.text(TOO_LARGE.into()).into_any_element(),
-            None => self.text(EMPTY.into()).into_any_element(),
+            Some(_) => self.text(too_large.into()).into_any_element(),
+            None => self.text(empty.into()).into_any_element(),
         };
+        let problem = self.problem.clone();
+        let problem = problem.map(|problem| self.text(problem).pb(px(8.)));
         div()
             .size_full()
             .flex()
             .flex_col()
-            .border_l(px(f32::from(BORDER)))
-            .border_color(color(Token::Line, cx))
             .bg(color(Token::Background, cx))
-            .text_size(px(13.))
+            // A view has the size of the text, and a line only beside it.
+            .when(self.purpose == Purpose::Panel, |panel| {
+                panel
+                    .border_l(px(f32::from(BORDER)))
+                    .border_color(color(Token::Line, cx))
+                    .text_size(px(13.))
+            })
             .child(title)
             .child(
                 div()
@@ -375,6 +489,8 @@ impl Render for Panel {
                     .min_h_0()
                     .p(px(f32::from(MARGIN)))
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(problem)
                     .child(content),
             )
     }
@@ -447,11 +563,11 @@ impl Editor {
         let Some(surface) = surfaces.find(|surface| surface.id == id) else {
             return false;
         };
-        let (mut panel, tree) = (Panel::of(surface), surface.tree.clone());
+        let (panel, tree) = (Panel::of(surface), surface.tree.clone());
         let (folders, scale) = (self.folders(id, cx), window.scale_factor());
-        let panel = cx.new(|cx| {
-            panel.show(tree, &folders, scale, cx);
-            panel
+        let panel = panel.open(cx);
+        panel.update(cx, |panel, cx| {
+            panel.show(tree, &folders, (f32::from(WIDTH), scale), cx);
         });
         self.set_panel(Some(panel), cx);
         // Only its own message.
@@ -482,7 +598,8 @@ impl Editor {
             if panel.read(cx).tree != surface.tree {
                 let tree = surface.tree.clone();
                 let (folders, scale) = (self.folders(id, cx), window.scale_factor());
-                panel.update(cx, |panel, cx| panel.show(tree, &folders, scale, cx));
+                let space = (f32::from(WIDTH), scale);
+                panel.update(cx, |panel, cx| panel.show(tree, &folders, space, cx));
             }
             self.mark_panel(cx);
         } else {
@@ -498,8 +615,8 @@ impl Editor {
         })
     }
 
-    /// Where the images of the surface `id` are.
-    fn folders(&self, id: &str, cx: &App) -> Folders {
+    /// Where the images of the surface or the renderer `id` are.
+    pub(super) fn folders(&self, id: &str, cx: &App) -> Folders {
         let host = self.tools.read(cx).plugins.as_ref();
         let plugin = host.and_then(|host| host.folder_of(id));
         let document = self.target.path().and_then(Path::parent);
@@ -520,12 +637,7 @@ impl Editor {
         }
         let revision = panel.read(cx).tree.as_ref().and_then(|tree| tree.revision);
         let outdated = revision.is_some_and(|revision| revision != self.buffer.revision());
-        if panel.read(cx).outdated != outdated {
-            panel.update(cx, |panel, cx| {
-                panel.outdated = outdated;
-                cx.notify();
-            });
-        }
+        panel.update(cx, |panel, cx| panel.mark(outdated, None, cx));
     }
 
     /// The panel beside the text, if one is open.
@@ -539,7 +651,7 @@ impl Editor {
     /// driver; none without a panel.
     pub fn painted_panel(&self, cx: &App) -> Option<Vec<PaintedText>> {
         let panel = self.tools.read(cx).panel.as_ref()?;
-        Some(panel.read(cx).painted.borrow().clone())
+        Some(panel.read(cx).painted())
     }
 }
 
@@ -557,7 +669,7 @@ fn panel_size(room: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
 }
 
 /// A length in whole logical pixels.
-fn whole(length: Pixels) -> u32 {
+pub(super) fn whole(length: Pixels) -> u32 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

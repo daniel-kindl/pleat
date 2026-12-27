@@ -8,12 +8,15 @@
 //! (12j2) writes the number of lines before the text, in a job; with a
 //! selection, the job goes on until it is cancelled. Its highlighter (12k)
 //! knows the files `*.pic`: a word that begins an image, and strings, which may
-//! have several lines.
+//! have several lines. Its renderer (12l) shows these files as the panel does,
+//! under a line with the mode and the language; it fails for a text that begins
+//! with `fail`, and stops for one that begins with `trap`. Another renderer
+//! shows the files `*.pix`, whatever they have.
 
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, FileType, HighlightRequest, HighlightSpan, Host,
-    ImageFolder, Job, Node, Plugin, Range, Render, Replacement, Status, Theme, Transform, View,
-    plugin,
+    ImageFolder, Job, Mode, Node, Plugin, Range, Render, Renderer, Replacement, Status, Theme,
+    Transform, View, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -22,6 +25,9 @@ plugin!(Pictures, include_str!("../wasm.json"));
 plugin!(Pictures, include_str!("../native.json"));
 
 const COUNT: &str = "example.pictures.count";
+
+/// The language of the second renderer.
+const OTHER: &str = "other-pictures";
 
 /// How far before a range the highlighter begins.
 const BEFORE: u64 = 8192;
@@ -62,6 +68,26 @@ impl Plugin for Pictures {
         host.register_file_type("example.pictures.file", &file_type)?;
         let styles = ["syntax-type", "syntax-string"];
         host.register_highlighter("example.pictures.syntax", &["pictures"], &styles)?;
+        let renderer = Renderer {
+            title: "Picture view",
+            languages: &["pictures"],
+            modes: &[Mode::Preview, Mode::Split],
+            styles: &["text", "example.pictures.end"],
+        };
+        host.register_renderer("example.pictures.view", &renderer)?;
+        let other_file = FileType {
+            title: "Other pictures",
+            language: OTHER,
+            extensions: &["pix"],
+            names: &[],
+        };
+        host.register_file_type("example.pictures.other-file", &other_file)?;
+        let other = Renderer {
+            title: "Other view",
+            languages: &[OTHER],
+            ..renderer
+        };
+        host.register_renderer("example.pictures.other-view", &other)?;
         Ok(Self { document: (0, 0) })
     }
 
@@ -156,6 +182,13 @@ impl Plugin for Pictures {
         let Some((document, revision)) = render.document else {
             return Ok(Node::text("no document"));
         };
+        if render
+            .view
+            .as_ref()
+            .is_some_and(|view| view.language == OTHER)
+        {
+            return Ok(Node::text("the other renderer"));
+        }
         let lines = text(host, document, revision)?;
         let node = |line: &str| match line.split_once(' ') {
             Some(("plugin", path)) => Node::image(ImageFolder::Plugin, path),
@@ -168,7 +201,20 @@ impl Plugin for Pictures {
             Some((left, right)) => Node::row(vec![node(left), node(right)]),
             None => node(line),
         });
-        Ok(Node::column(nodes.collect()))
+        let Some(view) = &render.view else {
+            return Ok(Node::column(nodes.collect()));
+        };
+        if lines.starts_with("fail") {
+            let message = "the text begins with fail".to_owned();
+            return Err(Error::new(Status::InvalidArgument, message));
+        }
+        assert!(!lines.starts_with("trap"), "the text begins with trap");
+        let mode = match view.mode {
+            Mode::Preview => "preview",
+            Mode::Split => "split",
+        };
+        let first = Node::text(format!("{mode} of {}", view.language));
+        Ok(Node::column(std::iter::once(first).chain(nodes).collect()))
     }
 }
 

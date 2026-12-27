@@ -9,8 +9,8 @@ use super::{
     Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right,
     Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft,
     SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
-    ShowDocumentList, ShowPalette, ShowPanel, SplitPane, TurnPluginsOn, Undo, Up, WordLeft,
-    WordRight,
+    ShowDocumentList, ShowPalette, ShowPanel, ShowPreview, ShowSplitView, SplitPane, TurnPluginsOn,
+    Undo, Up, WordLeft, WordRight,
 };
 
 /// A command that the palette lists.
@@ -138,6 +138,18 @@ pub const COMMANDS: &[Command] = &[
         title: "Show or hide the panel",
         keys: &["f4"],
         action: || Box::new(ShowPanel),
+    },
+    Command {
+        id: "pleat.show-preview",
+        title: "Show or hide the preview",
+        keys: &["ctrl+shift+v"],
+        action: || Box::new(ShowPreview),
+    },
+    Command {
+        id: "pleat.show-split-view",
+        title: "Show or hide the split view",
+        keys: &["alt+v"],
+        action: || Box::new(ShowSplitView),
     },
     Command {
         id: "pleat.keep-plugins-off",

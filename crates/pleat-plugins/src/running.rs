@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::invoke;
+use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, Document, Transaction, wrapped_room};
 use crate::runtime::{Function, Program, Stop};
@@ -22,6 +22,19 @@ pub struct Reply {
     pub spans: Vec<StyledRange>,
     /// The answer of a workspace provider.
     pub workspaces: Option<Answer>,
+}
+
+/// The render of a view cannot edit the document: each edit would ask for the
+/// next render, without an end.
+pub(crate) fn refuse_edits(transaction: &Transaction) -> Result<(), PluginError> {
+    let document = transaction.document.as_ref();
+    if !document.is_some_and(Document::is_edited) {
+        return Ok(());
+    }
+    Err(PluginError::Commit(Refusal::new(
+        Status::Unsupported,
+        "the render of a view cannot edit the document".to_owned(),
+    )))
 }
 
 impl PluginHost {
@@ -116,8 +129,17 @@ impl PluginHost {
         transaction: Transaction,
         buffer: &mut Buffer,
     ) -> Result<Reply, PluginError> {
-        let (mut transaction, result) = self.enter(index, kind, input, transaction);
+        let (transaction, result) = self.enter(index, kind, input, transaction);
         result?;
+        self.take_effect(transaction, buffer)
+    }
+
+    /// Commits what a call that succeeded staged.
+    pub(crate) fn take_effect(
+        &mut self,
+        mut transaction: Transaction,
+        buffer: &mut Buffer,
+    ) -> Result<Reply, PluginError> {
         transaction.check_trees().map_err(PluginError::Commit)?;
         // First, as it is the only effect that can fail.
         if let Some(document) = transaction.document.take() {

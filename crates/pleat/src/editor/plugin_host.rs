@@ -159,18 +159,21 @@ impl Editor {
 
     /// Shows what the ended background jobs of the plugins did. The status
     /// line says why one failed. Returns the answers of highlighters, which may
-    /// be for other documents.
+    /// be for other documents. Only the shown one has a view of a renderer.
     pub(super) fn finish_jobs(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Highlighted> {
         let mut answers = Vec::new();
+        let mut rendered = Vec::new();
         let finish = |host: &mut PluginHost, buffer: &mut Buffer| {
             host.finish_jobs(buffer);
             answers = host.take_highlighted();
+            rendered = host.take_rendered();
         };
         self.in_host_or_say(finish, window, cx);
+        self.take_rendered(&rendered, cx);
         answers
     }
 
@@ -254,6 +257,7 @@ impl Editor {
             self.text_changed(window, cx);
         }
         self.sync_panel(window, cx);
+        self.sync_view(window, cx);
         self.sync_proposals(cx);
         self.offer_themes(cx);
         self.start_jobs(cx);
