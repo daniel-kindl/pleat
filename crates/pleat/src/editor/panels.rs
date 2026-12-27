@@ -252,7 +252,7 @@ impl Editor {
         let Some(panel) = panel.map(|open| open.panel.clone()) else {
             return;
         };
-        panel.update(cx, |panel, cx| panel.enter(cx));
+        panel.update(cx, Panel::enter);
         window.focus(&panel.read(cx).focus().clone(), cx);
     }
 
