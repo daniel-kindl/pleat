@@ -8,6 +8,7 @@
 //! something: an identifier, a key, a file, a variable like `PLEAT_LOGS`. So one
 //! word in small letters that reaches the window another way is not found.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -105,21 +106,14 @@ fn texts(source: &str) -> Result<Vec<Found>, String> {
 /// Notes the texts of `tokens`, which are what an element takes as its child if
 /// `is_child`.
 fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
-    let tokens: Vec<_> = tokens.into_iter().collect();
-    let mut at = 0;
-    while let Some(token) = tokens.get(at) {
-        if let Some(attribute) = attribute(&tokens, at) {
-            at += 2;
-            if is_for_tests(attribute) {
-                at = after_item(&tokens, at);
-            }
-            continue;
-        }
+    let tokens = shipped(tokens);
+    for (at, token) in tokens.iter().enumerate() {
+        let before = &tokens[..at];
         match token {
-            TokenTree::Group(group) if !is_for_developers(&tokens[..at], group) => {
-                look(group.stream(), is_in_child(&tokens[..at], is_child), found);
+            TokenTree::Group(group) if !is_for_developers(before, group) => {
+                look(group.stream(), is_in_child(before, is_child), found);
             }
-            TokenTree::Literal(literal) if !is_for_a_test(&tokens[..at]) => {
+            TokenTree::Literal(literal) if !is_for_a_test(before) => {
                 let text = content(&literal.to_string());
                 let is_text = |text: &String| {
                     is_text(text) || is_child && plain(text).contains(char::is_alphabetic)
@@ -130,8 +124,28 @@ fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
             }
             _ => {}
         }
+    }
+}
+
+/// The tokens without the attributes, so also without the comments for the
+/// documentation, and without the items that are only for tests. The groups in
+/// them are as they were.
+fn shipped(tokens: TokenStream) -> Vec<TokenTree> {
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    let mut kept = Vec::new();
+    let mut at = 0;
+    while let Some(token) = tokens.get(at) {
+        if let Some(attribute) = attribute(&tokens, at) {
+            at += 2;
+            if is_for_tests(attribute) {
+                at = after_item(&tokens, at);
+            }
+            continue;
+        }
+        kept.push(token.clone());
         at += 1;
     }
+    kept
 }
 
 /// The brackets of the attribute that begins at `at`: `#[..]`, and a comment
@@ -328,57 +342,96 @@ fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
     Ok(())
 }
 
-/// The names in the tables of `tokens`: what stands in a `texts!` before `=`,
-/// with or without values.
-fn names(tokens: TokenStream, is_table: bool, found: &mut Vec<String>) {
-    let tokens: Vec<_> = tokens.into_iter().collect();
+/// A module and a name in it, as in `strings::SAVE`.
+type Place = (String, String);
+
+/// The texts of the tables in `tokens`, which stand in `module`: what is in a
+/// `texts!` before `=`, with or without values.
+fn entries(tokens: TokenStream, module: &str, is_table: bool, found: &mut Vec<Place>) {
+    let tokens = shipped(tokens);
     for (at, token) in tokens.iter().enumerate() {
-        match token {
-            TokenTree::Group(group) => {
-                let before = &tokens[..at];
-                let is_table = matches!(before, [.., TokenTree::Ident(called), mark]
-                    if called == "texts" && is_punct(mark, '!'));
-                names(group.stream(), is_table, found);
+        match (&tokens[..at], token) {
+            ([.., TokenTree::Ident(word), TokenTree::Ident(inner)], TokenTree::Group(group))
+                if word == "mod" =>
+            {
+                entries(group.stream(), &inner.to_string(), false, found);
             }
-            TokenTree::Ident(name) if is_table => found.push(name.to_string()),
+            ([.., TokenTree::Ident(called), mark], TokenTree::Group(group))
+                if called == "texts" && is_punct(mark, '!') =>
+            {
+                entries(group.stream(), module, true, found);
+            }
+            (_, TokenTree::Ident(name)) if is_table => {
+                found.push((module.to_owned(), name.to_string()));
+            }
             _ => {}
         }
     }
+}
+
+/// Each `module::name` in `tokens`, but not in the tests.
+fn places(tokens: TokenStream, found: &mut BTreeSet<Place>) {
+    let tokens = shipped(tokens);
+    for window in tokens.windows(4) {
+        if let [
+            TokenTree::Ident(module),
+            first,
+            second,
+            TokenTree::Ident(name),
+        ] = window
+            && is_punct(first, ':')
+            && is_punct(second, ':')
+        {
+            found.insert((module.to_string(), name.to_string()));
+        }
+    }
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            places(group.stream(), found);
+        }
+    }
+}
+
+/// The texts of a part of the table that the sources of its crate do not use.
+/// A crate calls its part `strings`.
+fn unused(part: &str, sources: &[&str]) -> Result<Vec<Place>, String> {
+    let parse = |source: &str| {
+        let tokens: Result<TokenStream, _> = source.parse();
+        tokens.map_err(|error| format!("{error}"))
+    };
+    let (mut texts, mut used) = (Vec::new(), BTreeSet::new());
+    entries(parse(part)?, "strings", false, &mut texts);
+    for source in sources {
+        places(parse(source)?, &mut used);
+    }
+    if texts.is_empty() {
+        return Err("this part of the table has no text".to_owned());
+    }
+    texts.retain(|place| !used.contains(place));
+    Ok(texts)
 }
 
 /// The compiler does not tell, as the table is the interface of its crate.
 #[test]
 fn each_text_of_the_table_is_used() -> Result<(), String> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let used: Vec<_> = all_sources()?.into_iter().map(|(_, text)| text).collect();
-    let is_used = |name: &str| {
-        let path = format!("::{name}");
-        let ends = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
-        let mut places = used.iter().flat_map(|text| text.split(&path).skip(1));
-        places.any(ends)
-    };
-    let (mut read, mut unused) = (0, Vec::new());
-    let mut files = Vec::new();
-    sources(&folder, &mut files).map_err(|error| error.to_string())?;
-    for file in files {
-        if file.ends_with("lib.rs") || file.ends_with("lint.rs") {
-            continue;
-        }
-        let source = fs::read_to_string(&file).map_err(|error| error.to_string())?;
-        let tokens: TokenStream = source.parse().map_err(|error| format!("{error}"))?;
-        let mut found = Vec::new();
-        names(tokens, false, &mut found);
-        read += found.len();
-        unused.extend(found.into_iter().filter(|name| !is_used(name)));
+    let all = all_sources()?;
+    for name in CRATES {
+        let part = name.strip_prefix("pleat-").unwrap_or("shell");
+        let table = fs::read_to_string(folder.join(part).with_extension("rs"));
+        let table = table.map_err(|error| format!("{part}: {error}"))?;
+        let of_crate = format!("{name}/");
+        let sources = all.iter().filter(|(file, _)| file.starts_with(&of_crate));
+        let sources: Vec<_> = sources.map(|(_, text)| text.as_str()).collect();
+        let unused = unused(&table, &sources).map_err(|error| format!("{part}: {error}"))?;
+        assert!(unused.is_empty(), "{name} does not use {unused:?}");
     }
-    assert!(read > 250, "only {read} texts were read");
-    assert!(unused.is_empty(), "nothing uses {unused:?}");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_text, texts};
+    use super::{is_text, texts, unused};
 
     fn found(source: &str) -> Vec<String> {
         let found = texts(source).unwrap_or_else(|error| panic!("{source}: {error}"));
@@ -474,5 +527,31 @@ mod tests {
         ] {
             assert!(is_text(text), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_text_of_the_table_counts_as_used_only_in_its_place() {
+        let table = r#"
+            texts! { SAVE = "Save"; saved(name) = "Saved {name}"; }
+            pub mod button { texts! { SAVE = "Save"; } }
+        "#;
+        let place = |module: &str, name: &str| (module.to_owned(), name.to_owned());
+        let (save, saved) = (place("strings", "SAVE"), place("strings", "saved"));
+        let button = place("button", "SAVE");
+        let left = |sources: &[&str]| unused(table, sources).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(left(&[]), [save.clone(), saved.clone(), button.clone()]);
+        let both = [
+            "fn a() { b(strings::SAVE) }",
+            "fn a() { c![strings::saved(&d)] }",
+        ];
+        assert_eq!(left(&both), [button]);
+        let source = r#"
+            // strings::SAVE
+            /// `strings::SAVE`
+            fn a() { button::SAVE; b("strings::SAVE") }
+            #[cfg(test)] mod tests { fn a() { strings::SAVE; } }
+        "#;
+        assert_eq!(left(&[source]), [save, saved]);
+        assert!(unused("texts! {}", &[]).is_err());
     }
 }
