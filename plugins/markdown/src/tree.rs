@@ -454,7 +454,7 @@ impl Drawing {
             self.block(Node::text(TOO_LONG).style(MUTED));
         }
         column(
-            self.open.pop().map(|part| part.blocks).unwrap_or_default(),
+            self.open.pop().map_or_else(Vec::new, |part| part.blocks),
             true,
         )
     }

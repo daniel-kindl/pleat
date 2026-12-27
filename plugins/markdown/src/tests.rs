@@ -27,11 +27,10 @@ fn examples(spec: &str) -> Vec<(String, String)> {
 fn the_parser_passes_the_commonmark_suite() {
     let examples = examples(include_str!("../tests/commonmark-0.31.2.txt"));
     assert_eq!(examples.len(), 652);
-    // HTML is the same with both.
+    // Two ways to write the same.
     let same = |html: &str| {
-        html.replace("/>", ">")
-            .replace(" >", ">")
-            .replace(">\n<", "><")
+        let html = html.replace(" />", ">").replace("/>", ">");
+        html.replace("&quot;", "\"").replace(">\n<", "><")
     };
     for (index, (source, expected)) in examples.iter().enumerate() {
         let mut html = String::new();
@@ -219,7 +218,7 @@ fn an_address_needs_no_mark() {
         let mut at = 0;
         for link in links::find(&text) {
             marked += &text[at..link.start];
-            marked += &format!("⟨{}⟩", &text[link.clone()]);
+            marked = marked + "⟨" + &text[link.clone()] + "⟩";
             at = link.end;
         }
         assert_eq!(marked + &text[at..], expected);

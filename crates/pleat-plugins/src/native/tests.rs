@@ -7,8 +7,8 @@ use pleat_kernel::{Buffer, Selection};
 use crate::section::{Target, manifest_json};
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
-    Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger, ViewMode,
+    Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile,
+    PluginHost, Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger, ViewMode,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -160,6 +160,10 @@ fn written(name: &str, bytes: Vec<u8>) -> PluginFile {
 
 /// A host with one lazy plugin that is trusted as native code.
 fn host(file: PluginFile) -> PluginHost {
+    host_with(file, &sample_grants())
+}
+
+fn host_with(file: PluginFile, grants: &Grants) -> PluginHost {
     let digest = Some(Digest::of(&file.bytes));
     PluginHost::new(vec![file], &Policy::Digest, &Quarantine::default(), |_| {
         Settings {
@@ -171,7 +175,7 @@ fn host(file: PluginFile) -> PluginHost {
                 fuel: 1_000_000_000,
                 ..Limits::default()
             },
-            grants: sample_grants(),
+            grants: grants.clone(),
         }
     })
 }
@@ -397,7 +401,9 @@ fn the_bundled_renderer_has_enough_fuel() {
     let plugin = ("../../plugins/markdown", "pleat_markdown");
     cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
-    let mut host = host(written("markdown-run", bytes));
+    let grants = Grants::new(["document.read", "ui.render"]);
+    let grants = grants.unwrap_or_else(|error| panic!("{error}"));
+    let mut host = host_with(written("markdown-run", bytes), &grants);
     // Some to spare: the next release of the compiler can need more.
     let most = Limits::default().fuel / 5 * 4;
     let fuel = |host: &PluginHost| {
