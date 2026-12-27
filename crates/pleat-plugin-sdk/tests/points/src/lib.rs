@@ -4,8 +4,8 @@
 
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
-    HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render, Renderer,
-    Replacement, ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction,
+    HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render,
+    Renderer, Replacement, ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction,
     WorkspaceAnswer, WorkspaceCall, plugin,
 };
 

@@ -468,11 +468,15 @@ impl Highlight {
         writer.long(self.revision);
         writer.word(self.spans.len());
         writer.word(0);
+        // One copy for each span: an answer can have thousands, and a plugin has
+        // to pay for each step with its fuel.
+        writer.bytes.reserve(self.spans.len() * HIGHLIGHT_SPAN_SIZE);
         for span in &self.spans {
-            writer.long(span.start);
-            writer.long(span.end);
-            writer.int(span.style);
-            writer.word(0);
+            let mut bytes = [0; HIGHLIGHT_SPAN_SIZE];
+            bytes[..8].copy_from_slice(&span.start.to_le_bytes());
+            bytes[8..16].copy_from_slice(&span.end.to_le_bytes());
+            bytes[16..20].copy_from_slice(&span.style.to_le_bytes());
+            writer.bytes.extend_from_slice(&bytes);
         }
         writer.finish()
     }
