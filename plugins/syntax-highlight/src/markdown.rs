@@ -21,17 +21,21 @@ const LISTS: usize = 4;
 
 pub fn step(state: &mut State, cursor: &mut Cursor) {
     let start = cursor.at();
+    if state.open == Open::Fence {
+        while cursor.has_room() && state.open == Open::Fence {
+            line_of_code(state, cursor);
+        }
+        if cursor.at() > start {
+            return;
+        }
+        // The code ended before this line, and each step has to go on.
+    }
     match state.open {
         Open::Comment => {
             comment(state, cursor);
             cursor.note(start, Style::Comment);
         }
         Open::Title => title(state, cursor),
-        Open::Fence => {
-            while cursor.has_room() && state.open == Open::Fence {
-                line_of_code(state, cursor);
-            }
-        }
         _ => {
             while cursor.has_room() && state.open == Open::Nothing {
                 line(state, cursor);

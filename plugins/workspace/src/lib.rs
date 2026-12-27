@@ -5,7 +5,7 @@
 //! a list of texts. So two windows that save different workspaces do not
 //! disturb each other, and a workspace that is broken hides no other one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pleat_plugin_sdk::{
     Error, Host, Plugin, Status, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
@@ -62,10 +62,18 @@ fn read(json: &str) -> Option<(String, Vec<String>)> {
     Some((texts.next()?, texts.collect()))
 }
 
+/// The number of the workspace that `key` has, if it is one that [`place`] gave.
+/// One identifier that Pleat refuses would hide all workspaces.
+fn number(key: &str) -> Option<u64> {
+    let id = key.strip_prefix(PREFIX)?;
+    let number = id.parse::<u64>().ok()?;
+    (number.to_string() == id).then_some(number)
+}
+
 /// The workspaces by their title.
 fn list(stored: &BTreeMap<String, String>) -> Vec<Workspace> {
     let workspaces = stored.iter().filter_map(|(key, json)| {
-        let id = key.strip_prefix(PREFIX)?.to_owned();
+        let id = number(key)?.to_string();
         let (title, _) = read(json)?;
         Some(Workspace { id, title })
     });
@@ -87,20 +95,19 @@ fn open(stored: &BTreeMap<String, String>, id: &str) -> Result<(String, Vec<Stri
 /// The identifier under which a workspace is kept: its own, or for a new one a
 /// number that none has.
 fn place(stored: &BTreeMap<String, String>, id: Option<&str>) -> Result<String, Error> {
-    let ids = stored.keys().filter_map(|key| key.strip_prefix(PREFIX));
+    let numbers: BTreeSet<_> = stored.keys().filter_map(|key| number(key)).collect();
     if let Some(id) = id {
-        let mut ids = ids;
-        return ids
-            .find(|known| *known == id)
-            .map(str::to_owned)
-            .ok_or_else(no_workspace);
+        let mut ids = numbers.iter().map(u64::to_string);
+        return ids.find(|known| known == id).ok_or_else(no_workspace);
     }
-    if ids.clone().count() >= MOST {
+    if numbers.len() >= MOST {
         let reason = format!("there are {MOST} workspaces already");
         return Err(Error::new(Status::LimitExceeded, reason));
     }
-    let last = ids.filter_map(|id| id.parse::<u64>().ok()).max();
-    Ok(last.map_or(1, |last| last.saturating_add(1)).to_string())
+    // After the last one, or where one is free if that has the highest number.
+    let next = numbers.last().map_or(Some(1), |last| last.checked_add(1));
+    let next = next.or_else(|| (1..).find(|number| !numbers.contains(number)));
+    next.map(|next| next.to_string()).ok_or_else(no_workspace)
 }
 
 fn no_workspace() -> Error {
@@ -130,6 +137,10 @@ mod tests {
             ("workspace.3", r#"{"title":"c"}"#),
             ("workspace.4", "[]"),
             ("other", r#"["d"]"#),
+            // None of these is one that the plugin made.
+            ("workspace.", r#"["e","/x"]"#),
+            ("workspace.05", r#"["f","/x"]"#),
+            ("workspace.x\0", r#"["g","/x"]"#),
         ]);
         let found = list(&stored);
         let found: Vec<_> = found.iter().map(|w| (&*w.id, &*w.title)).collect();
@@ -157,6 +168,9 @@ mod tests {
         assert_eq!(place(&known, None).as_deref(), Ok("11"));
         assert_eq!(place(&stored(&[]), None).as_deref(), Ok("1"));
         assert_eq!(place(&known, Some("10")).as_deref(), Ok("10"));
+        let highest = |other| stored(&[("workspace.18446744073709551615", "[]"), (other, "[]")]);
+        assert_eq!(place(&highest("workspace.1"), None).as_deref(), Ok("2"));
+        assert_eq!(place(&highest("workspace.7"), None).as_deref(), Ok("1"));
         let missing = place(&known, Some("3")).map_err(|error| error.status());
         assert_eq!(missing, Err(Status::NotFound));
         let full = (0..MOST).map(|id| (format!("workspace.{id}"), "[\"a\"]".to_owned()));
