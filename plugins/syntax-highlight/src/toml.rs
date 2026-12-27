@@ -202,18 +202,20 @@ fn number(cursor: &mut Cursor) {
     const ALL: Set = NUMBER.and(b".");
     let start = cursor.at();
     cursor.pass_all(&ALL);
-    // `1 . a` and `1. a` have blanks around the dot of a key.
-    let is_key = match cursor.after(&BLANK) {
-        b'=' | b'.' => true,
-        next => {
-            cursor.since(start).ends_with('.') && (BARE.has(next) || matches!(next, b'"' | b'\''))
-        }
-    };
-    if is_key {
+    let next = cursor.after(&BLANK);
+    if next == b'=' || key_goes_on(cursor, start, next) {
         note_keys(cursor, start);
     } else {
         cursor.note(start, Style::Literal);
     }
+}
+
+/// Whether what begins at `start` is a part of a key with blanks around a dot:
+/// `1 . a` or `1. a`. `next` comes after the blanks.
+#[inline(never)]
+fn key_goes_on(cursor: &Cursor, start: usize, next: u8) -> bool {
+    const NAME: Set = BARE.and(b"\"'");
+    next == b'.' || NAME.has(next) && cursor.since(start).ends_with('.')
 }
 
 /// The parts of a key such as `1.2`, from `start` to this place.
