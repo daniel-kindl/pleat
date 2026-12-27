@@ -220,10 +220,14 @@ fn inline(state: &mut State, cursor: &mut Cursor) {
             }
             b'<' => {
                 cursor.skip(1);
-                let address = cursor.take_while(|byte| !matches!(byte, b'<' | b'>' | b' ' | b'\n'));
+                let rest = cursor.rest();
+                let is_out = |byte| matches!(byte, b'<' | b'>' | b' ' | b'\n');
+                let length = rest.bytes().position(is_out).unwrap_or(rest.len());
+                let address = &rest[..length];
                 let is_address = address.contains("://") || address.starts_with("mailto:");
-                if is_address && cursor.peek(0) == b'>' {
-                    cursor.skip(1);
+                // What follows another `<` can be code or a link.
+                if is_address && cursor.peek(length) == b'>' {
+                    cursor.skip(length + 1);
                     cursor.note(start, Style::Type);
                 }
             }

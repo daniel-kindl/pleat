@@ -110,6 +110,7 @@ fn markdown() {
         "a ⟨c <!-- b\n# c\n-->⟩ ⟨l `d`⟩\n⟨k # e⟩\r\nf",
         "⟨l ```⟩\n⟨l open⟩",
         "``` a ` b\ntext",
+        "a<[b](⟨t c⟩) 1<⟨l `d`⟩",
     ] {
         check(
             Language::Markdown,

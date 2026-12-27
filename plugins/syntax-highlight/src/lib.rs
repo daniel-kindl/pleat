@@ -1,5 +1,5 @@
 //! The bundled plugin that colors Rust, Markdown, TOML and JSON (spec R-046,
-//! plan increment 13a).
+//! plan increment 13a2).
 //!
 //! It goes through a text in small steps. What a step does depends on a small
 //! state and on the text that it sees, so the plugin can go on at the beginning
