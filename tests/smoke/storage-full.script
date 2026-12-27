@@ -3,7 +3,7 @@
 # may not go. The warning names the document and stays; checkpoints resume
 # once the user discards those edits.
 
-expect-status @NAME@-crashed.txt from an earlier session: F9 recover, Shift+F9 discard
+expect-banner @NAME@-crashed.txt from an earlier session | Recover F9 | Discard Shift+F9
 type mine 
 wait-for-status Warning: the recovery storage is full (@CAP@ MB); the latest edits of
 expect-status @NAME@.txt are not protected

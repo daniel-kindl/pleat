@@ -11,17 +11,23 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, Context, EventEmitter, Window, WindowBounds, WindowOptions, px, size,
 };
 use pleat_config::Reload;
 use pleat_files::external::{Change, FileWatch, Known};
 
+use super::banner::{self, Banner};
 use super::document::read_file_as;
 use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk, Shell};
 
 /// Hints of the watcher that arrive this close together are looked at once:
 /// a save by another program is often several writes.
 const SETTLE: Duration = Duration::from_millis(100);
+
+/// The document has edits that a reload would lose: the window has to ask.
+pub(super) struct AskToReload;
+
+impl EventEmitter<AskToReload> for Editor {}
 
 /// How the document stands to its file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,10 +80,6 @@ pub struct External {
     /// named then: a link pointed elsewhere needs a new watch.
     watch: Option<(PathBuf, Option<PathBuf>, FileWatch)>,
     standing: Standing,
-    /// The message of a first Alt+R in a conflict: a second one discards
-    /// the edits only while that message is the status, so any later
-    /// message, from any path, withdraws it.
-    reload_confirmation: Option<SharedString>,
     /// Whether the file went since the document was last in step with it:
     /// a file that comes back and goes again is deleted still.
     deleted: bool,
@@ -199,7 +201,6 @@ impl Editor {
     fn set_standing(&mut self, standing: Standing, cx: &mut Context<Self>) {
         if self.external.standing != standing {
             self.external.standing = standing;
-            self.external.reload_confirmation = None;
             cx.notify();
         }
     }
@@ -231,27 +232,16 @@ impl Editor {
     /// file, which may be another one now.
     pub(super) fn in_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.external.deleted = false;
+        self.save_failure = None;
         self.set_standing(Standing::InStep, cx);
         self.watch_file(window, cx);
     }
 
-    /// Esc, or an edit, withdraws a pending reload confirmation: the
-    /// confirmation was for the edits as they were.
-    pub(super) fn withdraw_reload_confirmation(&mut self) {
-        self.external.reload_confirmation = None;
-    }
-
-    /// Whether the status still asks to confirm the reload.
-    fn reload_confirmed(&self) -> bool {
-        self.external.reload_confirmation.as_ref() == Some(&self.status)
-    }
-
-    /// The text changed: a pending confirmation goes, and a file that
-    /// changed while the document was clean is now a conflict, since a
-    /// reload would discard the edit. An autosave is due after a while.
+    /// The text changed: a file that changed while the document was clean is
+    /// now a conflict, since a reload would discard the edit. An autosave is
+    /// due after a while.
     pub(super) fn text_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.schedule_autosave(window, cx);
-        self.withdraw_reload_confirmation();
         self.mark_panel(cx);
         let clean = self.buffer.revision() == self.saved_revision;
         if let Some(standing) = after_edit(self.external.standing, clean) {
@@ -288,8 +278,7 @@ impl Editor {
         .into();
     }
 
-    /// Alt+R: reloads a changed file. With edits, the first press asks,
-    /// and the second discards them.
+    /// Alt+R: reloads a changed file. With edits, the window asks first.
     pub(super) fn reload_from_disk(
         &mut self,
         _: &ReloadFromDisk,
@@ -306,19 +295,16 @@ impl Editor {
             Standing::InStep | Standing::Deleted => {
                 self.report(format!("{name} did not change on disk"), cx);
             }
-            Standing::Conflict if !self.reload_confirmed() => {
-                self.report(
-                    format!("Alt+R again discards the edits and reloads {name}"),
-                    cx,
-                );
-                // After the report, which would withdraw it.
-                self.external.reload_confirmation = Some(self.status.clone());
-            }
-            Standing::Changed | Standing::Conflict => {
-                if self.reload(window, cx) {
-                    self.reloaded(format!("Reloaded {name}"));
-                }
-            }
+            Standing::Conflict => cx.emit(AskToReload),
+            Standing::Changed => self.reload_now(window, cx),
+        }
+    }
+
+    /// Reads the changed file in place of the text, also if that has edits.
+    pub(super) fn reload_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.document_name();
+        if self.reload(window, cx) {
+            self.reloaded(format!("Reloaded {name}"));
         }
     }
 
@@ -363,18 +349,16 @@ impl Editor {
         }
     }
 
-    /// The persistent notice of a change on disk, if any.
-    pub(super) fn external_notice(&self) -> Option<String> {
-        let name = self.document_name();
-        match self.external.standing {
-            Standing::InStep => None,
-            Standing::Changed => Some(format!("{name} changed on disk: Alt+R reload")),
-            Standing::Conflict => Some(format!(
-                "{name} changed on disk: Alt+C compare, Alt+R reload, Ctrl+Shift+S save as, \
-                 Alt+O overwrite"
-            )),
-            Standing::Deleted => Some(format!("{name} was deleted on disk: Ctrl+S saves it again")),
-        }
+    /// What the user has to decide after a change on disk.
+    pub(super) fn external_banner(&self) -> Option<Banner> {
+        let (what, choices) = match self.external.standing {
+            Standing::InStep => return None,
+            Standing::Changed => ("changed on disk", banner::CHANGED),
+            Standing::Conflict => ("changed on disk", banner::CONFLICT),
+            Standing::Deleted => ("was deleted on disk", banner::DELETED),
+        };
+        let text = format!("{} {what}", self.name());
+        Some(Banner { text, choices })
     }
 }
 

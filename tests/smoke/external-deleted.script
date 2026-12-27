@@ -4,16 +4,16 @@
 
 expect-unmodified
 delete-file
-wait-for-status was deleted on disk: Ctrl+S saves it again
+wait-for-banner was deleted on disk | Save Ctrl+S | Save as Ctrl+Shift+S
 expect-modified
 expect-start kept
 write-file back
-wait-for-status changed on disk
+wait-for-banner changed on disk
 delete-file
-wait-for-status was deleted on disk: Ctrl+S saves it again
+wait-for-banner was deleted on disk | Save Ctrl+S | Save as Ctrl+Shift+S
 expect-modified
 expect-start kept
 key ctrl-s
 expect-status Saved
-expect-status-not was deleted on disk
+expect-banner-not was deleted on disk
 close

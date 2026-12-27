@@ -71,7 +71,6 @@ impl Editor {
     fn message(&self, cx: &App) -> String {
         let tools = self.tools.read(cx);
         let notices = [
-            self.external_notice(),
             self.recovery_notice(),
             Plugins::now(cx).notice(),
             Config::notice(cx),

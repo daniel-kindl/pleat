@@ -2,13 +2,13 @@
 # does not open it a second time, and the offer stays (plan increment 8f,
 # R-009, R-047).
 
-expect-status recover-crashed.txt from an earlier session: F9 recover, Shift+F9 discard
+expect-banner recover-crashed.txt from an earlier session | Recover F9 | Discard Shift+F9
 signal ready
 wait-for-windows 2
 key f9
 expect-status Cannot recover
 expect-status recover-crashed.txt is open in another window
-expect-status from an earlier session: F9 recover, Shift+F9 discard
+expect-banner from an earlier session | Recover F9 | Discard Shift+F9
 expect-start first
 expect-unmodified
 key shift-f9

@@ -3,7 +3,7 @@
 # increment 8e, R-009, R-011). scripts/smoke.sh saves, deletes the file and
 # crashes the first launch.
 
-expect-status from an earlier session: F9 recover
+expect-banner from an earlier session | Recover F9
 key f9
 expect-start saved kept
 key ctrl-s

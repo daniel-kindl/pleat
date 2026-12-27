@@ -7,18 +7,21 @@ expect-status Shift_JIS
 key down
 type é
 key ctrl-s
-expect-status 'é' (U+00E9) on line 2 cannot be saved as Shift_JIS. F8: save as UTF-8, Esc: cancel
+expect-banner 'é' (U+00E9) on line 2 cannot be saved as Shift_JIS | Save as UTF-8 F8 | Cancel Esc
 key escape
-expect-status-not F8
+expect-banner-not F8
 # Esc withdrew the offer: F8 writes nothing.
 key f8
 expect-status F8 answers a save that was refused
-# Another message replaces the offer and withdraws it too: here F6, refused
-# because of the edit.
+# Another message, here the one of F6, leaves the offer in its banner. An edit
+# takes it back: it was for the text as it was.
 key ctrl-s
-expect-status F8: save as UTF-8
+expect-banner Save as UTF-8 F8
 key f6
 expect-status Save or undo the edits
+expect-banner Save as UTF-8 F8
+type é
+expect-banner-not F8
 key f8
 expect-status F8 answers a save that was refused
 close

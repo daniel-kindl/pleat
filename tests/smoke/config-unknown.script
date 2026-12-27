@@ -3,7 +3,7 @@
 
 expect-status config-unknown.toml, line 3: unknown key `files.autosav`
 write-file theirs
-wait-for-status changed on disk: Alt+R reload
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R
 expect-status unknown key `files.autosav`
 key alt-r
 expect-start theirs

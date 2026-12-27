@@ -2,9 +2,9 @@
 # changed file on Alt+R in place of reloading at once (R-011).
 
 write-file theirs
-wait-for-status changed on disk: Alt+R reload
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R
 expect-start original text
 key alt-r
 expect-start theirs
-expect-status-not changed on disk
+expect-banner-not changed on disk
 close

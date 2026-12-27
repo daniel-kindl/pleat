@@ -3,7 +3,7 @@
 
 type 1
 signal ready
-wait-for-status changed on disk
+wait-for-banner changed on disk
 expect-dialog Save the edits of dialog-close.txt? | [Save] | Don't save | Cancel
 key escape
 expect-tabs [dialog-close.txt *]

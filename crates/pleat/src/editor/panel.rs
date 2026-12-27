@@ -407,7 +407,7 @@ impl Editor {
         let mut panels = surfaces.iter();
         let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
         let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
-            let text = self.layout.as_ref().map(|text| text.bounds.size.height);
+            let text = self.drawn_height();
             let mut room = window.viewport_size();
             if self.tools.read(cx).has_list {
                 room.width -= list_width(room.width);
@@ -454,7 +454,7 @@ impl Editor {
             panel
         });
         self.set_panel(Some(panel), cx);
-        // Only its own message: F8 answers one that has to stay.
+        // Only its own message.
         if self.status.starts_with(NOT_OPENED) {
             self.status = SharedString::default();
         }
@@ -550,7 +550,7 @@ pub(super) fn panel_width(room: Pixels) -> Pixels {
 
 /// The size of the panel for the plugin, in whole logical pixels: as wide as
 /// it is drawn in the room that the document list leaves, and as high as the
-/// text beside it, or as the window before the text is laid out.
+/// text and its banners beside it, or as the window before the text is laid out.
 fn panel_size(room: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
     let height = text_height.unwrap_or(room.height);
     (whole(panel_width(room.width)), whole(height))

@@ -1,17 +1,22 @@
-# A reload confirmation is withdrawn by any later message, here the one
-# of Shift+F9: Alt+R asks again and the edits stay (plan increment 8e,
-# R-011). scripts/smoke.sh gives this case a store with edits to offer.
+# Two banners: the one of the conflict stays when Shift+F9 answers the one of
+# the recovery, and Alt+R asks each time (plan increments 8e and 12h2, R-011).
+# scripts/smoke.sh gives this case a store with edits to offer.
 
-expect-status from an earlier session: F9 recover
+expect-banner from an earlier session | Recover F9
 type mine 
 write-file theirs
-wait-for-status changed on disk
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as Ctrl+Shift+S | Overwrite Alt+O || Unsaved edits of
 key alt-r
-expect-status Alt+R again discards the edits
+expect-dialog Discard the edits of external-discard.txt and reload it? | Discard and reload | [Cancel]
+key escape
 key shift-f9
 wait-for-status Discarded the edits
+expect-banner-not from an earlier session
+expect-banner changed on disk
 key alt-r
-expect-status Alt+R again discards the edits
+expect-dialog Discard the edits of external-discard.txt and reload it? | Discard and reload | [Cancel]
+key enter
+expect-no-dialog
 expect-start mine base
 key alt-o
 expect-status Saved

@@ -5,7 +5,7 @@
 key down
 type é
 key ctrl-s
-expect-status cannot be saved as Shift_JIS
-key f8
+expect-banner cannot be saved as Shift_JIS
+click-banner 0 Save as UTF-8
 expect-status UTF-8
 close

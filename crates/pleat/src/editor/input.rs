@@ -176,7 +176,7 @@ impl Editor {
             eprintln!("pleat: rejected edit: {error}");
         }
         self.status = SharedString::default();
-        self.target.withdraw_offer();
+        self.withdraw_utf8_offer();
         self.scroll_to_caret();
     }
 }

@@ -3,10 +3,10 @@
 
 type mine 
 delete-file
-wait-for-status was deleted on disk: Ctrl+S saves it again
+wait-for-banner was deleted on disk | Save Ctrl+S | Save as Ctrl+Shift+S
 wait 33000
 expect-modified
-expect-status was deleted on disk: Ctrl+S saves it again
+expect-banner was deleted on disk | Save Ctrl+S | Save as Ctrl+Shift+S
 key ctrl-s
 expect-status Saved
 close

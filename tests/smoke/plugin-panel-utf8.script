@@ -1,13 +1,13 @@
-# F4 leaves the offer of F8 in the status line (plan increments 8b and 11c2):
+# F4 leaves the offer of F8 in its banner (plan increments 8b, 11c2 and 12h2):
 # F8 acts only on an offer that the user can see.
 
 key down
 type é
 key ctrl-s
-expect-status F8
+expect-banner Save as UTF-8 F8
 key f4
 expect-panel Lines
-expect-status F8
+expect-banner Save as UTF-8 F8
 key f8
 expect-status UTF-8
 close

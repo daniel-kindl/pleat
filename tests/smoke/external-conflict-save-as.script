@@ -3,11 +3,11 @@
 
 type mine 
 write-file theirs
-wait-for-status changed on disk: Alt+C compare
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R | Save as
 save-as external-conflict-copy.txt
 expect-status Saved
 expect-status external-conflict-copy.txt
-expect-status-not changed on disk
+expect-banner-not changed on disk
 expect-window external-conflict-copy.txt - pleat
 expect-start mine base
 expect-unmodified
@@ -15,6 +15,6 @@ expect-unmodified
 type more 
 key ctrl-s
 expect-status Saved
-expect-status-not changed on disk
+expect-banner-not changed on disk
 signal saved
 close

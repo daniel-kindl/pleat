@@ -3,7 +3,7 @@
 # hidden tab, and one in view in each of two panes. A recovered text
 # overwrites its file only on request.
 
-expect-status from an earlier session: F9 recover, Shift+F9 discard
+expect-banner from an earlier session | Recover F9 | Discard Shift+F9
 key f9
 expect-status Recovered
 expect-start edited

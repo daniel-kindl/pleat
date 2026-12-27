@@ -7,6 +7,7 @@
 //! visible lines and keeps the scroll position.
 
 mod autosave;
+mod banner;
 mod commands;
 mod document;
 mod external;
@@ -30,6 +31,7 @@ mod windows;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
     App, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable, MouseButton,
@@ -172,6 +174,9 @@ pub struct Editor {
     subscriptions: Vec<Subscription>,
     /// The watch on the file and what a change on disk did.
     external: External,
+    /// Why the last save wrote nothing, until one does or the user knows it.
+    save_failure: Option<String>,
+    drawn_banners: banner::SharedDrawn,
     /// When the text is saved without a key press, if autosave is on.
     autosave: AutosaveState,
     /// Set in the window that shows the file as it is on disk, for Compare:
@@ -217,6 +222,8 @@ impl Editor {
             recovery,
             subscriptions: Vec::new(),
             external: External::new(settings.reload),
+            save_failure: None,
+            drawn_banners: banner::SharedDrawn::default(),
             autosave: AutosaveState::new(&settings),
             comparison: false,
         };
@@ -462,10 +469,10 @@ impl Editor {
         }
     }
 
-    /// Cancels the offer in the status line; a read-only warning stays.
+    /// Closes the banner of a save that failed; a read-only warning stays.
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         self.target.withdraw_offer();
-        self.withdraw_reload_confirmation();
+        self.save_failure = None;
         let format = self.target.format();
         self.status = self
             .read_only
@@ -481,13 +488,7 @@ impl Editor {
     }
 
     /// Shows a failure in the status line and on standard error.
-    /// It replaces a Save as UTF-8 offer, so the offer is withdrawn: F8
-    /// acts only on an offer the user can see.
     fn report(&mut self, message: String, cx: &mut Context<Self>) {
-        self.target.withdraw_offer();
-        // Likewise a reload confirmation: Alt+R discards edits only right
-        // after the message that says so.
-        self.withdraw_reload_confirmation();
         eprintln!("pleat: {message}");
         self.status = message.into();
         cx.notify();
@@ -582,12 +583,12 @@ impl Editor {
         }
     }
 
-    /// Clears the status line, and with it a pending Save as UTF-8 offer:
-    /// the offer was for the text as it was.
+    /// Clears the status line, and a pending Save as UTF-8 offer: the offer was
+    /// for the text as it was.
     fn text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.marked_range = None;
         self.status = SharedString::default();
-        self.target.withdraw_offer();
+        self.withdraw_utf8_offer();
         self.scroll_to_caret();
         window.notify_text_input_changed(&self.focus_handle);
         self.schedule_checkpoint(cx);
@@ -640,12 +641,15 @@ impl Focusable for Editor {
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawn = Rc::clone(&self.drawn_banners);
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
+            .on_children_prepainted(move |children, _, _| Self::note_banners(&drawn, children))
             .on_action(cx.listener(Self::press))
+            .children(self.banner_elements(cx))
             .child(self.text_area(cx))
             .children(self.palette.clone())
     }

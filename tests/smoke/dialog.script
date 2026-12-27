@@ -46,7 +46,7 @@ click-answer 2
 expect-tabs [dialog.txt *] | dialog-two.txt *
 # A save that does not go through closes nothing.
 write-file theirs
-wait-for-status changed on disk
+wait-for-banner changed on disk
 key ctrl-w
 key enter
 expect-no-dialog

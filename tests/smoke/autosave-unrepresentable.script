@@ -6,9 +6,10 @@ key down
 type é
 wait 32000
 expect-modified
-expect-status Cannot autosave
-expect-status autosave-unrepresentable.txt
-expect-status Ctrl+S: save another way
+expect-banner Cannot autosave
+expect-banner autosave-unrepresentable.txt
+expect-banner | Try again Ctrl+S | Save as Ctrl+Shift+S
+expect-banner-not F8
 key f8
 expect-status F8 answers a save that was refused
 close

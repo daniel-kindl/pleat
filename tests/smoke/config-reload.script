@@ -11,7 +11,7 @@ wait 1000
 expect-status Autosaved
 expect-start mine original
 write-file theirs
-wait-for-status changed on disk: Alt+R reload
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R
 expect-start mine original
 signal broken
 wait 1000
@@ -19,7 +19,7 @@ expect-status config-reload.toml, line 2: `files.autosave` is not `true` or `fal
 key alt-r
 expect-start theirs
 write-file more
-wait-for-status changed on disk: Alt+R reload
+wait-for-banner changed on disk | Compare Alt+C | Reload Alt+R
 expect-status line 2: `files.autosave`
 signal gone
 wait 1000
