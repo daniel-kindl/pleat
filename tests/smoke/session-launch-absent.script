@@ -1,0 +1,9 @@
+# A launch with a file that does not exist starts a new document beside the tabs
+# of the session (plan increment 12i2).
+
+expect-tabs one.txt | four.txt | [five.txt]
+expect-files-read 1
+type new
+expect-text new
+key ctrl-shift-tab
+expect-start four 001
