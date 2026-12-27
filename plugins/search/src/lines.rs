@@ -11,6 +11,9 @@ use crate::matcher::Matcher;
 /// The most bytes of a line that is searched (`docs/plan.md`, increment 13).
 pub const MOST_LINE: usize = 16_000_000;
 
+/// The most bytes of a line that the slow engine searches: one call has to do it.
+pub const MOST_SLOW_LINE: usize = 65_536;
+
 /// The byte order mark, which is no part of the text.
 const MARK: &[u8] = b"\xef\xbb\xbf";
 
@@ -52,6 +55,10 @@ pub struct Lines {
     skips: bool,
     /// The lines that were too long.
     pub too_long: Vec<usize>,
+    /// Those that were too long for this expression alone.
+    pub too_slow: Vec<usize>,
+    /// The bytes that the slow engine has searched.
+    pub slow: usize,
 }
 
 /// Where the search of the whole lines is.
@@ -140,12 +147,18 @@ impl Lines {
             if end - start > MOST_LINE {
                 self.too_long.push(self.line + 1);
                 at.candidate = None;
+            } else if matcher.is_slow_in(&text[start..end]) && end - start > MOST_SLOW_LINE {
+                self.too_slow.push(self.line + 1);
+                at.candidate = None;
             } else if at
                 .candidate
                 .get_or_insert_with(find)
                 .is_some_and(|at| at < next)
             {
                 let content = &text[start..end];
+                if at.from == 0 && matcher.is_slow_in(content) {
+                    self.slow += content.len();
+                }
                 while let Some((from, to)) = matcher.next(content, at.from) {
                     if most == 0 {
                         return false;
@@ -221,7 +234,7 @@ fn units(text: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hit, Lines, MOST_LINE, NoText};
+    use super::{Hit, Lines, MOST_LINE, MOST_SLOW_LINE, NoText};
     use crate::matcher::{Matcher, Query};
 
     fn matcher(text: &str) -> Matcher {
@@ -311,6 +324,27 @@ mod tests {
             assert!(lines.search(&matcher, 9, |_| true));
             assert_eq!(lines.feed(parts[1], 0), expected);
         }
+    }
+
+    #[test]
+    fn a_line_that_is_too_slow_is_named_and_the_others_are_searched() {
+        let end = "\u{e9} b\n";
+        let fits = "a".repeat(MOST_SLOW_LINE - end.len() + 1) + end;
+        let ascii = "a".repeat(MOST_SLOW_LINE) + " b\n";
+        let text = format!("{fits}a{fits}{ascii}\u{e9} b\n");
+        let search = |expression| {
+            let mut lines = Lines::default();
+            assert_eq!(lines.feed(text.as_bytes(), 0), Ok(()));
+            let mut found = Vec::new();
+            assert!(lines.search(&matcher(expression), 9, |hit| {
+                found.push(hit.line);
+                true
+            }));
+            (found, lines.too_slow, lines.slow)
+        };
+        let slow = MOST_SLOW_LINE + "\u{e9} b".len();
+        assert_eq!(search(r"\bb"), (vec![1, 3, 4], vec![2], slow));
+        assert_eq!(search("b"), (vec![1, 2, 3, 4], vec![], 0));
     }
 
     #[test]

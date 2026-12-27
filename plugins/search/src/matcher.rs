@@ -21,9 +21,12 @@ pub struct Query {
 #[derive(Debug)]
 pub struct Matcher {
     expression: Regex,
-    /// It says something about the ends of the text or of a line, so each line has
-    /// to be looked at alone.
+    /// It says something about the ends of the text or of a line, or of a word, so
+    /// each line has to be looked at alone.
     by_line: bool,
+    /// It says something about the ends of a word. The fast engine of the crate
+    /// knows them only in ASCII, and a much slower one looks at the other lines.
+    has_words: bool,
 }
 
 impl Matcher {
@@ -58,10 +61,17 @@ impl Matcher {
             }
             None => "the expression is too large".to_owned(),
         })?;
+        let has_words = query.is_expression && looks_at_words(&query.text);
         Ok(Self {
             expression,
-            by_line: query.is_expression && looks_at_ends(&query.text),
+            by_line: has_words || query.is_expression && looks_at_ends(&query.text),
+            has_words,
         })
+    }
+
+    /// Whether the search of this line is slow.
+    pub fn is_slow_in(&self, line: &[u8]) -> bool {
+        self.has_words && !line.is_ascii()
     }
 
     /// The first place from `from` on whose line can have a match: no line before it
@@ -114,6 +124,12 @@ fn looks_at_ends(expression: &str) -> bool {
             .take_while(|c| c.is_ascii_alphabetic() || *c == '-');
         flags.any(|flag| matches!(flag, 'm' | 'R'))
     })
+}
+
+/// Whether the expression has `\b`, `\B`, `\<` or `\>`. A wrong yes only costs time.
+fn looks_at_words(expression: &str) -> bool {
+    let ends = [r"\b", r"\B", r"\<", r"\>"];
+    ends.iter().any(|end| expression.contains(end))
 }
 
 #[cfg(test)]

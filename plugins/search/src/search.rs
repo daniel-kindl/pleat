@@ -22,6 +22,9 @@ const MOST_PROBLEMS: usize = 50;
 const COST_OF_HIT: usize = 128;
 const COST_OF_REQUEST: usize = 4_096;
 
+/// What a byte costs in the slow engine.
+const COST_OF_SLOW: usize = 32;
+
 /// Where a search is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -276,6 +279,7 @@ impl Search {
             return 0;
         };
         let before = self.results.found();
+        let slow = reads.lines.slow;
         let mut has_room = true;
         let results = &mut self.results;
         reads.is_searched = reads.lines.search(matcher, HITS, |hit| {
@@ -283,13 +287,14 @@ impl Search {
             has_room
         });
         let ends = reads.is_searched && reads.is_read;
+        let slow = reads.lines.slow - slow;
         let hits = self.results.found() - before;
         if !has_room {
             self.end(State::Full);
         } else if ends {
             self.end_text();
         }
-        hits * COST_OF_HIT
+        hits * COST_OF_HIT + slow * COST_OF_SLOW
     }
 
     /// The text was searched to its end.
@@ -297,12 +302,17 @@ impl Search {
         let Some(reads) = self.reads.take() else {
             return;
         };
+        let place = match &reads.source {
+            Source::File { root, path } => self.path(*root, path),
+            Source::Document => "The document".to_owned(),
+        };
         for line in &reads.lines.too_long {
-            let place = match &reads.source {
-                Source::File { root, path } => self.path(*root, path),
-                Source::Document => "The document".to_owned(),
-            };
             self.problem(&format!("{place}: line {line} is longer than 16 MB"));
+        }
+        for line in &reads.lines.too_slow {
+            self.problem(&format!(
+                "{place}: line {line} is too long for this expression"
+            ));
         }
         self.results.end(reads.source);
         if self.results.is_full() {

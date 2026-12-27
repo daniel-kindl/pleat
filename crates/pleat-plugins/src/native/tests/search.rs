@@ -328,6 +328,7 @@ fn the_search_has_enough_fuel() {
             r"(\w+ ){5}q",
             ".*q",
             r"(?i)(fold|window|text|dle|nee)+\b",
+            r"(\bna\w+\b ?)+q",
             r"\Aq|q\z",
             r"(a|b|c|d|e|f|x|t|w|n)*?(=|;)[a-z]{3,9}Q",
         ] {
