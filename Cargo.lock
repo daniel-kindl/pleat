@@ -3879,6 +3879,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-file-explorer"
+version = "0.0.0"
+dependencies = [
+ "pleat-plugin-sdk",
+]
+
+[[package]]
 name = "pleat-files"
 version = "0.0.0"
 dependencies = [

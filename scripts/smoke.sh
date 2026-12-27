@@ -26,7 +26,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm file-explorer.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -133,6 +133,7 @@ plugin_table() {
     syntax-highlight.wasm) id=pleat.syntax-highlight ;;
     markdown.wasm) id=pleat.markdown ;;
     workspace.wasm) id=pleat.workspace ;;
+    file-explorer.wasm) id=pleat.file-explorer ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
 }
