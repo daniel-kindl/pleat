@@ -71,16 +71,17 @@ mod tests {
 
     /// A window with these panes, each a tab for each letter and the shown one.
     fn window(focus: usize, panes: &[(&str, usize)]) -> WindowState {
-        let folder = std::env::temp_dir().join("pleat-no-such-folder");
+        let folder = std::env::temp_dir();
         let tab = |(caret, name): (usize, char)| {
             // A large letter is another spelling of the small one.
             let path = if name.is_uppercase() {
-                folder.join("..").join("pleat-no-such-folder")
+                let name = folder.file_name().unwrap_or_default();
+                folder.join("..").join(name)
             } else {
                 folder.clone()
             };
             TabState {
-                path: path.join(name.to_lowercase().to_string()),
+                path: path.join(format!("{}-is-no-file", name.to_lowercase())),
                 place: Place {
                     caret,
                     ..Place::default()
@@ -106,12 +107,13 @@ mod tests {
             let mut text = String::new();
             for (number, tab) in pane.tabs.iter().enumerate() {
                 let name = tab.path.file_name().unwrap_or_default().to_string_lossy();
+                let name = &name[..1];
                 if number == pane.shown {
                     text += "[";
-                    text += &name;
+                    text += name;
                     text += "]";
                 } else {
-                    text += &name;
+                    text += name;
                 }
             }
             if index == window.focus {
