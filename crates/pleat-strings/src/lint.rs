@@ -392,16 +392,18 @@ fn places(tokens: TokenStream, found: &mut BTreeSet<Place>) {
     }
 }
 
-/// The texts of a part of the table that the sources of its crate do not use.
-/// A crate calls its part `strings`.
-fn unused(part: &str, sources: &[&str]) -> Result<Vec<Place>, String> {
+/// The texts of `part` of the table that the crate `name` does not use. `all`
+/// has the sources of every crate: another one can have a text with the same
+/// name. A crate calls its part `strings`.
+fn unused(part: &str, name: &str, all: &[(String, String)]) -> Result<Vec<Place>, String> {
     let parse = |source: &str| {
         let tokens: Result<TokenStream, _> = source.parse();
         tokens.map_err(|error| format!("{error}"))
     };
     let (mut texts, mut used) = (Vec::new(), BTreeSet::new());
     entries(parse(part)?, "strings", false, &mut texts);
-    for source in sources {
+    let of_crate = format!("{name}/");
+    for (_, source) in all.iter().filter(|(file, _)| file.starts_with(&of_crate)) {
         places(parse(source)?, &mut used);
     }
     if texts.is_empty() {
@@ -420,10 +422,7 @@ fn each_text_of_the_table_is_used() -> Result<(), String> {
         let part = name.strip_prefix("pleat-").unwrap_or("shell");
         let table = fs::read_to_string(folder.join(part).with_extension("rs"));
         let table = table.map_err(|error| format!("{part}: {error}"))?;
-        let of_crate = format!("{name}/");
-        let sources = all.iter().filter(|(file, _)| file.starts_with(&of_crate));
-        let sources: Vec<_> = sources.map(|(_, text)| text.as_str()).collect();
-        let unused = unused(&table, &sources).map_err(|error| format!("{part}: {error}"))?;
+        let unused = unused(&table, name, &all).map_err(|error| format!("{part}: {error}"))?;
         assert!(unused.is_empty(), "{name} does not use {unused:?}");
     }
     Ok(())
@@ -538,7 +537,11 @@ mod tests {
         let place = |module: &str, name: &str| (module.to_owned(), name.to_owned());
         let (save, saved) = (place("strings", "SAVE"), place("strings", "saved"));
         let button = place("button", "SAVE");
-        let left = |sources: &[&str]| unused(table, sources).unwrap_or_else(|e| panic!("{e}"));
+        let left = |sources: &[&str]| {
+            let of_crate = |source: &&str| ("pleat/src/a.rs".to_owned(), (*source).to_owned());
+            let all: Vec<_> = sources.iter().map(of_crate).collect();
+            unused(table, "pleat", &all).unwrap_or_else(|error| panic!("{error}"))
+        };
         assert_eq!(left(&[]), [save.clone(), saved.clone(), button.clone()]);
         let both = [
             "fn a() { b(strings::SAVE) }",
@@ -552,6 +555,24 @@ mod tests {
             #[cfg(test)] mod tests { fn a() { strings::SAVE; } }
         "#;
         assert_eq!(left(&[source]), [save, saved]);
-        assert!(unused("texts! {}", &[]).is_err());
+        assert!(unused("texts! {}", "pleat", &[]).is_err());
+    }
+
+    #[test]
+    fn a_text_with_the_same_name_of_another_crate_is_another_one() {
+        let table = r#"texts! { NO_ANSWER = "no answer"; }"#;
+        let source = |file: &str, text: &str| (file.to_owned(), text.to_owned());
+        let all = [
+            source(
+                "pleat-images/src/lib.rs",
+                "fn a() { b(strings::NO_ANSWER) }",
+            ),
+            source("pleat-instance/src/lib.rs", "fn a() {}"),
+            source("pleat/src/main.rs", "fn a() {}"),
+        ];
+        let left = |name: &str| unused(table, name, &all).map(|left| left.len());
+        assert_eq!(left("pleat-images"), Ok(0));
+        assert_eq!(left("pleat-instance"), Ok(1));
+        assert_eq!(left("pleat"), Ok(1));
     }
 }
