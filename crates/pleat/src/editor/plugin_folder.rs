@@ -222,6 +222,10 @@ fn is_plugin(path: &Path) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../pleat-plugins/samples/manifest_section.rs"]
+mod manifest_section;
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
@@ -229,6 +233,7 @@ mod tests {
 
     use pleat_plugins::{PluginFile, Quarantine};
 
+    use super::manifest_section::{blob, with_section};
     use super::{Files, changed, installed, read};
 
     struct Folder(PathBuf);
@@ -312,18 +317,29 @@ mod tests {
         }
         let missing = installed(&Files::default(), &settings, &Quarantine::default()).missing;
         assert_eq!(missing, ["a"]);
+        let file = |bytes: Vec<u8>| PluginFile {
+            name: "a.wasm".to_owned(),
+            path: PathBuf::from("a.wasm"),
+            bytes,
+            signature: None,
+        };
+        // Two files of another plugin say that they are not this one.
+        let manifest = r#"{"id": "example.other", "name": "A", "version": "1.0.0", "api": "0.3",
+            "abi": 1, "kind": "wasm", "capabilities": [], "activation": []}"#;
+        let other = file(with_section(b"\0asm\x01\0\0\0".to_vec(), &blob(manifest)));
+        let others = Files {
+            plugins: Arc::new(vec![other.clone(), other]),
+            ..Files::default()
+        };
+        let missing = installed(&others, &settings, &Quarantine::default()).missing;
+        assert_eq!(missing, ["a"]);
         // The file of the plugin may be the one that says nothing.
         let unreadable = Files {
             unreadable: vec!["cannot read a.wasm".to_owned()],
             ..Files::default()
         };
         let refused = Files {
-            plugins: Arc::new(vec![PluginFile {
-                name: "a.wasm".to_owned(),
-                path: PathBuf::from("a.wasm"),
-                bytes: b"no plugin".to_vec(),
-                signature: None,
-            }]),
+            plugins: Arc::new(vec![file(b"no plugin".to_vec())]),
             ..Files::default()
         };
         for files in [unreadable, refused] {

@@ -72,7 +72,8 @@ traced=()
 cp "$here"/../tests/smoke/archive-*.script "$work/steps/"
 # Starts the installation with one script and no other setting than that. A driven
 # run keeps its session, folders and data of plugins only in files that a variable
-# names: with keep=yes, they are the ones that Pleat has without a script.
+# names: with keep=yes, they are the ones that Pleat has without a script. With
+# logged=yes, the log may have problems.
 # Usage: start <case> [file]
 start() {
   local case=$1 status=0 kept=() data
@@ -94,7 +95,7 @@ start() {
     echo "smoke-archive: FAIL ($case): status $status" >&2
     exit 1
   fi
-  if grep -s -E '"level":"(warning|error)"' "$installation"/logs/*.jsonl; then
+  if [[ ${logged:-} != yes ]] && grep -s -E '"level":"(warning|error)"' "$installation"/logs/*.jsonl; then
     echo "smoke-archive: FAIL ($case): the log has a problem" >&2
     exit 1
   fi
@@ -245,6 +246,12 @@ if [[ $program == pleat && ! -w $installation ]]; then
     echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
     exit 1
   fi
+  # Only data/ refuses files: the settings and the logs are kept.
+  unpack "$work/no-data"
+  installation=$work/no-data/$name
+  mkdir "$installation/data"
+  chmod a-w "$installation/data"
+  logged=yes edits no-data $'expect-status Recovery is off\nexpect-status-not Pleat cannot write to its folder'
 else
   echo "smoke: skipped (read-only): this user can write everywhere"
 fi
