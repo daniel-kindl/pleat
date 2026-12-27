@@ -175,7 +175,9 @@ impl PluginHost {
         let plugin = &self.plugins[index];
         let active = plugin.active();
         let may_read = plugin.grants.contains("workspace.read");
-        if may_read && active.is_some_and(|active| active.subscriptions.iter().any(|e| e == CHANGED)) {
+        if may_read
+            && active.is_some_and(|active| active.subscriptions.iter().any(|e| e == CHANGED))
+        {
             self.jobs.notify(index, CHANGED, "{}");
         }
     }
