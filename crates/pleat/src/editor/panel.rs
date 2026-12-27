@@ -144,6 +144,15 @@ impl Panel {
         }
     }
 
+    /// The view of it, which lets its images go when it closes.
+    pub(super) fn open(self, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            cx.on_release(|panel: &mut Self, cx| panel.pictures.release(cx))
+                .detach();
+            self
+        })
+    }
+
     /// Shows this tree, whose images are in `folders`, on a display with
     /// `scale` pixels for a logical one, in a panel of this width.
     fn show(
