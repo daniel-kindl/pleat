@@ -1,0 +1,14 @@
+# The clipboard goes into the input line of a panel (plan increment 13e).
+# The text of the document fits in without its line break.
+
+resize 900 500
+key ctrl-a
+key ctrl-c
+key f5
+wait-for-button start
+key ctrl-v
+expect-button starttext
+expect-unmodified
+key escape
+expect-start text
+close
