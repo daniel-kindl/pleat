@@ -1,7 +1,8 @@
 //! The parts of a Rust source file.
 
+use crate::Style;
 use crate::cursor::Cursor;
-use crate::{Spans, Style};
+use crate::state::{Open, State};
 
 const KEYWORDS: &[&str] = &[
     "Self", "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
@@ -15,68 +16,99 @@ const PRIMITIVES: &[&str] = &[
     "u32", "u64", "u8", "usize",
 ];
 
-/// How an item begins that stands at the edge of the file.
-const ITEMS: &[&str] = &[
-    "fn ", "pub ", "pub(", "impl ", "impl<", "use ", "mod ", "struct ", "enum ", "trait ",
-    "const ", "static ", "type ", "#[", "unsafe ", "async ",
-];
-
-/// An item at the edge of the file is hardly ever in a comment or a string.
-pub fn is_outside(line: &str) -> bool {
-    ITEMS.iter().any(|item| line.starts_with(item))
-}
-
 const fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
 }
 
-pub fn spans(text: &str) -> Spans {
-    let mut cursor = Cursor::new(text);
-    while !cursor.is_at_end() {
-        let start = cursor.at();
-        match (cursor.peek(0), cursor.peek(1)) {
-            (b'/', b'/') => {
-                cursor.skip_line();
-                cursor.note(start, Style::Comment);
-            }
-            (b'/', b'*') => {
-                skip_comment(&mut cursor);
-                cursor.note(start, Style::Comment);
-            }
-            (b'"', _) => {
-                cursor.skip(1);
-                cursor.skip_string(b'"', true, false);
-                cursor.note(start, Style::Literal);
-            }
-            (b'\'', next) => quote(&mut cursor, next),
-            (b'0'..=b'9', _) => {
-                number(&mut cursor);
-                cursor.note(start, Style::Literal);
-            }
-            (byte, _) if is_word(byte) => word(&mut cursor),
-            _ => cursor.skip(1),
-        }
+/// The most `#` around a raw string, as the language has it.
+const MAX_HASHES: usize = 255;
+
+pub fn step(state: &mut State, cursor: &mut Cursor) {
+    let start = cursor.at();
+    match state.open {
+        Open::Comment => comment(state, cursor),
+        Open::LineComment => line_comment(state, cursor),
+        Open::Text => text(state, cursor),
+        Open::LongText => raw_text(state, cursor),
+        _ => return code(state, cursor),
     }
-    cursor.spans()
+    let is_comment = matches!(state.open, Open::Comment | Open::LineComment);
+    cursor.note(start, if is_comment { Style::Comment } else { Style::Literal });
+}
+
+fn code(state: &mut State, cursor: &mut Cursor) {
+    let start = cursor.at();
+    match (cursor.peek(0), cursor.peek(1)) {
+        (b'/', b'/') => {
+            state.open = Open::LineComment;
+            line_comment(state, cursor);
+            cursor.note(start, Style::Comment);
+        }
+        (b'/', b'*') => {
+            state.open = Open::Comment;
+            comment(state, cursor);
+            cursor.note(start, Style::Comment);
+        }
+        (b'"', _) => {
+            cursor.skip(1);
+            text(state, cursor);
+            cursor.note(start, Style::Literal);
+        }
+        (b'\'', next) => quote(cursor, next),
+        (b'0'..=b'9', _) => {
+            number(cursor);
+            cursor.note(start, Style::Literal);
+        }
+        (byte, _) if is_word(byte) => word(state, cursor),
+        _ => cursor.skip(1),
+    }
+}
+
+fn line_comment(state: &mut State, cursor: &mut Cursor) {
+    cursor.skip_line();
+    if cursor.peek(0) == b'\n' {
+        *state = State::default();
+    }
 }
 
 /// A comment, which can have others in it.
-fn skip_comment(cursor: &mut Cursor) {
-    let mut depth = 0_usize;
-    while !cursor.is_at_end() {
+fn comment(state: &mut State, cursor: &mut Cursor) {
+    while !cursor.must_stop(2) {
         match (cursor.peek(0), cursor.peek(1)) {
             (b'/', b'*') => {
                 cursor.skip(2);
-                depth += 1;
+                state.count = state.count.saturating_add(1);
             }
             (b'*', b'/') => {
                 cursor.skip(2);
-                depth -= 1;
-                if depth == 0 {
+                state.count = state.count.saturating_sub(1);
+                if state.count == 0 {
+                    *state = State::default();
                     return;
                 }
             }
             _ => cursor.skip(1),
+        }
+    }
+}
+
+/// A string, from after its first quote.
+fn text(state: &mut State, cursor: &mut Cursor) {
+    let has_ended = cursor.skip_string(b'"', true, false);
+    state.open = if has_ended { Open::Nothing } else { Open::Text };
+}
+
+/// A raw string, from after its first quote.
+fn raw_text(state: &mut State, cursor: &mut Cursor) {
+    let hashes = usize::try_from(state.count).unwrap_or(MAX_HASHES);
+    while !cursor.must_stop(1 + hashes) {
+        let byte = cursor.peek(0);
+        cursor.skip(1);
+        let is_end = || (0..hashes).all(|ahead| cursor.peek(ahead) == b'#');
+        if byte == b'"' && is_end() {
+            cursor.skip(hashes);
+            *state = State::default();
+            return;
         }
     }
 }
@@ -117,13 +149,13 @@ fn number(cursor: &mut Cursor) {
     }
 }
 
-fn word(cursor: &mut Cursor) {
+fn word(state: &mut State, cursor: &mut Cursor) {
     let start = cursor.at();
     let word = cursor.take_while(is_word);
     match (word, cursor.peek(0)) {
         ("b" | "c", b'"') => {
             cursor.skip(1);
-            cursor.skip_string(b'"', true, false);
+            text(state, cursor);
             cursor.note(start, Style::Literal);
         }
         ("b", b'\'') => {
@@ -134,9 +166,11 @@ fn word(cursor: &mut Cursor) {
         ("r" | "br" | "cr", b'"' | b'#') => {
             let hashes = cursor.rest().bytes().take_while(|byte| *byte == b'#');
             let hashes = hashes.count();
-            if cursor.peek(hashes) == b'"' {
+            if cursor.peek(hashes) == b'"' && hashes <= MAX_HASHES {
                 cursor.skip(hashes + 1);
-                cursor.skip_past(&format!("\"{}", "#".repeat(hashes)));
+                state.open = Open::LongText;
+                state.count = u32::try_from(hashes).unwrap_or(0);
+                raw_text(state, cursor);
                 cursor.note(start, Style::Literal);
             } else {
                 // `r#type` is a name.
