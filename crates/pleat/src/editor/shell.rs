@@ -12,7 +12,7 @@ mod restoring;
 mod window_banner;
 mod window_folders;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -71,6 +71,8 @@ pub struct Shell {
     layout: Layout,
     /// Below the documents in the list.
     folders: Vec<Folder>,
+    /// How often it looked whether they are there.
+    looks: Cell<u64>,
     tools: Entity<WindowTools>,
     /// The keyboard is in the document list.
     list_focus: FocusHandle,
@@ -161,6 +163,7 @@ impl Shell {
             tabs: Vec::new(),
             layout: Layout::default(),
             folders: Vec::new(),
+            looks: Cell::new(0),
             tools: cx.new(|cx| WindowTools::new(cx)),
             list_focus: cx.focus_handle(),
             // The first document takes its place.

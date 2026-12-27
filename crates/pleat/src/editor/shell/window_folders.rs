@@ -19,6 +19,8 @@ pub(super) struct Folder {
     pub state: FolderState,
     /// It was not there at the last look.
     is_missing: bool,
+    /// The number of that look.
+    look: u64,
 }
 
 impl Folder {
@@ -26,6 +28,16 @@ impl Folder {
         Self {
             state,
             is_missing: false,
+            look: 0,
+        }
+    }
+
+    /// Takes what a look found. One that began earlier can end later, and says
+    /// nothing new then.
+    const fn take(&mut self, look: u64, is_missing: bool) {
+        if look > self.look {
+            self.look = look;
+            self.is_missing = is_missing;
         }
     }
 }
@@ -132,6 +144,8 @@ impl Shell {
         if paths.is_empty() {
             return;
         }
+        let number = self.looks.get() + 1;
+        self.looks.set(number);
         let look = cx.background_executor().spawn(async move {
             let looked = paths.into_iter().map(|path| {
                 let is_missing = !path.is_dir();
@@ -145,7 +159,7 @@ impl Shell {
                 for (path, is_missing) in looked {
                     let mut folders = shell.folders.iter_mut();
                     if let Some(folder) = folders.find(|f| f.state.path == path) {
-                        folder.is_missing = is_missing;
+                        folder.take(number, is_missing);
                     }
                 }
                 cx.notify();
@@ -239,6 +253,43 @@ impl Label {
             name: name.to_string_lossy().into_owned().into(),
             folder: path.parent().map(Path::to_path_buf),
             edited: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::Folder;
+    use crate::session::FolderState;
+
+    fn folder(path: &str) -> Folder {
+        Folder::new(FolderState {
+            path: path.into(),
+            opened: true,
+        })
+    }
+
+    #[test]
+    fn an_older_look_that_ends_later_says_nothing() {
+        let mut folder = folder("/a");
+        folder.take(2, true);
+        folder.take(1, false);
+        assert!(folder.is_missing);
+        folder.take(3, false);
+        assert!(!folder.is_missing);
+    }
+
+    /// Two spellings that name one place on every system are one folder of the window.
+    #[test]
+    fn a_folder_has_one_line_for_spellings_of_one_place() {
+        for (other, is_same) in [("/a/./b", true), ("/a//b/", true), ("/a/c/../b", false)] {
+            assert_eq!(
+                folder("/a/b").state.path == Path::new(other),
+                is_same,
+                "{other}"
+            );
         }
     }
 }
