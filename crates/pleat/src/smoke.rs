@@ -302,11 +302,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             *run.compositor.borrow_mut() = Some(actual.to_owned());
         }
         Step::Type(text) => type_text(text, window, cx)?,
-        Step::Key(source) => {
-            if !press(source, window, cx)? {
-                return Err("no key binding handled it".to_owned());
-            }
-        }
+        Step::Key(source) => press(source, window, cx)?
+            .then_some(())
+            .ok_or("no key binding handled it")?,
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
         Step::Caret(_)
@@ -360,6 +358,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectWindow(_)
         | Step::WaitForOtherFrame
         | Step::ExpectOtherStart(_)
+        | Step::ExpectOtherTabs(_)
         | Step::WaitForOtherStatus(_)
         | Step::TypeOther(_)
         | Step::KeyOther(_)
@@ -837,6 +836,27 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
     Ok(Flow::Next)
 }
 
+/// Checks the one window besides `window`.
+fn expect_other(step: &Step, window: &Window, cx: &App) -> Result<(), String> {
+    match step {
+        Step::ExpectOtherStart(text) => {
+            if !other_editor(window, cx)?.text_starts_with(text) {
+                return Err("the other window's text starts otherwise".to_owned());
+            }
+        }
+        Step::ExpectOtherTabs(expected) => {
+            let other = other_window(window, cx)?;
+            let shell = other.read(cx).map_err(|error| format!("{error:#}"))?;
+            let tabs = tabs::panes(shell);
+            if tabs != *expected {
+                return Err(format!("the tabs of the other window are {tabs:?}"));
+            }
+        }
+        _ => unreachable!("not a check of another window: {step}"),
+    }
+    Ok(())
+}
+
 /// The steps of later launches and more windows (plan increment 8f).
 fn perform_window_step(
     run: &Run,
@@ -866,11 +886,7 @@ fn perform_window_step(
                 return Ok(Flow::Again);
             }
         }
-        Step::ExpectOtherStart(text) => {
-            if !other_editor(window, cx)?.text_starts_with(text) {
-                return Err("the other window's text starts otherwise".to_owned());
-            }
-        }
+        Step::ExpectOtherStart(_) | Step::ExpectOtherTabs(_) => expect_other(step, window, cx)?,
         Step::WaitForOtherStatus(text) => {
             if !other_editor(window, cx)?.status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);

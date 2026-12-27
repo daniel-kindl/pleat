@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyWindowHandle, App, Context, Entity, EntityId, Global, WeakEntity, Window};
+use gpui::{
+    AnyWindowHandle, App, Context, Entity, EntityId, Global, WeakEntity, Window, WindowHandle,
+};
 use pleat_files::external::canonical;
 
 use super::{Editor, Shell};
@@ -16,6 +18,33 @@ use crate::strings;
 struct Open(Vec<(AnyWindowHandle, WeakEntity<Editor>)>);
 
 impl Global for Open {}
+
+/// The windows that the user works in, the one used last at the end. A Compare
+/// window is none of them.
+#[derive(Default)]
+struct Used(Vec<AnyWindowHandle>);
+
+impl Global for Used {}
+
+/// Notes that the user turned to `window`, or that it opened.
+pub(super) fn note_use(window: AnyWindowHandle, cx: &mut App) {
+    let open = cx.windows();
+    let used = &mut cx.default_global::<Used>().0;
+    // A window that is new or in use may not be listed.
+    used.retain(|other| *other != window && open.contains(other));
+    used.push(window);
+}
+
+/// The window that the user used last, of those that are open. One that shows
+/// only a file as it is on disk does not count: a document that the user opened
+/// in a Compare window can be closed again.
+pub fn last_used(cx: &App) -> Option<WindowHandle<Shell>> {
+    let documents = documents(cx).into_iter();
+    let documents = documents.filter(|(_, editor)| !editor.read(cx).comparison);
+    let windows: Vec<_> = documents.map(|(window, _)| window).collect();
+    let mut used = cx.try_global::<Used>()?.0.iter().rev();
+    used.find(|window| windows.contains(window))?.downcast()
+}
 
 /// Notes a new document of `window`.
 pub(super) fn register(editor: &Entity<Editor>, window: &Window, cx: &mut App) {
@@ -67,7 +96,9 @@ pub fn show_in(window: AnyWindowHandle, document: EntityId, cx: &mut App) -> boo
     let shown = window.update(cx, |root, window, cx| {
         window.activate_window();
         let shell = root.downcast::<Shell>().ok()?;
-        Some(shell.update(cx, |shell, cx| shell.show_document(document, window, cx)))
+        let shown = shell.update(cx, |shell, cx| shell.show_document(document, window, cx));
+        note_use(window.window_handle(), cx);
+        Some(shown)
     });
     shown.is_ok_and(|shown| shown == Some(true))
 }

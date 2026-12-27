@@ -5,8 +5,9 @@
 # checks that no file was written and writes one.
 
 type mine 
-signal ready
+key ctrl-shift-n
 wait-for-windows 2
+signal ready
 wait-for-status is open in another window
 expect-modified
 expect-start mine 

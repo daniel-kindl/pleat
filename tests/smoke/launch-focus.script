@@ -1,0 +1,14 @@
+# The file of a later launch opens in the window that the user turned to, not in
+# the newest one (plan increment 12i1, R-047, AC-047). At the signal,
+# scripts/smoke.sh gives the first window the focus and launches pleat again.
+
+compositor X11
+key ctrl-shift-n
+wait-for-windows 2
+wait-for-other-frame
+signal ready
+wait-for-start other
+expect-tabs launch-focus.txt | [second-launch-other.txt]
+expect-other-tabs [untitled]
+expect-windows 2
+close

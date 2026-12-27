@@ -614,7 +614,7 @@ Depends on: 12d, 12e, `DESIGN.md`
 - **12f3: the document list.** Tests first: Ctrl+B shows and hides the list on the left; it names all documents of the window, with their dots; a press on a line shows that document; arrow keys and Enter work in it. Tabs that do not fit go behind a button with their number, which opens the list. Two documents with one name show their folders, in the tabs too. The list is closed in a new window; that it stays open after a restart comes with 12i.
 - **12f4: the status line.** The path is on the left; the caret, the encoding and the line ending on the right, in the sizes of `DESIGN.md`. The language comes there with the highlighters (12k), which bring the first one. Its notices stay on the left until the banners of 12h.
 
-Not in 12f: moving a tab, also to another window; tabs that come back after a restart (12i). A later launch opens its file in a window of its own, as today (R-047 allows both); whether it should be a tab is a question to the owner.
+Not in 12f: moving a tab, also to another window; tabs that come back after a restart (12i). A later launch opens its file in a window of its own until 12i1.
 Verification: smoke cases on X11, Wayland and Windows; tests of the order of the tabs without a window; screenshots of both themes.
 Needs OK: none.
 
@@ -644,6 +644,49 @@ What is wrong with the configuration, a theme, the shortcuts or the files of the
 Not in 12h: a list of all problems, a history of messages, "Save all".
 Verification: smoke cases on X11, Wayland and Windows; tests of the order of the questions without a window; screenshots of both themes.
 Needs OK: none.
+
+#### 12i. The session comes back (AC-029, R-029)
+Depends on: 12g
+
+The owner approved the stored format on 2026-12-27, and that a launch with a file restores the session too. A file of a launch gets a tab in the window used last.
+
+The file: `data/session.toml`, next to `quarantine.toml`. It is written with a delay after a change and when Pleat quits, first to another file that then takes its place.
+
+```toml
+version = 1
+
+[[windows]]
+bounds = [100, 80, 1200, 800] # logical pixels: x, y, width, height
+state = "normal" # or "maximized", "fullscreen"
+list = true # the document list is open
+focus = 0 # the pane with the focus
+
+[[windows.panes]]
+width = 0.5 # the part of the window
+shown = 1
+
+[[windows.panes.tabs]]
+path = "/home/user/a.txt"
+caret = 120 # bytes in the text
+anchor = 120
+line = 14 # the first line that shows
+```
+
+- The file has no text of a document. Unsaved edits stay in `data/recovery`, whose offer appears in the tab of its file.
+- A document that was never saved does not come back, unless recovery has it.
+- A path on Linux that is not UTF-8 gets `path_bytes`, in hexadecimal digits, in place of `path`.
+- Pleat ignores a file with another `version`, keeps it as `session.toml.old` and says so in the log. An unknown key is ignored.
+- A caret after the end of a file that has changed goes to its end.
+- The windows stand in the order of their use, the one used last at the end.
+- A launch with a file restores the session and opens the file as a tab of the window used last.
+
+- **12i1: a later launch opens a tab.** Tests first, as smoke cases: the file of a later launch gets a tab in the window used last, or in place of its untouched untitled document; one that is open is shown where it is; the new command "New window" (`Ctrl+Shift+N`) opens an empty window, since a launch no longer does.
+- **12i2: the session is saved and comes back.** Tests first: the round trip of the format, a broken file and another version, without a window. As smoke cases: windows, tabs, panes, caret, first line and the open list come back, also after a crash; `--safe-mode` restores nothing and keeps the file.
+- **12i3: only shown documents load.** Tests first, as smoke cases: 100 tabs of 1 MB read only the shown files, and a shown tab reads its own; a deleted file has a placeholder, which no save writes over; edits of a crash are offered in the tab of their file.
+
+Not in 12i: the undo history; what an untitled document holds, unless recovery has it.
+Verification: smoke cases on X11, Wayland and Windows.
+Needs OK: none open.
 
 #### 12j. The worker pool (AC-036, R-036, the rest of R-019)
 Depends on: 12c

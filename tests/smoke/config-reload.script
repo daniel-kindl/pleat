@@ -33,7 +33,7 @@ expect-status-not Restart
 write-file last
 wait-for-status it changed on disk
 expect-start last
-signal another window
+key ctrl-shift-n
 wait-for-windows 2
 signal cap
 wait 1000

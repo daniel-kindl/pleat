@@ -123,6 +123,8 @@
 //!   line.
 //! - `expect-other-start <text>`: the text of the one other window starts
 //!   with `text`.
+//! - `expect-other-tabs <tabs>`: the tabs of the one other window, as
+//!   `expect-tabs` writes them.
 //! - `wait-for-other-status <text>`: waits until the status line of the one
 //!   other window contains `text`.
 //! - `type-other <text>`: types `text` in the one other window, as `type`.
@@ -218,6 +220,7 @@ pub enum Step {
     ExpectNoPanel,
     WaitForOtherFrame,
     ExpectOtherStart(String),
+    ExpectOtherTabs(String),
     WaitForOtherStatus(String),
     TypeOther(String),
     KeyOther(String),
@@ -305,6 +308,7 @@ impl fmt::Display for Step {
             Self::ExpectNoPanel => write!(formatter, "expect-no-panel"),
             Self::WaitForOtherFrame => write!(formatter, "wait-for-other-frame"),
             Self::ExpectOtherStart(text) => write!(formatter, "expect-other-start {text}"),
+            Self::ExpectOtherTabs(tabs) => write!(formatter, "expect-other-tabs {tabs}"),
             Self::WaitForOtherStatus(text) => write!(formatter, "wait-for-other-status {text}"),
             Self::TypeOther(text) => write!(formatter, "type-other {text}"),
             Self::KeyOther(source) => write!(formatter, "key-other {source}"),
@@ -484,6 +488,7 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "expect-view" => Step::ExpectView,
         "wait-for-view" => Step::WaitForView,
         "expect-other-start" => Step::ExpectOtherStart,
+        "expect-other-tabs" => Step::ExpectOtherTabs,
         "wait-for-other-status" => Step::WaitForOtherStatus,
         "type-other" => Step::TypeOther,
         "key-other" => Step::KeyOther,
@@ -560,7 +565,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -627,6 +632,7 @@ mod tests {
                 Step::ExpectNoView,
                 Step::WaitForOtherFrame,
                 Step::ExpectOtherStart("on disk".to_owned()),
+                Step::ExpectOtherTabs("[a] | b".to_owned()),
                 Step::WaitForOtherStatus("Read-only".to_owned()),
                 Step::TypeOther("X y".to_owned()),
                 Step::KeyOther("ctrl-w".to_owned()),

@@ -66,7 +66,7 @@ pub use panel::PaintedText;
 pub use recovery::{Recovery, end_at_quit};
 pub use safe_mode::Plugins;
 pub use shell::{NAME_LEAST, Shell};
-pub use windows::{document_showing, show_in};
+pub use windows::{document_showing, last_used, show_in};
 
 actions!(
     editor,
@@ -108,6 +108,7 @@ actions!(
         Overwrite,
         CompareWithDisk,
         Open,
+        NewWindow,
         Copy,
         Cut,
         Paste,

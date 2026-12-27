@@ -11,6 +11,7 @@ pub mod command {
         CUT = "Cut";
         PASTE = "Paste";
         OPEN = "Open file…";
+        NEW_WINDOW = "New window";
         SAVE = "Save";
         SAVE_AS = "Save as…";
         SAVE_AS_UTF_8 = "Save as UTF-8";

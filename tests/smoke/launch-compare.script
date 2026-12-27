@@ -1,0 +1,26 @@
+# A Compare window with a document that is closed again is no window for the file
+# of a later launch (plan increment 12i1, R-047). scripts/smoke.sh launches pleat
+# again at the signal.
+
+type mine 
+write-file theirs
+wait-for-banner changed on disk
+key alt-c
+wait-for-windows 2
+wait-for-other-frame
+expect-window launch-compare.txt on disk - pleat
+key-other ctrl-shift-p
+type-other metrics of the
+key-other enter
+expect-other-tabs launch-compare.txt on disk | [untitled]
+key-other ctrl-w
+expect-other-tabs [launch-compare.txt on disk]
+signal ready
+wait-for-start other
+expect-tabs launch-compare.txt * | [second-launch-other.txt]
+expect-other-tabs [launch-compare.txt on disk]
+expect-windows 2
+key ctrl-shift-tab
+key alt-o
+expect-status Saved
+close

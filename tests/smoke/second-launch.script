@@ -1,27 +1,44 @@
-# Later launches of the same installation (plan increment 8f, R-047,
+# Later launches of the same installation (plan increments 8f and 12i1, R-047,
 # AC-047). At each signal, scripts/smoke.sh launches pleat again: first with
 # this file by another spelling, with a folder, which cannot be opened, and
-# with another file; then without a file, with the other file again and with
-# one that does not exist.
+# with another file; then with one that does not exist; then with the other file
+# again, without a file and with a third file.
 
 type mine 
 signal ready
-wait-for-windows 2
-expect-window second-launch.txt - pleat
-expect-window second-launch-other.txt - pleat
+# A file of a launch gets a tab in the window used last.
+wait-for-start other
+expect-tabs second-launch.txt * | [second-launch-other.txt]
+expect-windows 1
+key ctrl-shift-tab
 expect-modified
 expect-start mine base
+# A new window is the one used last, until the other file is shown again.
+key ctrl-shift-n
+wait-for-windows 2
+expect-window untitled - pleat
 signal opened
-wait-for-windows 3
+wait-for-other-status Opened
 expect-window second-launch-new.txt - pleat
-# A file has one window, also from the Open and Save As dialogs.
-open second-launch-other.txt
-expect-status second-launch-other.txt is open in another window
+# In place of the untouched untitled document.
+expect-other-tabs [second-launch-new.txt]
+signal new
+wait-for-start third
+expect-tabs second-launch.txt * | second-launch-other.txt | [second-launch-third.txt]
+expect-other-tabs [second-launch-new.txt]
+expect-windows 2
+key ctrl-shift-tab
+expect-start other
+key ctrl-shift-tab
 expect-start mine base
-save-as second-launch-other.txt
+# A file has one tab, also from the Open and Save As dialogs.
+open second-launch-new.txt
+expect-status second-launch-new.txt is open in another window
+expect-start mine base
+save-as second-launch-new.txt
 expect-status Not saved
-expect-status second-launch-other.txt is open in another window
-expect-windows 3
+expect-status second-launch-new.txt is open in another window
+expect-windows 2
 expect-modified
 key ctrl-s
 expect-status Saved

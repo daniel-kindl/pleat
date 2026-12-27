@@ -13,11 +13,11 @@ key ctrl-z
 expect-start abc
 run example.upper.run
 expect-start ABC
-signal another window
+key ctrl-shift-n
 wait-for-windows 2
 # The plugin starts with the window: a warning that it does not, or one about the
 # new file, would come before this.
-wait-for-other-status UTF-8  ·  LF  ·  Restart Pleat to use the new files in `plugins`: uppercase.
+wait-for-other-status UTF-8  ·  Restart Pleat to use the new files in `plugins`: uppercase.
 signal back
 wait 1000
 expect-status-not Restart

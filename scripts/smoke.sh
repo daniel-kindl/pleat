@@ -659,11 +659,12 @@ config=$'[files]\nautosave = true\n' run_case autosave-deleted "$work/autosave-d
 cp "$fixtures/shift_jis-lf.txt" "$work/autosave-unrepresentable.txt"
 config=$'[files]\nautosave = true\n' run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
 # One process per installation (plan increment 8f, R-047, AC-047): later
-# launches open their files in the running one and end. A file has one
-# window, whatever its spelling, and keeps its edits.
+# launches open their files in the window used last of the running one and end.
+# A file has one tab, whatever its spelling, and keeps its edits.
 printf 'base\n' >"$work/second-launch.txt"
 printf 'mine base\n' >"$work/second-launch-expected.txt"
 printf 'other\n' >"$work/second-launch-other.txt"
+printf 'third\n' >"$work/second-launch-third.txt"
 second_launches() {
   local spelling
   case $compositor in
@@ -685,15 +686,39 @@ second_launches() {
   fi
   launch_again 0 "$work/second-launch-other.txt"
   wait_for_signal "$1" opened
-  launch_again 0
-  launch_again 0 "$work/second-launch-other.txt"
   launch_again 0 "$work/second-launch-new.txt"
+  wait_for_signal "$1" new
+  launch_again 0 "$work/second-launch-other.txt"
+  launch_again 0
+  launch_again 0 "$work/second-launch-third.txt"
 }
 launches=second_launches run_case second-launch "$work/second-launch.txt" "$work/second-launch-expected.txt" "$here/../tests/smoke/second-launch.script"
 if [[ $(cat "$work/second-launch-other.txt") != other || -e $work/second-launch-new.txt ]]; then
   echo "smoke: FAIL (second-launch): a file changed that was not saved" >&2
   exit 1
 fi
+
+# The window that the user turns to is the one used last. X11 only: there the
+# suite can give a window the focus, as a window manager does.
+if [[ $compositor == X11 ]]; then
+  printf 'first\n' >"$work/launch-focus.txt"
+  cp "$work/launch-focus.txt" "$work/launch-focus-expected.txt"
+  focus_first() {
+    wait_for_signal "$1" ready
+    xdotool search --name '^launch-focus\.txt - pleat$' windowfocus --sync
+    launch_again 0 "$work/second-launch-other.txt"
+  }
+  launches=focus_first run_case launch-focus "$work/launch-focus.txt" "$work/launch-focus-expected.txt" "$here/../tests/smoke/launch-focus.script"
+fi
+
+# Nor is a Compare window the one used last after a document in it closed.
+printf 'base\n' >"$work/launch-compare.txt"
+printf 'mine base\n' >"$work/launch-compare-expected.txt"
+launch_beside() {
+  wait_for_signal "$1" ready
+  launch_again 0 "$work/second-launch-other.txt"
+}
+launches=launch_beside run_case launch-compare "$work/launch-compare.txt" "$work/launch-compare-expected.txt" "$here/../tests/smoke/launch-compare.script"
 
 # Edits of a crash are not recovered into a second buffer of a file that
 # another window has open.
@@ -775,12 +800,9 @@ change_settings() {
   rm "$settings"
   wait_for_signal "$1" good
   save_settings ''
-  wait_for_signal "$1" 'another window'
-  launch_again 0 "$work/config-reload-other.txt"
   wait_for_signal "$1" cap
   save_settings 'recovery.cap = 1'
 }
-printf 'other\n' >"$work/config-reload-other.txt"
 config=$'[files]\nautosave = true\nautosave_delay = 3600' table=no launches=change_settings run_case config-reload "$work/config-reload.txt" "$work/config-reload-expected.txt" "$here/../tests/smoke/config-reload.script"
 awk 'BEGIN { for (i = 0; i < 300000; i++) printf "words\n" }' >"$work/config-undo-reload.txt"
 printf 'Y' >"$work/config-undo-reload-expected.txt"
@@ -1078,15 +1100,12 @@ config=$'[ui]\ntheme = "example.pictures.dusk"\n' mode=eager launches=change_plu
 rm -r "$work/themes"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
-printf 'other\n' >"$work/plugin-replaced-other.txt"
 # Windows lets nobody write to a loaded library, but it can get another name.
 replace_plugin() {
   local file=$work/plugins-plugin-replaced/$native
   wait_for_signal "$1" replaced
   mv "$file" "$file.old"
   cp "$(dirname "$binary")/uppercase.wasm" "$file"
-  wait_for_signal "$1" 'another window'
-  launch_again 0 "$work/plugin-replaced-other.txt"
   wait_for_signal "$1" back
   rm "$file"
   mv "$file.old" "$file"
