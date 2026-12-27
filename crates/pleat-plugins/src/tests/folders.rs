@@ -264,7 +264,8 @@ fn a_plugin_reads_parts_of_a_file() {
         (0, 3, "012"),
         (199_998, 10, "89"),
         (200_000, 10, ""),
-        (i64::MAX, 10, ""),
+        // The largest number of JSON.
+        (9_007_199_254_740_991_i64, 10, ""),
         (5, 0, ""),
     ] {
         let more = format!(r#""offset":{offset},"length":{length}"#);
@@ -297,7 +298,8 @@ fn a_plugin_reads_parts_of_a_file() {
 fn a_call_of_the_user_selects_a_range() {
     let window = Window::new(Vec::new());
     let buffer = Buffer::from_text("a\u{e9}b");
-    let revision = buffer.revision();
+    // The first revision of the ABI is 1.
+    let revision = buffer.revision() + 1;
     let with_document = || {
         let document = crate::call::Document::new(9, &buffer);
         let transaction = crate::call::Transaction::on(document);
