@@ -9,7 +9,7 @@ wait-for-panel In: folders of the window
 type needle
 expect-button needle
 key enter
-wait-for-panel 3 results in 2 files | folder/a.txt | 1:5 | hay needle | 2:1 | needles | folder/b/c.txt | 1:3 | é needle
+wait-for-panel 3 results in 2 files | a.txt | 1:5 | hay needle | 2:1 | needles | b/c.txt | 1:3 | é needle
 # The options come before the results.
 key down
 expect-button In: folders of the window
