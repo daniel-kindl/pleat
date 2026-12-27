@@ -51,12 +51,18 @@ fi
 
 # The notices name what is in the program, in a plugin and in the standard library
 # of Rust (AC-043).
-for package in 'gpui ' 'wasmi ' 'pulldown-cmark ' 'regex-automata ' 'hashbrown-.*standard library'; do
+for package in 'gpui ' 'wasmi ' 'pulldown-cmark ' 'regex-automata ' 'hashbrown-.*standard library' \
+  'addr2line (in the Rust standard library'; do
   if ! grep -q "^$package" "$installation/THIRD-PARTY-NOTICES.txt"; then
     echo "smoke-archive: FAIL: the notices do not name $package" >&2
     exit 1
   fi
 done
+# It builds others and is not in the archive.
+if grep -q '^cc [0-9]' "$installation/THIRD-PARTY-NOTICES.txt"; then
+  echo "smoke-archive: FAIL: the notices name a crate that only builds others" >&2
+  exit 1
+fi
 
 # Starts the installation with one script and no other setting than that. A driven
 # run keeps its session, folders and data of plugins only in files that a variable
