@@ -36,14 +36,6 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
 /// What is in no comment and no string.
 #[inline(never)]
 fn outside(state: &mut State, cursor: &mut Cursor) {
-    cursor.pass_all(&BLANK);
-    if PLAIN.has(cursor.peek(0)) {
-        cursor.pass_all(&PLAIN);
-        state.in_line = true;
-    }
-    if !cursor.has_room() {
-        return;
-    }
     let byte = cursor.peek(0);
     if BARE.has(byte) || byte == b'+' {
         state.in_line = true;
@@ -51,6 +43,11 @@ fn outside(state: &mut State, cursor: &mut Cursor) {
     } else if byte == b'"' || byte == b'\'' {
         state.in_line = true;
         string(state, cursor, byte);
+    } else if BLANK.has(byte) {
+        cursor.pass_all(&BLANK);
+    } else if PLAIN.has(byte) {
+        state.in_line = true;
+        cursor.pass_all(&PLAIN);
     } else {
         mark(state, cursor, byte);
     }
@@ -80,7 +77,7 @@ fn mark(state: &mut State, cursor: &mut Cursor, byte: u8) {
             cursor.pass(1);
             state.depth = state.depth.saturating_sub(1);
         }
-        // A blank after something plain.
+        // The end.
         _ => return,
     }
     state.in_line = true;
