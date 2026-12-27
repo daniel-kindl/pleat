@@ -169,7 +169,7 @@ impl Marks {
         let length = rest.find('\n').unwrap_or(rest.len());
         let mut starts = BTreeMap::<_, Vec<_>>::new();
         let mut marks = 0;
-        for (index, byte) in rest.bytes().take(length).chain([b'\n']).enumerate() {
+        for (index, byte) in rest.bytes().take(length).chain(*b"\n").enumerate() {
             if byte == b'`' {
                 marks += 1;
             } else if marks > 0 {

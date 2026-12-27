@@ -8,7 +8,7 @@ use crate::section::{Target, manifest_json};
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Quarantine, Settings, Status,
+    Policy, Problem, Quarantine, Settings, Status, Trigger,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -346,24 +346,25 @@ fn the_bundled_highlighter_has_enough_fuel() {
     let mut host = host_with(file, Limits::default());
     // Many short parts, and lines that never end.
     let backticks: String = (1..80).map(|count| "`".repeat(count) + " ").collect();
-    for (language, piece) in [
-        ("rust", "a.b(1,'c',\"d\")/**/;\n"),
-        ("rust", "1'"),
-        ("rust", "/*"),
-        ("rust", "br#\""),
-        ("markdown", "- `a` [b](c) <d>\n"),
-        ("markdown", "[a](b)<"),
-        ("markdown", &backticks),
-        ("markdown", "`<!---->"),
-        ("markdown", "> "),
-        ("toml", "a.b = [1.5, \"c\", 'd'] # e\n"),
-        ("toml", "1.5, "),
-        ("toml", "1.1=''"),
-        ("toml", "a\""),
-        ("json", "{\"a\": [1, true, \"b\"]},\n"),
-        ("json", "[1,"),
+    for (extension, language, piece) in [
+        ("rs", "rust", "a.b(1,'c',\"d\")/**/;\n"),
+        ("rs", "rust", "1'"),
+        ("rs", "rust", "/*"),
+        ("rs", "rust", "br#\""),
+        ("md", "markdown", "- `a` [b](c) <d>\n"),
+        ("md", "markdown", "[a](b)<"),
+        ("md", "markdown", &backticks),
+        ("md", "markdown", "`<!---->"),
+        ("md", "markdown", "> "),
+        ("toml", "toml", "a.b = [1.5, \"c\", 'd'] # e\n"),
+        ("toml", "toml", "1.5, "),
+        ("toml", "toml", "1.1=''"),
+        ("toml", "toml", "a\""),
+        ("json", "json", "{\"a\": [1, true, \"b\"]},\n"),
+        ("json", "json", "[1,"),
     ] {
         let mut buffer = Buffer::from_text(&piece.repeat(500_000 / piece.len()));
+        host.trigger(Trigger::Extension(extension), &mut buffer);
         // All that a call can have to color, and as much without colors.
         for (part, again) in [(8_192..73_728, false), (300_000..365_536, true)] {
             let id = "pleat.syntax-highlight.colors";
