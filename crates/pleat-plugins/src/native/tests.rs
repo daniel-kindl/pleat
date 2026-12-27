@@ -160,22 +160,17 @@ fn written(name: &str, bytes: Vec<u8>) -> PluginFile {
 
 /// A host with one lazy plugin that is trusted as native code.
 fn host(file: PluginFile) -> PluginHost {
-    // Enough for the long case of the WASM sample.
-    let limits = Limits {
-        fuel: 1_000_000_000,
-        ..Limits::default()
-    };
-    host_with(file, limits)
-}
-
-fn host_with(file: PluginFile, limits: Limits) -> PluginHost {
     let digest = Some(Digest::of(&file.bytes));
     PluginHost::new(vec![file], &Policy::Digest, &Quarantine::default(), |_| {
         Settings {
             mode: Mode::Lazy,
             digest,
             native_trusted: true,
-            limits,
+            // Enough for the long case of the WASM sample.
+            limits: Limits {
+                fuel: 1_000_000_000,
+                ..Limits::default()
+            },
             grants: sample_grants(),
         }
     })
@@ -342,8 +337,15 @@ fn the_bundled_highlighter_has_enough_fuel() {
     let plugin = ("../../plugins/syntax-highlight", "pleat_syntax_highlight");
     cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
-    let file = written("syntax-highlight-run", bytes);
-    let mut host = host_with(file, Limits::default());
+    let mut host = host(written("syntax-highlight-run", bytes));
+    // Some to spare: the next release of the compiler can need more.
+    let most = Limits::default().fuel / 5 * 4;
+    let fuel = |host: &PluginHost| {
+        host.metrics()
+            .filter_map(|(_, used)| used.fuel)
+            .sum::<u64>()
+    };
+    let mut over = Vec::new();
     // Many short parts, and lines that never end.
     let backticks: String = (1..80).map(|count| "`".repeat(count) + " ").collect();
     for (extension, language, piece) in [
@@ -368,13 +370,19 @@ fn the_bundled_highlighter_has_enough_fuel() {
         // All that a call can have to color, and as much without colors.
         for (part, again) in [(8_192..73_728, false), (300_000..365_536, true)] {
             let id = "pleat.syntax-highlight.colors";
+            let before = fuel(&host);
             let found = host.highlight(id, language, part, &mut buffer);
             let found = found.unwrap_or_else(|error| panic!("{language} {piece:?}: {error}"));
+            let used = fuel(&host) - before;
+            if used > most {
+                over.push((language, piece, again, used));
+            }
             assert_eq!(found.again, again, "{language} {piece:?}");
             assert_eq!(found.spans.is_empty(), again, "{language} {piece:?}");
             assert!(!found.marks.is_empty(), "{language} {piece:?}");
         }
     }
+    assert!(over.is_empty(), "over {most}: {over:#?}");
 }
 
 /// The template in Rust, in a folder of its own as its user has it, but with
