@@ -711,6 +711,7 @@ mod tests {
             let place = Place::new("race");
             place.add_folder("out");
             place.add("out/file", "secret");
+            place.add("out/foreign", "secret");
             place.add_folder("in/real");
             place.add("in/real/file", "own");
             link(&place, "out", "in/link");
@@ -727,7 +728,7 @@ mod tests {
                         }
                     }
                 });
-                let mut own = 0;
+                let (mut own, mut listed) = (0, 0);
                 for _ in 0..20_000 {
                     match read(&folder, "now/file") {
                         Ok(text) => {
@@ -738,10 +739,17 @@ mod tests {
                         Err(problem) => panic!("{problem:?}"),
                     }
                     let found = folder.list(&path("now"), None, 9, || false);
-                    assert!(found.is_ok() || !matches!(found, Err(Problem::Stopped)));
+                    match found {
+                        Ok(_) => {
+                            listed += 1;
+                            assert_eq!(names(found), ["file"]);
+                        }
+                        Err(Problem::Link | Problem::System(_)) => {}
+                        Err(problem) => panic!("{problem:?}"),
+                    }
                 }
                 ends.store(true, Ordering::Relaxed);
-                assert!(own > 0);
+                assert!(own > 0 && listed > 0);
             });
         }
 
@@ -765,6 +773,37 @@ mod tests {
                 read(&folder, "pipe/a").map(drop),
             ] {
                 assert!(matches!(result, Err(Problem::WrongKind)), "{result:?}");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    mod on_windows {
+        use super::*;
+
+        /// A junction needs no right that a link of Windows needs.
+        #[test]
+        fn no_junction_is_followed() {
+            let place = Place::new("junction");
+            place.add_folder("out/folder");
+            place.add("out/secret", "secret");
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .args([place.0.join("in\\folder"), place.0.join("out")])
+                .output();
+            assert!(made.is_ok_and(|made| made.status.success()));
+            assert!(place.0.join("in\\folder\\secret").exists());
+            let folder = place.open();
+            let entries = list(&folder, "").map(|listing| listing.entries);
+            let entries = entries.unwrap_or_else(|problem| panic!("{problem:?}"));
+            let kinds: Vec<_> = entries.iter().map(|entry| entry.kind).collect();
+            assert_eq!(kinds, [EntryKind::Link]);
+            for result in [
+                list(&folder, "folder").map(drop),
+                list(&folder, "folder/folder").map(drop),
+                read(&folder, "folder/secret").map(drop),
+            ] {
+                assert!(matches!(result, Err(Problem::Link)), "{result:?}");
             }
         }
     }
