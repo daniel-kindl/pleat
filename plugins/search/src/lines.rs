@@ -6,13 +6,10 @@
 
 use memchr::{memchr2, memrchr};
 
-use crate::matcher::Matcher;
+use crate::matcher::{Costs, Matcher};
 
 /// The most bytes of a line that is searched (`docs/plan.md`, increment 13).
 pub const MOST_LINE: usize = 16_000_000;
-
-/// The most bytes of a line that the slow engine searches: one call has to do it.
-pub const MOST_SLOW_LINE: usize = 65_536;
 
 /// The byte order mark, which is no part of the text.
 const MARK: &[u8] = b"\xef\xbb\xbf";
@@ -57,8 +54,6 @@ pub struct Lines {
     pub too_long: Vec<usize>,
     /// Those that were too long for this expression alone.
     pub too_slow: Vec<usize>,
-    /// The bytes that the slow engine has searched.
-    pub slow: usize,
 }
 
 /// Where the search of the whole lines is.
@@ -131,10 +126,14 @@ impl Lines {
 
     /// Finds the matches in the whole lines, at most about `most` of them. Returns
     /// whether that were all. `hit` says whether it takes more.
+    ///
+    /// It also stops before a line that costs more than what is left. A line that
+    /// costs more than `most_costs` is left out.
     pub fn search(
         &mut self,
-        matcher: &Matcher,
+        matcher: &mut Matcher,
         mut most: usize,
+        most_costs: usize,
         mut hit: impl FnMut(Hit) -> bool,
     ) -> bool {
         let number = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
@@ -143,23 +142,25 @@ impl Lines {
             let at = &mut self.at;
             let start = at.start;
             let (end, next) = *at.ends.get_or_insert_with(|| line_end(text, start));
-            let find = || matcher.candidate(text, start);
             if end - start > MOST_LINE {
                 self.too_long.push(self.line + 1);
                 at.candidate = None;
-            } else if matcher.is_slow_in(&text[start..end]) && end - start > MOST_SLOW_LINE {
-                self.too_slow.push(self.line + 1);
-                at.candidate = None;
             } else if at
                 .candidate
-                .get_or_insert_with(find)
+                .get_or_insert_with(|| matcher.candidate(text, start))
                 .is_some_and(|at| at < next)
             {
                 let content = &text[start..end];
-                if at.from == 0 && matcher.is_slow_in(content) {
-                    self.slow += content.len();
-                }
-                while let Some((from, to)) = matcher.next(content, at.from) {
+                loop {
+                    let (from, to) = match matcher.next(content, at.from) {
+                        Ok(Some(found)) => found,
+                        Ok(None) => break,
+                        Err(Costs(costs)) if costs > most_costs => {
+                            self.too_slow.push(self.line + 1);
+                            break;
+                        }
+                        Err(_) => return false,
+                    };
                     if most == 0 {
                         return false;
                     }
@@ -234,7 +235,7 @@ fn units(text: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hit, Lines, MOST_LINE, MOST_SLOW_LINE, NoText};
+    use super::{Hit, Lines, MOST_LINE, NoText};
     use crate::matcher::{Matcher, Query};
 
     fn matcher(text: &str) -> Matcher {
@@ -248,7 +249,7 @@ mod tests {
 
     /// What is found in parts of this size.
     fn found(expression: &str, text: &[u8], size: usize) -> Vec<Hit> {
-        let matcher = matcher(expression);
+        let mut matcher = matcher(expression);
         let mut lines = Lines::default();
         let mut hits = Vec::new();
         let mut left = text.len();
@@ -256,7 +257,7 @@ mod tests {
             left -= part.len();
             assert_eq!(lines.feed(part, left), Ok(()));
             // One match at a time.
-            while !lines.search(&matcher, 1, |hit| {
+            while !lines.search(&mut matcher, 1, usize::MAX, |hit| {
                 hits.push(hit);
                 true
             }) {}
@@ -313,7 +314,7 @@ mod tests {
 
     #[test]
     fn what_is_no_text_says_so() {
-        let matcher = matcher("a");
+        let mut matcher = matcher("a");
         for (parts, expected) in [
             ([&b"a\xc3"[..], &b"\xa9"[..]], Ok(())),
             ([&b"a\xc3"[..], &b"a"[..]], Err(NoText)),
@@ -321,30 +322,71 @@ mod tests {
         ] {
             let mut lines = Lines::default();
             assert_eq!(lines.feed(parts[0], parts[1].len()), Ok(()));
-            assert!(lines.search(&matcher, 9, |_| true));
+            assert!(lines.search(&mut matcher, 9, usize::MAX, |_| true));
             assert_eq!(lines.feed(parts[1], 0), expected);
         }
     }
 
+    /// What costs too much waits until there is room, or is named if there never is.
+    /// All that the fast engine can do goes on.
     #[test]
-    fn a_line_that_is_too_slow_is_named_and_the_others_are_searched() {
+    fn a_line_that_costs_too_much_is_named_and_the_others_are_searched() {
         let end = "\u{e9} b\n";
-        let fits = "a".repeat(MOST_SLOW_LINE - end.len() + 1) + end;
-        let ascii = "a".repeat(MOST_SLOW_LINE) + " b\n";
-        let text = format!("{fits}a{fits}{ascii}\u{e9} b\n");
-        let search = |expression| {
+        let large = "a".repeat(1_000) + end;
+        let text = format!("{large}{end}{}{end}", large.replace('\u{e9}', ""));
+        let mut matcher = matcher(r"\bb");
+        let mut search = |left, most_costs| {
             let mut lines = Lines::default();
             assert_eq!(lines.feed(text.as_bytes(), 0), Ok(()));
             let mut found = Vec::new();
-            assert!(lines.search(&matcher(expression), 9, |hit| {
+            matcher.left = left;
+            let all = lines.search(&mut matcher, 9, most_costs, |hit| {
                 found.push(hit.line);
                 true
-            }));
-            (found, lines.too_slow, lines.slow)
+            });
+            (all, found, lines.too_slow, matcher.left < left)
         };
-        let slow = MOST_SLOW_LINE + "\u{e9} b".len();
-        assert_eq!(search(r"\bb"), (vec![1, 3, 4], vec![2], slow));
-        assert_eq!(search("b"), (vec![1, 2, 3, 4], vec![], 0));
+        let all = vec![1, 2, 3, 4];
+        assert_eq!(search(1_000_000, 1_000_000), (true, all, vec![], true));
+        assert_eq!(search(10_000, 10_000), (true, vec![2, 3, 4], vec![1], true));
+        assert_eq!(search(10_000, 1_000_000), (false, vec![], vec![], false));
+    }
+
+    /// An expression that has too many states for the fast engine finds the same.
+    #[test]
+    fn the_slow_engine_finds_the_same() {
+        let mut state = 1_u32;
+        let text: String = (0..60_000)
+            .map(|index| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let letter = b"efgx"[(state >> 16) as usize % 4];
+                char::from(if index % 101 == 0 { b'\n' } else { letter })
+            })
+            .collect();
+        let mut expected = Vec::new();
+        for (line, text) in text.split('\n').enumerate() {
+            let mut from = 0;
+            // The first `e` or `f` with an `x` 14 characters after it.
+            while let Some(start) = (from..text.len().saturating_sub(14)).find(|at| {
+                matches!(text.as_bytes()[*at], b'e' | b'f') && text.as_bytes()[at + 14] == b'x'
+            }) {
+                expected.push((line + 1, start));
+                from = start + 15;
+            }
+        }
+        assert!(expected.len() > 100, "{}", expected.len());
+        let found = found(r"(e|f).{13}x", text.as_bytes(), text.len());
+        let found: Vec<_> = found
+            .iter()
+            .map(|hit| (hit.line as usize, hit.column as usize))
+            .collect();
+        assert_eq!(found, expected);
+        let mut matcher = matcher(r"(e|f).{13}x");
+        matcher.candidate(text.as_bytes(), 0);
+        for line in text.split('\n') {
+            assert!(matcher.next(line.as_bytes(), 0).is_ok());
+        }
+        assert!(matcher.left < usize::MAX, "the fast engine did it all");
     }
 
     #[test]
@@ -358,7 +400,7 @@ mod tests {
             text.resize(text.len() + size, b'a');
             text.extend(end.as_bytes());
             text.extend(b"ba");
-            let matcher = matcher("a+");
+            let mut matcher = matcher("a+");
             let mut lines = Lines::default();
             let mut hits = Vec::new();
             let mut left = text.len();
@@ -366,7 +408,7 @@ mod tests {
             for part in text.chunks(MOST_LINE / 4 + 1) {
                 left -= part.len();
                 assert_eq!(lines.feed(part, left), Ok(()));
-                let all = lines.search(&matcher, 9, |hit| {
+                let all = lines.search(&mut matcher, 9, usize::MAX, |hit| {
                     hits.push((hit.line, hit.column, hit.length as usize));
                     true
                 });

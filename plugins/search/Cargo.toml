@@ -19,8 +19,7 @@ regex-automata = { version = "0.4.19", default-features = false, features = [
   "perf-inline",
   "syntax",
   "unicode",
-  "meta",
-  "nfa-backtrack",
+  "nfa-pikevm",
   "hybrid",
 ] }
 

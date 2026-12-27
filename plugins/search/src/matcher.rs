@@ -1,12 +1,24 @@
-//! What the user searches for (spec R-032a). The engine needs time in proportion to
-//! the text for each expression.
+//! What the user searches for (spec R-032a). Both engines need time in proportion to
+//! the text for each expression, but one is much slower, so what it does is counted.
 
-use regex_automata::Input;
-use regex_automata::meta::Regex;
+use regex_automata::hybrid::{dfa, regex as fast};
+use regex_automata::nfa::thompson::{self, WhichCaptures, pikevm as slow};
 use regex_automata::util::syntax;
+use regex_automata::{Input, MatchErrorKind, MatchKind};
 
 /// The most bytes of a compiled expression: a larger one would be slow.
 const MOST_COMPILED: usize = 1_000_000;
+
+/// The memory of the fast engine for the states that it has met, in each direction.
+const STATES: usize = 500_000;
+/// It has to go through so many bytes for each new state once that memory was full,
+/// or it gives up: a new state costs much more than a byte.
+const BYTES_OF_STATE: usize = 200;
+
+/// What a byte costs in the slow engine, as bytes in the fast one: so much, and one
+/// more for each so many states of the expression.
+const COST: usize = 24;
+const STATES_OF_COST: usize = 16;
 
 /// What the user typed and chose.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,14 +32,25 @@ pub struct Query {
 /// A query that is ready. The texts that it looks at are UTF-8.
 #[derive(Debug)]
 pub struct Matcher {
-    expression: Regex,
-    /// It says something about the ends of the text or of a line, or of a word, so
-    /// each line has to be looked at alone.
+    fast: fast::Regex,
+    slow: slow::PikeVM,
+    fast_cache: fast::Cache,
+    /// Most expressions never need it.
+    slow_cache: Option<slow::Cache>,
+    /// The fast engine gave up: the slow one does the rest.
+    is_slow: bool,
+    /// It says something about the ends of the text, of a line or of a word, or the
+    /// fast engine gave up, so each line has to be looked at alone.
     by_line: bool,
-    /// It says something about the ends of a word. The fast engine of the crate
-    /// knows them only in ASCII, and a much slower one looks at the other lines.
-    has_words: bool,
+    /// What a byte costs in the slow engine, as bytes in the fast one.
+    cost: usize,
+    /// What the slow engine may cost until the end of the job.
+    pub left: usize,
 }
+
+/// What the slow engine would cost for a line is more than [`Matcher::left`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Costs(pub usize);
 
 impl Matcher {
     /// # Errors
@@ -43,58 +66,105 @@ impl Matcher {
             .case_insensitive(query.ignores_case)
             .multi_line(true)
             .crlf(true);
-        // In the sandbox, the search for literals before the engine costs more than
-        // the engine.
-        let limits = Regex::config()
-            .auto_prefilter(false)
-            .nfa_size_limit(Some(MOST_COMPILED));
-        let expression = Regex::builder()
-            .syntax(rules)
-            .configure(limits)
-            .build(&text);
-        let expression = expression.map_err(|error| match error.syntax_error() {
+        let parsed = syntax::parse_with(&text, &rules).map_err(|error| {
             // The lines before show the place in the expression.
-            Some(error) => {
-                let error = error.to_string();
-                let last = error.lines().last().unwrap_or_default();
-                last.trim_start_matches("error: ").to_owned()
-            }
-            None => "the expression is too large".to_owned(),
+            let error = error.to_string();
+            let last = error.lines().last().unwrap_or_default();
+            last.trim_start_matches("error: ").to_owned()
         })?;
-        let has_words = query.is_expression && looks_at_words(&query.text);
+        let too_large = || "the expression is too large".to_owned();
+        let states = |is_reverse, captures| {
+            let limits = thompson::Config::new()
+                .nfa_size_limit(Some(MOST_COMPILED))
+                .reverse(is_reverse)
+                .which_captures(captures);
+            let mut compiler = thompson::NFA::compiler();
+            let compiled = compiler.configure(limits).build_from_hir(&parsed);
+            compiled.map_err(|_| too_large())
+        };
+        let forward = states(false, WhichCaptures::Implicit)?;
+        let reverse = states(true, WhichCaptures::None)?;
+        let cost = COST + forward.states().len() / STATES_OF_COST;
+        let engine = |states, kind| {
+            let limits = dfa::Config::new()
+                .match_kind(kind)
+                .unicode_word_boundary(true)
+                .skip_cache_capacity_check(true)
+                .cache_capacity(STATES)
+                .minimum_cache_clear_count(Some(1))
+                .minimum_bytes_per_state(Some(BYTES_OF_STATE));
+            let engine = dfa::DFA::builder().configure(limits).build_from_nfa(states);
+            engine.map_err(|_| too_large())
+        };
+        let fast = fast::Builder::new().build_from_dfas(
+            engine(forward.clone(), MatchKind::LeftmostFirst)?,
+            engine(reverse, MatchKind::All)?,
+        );
         Ok(Self {
-            expression,
-            by_line: has_words || query.is_expression && looks_at_ends(&query.text),
-            has_words,
+            fast_cache: fast.create_cache(),
+            fast,
+            slow: slow::PikeVM::new_from_nfa(forward).map_err(|_| too_large())?,
+            slow_cache: None,
+            is_slow: false,
+            by_line: query.is_expression && looks_at_ends(&query.text),
+            cost,
+            left: usize::MAX,
         })
-    }
-
-    /// Whether the search of this line is slow.
-    pub fn is_slow_in(&self, line: &[u8]) -> bool {
-        self.has_words && !line.is_ascii()
     }
 
     /// The first place from `from` on whose line can have a match: no line before it
     /// has one. `text` is whole lines.
-    pub fn candidate(&self, text: &[u8], from: usize) -> Option<usize> {
-        if self.by_line {
-            return (from < text.len()).then_some(from);
+    pub fn candidate(&mut self, text: &[u8], from: usize) -> Option<usize> {
+        if !self.by_line {
+            let input = Input::new(text).range(from..);
+            if let Ok(found) = self.fast.try_search(&mut self.fast_cache, &input) {
+                return Some(found?.start());
+            }
+            self.by_line = true;
         }
-        let found = self.expression.find(Input::new(text).range(from..))?;
-        Some(found.start())
+        (from < text.len()).then_some(from)
     }
 
     /// The next match from `from` on in a line without its end, as its start and its
     /// end. One without a character is nothing to show.
-    pub fn next(&self, line: &[u8], mut from: usize) -> Option<(usize, usize)> {
+    ///
+    /// # Errors
+    ///
+    /// [`Costs`] if nobody looked.
+    pub fn next(&mut self, line: &[u8], mut from: usize) -> Result<Option<(usize, usize)>, Costs> {
         while from <= line.len() {
-            let found = self.expression.find(Input::new(line).range(from..))?;
-            if !found.is_empty() {
-                return Some((found.start(), found.end()));
+            let Some((start, end)) = self.find(line, from)? else {
+                return Ok(None);
+            };
+            if start < end {
+                return Ok(Some((start, end)));
             }
-            from = found.end() + 1;
+            from = end + 1;
         }
-        None
+        Ok(None)
+    }
+
+    fn find(&mut self, line: &[u8], from: usize) -> Result<Option<(usize, usize)>, Costs> {
+        let input = Input::new(line).range(from..);
+        if !self.is_slow {
+            match self.fast.try_search(&mut self.fast_cache, &input) {
+                Ok(found) => return Ok(found.map(|found| (found.start(), found.end()))),
+                // It knows the ends of words in ASCII alone, but the next line may be.
+                Err(error) => {
+                    self.is_slow = !matches!(error.kind(), MatchErrorKind::Quit { .. });
+                }
+            }
+        }
+        let costs = (line.len() - from) * self.cost;
+        if costs > self.left {
+            return Err(Costs(costs));
+        }
+        let slow = &self.slow;
+        let cache = self.slow_cache.get_or_insert_with(|| slow.create_cache());
+        let found = slow.find(cache, input);
+        let seen = found.map_or(line.len(), |found| found.end());
+        self.left -= (seen - from) * self.cost;
+        Ok(found.map(|found| (found.start(), found.end())))
     }
 }
 
@@ -111,10 +181,11 @@ fn literal(text: &str) -> String {
     expression
 }
 
-/// Whether the expression has `\A` or `\z`, or sets the flag `m` or `R`. Only the
-/// speed depends on it, so a wrong yes is no mistake.
+/// Whether the expression has `\A`, `\z`, `\b`, `\B`, `\<` or `\>`, or sets the flag `m`
+/// or `R`. Only the speed depends on it, so a wrong yes is no mistake.
 fn looks_at_ends(expression: &str) -> bool {
-    if expression.contains(r"\A") || expression.contains(r"\z") {
+    let ends = [r"\A", r"\z", r"\b", r"\B", r"\<", r"\>"];
+    if ends.iter().any(|end| expression.contains(end)) {
         return true;
     }
     let mut groups = expression.split("(?").skip(1);
@@ -124,12 +195,6 @@ fn looks_at_ends(expression: &str) -> bool {
             .take_while(|c| c.is_ascii_alphabetic() || *c == '-');
         flags.any(|flag| matches!(flag, 'm' | 'R'))
     })
-}
-
-/// Whether the expression has `\b`, `\B`, `\<` or `\>`. A wrong yes only costs time.
-fn looks_at_words(expression: &str) -> bool {
-    let ends = [r"\b", r"\B", r"\<", r"\>"];
-    ends.iter().any(|end| expression.contains(end))
 }
 
 #[cfg(test)]
@@ -145,7 +210,7 @@ mod tests {
                     is_expression: false,
                     ignores_case,
                 };
-                let matcher = Matcher::new(&query).unwrap_or_else(|error| panic!("{error}"));
+                let mut matcher = Matcher::new(&query).unwrap_or_else(|error| panic!("{error}"));
                 let text = format!("ab aab {}", query.text);
                 let found = matcher.next(text.as_bytes(), 0);
                 let start = if ignores_case {
@@ -155,7 +220,7 @@ mod tests {
                 };
                 assert_eq!(
                     found,
-                    start.map(|start| (start, start + 3)),
+                    Ok(start.map(|start| (start, start + 3))),
                     "{character:?}"
                 );
             }

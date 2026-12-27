@@ -284,7 +284,7 @@ impl Plugin for Finder {
         if let Some(search) = &mut self.search {
             let mut left = WORK;
             while search.runs() && left > 0 {
-                left = left.saturating_sub(search.step(host)?);
+                left = left.saturating_sub(search.step(host, left, WORK)?);
                 if host.is_cancelled() {
                     return Err(Error::new(Status::Cancelled, String::new()));
                 }

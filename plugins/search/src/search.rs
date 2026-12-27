@@ -22,9 +22,6 @@ const MOST_PROBLEMS: usize = 50;
 const COST_OF_HIT: usize = 128;
 const COST_OF_REQUEST: usize = 4_096;
 
-/// What a byte costs in the slow engine.
-const COST_OF_SLOW: usize = 32;
-
 /// Where a search is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -153,15 +150,20 @@ impl Search {
         }
     }
 
-    /// Does the next step. Returns what it cost.
+    /// Does the next step of a job that began with `all` and has `left`. Returns what
+    /// it cost, at least as much as `left` if the rest is for another job.
     ///
     /// # Errors
     ///
     /// Only that the call was cancelled. The search can go on then.
-    pub fn step(&mut self, host: &Host) -> Result<usize, Error> {
+    pub fn step(&mut self, host: &Host, left: usize, all: usize) -> Result<usize, Error> {
         if self.matcher.is_none() {
             match Matcher::new(&self.query) {
-                Ok(matcher) => self.matcher = Some(matcher),
+                Ok(matcher) => {
+                    self.matcher = Some(matcher);
+                    // A large expression takes much of the fuel.
+                    return Ok(left);
+                }
                 Err(problem) => {
                     self.end(State::Failed(problem));
                     return Ok(0);
@@ -172,7 +174,7 @@ impl Search {
             return if reads.is_searched {
                 self.read(host)
             } else {
-                Ok(self.find())
+                Ok(self.find(left, all))
             };
         }
         match self.walk.step() {
@@ -274,27 +276,32 @@ impl Search {
     }
 
     /// Searches what was read. Returns what it cost.
-    fn find(&mut self) -> usize {
-        let (Some(reads), Some(matcher)) = (&mut self.reads, &self.matcher) else {
+    fn find(&mut self, left: usize, all: usize) -> usize {
+        let (Some(reads), Some(matcher)) = (&mut self.reads, &mut self.matcher) else {
             return 0;
         };
         let before = self.results.found();
-        let slow = reads.lines.slow;
+        matcher.left = left;
         let mut has_room = true;
         let results = &mut self.results;
-        reads.is_searched = reads.lines.search(matcher, HITS, |hit| {
+        reads.is_searched = reads.lines.search(matcher, HITS, all, |hit| {
             has_room = results.push(hit);
             has_room
         });
         let ends = reads.is_searched && reads.is_read;
-        let slow = reads.lines.slow - slow;
+        let is_cut = !reads.is_searched;
+        let slow = left - matcher.left;
         let hits = self.results.found() - before;
         if !has_room {
             self.end(State::Full);
         } else if ends {
             self.end_text();
         }
-        hits * COST_OF_HIT + slow * COST_OF_SLOW
+        if is_cut && hits < HITS {
+            // The next line costs more than what is left.
+            return left;
+        }
+        hits * COST_OF_HIT + slow
     }
 
     /// The text was searched to its end.
