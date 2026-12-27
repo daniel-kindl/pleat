@@ -11,6 +11,6 @@ key enter
 expect-palette Mine
 key escape
 # The theme that scripts/smoke-archive.sh has set in between.
-expect-color #1f2328 words
+expect-color text #1f2328
 close-window
 expect-closed
