@@ -46,7 +46,7 @@ fn read(host: &Host, place: &Place, files: &mut Files) -> Result<(), Error> {
         let listing = host.read_folder(place.root, &place.path, after)?;
         entries.extend(listing.entries);
         if !listing.more || entries.len() >= files::MOST_READ {
-            files.set(place, entries, listing.more);
+            files.set(place, entries, listing.skipped, listing.more);
             return Ok(());
         }
     }
