@@ -8,8 +8,8 @@ use pleat_kernel::Buffer;
 use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
-    Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
-    Restart, Settings, Source, State, Storages, Trigger, Unavailable, Values, native,
+    Active, DependencyProblem, Diagnostic, Grants, Kind, Mode, Plugin, PluginError, PluginHost,
+    Problem, Restart, Settings, Source, State, Storages, Trigger, Unavailable, Values, native,
 };
 
 impl PluginHost {
@@ -308,10 +308,15 @@ impl PluginHost {
     ) {
         let mut disabled = Vec::new();
         let mut changed = Vec::new();
+        let mut reads_others = Vec::new();
         // First all the grants: a plugin that stops may call another one.
         for (index, plugin) in self.plugins.iter_mut().enumerate() {
             if let Some(settings) = settings(&plugin.manifest.id) {
                 if *plugin.grants != settings.grants {
+                    let reads = |grants: &Grants| grants.contains("workspace.read");
+                    if reads(&plugin.grants) != reads(&settings.grants) {
+                        reads_others.push(index);
+                    }
                     plugin.grants = Arc::new(settings.grants.clone());
                     changed.push(index);
                 }
@@ -322,6 +327,11 @@ impl PluginHost {
         }
         for &index in &changed {
             self.follow_grants(index);
+        }
+        for &index in &reads_others {
+            // The handles that it had are of no use any more.
+            self.roots.forget(index);
+            self.tell_of_roots(index);
         }
         self.disable_all(&disabled, buffer);
         if !changed.is_empty() {

@@ -153,12 +153,17 @@ impl PluginHost {
             return;
         }
         for index in self.order.clone() {
-            let active = self.plugins[index].active();
-            if active.is_some_and(|active| active.subscriptions.iter().any(|e| e == CHANGED)) {
-                self.jobs.notify(index, CHANGED, "{}");
-            }
+            self.tell_of_roots(index);
         }
         self.begin();
         self.deliver_events(buffer);
+    }
+
+    /// Tells a plugin, if it asked for that, that it can read other folders.
+    pub(crate) fn tell_of_roots(&mut self, index: usize) {
+        let active = self.plugins[index].active();
+        if active.is_some_and(|active| active.subscriptions.iter().any(|e| e == CHANGED)) {
+            self.jobs.notify(index, CHANGED, "{}");
+        }
     }
 }
