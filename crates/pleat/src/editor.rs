@@ -31,6 +31,7 @@ mod shortcuts;
 mod status;
 mod text;
 mod view;
+mod waiting;
 mod window_tools;
 mod windows;
 mod work;
@@ -61,12 +62,13 @@ use window_tools::WindowTools;
 
 use crate::strings;
 pub use commands::bind_keys;
-pub use document::{Document, load, read_file};
+pub use document::{Document, files_read, load, read_file};
 pub use panel::PaintedText;
-pub use recovery::{Recovery, end_at_quit};
+pub use recovery::{Recovery, end_at_quit, offer_edits};
 pub use safe_mode::Plugins;
 pub use shell::{NAME_LEAST, Shell};
-pub use windows::{document_showing, last_used, show_in};
+use waiting::Waiting;
+pub use windows::{document_showing, last_used, show_in, window_states};
 
 actions!(
     editor,
@@ -202,6 +204,9 @@ pub struct Editor {
     /// Set in the window that shows the file as it is on disk, for Compare:
     /// edits and saves are refused.
     comparison: bool,
+    /// Set for a tab of the last session until its file is read: there is no text
+    /// yet, and nothing may be saved.
+    waiting: Option<Waiting>,
 }
 
 impl Editor {
@@ -248,6 +253,7 @@ impl Editor {
             drawn_banners: banner::SharedDrawn::default(),
             autosave: AutosaveState::new(&settings),
             comparison: false,
+            waiting: None,
         };
         editor.sync_shortcuts(cx);
         editor
@@ -272,6 +278,9 @@ impl Editor {
     /// text or the window loses the focus, and the end of the session when
     /// the window closes or the app quits.
     pub fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_some() || !self.subscriptions.is_empty() {
+            return;
+        }
         let blur = cx.on_blur(&self.focus_handle, window, |editor, _, cx| {
             editor.checkpoint_on_focus_loss(cx);
         });
@@ -682,6 +691,9 @@ impl Render for Editor {
 impl Editor {
     /// The text, the view of a renderer, or both.
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(problem) = self.missing() {
+            return self.placeholder(problem, cx);
+        }
         match self.view_element(cx) {
             Some(view) if self.has_preview() => self.preview_area(view, cx),
             view => {

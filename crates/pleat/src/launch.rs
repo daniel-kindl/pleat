@@ -7,12 +7,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, Bounds, Window, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
+    App, AsyncApp, Context, Window, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 
 use crate::config::Config;
-use crate::editor::{self, Editor, Recovery, Shell};
+use crate::editor::{self, Editor, Recovery, Shell, offer_edits};
+use crate::session::{Store, WindowState, one_tab_each};
 use crate::startup::Startup;
 use crate::strings;
 use crate::{bench, smoke};
@@ -30,6 +31,8 @@ pub struct Start {
     pub outcome: smoke::Outcome,
     /// Until the window is there.
     pub startup: Rc<RefCell<Option<Startup>>>,
+    /// None if this process has no session.
+    pub session: Option<Store>,
     pub requests: Requests,
 }
 
@@ -85,7 +88,8 @@ fn serve(server: Server) -> std::io::Result<Requests> {
     Ok(requests)
 }
 
-/// Opens the first window, and then the files of later launches.
+/// Opens the windows of the last session with `document`, or a window with it
+/// alone, and then the files of later launches.
 pub fn open_first_window(
     document: editor::Document,
     path: Option<PathBuf>,
@@ -101,18 +105,22 @@ pub fn open_first_window(
         bench,
         outcome,
         startup,
+        session,
         requests,
     } = start;
-    let opening = open_window(
-        document,
-        path,
-        Recovery::start(Config::settings(cx).recovery_cap),
-        bench,
-        cx,
-    );
+    let (windows, keeping) = session
+        .map(Store::split)
+        .map_or_default(|(session, keeping)| (session.windows, Some(keeping)));
     cx.spawn(async move |cx| {
-        let result = match opening.await {
-            Ok(handle) => handle.update(cx, |_, window, cx| {
+        let opened = open_windows(windows, document, path, bench, cx).await;
+        // Not before: a start that fails between two windows leaves the file as
+        // it is.
+        if let (Ok(_), Some(keeping)) = (&opened, keeping) {
+            cx.update(|cx| keeping.start(cx));
+        }
+        let result = match opened {
+            Ok(handle) => handle.update(cx, |shell, window, cx| {
+                offer_edits(&shell.editor().clone(), cx);
                 ready_when_drawn(Rc::clone(&startup), window);
                 if let Some(steps) = steps {
                     smoke::start(steps, cx.entity(), Rc::clone(&outcome), window);
@@ -140,6 +148,55 @@ pub fn open_first_window(
     cx.activate(true);
 }
 
+/// Opens the windows of the last session, one after the other, so that the one
+/// used last is in front, and shows `document` there. Gives the window that the
+/// user sees.
+async fn open_windows(
+    mut windows: Vec<WindowState>,
+    document: editor::Document,
+    path: Option<PathBuf>,
+    bench: Option<bench::Bench>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<WindowHandle<Shell>> {
+    let launched = one_tab_each(&mut windows, path.as_deref());
+    let mut document = Some(document);
+    let mut last = None;
+    for (index, state) in windows.into_iter().enumerate() {
+        let active = launched
+            .filter(|launched| launched.window == index)
+            .and_then(|launched| {
+                let document = document.take();
+                // A tab of the session says that its file is gone.
+                document.filter(|document| launched.is_new || document.is_file())
+            });
+        let opening = cx.update(|cx| {
+            let bounds = state.window_bounds(cx);
+            open_shell(bounds, cx, |window, cx| {
+                Shell::restore(state, active, window, cx)
+            })
+        });
+        last = Some(opening.await?);
+    }
+    let Some(last) = last else {
+        let document = document.unwrap_or_default();
+        let opening = cx.update(|cx| open_window(document, path, bench, cx));
+        return opening.await;
+    };
+    let Some(path) = path else {
+        return Ok(last);
+    };
+    Ok(cx.update(|cx| {
+        show_open(&path, cx);
+        editor::last_used(cx).unwrap_or(last)
+    }))
+}
+
+/// Shows the tab that has `file` open, if there is one.
+fn show_open(file: &Path, cx: &mut App) -> bool {
+    let shown = editor::document_showing(file, None, cx);
+    shown.is_some_and(|(window, document)| editor::show_in(window, document, cx))
+}
+
 /// Ends the start when the window has drawn a frame.
 fn ready_when_drawn(startup: Rc<RefCell<Option<Startup>>>, window: &Window) {
     window.on_next_frame(move |window, cx| {
@@ -157,35 +214,47 @@ fn ready_when_drawn(startup: Rc<RefCell<Option<Startup>>>, window: &Window) {
 fn open_window(
     document: editor::Document,
     path: Option<PathBuf>,
-    recovery: Recovery,
     bench: Option<bench::Bench>,
     cx: &mut App,
 ) -> impl Future<Output = gpui::Result<WindowHandle<Shell>>> + use<> {
-    let bounds = Bounds::centered(None, size(px(900.), px(650.)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        ..WindowOptions::default()
-    };
-    cx.open_window(options, |window, cx| {
-        let shell = cx.new(|cx| {
-            let mut shell = Shell::new(window, cx, |tools, cx| {
-                Editor::new(document, path, recovery, tools, cx)
-            });
-            shell.watch(window, cx);
-            shell
+    let recovery = Recovery::start(Config::settings(cx).recovery_cap);
+    let bounds = WindowBounds::centered(None, size(px(900.), px(650.)), cx);
+    open_shell(bounds, cx, move |window, cx| {
+        let shell = Shell::new(window, cx, |tools, cx| {
+            Editor::new(document, path, recovery, tools, cx)
         });
         if let Some(bench) = bench {
-            bench.start(shell.read(cx).editor().clone(), window, cx);
+            bench.start(shell.editor().clone(), window, cx);
         }
         shell
     })
 }
 
+/// Opens a window with the view that `make` makes.
+fn open_shell<Make>(
+    bounds: WindowBounds,
+    cx: &mut App,
+    make: Make,
+) -> impl Future<Output = gpui::Result<WindowHandle<Shell>>> + use<Make>
+where
+    Make: FnOnce(&mut Window, &mut Context<Shell>) -> Shell + 'static,
+{
+    let options = WindowOptions {
+        window_bounds: Some(bounds),
+        ..WindowOptions::default()
+    };
+    cx.open_window(options, |window, cx| {
+        cx.new(|cx| {
+            let mut shell = make(window, cx);
+            shell.watch(window, cx);
+            shell
+        })
+    })
+}
+
 /// Opens a window with an untitled document.
 pub fn open_new_window(cx: &mut App) {
-    // The first window offers what a crash left.
-    let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
-    let opening = open_window(editor::Document::default(), None, recovery, None, cx);
+    let opening = open_window(editor::Document::default(), None, None, cx);
     cx.spawn(async move |_| {
         if let Err(error) = opening.await {
             eprintln!("pleat: {}", strings::cannot_open_window(&error));
@@ -228,11 +297,8 @@ async fn open_files(files: &[PathBuf], cx: &mut AsyncApp) -> Option<Result<(), S
 /// Shows the tab that has `file` open, with its edits, or opens one in the
 /// window used last.
 async fn open_file(file: &Path, cx: &mut AsyncApp) -> Result<(), String> {
-    let shown = cx.update(|cx| {
-        let (window, document) = editor::document_showing(file, None, cx)?;
-        editor::show_in(window, document, cx).then(|| cx.activate(true))
-    });
-    if shown.is_some() {
+    if cx.update(|cx| show_open(file, cx)) {
+        cx.update(|cx| cx.activate(true));
         return Ok(());
     }
     // As at startup: a file that does not exist is a new document.
@@ -252,11 +318,7 @@ async fn open_file(file: &Path, cx: &mut AsyncApp) -> Result<(), String> {
         });
     }
     // Only Compare windows are left.
-    let opening = cx.update(|cx| {
-        let path = Some(file.to_path_buf());
-        let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
-        open_window(document, path, recovery, None, cx)
-    });
+    let opening = cx.update(|cx| open_window(document, Some(file.to_path_buf()), None, cx));
     opening.await.map_err(|error| format!("{error:#}"))?;
     cx.update(|cx| cx.activate(true));
     Ok(())

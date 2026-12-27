@@ -1,0 +1,29 @@
+# What session-save has left comes back, without a file on the command line. Only
+# the two shown documents are read (AC-029).
+
+expect-size 1000 500
+expect-list [one.txt] | two.txt | three.txt
+expect-tabs [one.txt] | two.txt || (three.txt)
+expect-window one.txt - pleat
+expect-files-read 2
+expect-top-line 50
+expect-selection 8 10
+expect-unmodified
+expect-start one 001
+# A tab reads its file when it shows, and only once.
+key ctrl-tab
+expect-start two 001
+expect-tabs one.txt | [two.txt] || (three.txt)
+expect-files-read 3
+key ctrl-tab
+key ctrl-tab
+expect-files-read 3
+# A file that waits in a tab has no second one.
+key alt-right
+open two.txt
+expect-tabs one.txt | [two.txt] || (three.txt)
+expect-files-read 3
+key ctrl-b
+expect-no-list
+close-window
+expect-closed

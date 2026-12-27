@@ -117,6 +117,7 @@ texts! {
         "saving as {encoding} would change the bytes from byte {offset}";
     opened(file) = "Opened {file}";
     cannot_open(file, error) = "Cannot open {file}: {error}";
+    file_not_there(file) = "{file} does not exist any more";
     cannot_read(file, error) = "Cannot read {file}: {error}";
     open_in_another_window(file) = "{file} is open in another window";
     SAVE_BEFORE_REOPENING = "Save the file before reopening it";
@@ -182,8 +183,8 @@ texts! {
 
 // The plugins.
 texts! {
-    SAFE_MODE = "Safe mode: plugins are off";
-    FAILED_TO_START_TWICE = "Pleat failed to start twice, so plugins are off";
+    SAFE_MODE = "Safe mode: plugins are off, and the last session stays closed";
+    FAILED_TO_START_TWICE = "Pleat failed to start twice, so plugins are off and the last session stays closed";
     plugins_are_off(failure) = "{failure}: plugins are off";
     plugins_are_off_because(error) = "Plugins are off: {error}";
     cannot_find_plugins(error) = "cannot find the plugins: {error}";

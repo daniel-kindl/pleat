@@ -1,0 +1,20 @@
+# The window that session-restore finds (plan increment 12i2, R-029): two panes,
+# the open document list, its size, and the caret and the first line of a text.
+
+resize 1000 500
+open two.txt
+open three.txt
+key ctrl-\
+key alt-left
+expect-tabs one.txt | [two.txt] || (three.txt)
+key ctrl-shift-tab
+key down
+key shift-right
+key shift-right
+expect-selection 8 10
+scroll 50
+expect-top-line 50
+key ctrl-b
+expect-list >[one.txt] | two.txt | three.txt
+close-window
+expect-closed

@@ -99,6 +99,11 @@ impl External {
         }
     }
 
+    /// Whether the file went since the document was last in step with it.
+    pub const fn is_deleted(&self) -> bool {
+        self.deleted
+    }
+
     /// From the next change of the file on.
     pub fn set_reload(&mut self, reload: Reload) {
         self.prompt = reload == Reload::Prompt;

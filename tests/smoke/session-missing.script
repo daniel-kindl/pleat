@@ -1,0 +1,19 @@
+# A tab whose file is gone has a placeholder, which nothing changes or saves
+# (AC-029).
+
+expect-tabs one.txt | [two.txt] || (three.txt)
+expect-placeholder two.txt does not exist any more
+expect-unmodified
+key ctrl-s
+expect-status two.txt does not exist any more
+key ctrl-v
+expect-unbound backspace
+expect-unmodified
+key ctrl-tab
+expect-start one 001
+key ctrl-tab
+expect-placeholder two.txt does not exist any more
+key ctrl-w
+expect-tabs [one.txt] || (three.txt)
+close-window
+expect-closed

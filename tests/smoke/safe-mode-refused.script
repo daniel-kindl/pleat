@@ -1,7 +1,7 @@
 # The start after two failed ones offers safe mode, with plugins off until
 # the user chooses (plan increment 10d, R-022). Here the user turns them on.
 
-expect-window-banner Pleat failed to start twice, so plugins are off | Use safe mode F7 | Turn plugins on Shift+F7
+expect-window-banner Pleat failed to start twice, so plugins are off and the last session stays closed | Use safe mode F7 | Turn plugins on Shift+F7
 key shift-end
 run example.upper.run
 expect-status The plugin did not run: plugins are off

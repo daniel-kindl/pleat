@@ -1,0 +1,7 @@
+# Safe mode starts with the file of the command line alone.
+
+expect-tabs [one.txt]
+expect-status Safe mode: plugins are off, and the last session stays closed
+open two.txt
+wait 2500
+close

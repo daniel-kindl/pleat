@@ -15,6 +15,7 @@ mod follow;
 mod launch;
 mod log;
 mod save_target;
+mod session;
 mod smoke;
 mod startup;
 mod synthetic;
@@ -87,6 +88,7 @@ fn run() -> ExitCode {
     let config = Config::at_start(flags);
     log::keep(config.current());
     let startup = Startup::begin();
+    let is_safe = safe_mode || startup.offers_safe_mode();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));
     let bench = match bench::Bench::from_env(process_start) {
@@ -96,29 +98,25 @@ fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // A session that Pleat cannot start with must not come back in safe mode. The
+    // file then stays as it is.
+    let session = (!is_safe && bench.is_none())
+        .then(|| session::Store::at_start(driven))
+        .flatten();
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }
     let Some(document) = document_at_start(path.as_deref()) else {
         return ExitCode::FAILURE;
     };
-    let steps = match std::env::var_os("PLEAT_SMOKE_SCRIPT") {
-        Some(script) => match smoke::load(script.as_ref()) {
-            Ok(steps) => Some(steps),
-            Err(error) => {
-                eprintln!("smoke: FAIL: {error}");
-                return ExitCode::FAILURE;
-            }
-        },
-        None => None,
+    let steps = match smoke::begin() {
+        Ok(steps) => steps,
+        Err(error) => {
+            eprintln!("smoke: FAIL: {error}");
+            return ExitCode::FAILURE;
+        }
     };
-    if steps.as_ref().and_then(|steps| steps.first()) == Some(&smoke::Step::Crash) {
-        smoke::crash();
-    }
     let smoke_run = steps.is_some();
-    if smoke_run {
-        smoke::start_watchdog();
-    }
 
     let outcome: smoke::Outcome = Rc::new(RefCell::new(None));
     let start = launch::Start {
@@ -126,6 +124,7 @@ fn run() -> ExitCode {
         bench,
         outcome: Rc::clone(&outcome),
         startup: Rc::clone(&startup),
+        session,
         requests,
     };
     gpui_platform::application()

@@ -67,5 +67,6 @@ Text has at least 4.5:1 on its background, in both themes. A focused control has
 - 2026-12-27, proposed: the panels and custom surfaces of plugins stand in one column on the right, with equal heights and a line between them. `F4` hides all of them and shows them again, and the palette opens and closes each one.
 - 2026-12-27, approved: the file of a later launch opens as a tab in the window used last.
 - 2026-12-27, proposed: `Ctrl+Shift+N` opens a new window with an untitled document.
+- 2026-12-27, proposed: a restored tab whose file is missing shows its path and why in the place of the text, in the muted color, and tries again when the user comes back to it.
 - 2026-12-26, rejected: B alone, a document list without tabs, in teal.
 - 2026-12-26, rejected: C, one line for each pane and no tabs, in coral.

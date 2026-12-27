@@ -1,0 +1,18 @@
+# 100 tabs of 1 MB (AC-029). Each file begins with its number.
+
+expect-files-read 1
+expect-start file 50 x
+key ctrl-tab
+expect-files-read 2
+expect-start file 51 x
+# The pane that the tab leaves shows the next one, which reads its file too.
+key ctrl-\
+expect-files-read 3
+expect-start file 51 x
+click-close 50
+expect-files-read 4
+key alt-left
+expect-start file 53 x
+expect-files-read 4
+close-window
+expect-closed

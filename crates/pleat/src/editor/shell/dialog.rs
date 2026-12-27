@@ -16,6 +16,7 @@ use pleat_config::Token;
 use super::Shell;
 use crate::editor::files::{SavedAs, Saving};
 use crate::editor::{Dismiss, Down, Left, Newline, Right, Up};
+use crate::session;
 use crate::strings::{self, button};
 use crate::theme::color;
 
@@ -110,6 +111,8 @@ impl Shell {
         });
         if let Some(index) = loses {
             self.ask(index, Then::CloseWindow(given_up), window, cx);
+        } else {
+            session::window_closes(self.state(cx), cx);
         }
         loses.is_none()
     }

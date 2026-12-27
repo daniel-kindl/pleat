@@ -10,6 +10,7 @@ use gpui::{
 use pleat_files::external::canonical;
 
 use super::{Editor, Shell};
+use crate::session::{self, WindowState};
 use crate::strings;
 
 /// The documents of all windows. A window cannot be read while it is updated,
@@ -33,6 +34,17 @@ pub(super) fn note_use(window: AnyWindowHandle, cx: &mut App) {
     // A window that is new or in use may not be listed.
     used.retain(|other| *other != window && open.contains(other));
     used.push(window);
+    session::changed(cx);
+}
+
+/// The windows that the user works in, in the order of their use, for the
+/// session.
+pub fn window_states(cx: &App) -> Vec<WindowState> {
+    let open = cx.windows();
+    let used = cx.try_global::<Used>().into_iter().flat_map(|used| &used.0);
+    let used = used.filter(|window| open.contains(window));
+    let shells = used.filter_map(|window| window.downcast::<Shell>()?.read(cx).ok());
+    shells.map(|shell| shell.state(cx)).collect()
 }
 
 /// The window that the user used last, of those that are open. One that shows
