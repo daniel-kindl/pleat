@@ -25,7 +25,7 @@ open four.md
 wait-for-color #e0a458 # Title
 wait-for-color #a3c08a `code`
 key ctrl-tab
-expect-status one.rs
+expect-path one.rs
 type x 
 key ctrl-s
 expect-status Saved
