@@ -130,6 +130,11 @@ at the end of `plugin.c`.
    `is_cancelled` every few milliseconds and stop. A WASM plugin that does not
    stop within 100 ms starts anew. The edits of a job count only if the text has
    not changed since the job began. A job cannot use services yet.
+7. Each call of a WASM plugin has a limit of fuel. Entering a function or a turn of
+   a loop takes the fuel for all of its instructions, also for the branches of a
+   `match` that do not run. Where a call goes through much text, keep the loops
+   small and move rare branches into functions with `#[inline(never)]`. The command
+   that shows the metrics of the plugins says how much a call took.
 
 ## Samples
 

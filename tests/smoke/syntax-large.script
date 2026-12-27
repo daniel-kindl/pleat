@@ -1,0 +1,21 @@
+# A comment that opens in the first line and never ends gives the last of
+# 100,000 lines its color, also after an edit there (plan increment 13a2,
+# AC-046). scripts/smoke.sh writes the file.
+
+wait-for-color #9ba1ab "a"
+scroll 100000
+wait-for-color #9ba1ab "last"
+# The end of the last line.
+key ctrl-a
+key right
+type */ "x"
+wait-for-color #a3c08a "x"
+wait-for-color #9ba1ab "last"
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+wait-for-color #9ba1ab "last"
+close

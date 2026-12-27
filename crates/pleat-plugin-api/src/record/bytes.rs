@@ -147,11 +147,11 @@ impl Writer {
     }
 
     pub fn int(&mut self, value: u32) {
-        self.bytes.extend(value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
     pub fn long(&mut self, value: u64) {
-        self.bytes.extend(value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
     pub fn span(&mut self, start: usize, text: &str) {

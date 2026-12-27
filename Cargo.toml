@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "plugins/*"]
 
 [workspace.package]
 version = "0.0.0"
@@ -89,3 +89,7 @@ gpui_scheduler = { git = "https://github.com/daniel-kindl/gpui", rev = "d31cdd85
 gpui_shared_string = { git = "https://github.com/daniel-kindl/gpui", rev = "d31cdd854769f631bddcfdd5e7e0b30404f4016e" }
 gpui_sum_tree = { git = "https://github.com/daniel-kindl/gpui", rev = "d31cdd854769f631bddcfdd5e7e0b30404f4016e" }
 gpui_util = { git = "https://github.com/daniel-kindl/gpui", rev = "d31cdd854769f631bddcfdd5e7e0b30404f4016e" }
+
+# Its tests go through megabytes of text.
+[profile.dev.package.pleat-syntax-highlight]
+opt-level = 2

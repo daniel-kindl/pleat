@@ -8,7 +8,7 @@ use crate::section::{Target, manifest_json};
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
     Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Quarantine, Settings, Status,
+    Policy, Problem, Quarantine, Settings, Status, Trigger,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -326,6 +326,67 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
             assert!(*wasm == seen[index], "{name}: {language} differs");
         }
     }
+}
+
+/// R-046: the bundled highlighter colors the longest part that it takes, with
+/// all the text that it reads before it, within the fuel of a call. Three
+/// failures would disable it.
+#[test]
+fn the_bundled_highlighter_has_enough_fuel() {
+    let path = library_path("syntax-highlight");
+    let plugin = ("../../plugins/syntax-highlight", "pleat_syntax_highlight");
+    cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+    let mut host = host(written("syntax-highlight-run", bytes));
+    // Some to spare: the next release of the compiler can need more.
+    let most = Limits::default().fuel / 5 * 4;
+    let fuel = |host: &PluginHost| {
+        host.metrics()
+            .filter_map(|(_, used)| used.fuel)
+            .sum::<u64>()
+    };
+    let mut over = Vec::new();
+    // Many short parts, and lines that never end.
+    let backticks: String = (1..80).map(|count| "`".repeat(count) + " ").collect();
+    for (extension, language, piece) in [
+        ("rs", "rust", "a.b(1,'c',\"d\")/**/;\n"),
+        ("rs", "rust", "1'"),
+        ("rs", "rust", "+"),
+        ("rs", "rust", "\"\""),
+        ("rs", "rust", "/*"),
+        ("rs", "rust", "br#\""),
+        ("md", "markdown", "- `a` [b](c) <d>\n"),
+        ("md", "markdown", "[a](b)<"),
+        ("md", "markdown", "](b)"),
+        ("md", "markdown", &backticks),
+        ("md", "markdown", "`<!---->"),
+        ("md", "markdown", "> > a\n"),
+        ("toml", "toml", "a.b = [1.5, \"c\", 'd'] # e\n"),
+        ("toml", "toml", "1.5, "),
+        ("toml", "toml", "1.1=''"),
+        ("toml", "toml", "a\""),
+        ("json", "json", "{\"a\": [1, true, \"b\"]},\n"),
+        ("json", "json", "[1,"),
+        ("json", "json", "1,"),
+    ] {
+        let mut buffer = Buffer::from_text(&piece.repeat(500_000 / piece.len()));
+        host.trigger(Trigger::Extension(extension), &mut buffer);
+        // All that a call can have to color, and as much without colors.
+        for (part, again) in [(8_192..24_576, false), (300_000..316_384, true)] {
+            let id = "pleat.syntax-highlight.colors";
+            let before = fuel(&host);
+            let found = host.highlight(id, language, part, &mut buffer);
+            let found = found.unwrap_or_else(|error| panic!("{language} {piece:?}: {error}"));
+            let used = fuel(&host) - before;
+            if used > most {
+                over.push((language, piece, again, used));
+            }
+            assert_eq!(found.again, again, "{language} {piece:?}");
+            assert!(found.spans.is_empty() || !again, "{language} {piece:?}");
+            assert!(!found.marks.is_empty(), "{language} {piece:?}");
+        }
+    }
+    assert!(over.is_empty(), "over {most}: {over:#?}");
 }
 
 /// The template in Rust, in a folder of its own as its user has it, but with
