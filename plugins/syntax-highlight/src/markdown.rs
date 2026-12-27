@@ -237,7 +237,7 @@ impl Marks {
     #[inline(never)]
     fn after(cursor: &Cursor) -> Self {
         let (at, rest) = (cursor.at(), cursor.rest());
-        let length = rest.find(['\r', '\n']).unwrap_or(rest.len());
+        let length = cursor.count_line();
         let mut starts = BTreeMap::<_, Vec<_>>::new();
         let mut marks = 0;
         for (index, byte) in rest.bytes().take(length).chain(*b"\n").enumerate() {
