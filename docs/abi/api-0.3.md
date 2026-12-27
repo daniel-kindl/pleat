@@ -246,32 +246,42 @@ because it knows each edit, and the plugin keeps nothing between two calls.
 | `highlight_resume` | 0x0210 | `{}` | `{"offset": <integer>, "state": <string or null>}` | `document.read` | None |
 | `highlight_keep` | 0x0211 | `{"marks": [{"offset": <integer>, "seen": <integer>, "state": <string>}, ...], "again": <boolean>}` | `{}` | `document.read` | Stages the marks |
 
-- Both work only in a `highlight` invocation, and fail in another one with
-  `PLEAT_ERR_UNSUPPORTED`. `highlight_keep` works once in a call.
+- Both work only in a `highlight` invocation with one request, not with a batch, and
+  fail elsewhere with `PLEAT_ERR_UNSUPPORTED`. Pleat sends one request in each.
+  A second `highlight_keep` in one invocation fails with `PLEAT_ERR_INVALID_ARGUMENT`.
 - A mark says: the highlighter can go on at `offset` with `state`, a text of its own
-  of at most 256 bytes, as if it had read everything before. Both depend on nothing
-  but the first `seen` bytes of the text, with `offset <= seen`. `seen` can lie
-  after the end: then the mark also depends on where the text ends.
-- `highlight_resume` gives the last mark at or before the `start` of the request.
-  Without one it gives offset 0 and the state null. Pleat can drop any mark at any
-  time.
+  of at most 256 bytes, as if it had read everything before. Offsets count bytes from
+  the beginning of the document. `offset` is not after the end of the text and is on a
+  character boundary, and `offset <= seen`.
+- `offset` and `state` depend on nothing but the first `seen` bytes of the text. That
+  counts everything the highlighter looked at, also what the mark that it began from
+  depends on. If it looked for more text and found the end, `seen` is greater than the
+  length of the text.
 - An edit drops each mark whose `seen` lies after the first byte that changed. Undo,
   redo and a change of several places count from their first place. A text that Pleat
-  reads anew from its file, another language and another highlighter begin without
-  marks.
-- The offsets of one request rise, lie on character boundaries of the text, and are
-  at most 1,024. A wrong one fails with `PLEAT_ERR_INVALID_ARGUMENT`. Pleat keeps only
-  a mark that is at least 16 KiB after the one before it, or after the beginning.
-- `again` says that the highlighter did not get as far as the part. Its answer then has
-  no spans, or it is not valid. Pleat keeps the old colors, and asks again for what is
-  visible then. If Pleat kept no new mark at or before the part, asking again would
-  not end: the highlighter then counts as failed for this revision, as after an error.
+  reads anew from its file, another language, another highlighter and plugins that
+  start anew, as after an update, begin without marks. An answer for an older revision
+  leaves none.
+- `highlight_resume` gives the last mark at or before the `start` of the request that
+  Pleat still has. Without one it gives offset 0 and the state null, so a highlighter
+  can always begin there.
+- One request has at most 1,024 marks, and their offsets rise strictly. A wrong value
+  fails with `PLEAT_ERR_INVALID_ARGUMENT`, and too many or a longer state with
+  `PLEAT_ERR_LIMIT_EXCEEDED`. Pleat may drop marks that lie close together.
+- `again` says that the highlighter did not get as far as the part. Then its answer has
+  no spans, and one of its marks lies after the offset that `highlight_resume` gives
+  and not after `start`, or the answer is not valid (`PLEAT_ERR_INVALID_ARGUMENT`), as
+  after another error. Pleat keeps the old colors and asks again for what is visible
+  then. It keeps the last mark of the answer that is not after `start` at least until
+  that question is answered, unless an edit drops it. So each question about the same
+  part begins further on, and the last one reaches it.
 - An answer that was cancelled or failed leaves no marks.
 
-Pleat asks for at most 64 KiB of text at once, and for a longer line in several parts.
-An offset between two parts is on a character boundary, but it can be anywhere in a
-line, a word or a string. The colors of a character must not depend on how the text
-was cut (11.3).
+Pleat asks for at most 64 KiB of text at once, and for no more bytes than the message
+of the plugin has room for spans: `(message limit - 40) / 24`. A longer part comes in
+several requests. The place between two of them is on a character boundary, but it can
+be anywhere in a line, a word or a string. The colors of a character must not depend on
+how the text was cut (11.3).
 
 ## 7. Changes of rules in v1.md
 
