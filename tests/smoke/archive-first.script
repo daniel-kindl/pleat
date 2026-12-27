@@ -28,7 +28,8 @@ key ctrl-shift-f
 wait-for-panel In: folders of the window
 type needle
 key enter
-wait-for-panel 1 result in 1 file | a.txt | 1:5 | hay needle
+# The panel is half as high as alone, so its last lines are out of view.
+wait-for-panel 1 result in 1 file | a.txt
 key escape
 # markdown
 open two.md
