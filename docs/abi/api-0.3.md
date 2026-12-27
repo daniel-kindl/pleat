@@ -113,9 +113,8 @@ a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
 | Input line | 10 | Action number, from 1 | The text that it starts with, without a line break | None |
 
 - An action number is unique in its tree.
-- `Tab` and `Shift+Tab` go through the buttons and the input lines of a panel, and
-  `Down` and `Up` too, except that they are the only keys for that inside a long
-  list. `Enter` and a click run a button. The focused one has the outline of
+- `Down` and `Up`, or `Tab` and `Shift+Tab`, go to the next and the previous button
+  or input line of the surface. `Enter` and a click run a button. The focused one has the outline of
   DESIGN.md, and it stays in view.
 - After a new tree, the focus stays on the same action number, or goes to the
   nearest one before it.
