@@ -145,8 +145,10 @@ impl Files {
         let known = match &saved {
             Ok(stamp) => Known::Present(*stamp),
             // The disk can fail after the new file took its place.
-            Err(_) if external::holds(&path, bytes.as_bytes()) => Known::at(&path)?,
-            Err(_) => known,
+            Err(_) => match external::read_at_most(&path, MOST) {
+                Ok((found, now)) if found == bytes.as_bytes() => now,
+                _ => known,
+            },
         };
         self.known().insert(id.to_owned(), known);
         saved.map(drop)
