@@ -9,7 +9,7 @@ use pleat_plugin_api::{MAX_FOLDER_ENTRIES, Refusal, Status};
 use pleat_strings::plugins as strings;
 
 use super::messages::json_handle;
-use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, utf8};
+use super::{Answer, Call, FUEL_PER_ITEM, Purpose, fuel_for, utf8};
 use crate::json::{self, Value};
 use crate::manifest::{Fields, bad};
 use crate::{Opening, TextPlace};
@@ -101,7 +101,7 @@ impl Call {
     }
 
     pub(super) fn document_open(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
-        if !self.is_asked_for {
+        if self.purpose != Purpose::User {
             return Err(Refusal::new(
                 Status::Denied,
                 strings::reason::NOT_ASKED_BY_THE_USER.to_owned(),
