@@ -41,7 +41,7 @@ impl Plugin for Spaces {
             styles: &["text"],
             document_bound: false,
         };
-        let keys = host.register_panel_at("example.spaces.keys", &view, Side::Left, Some("f6"))?;
+        let keys = host.register_panel_at("example.spaces.keys", &view, Side::Left, Some("f2"))?;
         Ok(Self {
             keys,
             saved: Vec::new(),
