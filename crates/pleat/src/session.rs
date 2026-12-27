@@ -76,7 +76,7 @@ impl Store {
 
 /// Keeps the session of this process, once it has the windows of the last one.
 pub struct Keeping {
-    file: Arc<File>,
+    file: Arc<Kept>,
 }
 
 impl Keeping {
