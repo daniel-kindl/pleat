@@ -1,0 +1,10 @@
+# The panes, the tabs and the folders of explorer-open come back, and the explorer
+# shows the folders (AC-028).
+
+expect-tabs (start.txt) || c.txt | [main.txt]
+wait-for-folders notes | src
+key ctrl-shift-e
+wait-for-button ▸ notes
+expect-panel Files | ▸ notes | ▸ src
+close-window
+expect-closed
