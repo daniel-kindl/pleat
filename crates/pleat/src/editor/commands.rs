@@ -31,6 +31,7 @@ pub const REDO: &str = "pleat.redo";
 pub const SELECT_ALL: &str = "pleat.select-all";
 pub const COPY: &str = "pleat.copy";
 pub const CUT: &str = "pleat.cut";
+pub const PASTE: &str = "pleat.paste";
 /// The identifier of the palette's own command, which also works in the palette.
 pub const PALETTE: &str = "pleat.palette";
 
@@ -83,7 +84,7 @@ pub const COMMANDS: &[Command] = &[
         action: || Box::new(Cut),
     },
     Command {
-        id: "pleat.paste",
+        id: PASTE,
         title: command::PASTE,
         keys: &["ctrl+v"],
         action: || Box::new(Paste),
