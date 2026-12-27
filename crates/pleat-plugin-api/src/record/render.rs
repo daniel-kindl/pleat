@@ -104,10 +104,11 @@ impl TextStyle {
         Self(own | other.0)
     }
 
-    /// Whether it has all of `style`.
+    /// Whether it has all of `style`, also its size if that has one.
     #[must_use]
     pub const fn has(self, style: Self) -> bool {
-        self.0 & style.0 == style.0
+        let (level, flags) = (style.0 & Self::LEVEL, style.0 & !Self::LEVEL);
+        self.0 & flags == flags && (level == 0 || self.0 & Self::LEVEL == level)
     }
 
     /// The level of the heading whose size it has, 1 to 6.
