@@ -92,12 +92,12 @@ impl RelativePath {
     }
 
     fn for_system(path: &str, windows: bool) -> Option<Self> {
-        let is_name = |name: &str| {
-            !["", ".", ".."].contains(&name)
-                && !name.contains('\0')
-                && !(windows && is_strange_on_windows(name))
+        let is_no_name = |name: &str| {
+            ["", ".", ".."].contains(&name)
+                || name.contains('\0')
+                || (windows && is_strange_on_windows(name))
         };
-        let is_path = path.is_empty() || path.split('/').all(is_name);
+        let is_path = path.is_empty() || !path.split('/').any(is_no_name);
         (is_path && path.len() <= MAX_PATH_LENGTH).then(|| Self(path.to_owned()))
     }
 
@@ -290,6 +290,7 @@ mod linux {
     }
 
     impl Step {
+        #[expect(clippy::unnecessary_wraps, reason = "it can fail on Windows")]
         pub fn begin(folder: &Folder) -> io::Result<Self> {
             Ok(Self {
                 handle: None,
