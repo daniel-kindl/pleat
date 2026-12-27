@@ -111,6 +111,10 @@ These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands
 | Move the tab to a new pane | `pleat.split-pane` | `ctrl+\` |
 | Next pane | `pleat.next-pane` | `alt+right` |
 | Previous pane | `pleat.previous-pane` | `alt+left` |
+| Show the metrics of the plugins | `pleat.show-plugin-metrics` |  |
+| Start or stop a profile | `pleat.toggle-profile` |  |
+
+The metrics are a new document: for each plugin of the window how long it took to start, its calls, their time and fuel, and its memory. A profile has the same for the time between two runs of its command, and how long Pleat took to draw the texts. Pleat sends neither anywhere.
 
 Your shortcuts win over the ones of Pleat, and these over the ones that plugins propose. If two commands of plugins want the same shortcut, neither gets it, and the window names both: choose one in `[keys]`. What a plugin proposes holds once it runs. A shortcut for its command in `[keys]` works before that too, and starts it.
 

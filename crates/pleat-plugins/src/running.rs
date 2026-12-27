@@ -7,6 +7,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, Document, Transaction, wrapped_room};
+use crate::metrics::{self, Used};
 use crate::runtime::{Function, Program, Stop};
 use crate::workspaces::Answer;
 use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange};
@@ -68,26 +69,26 @@ impl PluginHost {
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         self.running += 1;
         let host = std::mem::replace(self, Self::vacant());
-        let (mut call, result, fuel) = program.call(function, call.with_host(host));
+        let (mut call, result, used) = metrics::measure(program, function, call.with_host(host));
         if let Some(host) = call.take_host() {
             *self = host;
         }
         self.running -= 1;
         if self.running > 0 {
-            self.provider_fuel += fuel;
+            self.provider_fuel += used.fuel;
         }
-        self.completed(index, function, call, result, fuel)
+        self.completed(index, function, call, result, used)
     }
 
     /// What a call of `function` that has returned staged, and its output. It
-    /// used `fuel`.
+    /// used `used`.
     pub(crate) fn completed(
         &mut self,
         index: usize,
         function: Function,
         mut call: Call,
         result: Result<i32, Stop>,
-        fuel: u64,
+        used: Used,
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         self.report_deprecated(index, call.deprecated());
         let mut output = Ok(call.take_output());
@@ -95,7 +96,7 @@ impl PluginHost {
             let limit = call.fuel_limit(&self.plugins[index].limits);
             // The host's work on it costs what is left, as in a request.
             if self.plugins[index].manifest.kind == Kind::Wasm {
-                call.set_fuel(limit.saturating_sub(fuel));
+                call.set_fuel(limit.saturating_sub(used.fuel));
             }
             output = output.and_then(|output| match call.stage_output(kind, output) {
                 Ok(left) => Ok(left),
@@ -116,6 +117,11 @@ impl PluginHost {
                 message: message.unwrap_or_default(),
             }),
         };
+        let plugin = &mut self.plugins[index];
+        let kind = plugin.manifest.kind;
+        plugin
+            .counters
+            .called(function, kind, used, result.is_err());
         (transaction, result)
     }
 

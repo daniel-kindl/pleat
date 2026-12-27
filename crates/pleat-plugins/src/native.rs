@@ -45,6 +45,10 @@ impl Program for Loaded {
         // Native code is not metered.
         (call, Ok(status), 0)
     }
+
+    fn memory(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// The running call of one plugin; none outside one.

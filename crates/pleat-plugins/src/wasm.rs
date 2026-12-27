@@ -281,6 +281,11 @@ impl Program for Loaded {
         let used = fuel - self.store.get_fuel().unwrap_or(0).min(fuel);
         (call, result, used)
     }
+
+    fn memory(&self) -> Option<u64> {
+        let memory = self.store.data().memory?;
+        u64::try_from(memory.data_size(&self.store)).ok()
+    }
 }
 
 /// The imports of section 10.

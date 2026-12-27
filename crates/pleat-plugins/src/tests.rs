@@ -636,6 +636,7 @@ mod jobs;
 pub mod lifecycle;
 mod limits;
 mod lines;
+mod metrics;
 mod quarantine;
 mod renderers;
 mod restart;

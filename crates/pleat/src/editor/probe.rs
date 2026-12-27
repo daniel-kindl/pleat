@@ -101,6 +101,30 @@ impl Editor {
         self.buffer.text().starts_with(prefix)
     }
 
+    /// Whether the text contains `text`.
+    pub fn has_text(&self, text: &str) -> bool {
+        self.buffer.text().contains(text)
+    }
+
+    /// Whether a line of the text is `expected`, but for the spaces around it.
+    /// Each number of the line can be `#` there.
+    pub fn has_line(&self, expected: &str) -> bool {
+        let without_numbers = |line: &str| {
+            let mut plain = String::new();
+            for letter in line.chars() {
+                if !letter.is_ascii_digit() {
+                    plain.push(letter);
+                } else if !plain.ends_with('#') {
+                    plain.push('#');
+                }
+            }
+            plain
+        };
+        let text = self.buffer.text();
+        let mut lines = text.lines().map(str::trim);
+        lines.any(|line| line == expected || without_numbers(line) == expected)
+    }
+
     /// Identifies what the view shows: the document and its revision. Each
     /// edit and each opened document gives a new key.
     pub fn content_key(&self) -> (u64, u64) {

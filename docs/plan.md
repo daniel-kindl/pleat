@@ -736,6 +736,21 @@ Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
 Needs OK: none.
 
+#### 14c. Metrics and a profile (R-040)
+Depends on: 14b
+Evidence first: unit tests in `pleat-plugins`: a plugin has the starts, calls, failed calls, time, fuel and memory of its own calls, also those of a background job; a profile begins at nothing while the metrics go on; an instance that is gone has no memory. A smoke case: a plugin runs, and both documents name what it used and have no text of the document.
+Work:
+
+1. The host counts for each plugin: how often it started and how long the last start took, from its file to the end of `activate`; the calls and how many failed; their time and the longest one; the fuel of WASM; the memory after the last call. The time of a call has that of the services which it calls.
+2. The command `pleat.show-plugin-metrics` shows them as a new document, for each installed plugin of the window.
+3. The command `pleat.toggle-profile` starts a profile, and ends it at the second run. Its document has the same for the plugins that ran meanwhile, and how many texts Pleat drew and how long that took.
+
+Decided here: both are untitled documents, so that a user can search, copy and save them; nothing is written by itself. They have no shortcut.
+
+Not in 14c: the memory and the fuel of a native plugin, which the host cannot know; a job that never returned; what a plugin used before the window started its plugins anew.
+Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
+Needs OK: none.
+
 ## Phase E: release readiness
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)

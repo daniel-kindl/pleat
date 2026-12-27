@@ -18,6 +18,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
+use crate::metrics::{self, Used};
 use crate::running::refuse_edits;
 use crate::runtime::{Function, Program, Stop};
 use crate::{
@@ -145,7 +146,7 @@ struct Ended {
     program: Box<dyn Program>,
     call: Call,
     result: Result<i32, Stop>,
-    fuel: u64,
+    used: Used,
 }
 
 /// What the host got back from a job that it took back.
@@ -228,7 +229,7 @@ impl JobCall {
         drop(state);
         // A panic of the host in the call must not leave the window waiting.
         let _ends = Ends(slot);
-        let (call, result, fuel) = program.call(slot.function, *call);
+        let (call, result, used) = metrics::measure(&mut *program, slot.function, *call);
         let mut state = slot.lock();
         // The host may have given it up.
         if matches!(*state, State::Running) {
@@ -236,7 +237,7 @@ impl JobCall {
                 program,
                 call,
                 result,
-                fuel,
+                used,
             }));
         }
     }
@@ -653,9 +654,9 @@ impl PluginHost {
             program,
             call,
             result,
-            fuel,
+            used,
         } = ended;
-        let (mut transaction, result) = self.completed(plugin, slot.function, call, result, fuel);
+        let (mut transaction, result) = self.completed(plugin, slot.function, call, result, used);
         self.put_back(plugin, program, &mut transaction, &result);
         let is_open = closed == self.jobs.closed;
         match work {

@@ -137,9 +137,18 @@ fn a_job_runs_beside_the_host_and_its_plugin_hears_its_output() {
     assert!(host.start_job(&buffer).is_none());
     host.finish_jobs(&mut buffer);
     assert_eq!(buffer.text(), "abc");
+    let calls = |host: &PluginHost| {
+        let metrics: Vec<_> = host.metrics().collect();
+        (metrics[0].1.calls, metrics[0].1.fuel)
+    };
+    let (before, fuel) = calls(&host);
     on_a_thread(call);
     assert_eq!(buffer.text(), "abc");
     host.finish_jobs(&mut buffer);
+    // The job, and the event that tells of it.
+    let (after, more) = calls(&host);
+    assert_eq!(after, before + 2);
+    assert!(more > fuel);
     assert_eq!(buffer.text(), "xbc");
     assert!(buffer.undo());
     assert_eq!(buffer.text(), "abc");

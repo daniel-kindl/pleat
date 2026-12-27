@@ -18,6 +18,16 @@ pub struct Document {
     pub(super) known: Known,
 }
 
+impl Document {
+    /// An untitled document with a text of Pleat.
+    pub(super) fn with_text(text: &str) -> Self {
+        Self {
+            buffer: Buffer::from_text(text),
+            ..Self::default()
+        }
+    }
+}
+
 /// Reads the file named at startup. A missing file gives an empty UTF-8
 /// document; save creates it.
 ///

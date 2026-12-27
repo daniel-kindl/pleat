@@ -1,6 +1,7 @@
 //! Draws the visible lines, the selection and the caret.
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
@@ -60,6 +61,8 @@ pub struct Prepainted {
     caret: Option<PaintQuad>,
     /// The sideways scroll this frame used.
     scroll_x: Pixels,
+    /// How long it took so far.
+    took: Duration,
 }
 
 impl Element for TextElement {
@@ -96,6 +99,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let begin = Instant::now();
         let editor = self.editor.read(cx);
         let buffer = &editor.buffer;
         let style = window.text_style();
@@ -181,6 +185,7 @@ impl Element for TextElement {
             marked: marked_quads,
             caret,
             scroll_x,
+            took: begin.elapsed(),
         }
     }
 
@@ -194,6 +199,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let begin = Instant::now();
         let focus_handle = self.editor.read(cx).focus_handle.clone();
         window.handle_input(
             &focus_handle,
@@ -238,7 +244,13 @@ impl Element for TextElement {
             Some(painted)
         });
         let scroll_x = prepainted.scroll_x;
+        let took = prepainted.took + begin.elapsed();
         self.editor.update(cx, |editor, cx| {
+            editor.tools.update(cx, |tools, _| {
+                if let Some(profile) = &mut tools.profile {
+                    profile.painted(took);
+                }
+            });
             editor.note_frame(window);
             editor.layout = Some(layout);
             editor.scroll_x = scroll_x;

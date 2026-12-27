@@ -35,7 +35,7 @@ use super::window_tools::{JobEnded, WindowTools};
 use super::windows::{document_showing, register, show_in, unregister};
 use super::{
     Close, Document, Editor, NextPane, NextTab, Open, Plugins, PreviousPane, PreviousTab, Recovery,
-    SplitPane, plugin_folder, read_file,
+    ShowPluginMetrics, SplitPane, ToggleProfile, plugin_folder, read_file,
 };
 use crate::config::Config;
 use crate::log::{self, Field};
@@ -371,16 +371,49 @@ impl Shell {
             });
             return;
         }
+        self.add_document(document, Some(path), window, cx);
+    }
+
+    /// Shows `document` in a new tab.
+    fn add_document(
+        &mut self,
+        document: Document,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The first document of the process offers what a crash left.
         let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
         let tools = self.tools.clone();
         let editor = cx.new(|cx| {
-            let mut editor = Editor::new(document, Some(path), recovery, tools, cx);
-            editor.say_opened();
+            let is_file = path.is_some();
+            let mut editor = Editor::new(document, path, recovery, tools, cx);
+            if is_file {
+                editor.say_opened();
+            }
             editor
         });
         self.add(editor, window, cx);
         self.watch(window, cx);
+    }
+
+    fn show_plugin_metrics(
+        &mut self,
+        _: &ShowPluginMetrics,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.tools.read(cx).plugin_metrics();
+        self.add_document(Document::with_text(&text), None, window, cx);
+    }
+
+    fn toggle_profile(&mut self, _: &ToggleProfile, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tools.update(cx, |tools, _| tools.toggle_profile()) {
+            Some(text) => {
+                self.add_document(Document::with_text(&text), None, window, cx);
+            }
+            None => self.report("The profile runs until the same command".to_owned(), cx),
+        }
     }
 
     fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -732,6 +765,8 @@ impl Render for Shell {
             .on_action(cx.listener(Self::next_pane))
             .on_action(cx.listener(Self::previous_pane))
             .on_action(cx.listener(Self::toggle_list))
+            .on_action(cx.listener(Self::show_plugin_metrics))
+            .on_action(cx.listener(Self::toggle_profile))
             .on_action(cx.listener(|shell, _: &Close, window, cx| {
                 shell.close(shell.editor().entity_id(), window, cx);
             }))

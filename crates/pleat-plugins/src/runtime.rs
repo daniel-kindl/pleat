@@ -30,6 +30,9 @@ pub trait Program: Send {
     /// Calls a function of the plugin. Gives the call back, and the status
     /// the function returned, or why it did not return, and the fuel it used.
     fn call(&mut self, function: Function, call: Call) -> (Call, Result<i32, Stop>, u64);
+
+    /// The bytes of its memory, if the host knows them.
+    fn memory(&self) -> Option<u64>;
 }
 
 /// Why a plugin function did not return.

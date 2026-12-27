@@ -232,6 +232,8 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
         Step::ExpectUnmodified => !editor.is_modified(),
         Step::ExpectModified => editor.is_modified(),
         Step::ExpectStart(text) => editor.text_starts_with(text),
+        Step::ExpectText(line) => editor.has_line(line),
+        Step::ExpectTextNot(text) => !editor.has_text(text),
         _ => true,
     };
     if passed {
@@ -242,6 +244,8 @@ fn expect_document_state(run: &Run, step: &Step, cx: &App) -> Result<(), String>
         Err("the text is unchanged".to_owned())
     } else if let Step::ExpectStart(_) = step {
         Err("the text starts otherwise".to_owned())
+    } else if let Step::ExpectText(_) | Step::ExpectTextNot(_) = step {
+        Err("the text is another one".to_owned())
     } else if let Step::ExpectPath(_) = step {
         Err(format!("the path is {}", editor.status_path()))
     } else {
@@ -325,7 +329,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPath(_)
         | Step::ExpectUnmodified
         | Step::ExpectModified
-        | Step::ExpectStart(_) => {
+        | Step::ExpectStart(_)
+        | Step::ExpectText(_)
+        | Step::ExpectTextNot(_) => {
             expect_document_state(run, step, cx)?;
         }
         Step::Wait(_)

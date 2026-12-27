@@ -1,6 +1,7 @@
 //! When a plugin starts, stops and starts anew (R-015, R-019, R-022).
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use pleat_kernel::Buffer;
 
@@ -185,6 +186,7 @@ impl PluginHost {
 
     /// Loads and activates a plugin that has not started.
     fn activate(&mut self, index: usize) -> Result<(), PluginError> {
+        let begin = Instant::now();
         let plugin = &mut self.plugins[index];
         let source = match &mut plugin.state {
             State::Off | State::Starting | State::Active(_) | State::Stopping => return Ok(()),
@@ -210,6 +212,7 @@ impl PluginHost {
         let (transaction, result) = self.run(index, &mut *program, Function::Activate, call);
         if let Err(error) = result {
             self.plugins[index].state = State::Ready(source);
+            self.plugins[index].counters.stopped();
             self.service_handles.retain(|h| h.holder != index);
             return Err(error);
         }
@@ -233,6 +236,7 @@ impl PluginHost {
             document: None,
         }));
         self.commit(transaction);
+        self.plugins[index].counters.started(begin.elapsed());
         Ok(())
     }
 
@@ -250,6 +254,7 @@ impl PluginHost {
             plugin.stopped_services = std::mem::take(&mut active.services);
             plugin.state = State::Ready(Source::Code(code));
             plugin.restart = Restart::Now;
+            plugin.counters.stopped();
         }
         if plugin.leaving {
             plugin.state = State::Off;
@@ -402,6 +407,7 @@ impl PluginHost {
         };
         self.plugins[index].state = State::Off;
         self.plugins[index].restart = Restart::No;
+        self.plugins[index].counters.stopped();
         // Also if it never started: others may have found its services.
         self.drop_service_handles(index);
         self.leave_views(index);
