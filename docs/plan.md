@@ -645,6 +645,44 @@ Not in 12h: a list of all problems, a history of messages, "Save all".
 Verification: smoke cases on X11, Wayland and Windows; tests of the order of the questions without a window; screenshots of both themes.
 Needs OK: none.
 
+#### 12i. The session comes back (AC-029, R-029)
+Depends on: 12g
+
+Status: proposed on 2026-12-27. It waits for the owner's OK to the stored format, because later versions of Pleat have to read it.
+
+Proposed file: `data/session.toml`, next to `quarantine.toml`. It is written with a delay after a change and when Pleat quits, first to another file that then takes its place.
+
+```toml
+version = 1
+
+[[windows]]
+bounds = [100, 80, 1200, 800] # logical pixels: x, y, width, height
+state = "normal" # or "maximized", "fullscreen"
+list = true # the document list is open
+focus = 0 # the pane with the focus
+
+[[windows.panes]]
+width = 0.5 # the part of the window
+shown = 1
+
+[[windows.panes.tabs]]
+path = "/home/user/a.txt"
+caret = 120 # bytes in the text
+anchor = 120
+line = 14 # the first line that shows
+```
+
+- The file has no text of a document. Unsaved edits stay in `data/recovery`, whose offer appears in the tab of its file.
+- A document that was never saved does not come back, unless recovery has it.
+- A path on Linux that is not UTF-8 gets `path_bytes`, in hexadecimal digits, in place of `path`.
+- Pleat ignores a file with another `version`, keeps it as `session.toml.old` and says so in the log. An unknown key is ignored.
+- A caret after the end of a file that has changed goes to its end.
+- A launch with a file restores the session and opens the file in a window of its own, as a later launch does today.
+
+Questions to the owner: is this format right; and does a launch with a file restore the session (proposed), or open only that file?
+
+Tests first: the round trip of the format, a broken file and another version, without a window. As smoke cases: tabs, panes, caret, first line and the open list come back; 100 tabs of 1 MB read only the shown files, and a shown tab reads its own; a deleted file has a placeholder; `--safe-mode` restores nothing and keeps the file.
+
 #### 12j. The worker pool (AC-036, R-036, the rest of R-019)
 Depends on: 12c
 
