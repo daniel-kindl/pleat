@@ -341,6 +341,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Commit => run
             .editor(cx)
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),
+        Step::Tab(step @ TabStep::WaitForFolders(_)) => {
+            return wait_for(run, step.perform(&run.shell, window, cx));
+        }
         Step::Tab(step) => step.perform(&run.shell, window, cx)?,
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)

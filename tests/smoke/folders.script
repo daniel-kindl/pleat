@@ -1,0 +1,47 @@
+# A window has folders, below the documents in its list (plan increment 12n1,
+# R-028).
+
+expect-no-list
+key ctrl-shift-o
+cancel-file
+expect-no-list
+# The first one opens the list, with the keyboard on the folder.
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes
+expect-list [one.txt]
+key ctrl-shift-o
+choose-folder src
+wait-for-folders notes | >src
+# A folder has one line, and one that is not there says so.
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes | src
+key ctrl-shift-o
+choose-folder gone
+wait-for-folders notes | src | >gone (missing)
+# The arrow keys go from the documents to the folders, and Enter shows no folder.
+key home
+expect-list >[one.txt]
+key down
+wait-for-folders >notes | src | gone (missing)
+key enter
+wait-for-folders >notes | src | gone (missing)
+key end
+key ctrl-w
+wait-for-folders notes | >src
+# The palette closes the chosen one too.
+click-line 1
+wait-for-folders >notes | src
+key ctrl-shift-p
+type close folder
+expect-palette Close folder
+key enter
+wait-for-folders src
+key escape
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders src | >notes
+key escape
+expect-start one 001
+close

@@ -90,6 +90,8 @@ These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands
 | Cut | `pleat.cut` | `ctrl+x` |
 | Paste | `pleat.paste` | `ctrl+v` |
 | Open file… | `pleat.open` | `ctrl+o` |
+| Open folder… | `pleat.open-folder` | `ctrl+shift+o` |
+| Close folder | `pleat.close-folder` |  |
 | New window | `pleat.new-window` | `ctrl+shift+n` |
 | Save | `pleat.save` | `ctrl+s` |
 | Save as… | `pleat.save-as` | `ctrl+shift+s` |

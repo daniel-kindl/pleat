@@ -1192,6 +1192,15 @@ open_second() {
 }
 launches=open_second session_case windows session-windows
 alone=yes session_case windows session-windows-restore
+# The folders of a window come back with it (plan increment 12n1, R-028).
+mkdir -p "$work/session/notes" "$work/session/src"
+session_case folders folders
+rm -r "$work/session/src"
+alone=yes session_case folders folders-restore
+if ! grep -q 'opened = true' "$work/session/folders.toml"; then
+  echo "smoke: FAIL (folders-restore): the session has no folder" >&2
+  exit 1
+fi
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
 head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/many/1.txt"
