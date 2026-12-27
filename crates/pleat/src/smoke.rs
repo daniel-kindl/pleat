@@ -838,6 +838,27 @@ fn perform_file_step(run: &Run, step: &Step, cx: &App) -> Result<Flow, String> {
     Ok(Flow::Next)
 }
 
+/// Checks the one window besides `window`.
+fn expect_other(step: &Step, window: &Window, cx: &App) -> Result<(), String> {
+    match step {
+        Step::ExpectOtherStart(text) => {
+            if !other_editor(window, cx)?.text_starts_with(text) {
+                return Err("the other window's text starts otherwise".to_owned());
+            }
+        }
+        Step::ExpectOtherTabs(expected) => {
+            let other = other_window(window, cx)?;
+            let shell = other.read(cx).map_err(|error| format!("{error:#}"))?;
+            let tabs = tabs::panes(shell);
+            if tabs != *expected {
+                return Err(format!("the tabs of the other window are {tabs:?}"));
+            }
+        }
+        _ => unreachable!("not a check of another window: {step}"),
+    }
+    Ok(())
+}
+
 /// The steps of later launches and more windows (plan increment 8f).
 fn perform_window_step(
     run: &Run,
@@ -867,19 +888,7 @@ fn perform_window_step(
                 return Ok(Flow::Again);
             }
         }
-        Step::ExpectOtherStart(text) => {
-            if !other_editor(window, cx)?.text_starts_with(text) {
-                return Err("the other window's text starts otherwise".to_owned());
-            }
-        }
-        Step::ExpectOtherTabs(expected) => {
-            let other = other_window(window, cx)?;
-            let shell = other.read(cx).map_err(|error| format!("{error:#}"))?;
-            let tabs = tabs::panes(shell);
-            if tabs != *expected {
-                return Err(format!("the tabs of the other window are {tabs:?}"));
-            }
-        }
+        Step::ExpectOtherStart(_) | Step::ExpectOtherTabs(_) => expect_other(step, window, cx)?,
         Step::WaitForOtherStatus(text) => {
             if !other_editor(window, cx)?.status(cx).contains(text.as_str()) {
                 return Ok(Flow::Again);
