@@ -125,9 +125,7 @@ fn read_with<F: Borrow<File>>(
         let file = file.borrow();
         let before = Stamp::of_file(file)?;
         bytes.clear();
-        let read = file
-            .take(most.saturating_add(1))
-            .read_to_end(&mut bytes)?;
+        let read = file.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
         if u64::try_from(read).is_ok_and(|read| read > most) {
             let reason = strings::more_than(&most);
             return Err(io::Error::new(io::ErrorKind::FileTooLarge, reason));

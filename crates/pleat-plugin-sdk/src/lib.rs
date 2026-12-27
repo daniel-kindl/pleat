@@ -88,7 +88,7 @@ mod tree;
 
 pub use host::{
     Appearance, Entry, EntryKind, FileType, Host, Level, Listing, Mark, Renderer, Resumed, Root,
-    Service, Setting, Side, Text, Theme, View,
+    Service, Setting, Side, Text, TextPlace, Theme, View,
 };
 pub use json::{strings as json_of_texts, texts as texts_of_json};
 pub use message::{

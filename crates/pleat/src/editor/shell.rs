@@ -14,8 +14,9 @@ mod window_folders;
 mod window_workspace;
 
 use std::cell::RefCell;
+use std::io;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dialog::Question;
@@ -28,15 +29,16 @@ use gpui::{
 pub use label::{Label, folders};
 pub use layout::Layout;
 use pleat_config::Token;
-use pleat_plugins::{Highlighted, Side};
+use pleat_plugins::{Highlighted, Opening, Side, TextPlace};
 use window_folders::Folder;
 
 use super::banner::SharedDrawn;
+use super::document::read_open;
 use super::external::AskToReload;
 use super::panel::panel_width;
 use super::quarantine::Enabled;
-use super::window_tools::{JobEnded, Pressed, WindowTools};
-use super::windows::{document_showing, note_use, register, show_in, unregister};
+use super::window_tools::{FileOpened, JobEnded, Pressed, WindowTools};
+use super::windows::{document_showing, documents, note_use, register, show_in, unregister};
 use super::workspaces::Chosen;
 use super::{
     Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, OpenFolder, Plugins,
@@ -229,6 +231,16 @@ impl Shell {
                     });
                 },
             ),
+            cx.subscribe_in(
+                &self.tools,
+                window,
+                |shell, tools, _: &FileOpened, window, cx| {
+                    let opening = tools.update(cx, |tools, _| tools.opening.take());
+                    if let Some(Opening { path, file, place }) = opening {
+                        shell.open_with(path, |_| read_open(&file), place, window, cx);
+                    }
+                },
+            ),
             // The user may turn them on later.
             cx.observe_global_in::<Plugins>(window, start),
             cx.observe_global_in::<Enabled>(window, move |shell, window, cx| {
@@ -400,15 +412,37 @@ impl Shell {
     /// Shows the file at `path`: the tab or the other window that has it open,
     /// or a new tab.
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_with(path, read_file, None, window, cx);
+    }
+
+    /// The same for a file whose text `read` gives, with the caret at `place`.
+    fn open_with(
+        &mut self,
+        path: PathBuf,
+        read: impl FnOnce(&Path) -> io::Result<Document>,
+        place: Option<TextPlace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some((other, document)) = document_showing(&path, None, cx) {
             if !self.show_document(document, window, cx) {
                 show_in(other, document, cx);
                 self.report(strings::open_in_another_window(&path.display()), cx);
             }
+            let editors = documents(cx).into_iter().map(|(_, editor)| editor);
+            for editor in editors.filter(|editor| editor.entity_id() == document) {
+                editor.update(cx, |editor, cx| editor.select_place(place, window, cx));
+            }
             return;
         }
-        match read_file(&path) {
-            Ok(document) => self.open_document(document, path, window, cx),
+        match read(&path) {
+            Ok(document) => {
+                self.open_document(document, path, window, cx);
+                let editor = self.editor().clone();
+                editor.update(cx, |editor, cx| editor.select_place(place, window, cx));
+                // Also if it took the place of a document that was shown.
+                window.focus(&editor.focus_handle(cx), cx);
+            }
             Err(error) => {
                 log::error(
                     "cannot open a file",

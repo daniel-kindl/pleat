@@ -348,6 +348,9 @@ pub struct PluginHost {
     jobs: Jobs,
     storages: Storages,
     roots: Roots,
+    /// The file that the last command or button opened, until the window shows
+    /// it.
+    opening: Option<Opening>,
 }
 
 impl fmt::Debug for PluginHost {

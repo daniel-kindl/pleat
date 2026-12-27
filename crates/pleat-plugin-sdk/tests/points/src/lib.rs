@@ -5,9 +5,9 @@
 use pleat_plugin_sdk::{
     Action, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob,
     HighlightRequest, HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin,
-    Range, Render, Renderer, Replacement, ServiceCall, Side, Status, TextStyle, Theme, Transform,
-    View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts, plugin,
-    texts_of_json,
+    Range, Render, Renderer, Replacement, ServiceCall, Side, Status, TextPlace, TextStyle, Theme,
+    Transform, View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts,
+    plugin, texts_of_json,
 };
 
 #[cfg(target_family = "wasm")]
@@ -183,6 +183,14 @@ impl Plugin for Points {
                     text: "pressed ",
                 }],
             })?;
+        }
+        if let Some(root) = host.roots()?.first() {
+            let place = TextPlace {
+                line: 2,
+                column: 3,
+                length: 4,
+            };
+            host.open_document(root.handle, "b \u{e9}", Some(place))?;
         }
         let revision = action.document.map(|(_, revision)| revision);
         let text = format!("{} {is_own} {revision:?}", action.action);

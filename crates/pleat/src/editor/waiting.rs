@@ -81,7 +81,7 @@ impl Editor {
     }
 
     /// Goes to a place in a text that can be another one than it was.
-    fn go_to(&mut self, place: Place) {
+    pub(super) fn go_to(&mut self, place: Place) {
         let buffer = &self.buffer;
         let nearest = |offset: usize| {
             let offset = offset.min(buffer.len());

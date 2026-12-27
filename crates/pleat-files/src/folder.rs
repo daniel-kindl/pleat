@@ -535,6 +535,32 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_open_stays_the_one_that_it_was() {
+        let place = Place::new("same");
+        place.add("in/a", "old");
+        let folder = place.open();
+        let at = path("a").under(folder.path());
+        assert_eq!(at, place.0.join("in").join("a"));
+        assert_eq!(path("").under(folder.path()), folder.path());
+        let file = folder.open_file(&path("a"));
+        let file = file.unwrap_or_else(|problem| panic!("{problem:?}"));
+        let read = || {
+            let read = crate::external::read_open(&file);
+            read.unwrap_or_else(|error| panic!("{error}"))
+        };
+        let first = read();
+        assert_eq!(first.0, b"old");
+        assert!(matches!(first.1, crate::external::Known::Present(_)));
+        place.add("new", "other");
+        if let Err(error) = fs::rename(place.0.join("new"), &at) {
+            // Windows can refuse that while the file is open.
+            assert!(cfg!(windows), "{error}");
+            return;
+        }
+        assert_eq!(read().0, b"old");
+    }
+
+    #[test]
     fn a_path_has_only_names() {
         for good in ["", "a", "a/b c/\u{e9}.txt", "...", "..a"] {
             assert!(RelativePath::for_system(good, false).is_some(), "{good}");
