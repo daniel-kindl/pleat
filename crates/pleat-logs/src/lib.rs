@@ -144,17 +144,9 @@ struct Open {
 
 impl Open {
     /// Whether the entries still get to the file with this name. Another process
-    /// can have deleted it as too old. Nobody writes to it but this process, so
-    /// another file has another size or time.
+    /// can have deleted it as too old.
     fn is_there(&self) -> bool {
-        let Ok(found) = std::fs::symlink_metadata(&self.path) else {
-            return false;
-        };
-        let is_same = |own: std::fs::Metadata| {
-            let times = found.modified().ok().zip(own.modified().ok());
-            found.len() == own.len() && times.is_some_and(|(found, own)| found == own)
-        };
-        found.is_file() && self.file.metadata().is_ok_and(is_same)
+        is_same(&self.file, &self.path).unwrap_or(false)
     }
 }
 
@@ -342,6 +334,21 @@ fn is_number(text: &str) -> bool {
     !text.starts_with('0')
         && text.bytes().all(|byte| byte.is_ascii_digit())
         && text.parse::<u32>().is_ok()
+}
+
+/// Whether `file` is what has the name `path` now. A link is not.
+#[cfg(unix)]
+fn is_same(file: &File, path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let (own, found) = (file.metadata()?, std::fs::symlink_metadata(path)?);
+    Ok((own.dev(), own.ino()) == (found.dev(), found.ino()))
+}
+
+/// The same with the identities that Windows gives.
+#[cfg(windows)]
+fn is_same(file: &File, path: &Path) -> io::Result<bool> {
+    Ok(pleat_os::file_id(file)? == pleat_os::file_id_at(path)?)
 }
 
 /// Whether a [`Log`] gave a file this name.
