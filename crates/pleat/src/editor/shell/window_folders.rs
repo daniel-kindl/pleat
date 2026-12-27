@@ -8,7 +8,7 @@ use pleat_config::Token;
 
 use super::Shell;
 use super::label::{Label, folders};
-use crate::editor::{CloseFolder, OpenFolder, file_picker};
+use crate::editor::{CloseFolder, file_picker};
 use crate::log;
 use crate::session::{self, FolderState, can_name};
 use crate::strings;
@@ -55,12 +55,7 @@ impl Shell {
     }
 
     /// Asks for a folder, then adds it to the window.
-    pub(super) fn open_folder(
-        &mut self,
-        _: &OpenFolder,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn open_folder(window: &Window, cx: &mut Context<Self>) {
         let chosen = file_picker::ask_for_folder(cx);
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
