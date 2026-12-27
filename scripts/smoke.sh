@@ -1224,6 +1224,10 @@ session_case launch session-launch
 opens=$work/session/three.txt session_case launch-new session-launch-new
 cp "$work/session/launch.toml" "$work/session/launch-absent.toml"
 opens=$work/session/five.txt session_case launch-absent session-launch-absent
+if [[ $(cat "$work/session/five.txt") != new ]]; then
+  echo "smoke: FAIL (session-launch-absent): the new file is not there" >&2
+  exit 1
+fi
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
 head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/x.txt"
