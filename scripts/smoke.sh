@@ -988,7 +988,7 @@ printf 'one\n' >"$work/list-one-in-a-folder-with-a-name-that-fills-the-line/same
 printf 'two\n' >"$work/list-two/same.txt"
 run_case document-list "$work/list.txt" "$work/list-expected.txt" "$here/../tests/smoke/document-list.script"
 printf 'ab\r\n\303\251cd' >"$work/status-line.txt"
-printf 'ab\r\n\303\251cd1' >"$work/status-line-expected.txt"
+printf 'ab\r\n\303\251cd1\r\n' >"$work/status-line-expected.txt"
 printf 'a\nb\r\n' >"$work/status-line-lf.txt"
 printf 'one' >"$work/status-line-one.txt"
 run_case status-line "$work/status-line.txt" "$work/status-line-expected.txt" "$here/../tests/smoke/status-line.script"

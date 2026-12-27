@@ -1,6 +1,8 @@
 //! The status line of a document (plan increment 12f4): its path and what Pleat
 //! says on the left, and the caret and the format of the file on the right.
 
+use std::ops::Range;
+
 use gpui::{App, Div, SharedString, div, prelude::*, px, relative};
 use pleat_config::Token;
 use pleat_kernel::Buffer;
@@ -32,15 +34,41 @@ fn message(notices: impl IntoIterator<Item = String>, last: &str) -> String {
 
 /// How the first line of the text ends, which the others mostly do too. To look
 /// at all of them would take long in a large file.
-fn line_ending(buffer: &Buffer) -> Option<&'static str> {
+fn line_break(buffer: &Buffer) -> Option<&'static str> {
     let start = buffer.line_range(0)?.end;
     let end = buffer.line_range(1)?.start;
     match buffer.slice(start..end).ok()?.as_str() {
-        "\n" => Some("LF"),
-        "\r\n" => Some("CRLF"),
-        "\r" => Some("CR"),
+        "\n" => Some("\n"),
+        "\r\n" => Some("\r\n"),
+        "\r" => Some("\r"),
         _ => None,
     }
+}
+
+/// What Enter inserts in place of the selection: a new line ends as the first
+/// one does (R-008). An ending that would join a CR before it or an LF after it
+/// gives no line, which a CRLF does. Between a CR and an LF, an LF joins
+/// the CR, and the other LF ends the new line.
+pub(super) fn new_line(buffer: &Buffer) -> &'static str {
+    let selected = buffer.selection().range();
+    let is = |range: Range<usize>, letter| buffer.slice(range).is_ok_and(|text| text == letter);
+    let after_cr = selected.start > 0 && is(selected.start - 1..selected.start, "\r");
+    let before_lf = is(selected.end..selected.end + 1, "\n");
+    match line_break(buffer).unwrap_or("\n") {
+        _ if after_cr && before_lf => "\n",
+        "\n" if after_cr => "\r\n",
+        "\r" if before_lf => "\r\n",
+        text => text,
+    }
+}
+
+/// The name of the line ending, which the status line shows.
+fn line_ending(buffer: &Buffer) -> Option<&'static str> {
+    line_break(buffer).map(|text| match text {
+        "\r\n" => "CRLF",
+        "\r" => "CR",
+        _ => "LF",
+    })
 }
 
 /// The line and the column of the caret, counted from 1. A column is a unit of
@@ -144,7 +172,7 @@ impl Editor {
 mod tests {
     use pleat_kernel::{Buffer, Selection};
 
-    use super::{line_ending, message, position};
+    use super::{line_ending, message, new_line, position};
 
     fn buffer(text: &str) -> Buffer {
         let mut buffer = Buffer::new();
@@ -172,6 +200,47 @@ mod tests {
         assert_eq!(ending("\rb"), Some("CR"));
         assert_eq!(ending("a"), None);
         assert_eq!(ending(""), None);
+    }
+
+    #[test]
+    fn a_new_line_ends_as_the_first_one() {
+        let new = |text| new_line(&buffer(text));
+        assert_eq!(new("a\nb\r\nc"), "\n");
+        assert_eq!(new("a\r\nb\nc"), "\r\n");
+        assert_eq!(new("a\rb"), "\r");
+        assert_eq!(new("a"), "\n");
+        assert_eq!(new(""), "\n");
+    }
+
+    #[test]
+    fn a_new_line_is_one_more_between_any_endings() {
+        let lines = |text: &str| buffer(text).line_count();
+        let mut texts = vec![String::new()];
+        for _ in 0..5 {
+            let longer = texts
+                .iter()
+                .flat_map(|text| ["a", "\r", "\n"].map(|letter| format!("{text}{letter}")));
+            texts = longer.chain([String::new()]).collect();
+            for text in &texts {
+                for (start, end) in
+                    (0..=text.len()).flat_map(|end| (0..=end).map(move |s| (s, end)))
+                {
+                    let mut buffer = buffer(text);
+                    // Also inside a CRLF.
+                    assert!(buffer.set_selection(Selection::new(start, end)).is_ok());
+                    let new = new_line(&buffer);
+                    buffer.insert(new);
+                    let (before, after) = (&text[..start], &text[end..]);
+                    assert_eq!(buffer.text(), format!("{before}{new}{after}"));
+                    let expected = lines(&format!("{before}{after}")) + 1;
+                    assert_eq!(buffer.line_count(), expected, "{text:?} {start}..{end}");
+                    // The caret begins what followed it.
+                    let line = buffer.line_of(buffer.selection().head());
+                    let expected = expected - lines(after);
+                    assert_eq!(line, Ok(expected), "{text:?} {start}..{end}");
+                }
+            }
+        }
     }
 
     #[test]
