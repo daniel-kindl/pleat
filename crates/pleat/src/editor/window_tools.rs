@@ -12,6 +12,7 @@ use pleat_plugins::{JobCall, PluginError, PluginHost, RenderReason, ViewId};
 
 use super::colors::Offer;
 use super::panels::Panels;
+use super::profile::{self, Profile};
 use super::quarantine;
 use super::rendering::Asked;
 use super::shortcuts::Shortcuts;
@@ -29,6 +30,8 @@ pub struct WindowTools {
     /// The panels and custom surfaces of the plugins beside the text.
     pub(super) panels: Panels,
     pub(super) shortcuts: Shortcuts,
+    /// The profile that the user began.
+    pub(super) profile: Option<Profile>,
     /// Whether the window shows the document list, which leaves panels less
     /// room.
     pub(super) has_list: bool,
@@ -76,6 +79,24 @@ impl WindowTools {
     /// Whether the window shows `document`.
     pub(super) fn shows(&self, document: EntityId) -> bool {
         self.shown == Some(document)
+    }
+
+    /// Begins a profile, or ends the one that runs and gives its document.
+    pub(super) fn toggle_profile(&mut self) -> Option<String> {
+        if let Some(profile) = self.profile.take() {
+            let plugins = self.plugins.iter().flat_map(PluginHost::profile);
+            return Some(profile.report(plugins));
+        }
+        if let Some(host) = &mut self.plugins {
+            host.begin_profile();
+        }
+        self.profile = Some(Profile::new());
+        None
+    }
+
+    /// The document with the metrics of the plugins.
+    pub(super) fn plugin_metrics(&self) -> String {
+        profile::metrics(self.plugins.iter().flat_map(PluginHost::metrics))
     }
 
     /// Tells the plugins that the text they know is not the shown one any more.

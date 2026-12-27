@@ -9,8 +9,8 @@ use super::{
     Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right,
     Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft,
     SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
-    ShowDocumentList, ShowPalette, ShowPanel, ShowPreview, ShowSplitView, SplitPane, TurnPluginsOn,
-    Undo, Up, WordLeft, WordRight,
+    ShowDocumentList, ShowPalette, ShowPanel, ShowPluginMetrics, ShowPreview, ShowSplitView,
+    SplitPane, ToggleProfile, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
 };
 
 /// A command that the palette lists.
@@ -204,6 +204,18 @@ pub const COMMANDS: &[Command] = &[
         title: "Previous pane",
         keys: &["alt+left"],
         action: || Box::new(PreviousPane),
+    },
+    Command {
+        id: "pleat.show-plugin-metrics",
+        title: "Show the metrics of the plugins",
+        keys: &[],
+        action: || Box::new(ShowPluginMetrics),
+    },
+    Command {
+        id: "pleat.toggle-profile",
+        title: "Start or stop a profile",
+        keys: &[],
+        action: || Box::new(ToggleProfile),
     },
 ];
 

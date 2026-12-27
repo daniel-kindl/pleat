@@ -18,6 +18,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
+use crate::metrics::{self, Used};
 use crate::running::refuse_edits;
 use crate::runtime::{Function, Program, Stop};
 use crate::{
@@ -145,7 +146,7 @@ struct Ended {
     program: Box<dyn Program>,
     call: Call,
     result: Result<i32, Stop>,
-    fuel: u64,
+    used: Used,
 }
 
 /// What the host got back from a job that it took back.
@@ -228,7 +229,7 @@ impl JobCall {
         drop(state);
         // A panic of the host in the call must not leave the window waiting.
         let _ends = Ends(slot);
-        let (call, result, fuel) = program.call(slot.function, *call);
+        let (call, result, used) = metrics::measure(&mut *program, slot.function, *call);
         let mut state = slot.lock();
         // The host may have given it up.
         if matches!(*state, State::Running) {
@@ -236,7 +237,7 @@ impl JobCall {
                 program,
                 call,
                 result,
-                fuel,
+                used,
             }));
         }
     }
@@ -653,9 +654,9 @@ impl PluginHost {
             program,
             call,
             result,
-            fuel,
+            used,
         } = ended;
-        let (mut transaction, result) = self.completed(plugin, slot.function, call, result, fuel);
+        let (mut transaction, result) = self.completed(plugin, slot.function, call, result, used);
         self.put_back(plugin, program, &mut transaction, &result);
         let is_open = closed == self.jobs.closed;
         match work {
@@ -697,6 +698,7 @@ impl PluginHost {
         (is_open, buffer): (bool, Option<&mut Buffer>),
     ) {
         let is_wanted = buffer.is_some();
+        let returned = result.is_ok();
         let result = result.and_then(|_| {
             let Some(buffer) = buffer else {
                 return Ok(None);
@@ -705,6 +707,7 @@ impl PluginHost {
             let committed = transaction.commit_later(is_open, buffer);
             committed.map(Some).map_err(PluginError::Commit)
         });
+        self.count_refused(plugin, returned, &result);
         let ended = match result {
             Ok(None) => None,
             Ok(Some(())) => {
@@ -741,6 +744,7 @@ impl PluginHost {
     ) {
         let mut answer = asked.cancelled();
         let is_wanted = buffer.is_some();
+        let returned = result.is_ok();
         let result = result.and_then(|_| {
             let Some(buffer) = buffer else {
                 return Ok(None);
@@ -750,6 +754,7 @@ impl PluginHost {
                 .map_err(PluginError::Commit)?;
             Ok(Some(std::mem::take(&mut transaction.spans)))
         });
+        self.count_refused(plugin, returned, &result);
         answer.result = match result {
             Ok(None) => None,
             Ok(Some(spans)) => {
@@ -778,10 +783,12 @@ impl PluginHost {
         buffer: Option<&mut Buffer>,
     ) {
         let limit = self.plugins[plugin].limits.message;
+        let returned = result.is_ok();
         let result = result.and_then(|output| {
             check_wrapped(&output, limit).map_err(PluginError::Output)?;
             Ok(output)
         });
+        self.count_refused(plugin, returned, &result);
         let end = match (result, buffer) {
             (result, None) => {
                 if let Err(error) = result
@@ -804,6 +811,7 @@ impl PluginHost {
                 Err(refusal) => {
                     let status = refusal.status().code();
                     let error = PluginError::Commit(refusal);
+                    self.plugins[plugin].counters.refused();
                     self.report(plugin, Problem::Job(job.name.clone(), error));
                     End::Failed(status)
                 }

@@ -1,0 +1,39 @@
+# The metrics of the plugins and a profile (plan increment 14c). scripts/smoke.sh
+# opens a document with the line `s3cr3t-text`.
+
+key ctrl-shift-p
+type metrics of the
+expect-palette Show the metrics of the plugins
+key enter
+expect-tabs metrics.txt | [untitled]
+expect-start Metrics of the plugins of this window
+expect-text example.pictures
+expect-text starts: 1, the last took #.# ms
+expect-text memory: #.# MB
+expect-text-not s3cr3t
+expect-unmodified
+key ctrl-w
+expect-start s3cr3t-text
+
+key ctrl-shift-p
+type a profile
+key enter
+expect-status The profile runs
+run example.pictures.count
+wait-for-start 2 lines
+key ctrl-shift-p
+type a profile
+key enter
+expect-start Profile of
+expect-text texts drawn: #
+expect-text time of a text: #.# ms on average, the longest #.# ms
+expect-text example.pictures
+# The plugin started before it.
+expect-text-not starts
+expect-text calls: #, 0 failed
+expect-text fuel: #
+expect-text-not s3cr3t
+key ctrl-w
+key ctrl-s
+expect-status Saved
+close

@@ -52,6 +52,7 @@ mod json;
 mod lifecycle;
 mod limits;
 mod manifest;
+mod metrics;
 mod native;
 mod quarantine;
 mod running;
@@ -75,6 +76,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use call::Event;
 use graph::Graph;
 use jobs::Jobs;
+use metrics::Counters;
 use running::MAX_EVENT_CALLS;
 use runtime::{Code, Program, Runtime};
 use section::Target;
@@ -94,6 +96,7 @@ pub use manifest::{
     Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,
     is_identifier,
 };
+pub use metrics::Metrics;
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
 pub use quarantine::Quarantine;
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
@@ -199,6 +202,8 @@ struct Plugin {
     failure: Option<PluginError>,
     /// The deprecated requests it has made since it started, each once.
     deprecated: Vec<&'static Deprecation>,
+    /// What it used.
+    counters: Counters,
 }
 
 /// When a plugin that the host stopped in a call starts anew.
@@ -435,6 +440,7 @@ impl PluginHost {
                 path: file.path,
                 state: State::Ready(Source::File(file.bytes)),
                 deprecated: Vec::new(),
+                counters: Counters::default(),
                 restart: Restart::No,
                 leaving: false,
                 stopped_services: Vec::new(),

@@ -101,6 +101,28 @@ impl Editor {
         self.buffer.text().starts_with(prefix)
     }
 
+    /// Whether the text contains `text`.
+    pub fn has_text(&self, text: &str) -> bool {
+        self.buffer.text().contains(text)
+    }
+
+    /// Whether a line of the text is `expected`, but for the spaces around it.
+    /// There, `#` is a number.
+    pub fn has_line(&self, expected: &str) -> bool {
+        let is_expected = |line: &str| {
+            let mut parts = expected.split('#');
+            let mut rest = parts.next().and_then(|part| line.strip_prefix(part));
+            for part in parts {
+                rest = rest.and_then(|rest| {
+                    let after = rest.trim_start_matches(|letter: char| letter.is_ascii_digit());
+                    (after != rest).then_some(after)?.strip_prefix(part)
+                });
+            }
+            rest == Some("")
+        };
+        self.buffer.text().lines().map(str::trim).any(is_expected)
+    }
+
     /// Identifies what the view shows: the document and its revision. Each
     /// edit and each opened document gives a new key.
     pub fn content_key(&self) -> (u64, u64) {

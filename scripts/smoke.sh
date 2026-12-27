@@ -1355,6 +1355,12 @@ if grep -r 's3cr3t' "$work/crash-logs"; then
   exit 1
 fi
 
+# The metrics of the plugins and a profile (plan increment 14c, R-040): they have
+# what the plugins used, and not the text of the document.
+printf 's3cr3t-text\nb\n' >"$work/metrics.txt"
+printf '2 lines\ns3cr3t-text\nb\n' >"$work/metrics-expected.txt"
+mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case metrics "$work/metrics.txt" "$work/metrics-expected.txt" "$here/../tests/smoke/metrics.script"
+
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"
 printf '2 lines\nxa\nb\n' >"$work/plugin-job-expected.txt"

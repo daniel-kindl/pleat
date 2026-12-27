@@ -7,6 +7,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, Document, Transaction, wrapped_room};
+use crate::metrics::{self, Used};
 use crate::runtime::{Function, Program, Stop};
 use crate::workspaces::Answer;
 use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange};
@@ -68,26 +69,26 @@ impl PluginHost {
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         self.running += 1;
         let host = std::mem::replace(self, Self::vacant());
-        let (mut call, result, fuel) = program.call(function, call.with_host(host));
+        let (mut call, result, used) = metrics::measure(program, function, call.with_host(host));
         if let Some(host) = call.take_host() {
             *self = host;
         }
         self.running -= 1;
         if self.running > 0 {
-            self.provider_fuel += fuel;
+            self.provider_fuel += used.fuel;
         }
-        self.completed(index, function, call, result, fuel)
+        self.completed(index, function, call, result, used)
     }
 
     /// What a call of `function` that has returned staged, and its output. It
-    /// used `fuel`.
+    /// used `used`.
     pub(crate) fn completed(
         &mut self,
         index: usize,
         function: Function,
         mut call: Call,
         result: Result<i32, Stop>,
-        fuel: u64,
+        mut used: Used,
     ) -> (Transaction, Result<Vec<u8>, PluginError>) {
         self.report_deprecated(index, call.deprecated());
         let mut output = Ok(call.take_output());
@@ -95,13 +96,16 @@ impl PluginHost {
             let limit = call.fuel_limit(&self.plugins[index].limits);
             // The host's work on it costs what is left, as in a request.
             if self.plugins[index].manifest.kind == Kind::Wasm {
-                call.set_fuel(limit.saturating_sub(fuel));
+                call.set_fuel(limit.saturating_sub(used.fuel));
             }
             output = output.and_then(|output| match call.stage_output(kind, output) {
                 Ok(left) => Ok(left),
                 Err(_) if call.is_out_of_fuel() => Err(PluginError::Limit(Limit::Fuel(limit))),
                 Err(refusal) => Err(PluginError::Output(refusal)),
             });
+            if self.plugins[index].manifest.kind == Kind::Wasm {
+                used.fuel = limit.saturating_sub(call.fuel().unwrap_or(0));
+            }
         }
         // A native plugin cannot be stopped, so its call fails now.
         let exhausted = call.exhausted();
@@ -116,6 +120,11 @@ impl PluginHost {
                 message: message.unwrap_or_default(),
             }),
         };
+        let plugin = &mut self.plugins[index];
+        let kind = plugin.manifest.kind;
+        plugin
+            .counters
+            .called(function, kind, used, result.is_err());
         (transaction, result)
     }
 
@@ -131,7 +140,9 @@ impl PluginHost {
     ) -> Result<Reply, PluginError> {
         let (transaction, result) = self.enter(index, kind, input, transaction);
         result?;
-        self.take_effect(transaction, buffer)
+        let effect = self.take_effect(transaction, buffer);
+        self.count_refused(index, true, &effect);
+        effect
     }
 
     /// The same for a render, which cannot edit the document.
@@ -143,9 +154,11 @@ impl PluginHost {
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
         let (transaction, result) = self.enter(index, invoke::RENDER, input, transaction);
+        let returned = result.is_ok();
         let result = result
             .and_then(|_| refuse_edits(&transaction))
             .and_then(|()| self.take_effect(transaction, buffer));
+        self.count_refused(index, returned, &result);
         self.stop_quarantined();
         result.map(drop)
     }

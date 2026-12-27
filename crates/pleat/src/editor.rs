@@ -21,6 +21,7 @@ mod panels;
 mod plugin_folder;
 mod plugin_host;
 mod probe;
+mod profile;
 mod quarantine;
 mod recovery;
 mod rendering;
@@ -122,6 +123,8 @@ actions!(
         SplitPane,
         NextPane,
         PreviousPane,
+        ShowPluginMetrics,
+        ToggleProfile,
     ]
 );
 
