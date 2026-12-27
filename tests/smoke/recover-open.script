@@ -3,8 +3,10 @@
 # R-009, R-047).
 
 expect-banner recover-crashed.txt from an earlier session | Recover F9 | Discard Shift+F9
-signal ready
+key ctrl-shift-n
 wait-for-windows 2
+signal ready
+wait-for-other-status Opened
 key f9
 expect-status Cannot recover
 expect-status recover-crashed.txt is open in another window

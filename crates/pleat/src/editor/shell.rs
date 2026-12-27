@@ -32,13 +32,14 @@ use super::external::AskToReload;
 use super::panel::panel_width;
 use super::quarantine::Enabled;
 use super::window_tools::{JobEnded, WindowTools};
-use super::windows::{document_showing, register, show_in, unregister};
+use super::windows::{document_showing, note_use, register, show_in, unregister};
 use super::{
-    Close, CloseBanner, Document, Editor, NextPane, NextTab, Open, Plugins, PreviousPane,
-    PreviousTab, Recovery, ShowPluginMetrics, SplitPane, ToggleProfile, file_picker, plugin_folder,
-    read_file,
+    Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, Plugins,
+    PreviousPane, PreviousTab, Recovery, ShowPluginMetrics, SplitPane, ToggleProfile, file_picker,
+    plugin_folder, read_file,
 };
 use crate::config::Config;
+use crate::launch;
 use crate::log::{self, Field};
 use crate::strings;
 use crate::theme::color;
@@ -166,12 +167,19 @@ impl Shell {
             editor.update(cx, |editor, cx| editor.start_plugins(window, cx));
         };
         start(self, window, cx);
+        // Not every system tells that a new window is the active one.
+        note_use(window.window_handle(), cx);
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let close = shell.update(cx, |shell, cx| shell.may_close_window(window, cx));
             close.unwrap_or(true)
         });
         self.hooks = vec![
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    note_use(window.window_handle(), cx);
+                }
+            }),
             cx.subscribe_in(&self.tools, window, |shell, _, _: &JobEnded, window, cx| {
                 let editor = shell.editor().clone();
                 let answers = editor.update(cx, |editor, cx| editor.finish_jobs(window, cx));
@@ -350,7 +358,7 @@ impl Shell {
 
     /// Shows `document` in a new tab, or in place of an untitled one without
     /// edits.
-    fn open_document(
+    pub fn open_document(
         &mut self,
         document: Document,
         path: PathBuf,
@@ -751,6 +759,7 @@ impl Render for Shell {
             .flex()
             .flex_row()
             .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
+            .on_action(|_: &NewWindow, _, cx| launch::open_new_window(cx))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(Self::split))

@@ -4,8 +4,10 @@
 # end.
 
 expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
-signal ready
+key ctrl-shift-n
 wait-for-windows 2
+signal ready
+wait-for-other-status Opened
 wait-for-other-frame
 click-window-banner Enable
 expect-no-window-banner

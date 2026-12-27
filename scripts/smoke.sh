@@ -659,8 +659,8 @@ config=$'[files]\nautosave = true\n' run_case autosave-deleted "$work/autosave-d
 cp "$fixtures/shift_jis-lf.txt" "$work/autosave-unrepresentable.txt"
 config=$'[files]\nautosave = true\n' run_case autosave-unrepresentable "$work/autosave-unrepresentable.txt" "$fixtures/shift_jis-lf.txt" "$here/../tests/smoke/autosave-unrepresentable.script"
 # One process per installation (plan increment 8f, R-047, AC-047): later
-# launches open their files in the running one and end. A file has one
-# window, whatever its spelling, and keeps its edits.
+# launches open their files in the window used last of the running one and end.
+# A file has one tab, whatever its spelling, and keeps its edits.
 printf 'base\n' >"$work/second-launch.txt"
 printf 'mine base\n' >"$work/second-launch-expected.txt"
 printf 'other\n' >"$work/second-launch-other.txt"
@@ -685,9 +685,9 @@ second_launches() {
   fi
   launch_again 0 "$work/second-launch-other.txt"
   wait_for_signal "$1" opened
-  launch_again 0
-  launch_again 0 "$work/second-launch-other.txt"
   launch_again 0 "$work/second-launch-new.txt"
+  launch_again 0 "$work/second-launch-other.txt"
+  launch_again 0
 }
 launches=second_launches run_case second-launch "$work/second-launch.txt" "$work/second-launch-expected.txt" "$here/../tests/smoke/second-launch.script"
 if [[ $(cat "$work/second-launch-other.txt") != other || -e $work/second-launch-new.txt ]]; then
@@ -775,12 +775,9 @@ change_settings() {
   rm "$settings"
   wait_for_signal "$1" good
   save_settings ''
-  wait_for_signal "$1" 'another window'
-  launch_again 0 "$work/config-reload-other.txt"
   wait_for_signal "$1" cap
   save_settings 'recovery.cap = 1'
 }
-printf 'other\n' >"$work/config-reload-other.txt"
 config=$'[files]\nautosave = true\nautosave_delay = 3600' table=no launches=change_settings run_case config-reload "$work/config-reload.txt" "$work/config-reload-expected.txt" "$here/../tests/smoke/config-reload.script"
 awk 'BEGIN { for (i = 0; i < 300000; i++) printf "words\n" }' >"$work/config-undo-reload.txt"
 printf 'Y' >"$work/config-undo-reload-expected.txt"
@@ -1078,15 +1075,12 @@ config=$'[ui]\ntheme = "example.pictures.dusk"\n' mode=eager launches=change_plu
 rm -r "$work/themes"
 printf 'abc\n' >"$work/plugin-replaced.txt"
 cp "$work/plugin-replaced.txt" "$work/plugin-replaced-expected.txt"
-printf 'other\n' >"$work/plugin-replaced-other.txt"
 # Windows lets nobody write to a loaded library, but it can get another name.
 replace_plugin() {
   local file=$work/plugins-plugin-replaced/$native
   wait_for_signal "$1" replaced
   mv "$file" "$file.old"
   cp "$(dirname "$binary")/uppercase.wasm" "$file"
-  wait_for_signal "$1" 'another window'
-  launch_again 0 "$work/plugin-replaced-other.txt"
   wait_for_signal "$1" back
   rm "$file"
   mv "$file.old" "$file"

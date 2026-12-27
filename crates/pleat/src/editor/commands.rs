@@ -5,8 +5,8 @@ use gpui::{Action, App, KeyBinding};
 
 use super::{
     Backspace, Close, CloseBanner, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss,
-    Down, End, Home, KeepPluginsOff, Left, Newline, NextPane, NextTab, Open, Overwrite, PageDown,
-    PageUp, Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk,
+    Down, End, Home, KeepPluginsOff, Left, NewWindow, Newline, NextPane, NextTab, Open, Overwrite,
+    PageDown, PageUp, Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk,
     ReopenWithNextEncoding, Right, Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd,
     SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft,
     SelectWordRight, ShowDocumentList, ShowPalette, ShowPanel, ShowPluginMetrics, ShowPreview,
@@ -79,6 +79,12 @@ pub const COMMANDS: &[Command] = &[
         title: command::OPEN,
         keys: &["ctrl+o"],
         action: || Box::new(Open),
+    },
+    Command {
+        id: "pleat.new-window",
+        title: command::NEW_WINDOW,
+        keys: &["ctrl+shift+n"],
+        action: || Box::new(NewWindow),
     },
     Command {
         id: "pleat.save",

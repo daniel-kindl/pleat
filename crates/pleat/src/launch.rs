@@ -1,5 +1,5 @@
 //! One process per installation (plan increment 8f, spec R-047): the first
-//! launch runs, and opens the files of the later ones in its windows.
+//! launch runs, and opens the files of the later ones in the window used last.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -181,6 +181,20 @@ fn open_window(
     })
 }
 
+/// Opens a window with an untitled document.
+pub fn open_new_window(cx: &mut App) {
+    // The first window offers what a crash left.
+    let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
+    let opening = open_window(editor::Document::default(), None, recovery, None, cx);
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            eprintln!("pleat: {}", strings::cannot_open_window(&error));
+            crate::log::error("cannot open the window", &[]);
+        }
+    })
+    .detach();
+}
+
 /// Opens the files of a later launch, or shows a window when there are none.
 /// None when the app is ending, and cannot: its last window closed.
 async fn open_files(files: &[PathBuf], cx: &mut AsyncApp) -> Option<Result<(), String>> {
@@ -211,7 +225,8 @@ async fn open_files(files: &[PathBuf], cx: &mut AsyncApp) -> Option<Result<(), S
     })
 }
 
-/// Shows the tab that has `file` open, with its edits, or opens a window.
+/// Shows the tab that has `file` open, with its edits, or opens one in the
+/// window used last.
 async fn open_file(file: &Path, cx: &mut AsyncApp) -> Result<(), String> {
     let shown = cx.update(|cx| {
         let (window, document) = editor::document_showing(file, None, cx)?;
@@ -222,9 +237,23 @@ async fn open_file(file: &Path, cx: &mut AsyncApp) -> Result<(), String> {
     }
     // As at startup: a file that does not exist is a new document.
     let document = editor::load(file).map_err(|error| error.to_string())?;
+    let window = cx.update(|cx| editor::last_used(cx));
+    if let Some(window) = window {
+        let path = file.to_path_buf();
+        return cx.update(|cx| {
+            window
+                .update(cx, |shell, window, cx| {
+                    window.activate_window();
+                    shell.open_document(document, path, window, cx);
+                })
+                .map_err(|error| format!("{error:#}"))?;
+            cx.activate(true);
+            Ok(())
+        });
+    }
+    // Only Compare windows are left.
     let opening = cx.update(|cx| {
         let path = Some(file.to_path_buf());
-        // The first window offers what a crash left.
         let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
         open_window(document, path, recovery, None, cx)
     });
