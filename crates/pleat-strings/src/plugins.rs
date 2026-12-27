@@ -108,6 +108,9 @@ texts! {
 pub mod reason {
     // A file that Pleat does not load.
     texts! {
+        LINUX = "Linux";
+        WINDOWS = "Windows";
+        ARM64 = "ARM64";
         NO_CORE_MODULE = "the file is not a WASM core module";
         NO_PLUGIN_FILE = "the file is neither a WASM core module nor a native library";
         TWO_WASM_MANIFESTS = "the file has more than one manifest section `pleat.manifest.v1`";

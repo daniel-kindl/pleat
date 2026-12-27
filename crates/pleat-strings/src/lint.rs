@@ -38,7 +38,7 @@ const LEFT_OUT: &[&str] = &[
 ];
 
 /// What is the same in each language: encodings and fonts, a part of a file of
-/// Pleat and of one of Linux, systems, a processor and types.
+/// Pleat and of one of Linux.
 const NAMES: &[&str] = &[
     "UTF-8",
     "UTF-16LE",
@@ -62,12 +62,6 @@ const NAMES: &[&str] = &[
     "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
     "VmRSS:",
     " kB",
-    "Linux",
-    "Windows",
-    "ARM64",
-    "JobCall",
-    "PluginHost",
-    "Quarantine",
 ];
 
 /// Fields of a struct that only a test reads: what the reference says about a
@@ -213,7 +207,7 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
             };
             FUNCTIONS.contains(&(module.as_str(), called.as_str()))
         }
-        before => is_method(before, "key_context"),
+        before => is_method(before, "key_context") || is_method(before, "debug_struct"),
     }
 }
 
@@ -270,12 +264,12 @@ fn is_text(literal: &str) -> bool {
         || words == 1 && literal.contains('{') && literal.contains(' ')
 }
 
-/// Whether `literal` is JSON for a plugin, which begins with a key: a text for
-/// the user does not.
+/// Whether `literal` is JSON for a plugin, which begins with a fixed key: a text
+/// for the user does not.
 fn is_json(literal: &str) -> bool {
     let key = literal.trim_start_matches('{').strip_prefix('"');
     key.and_then(|key| key.split_once('"'))
-        .is_some_and(|(key, rest)| !key.contains(' ') && rest.starts_with(':'))
+        .is_some_and(|(key, rest)| !key.contains([' ', '{']) && rest.starts_with(':'))
 }
 
 /// The literal without its values and its escapes: `{name:?} is\n off`.
@@ -472,9 +466,14 @@ mod tests {
             ),
             (r#"fn a() { b("OK") }"#, "OK"),
             (
-                "const A: &str = r#\"{name} \"key\": it is open\"#;",
-                "{name} \"key\": it is open",
+                "const A: &str = r#\"\"{name}\": cannot open\"#;",
+                "\"{name}\": cannot open",
             ),
+            (
+                "const A: &str = r#\"\"a key\": cannot open\"#;",
+                "\"a key\": cannot open",
+            ),
+            ("const A: &str = r#\"\"key\" is open\"#;", "\"key\" is open"),
             (
                 r#"const A: &str = "no command matches";"#,
                 "no command matches",
@@ -513,6 +512,7 @@ mod tests {
             r#"#[cfg(test)] mod tests { const A: &str = "It is open"; }"#,
             r#"const A: &[u8] = b"It is open";"#,
             r#"fn a() { div().key_context("Editor") }"#,
+            r#"fn a() { formatter.debug_struct("PluginHost") }"#,
             r#"fn a() { div().child(div().id("panel")) }"#,
             r#"const A: Key = Key { values: "a list", meaning: "It is on." };"#,
             "const A: &str = r#\"{{\"job\":\"{handle}\",\"output\":{output}}}\"#;",

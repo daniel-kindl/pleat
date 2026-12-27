@@ -787,9 +787,9 @@ Work:
 1. The table moves from the crate `pleat` to the crate `pleat-strings`, without a UI and without a dependency. It has a part for each crate: `shell`, `config`, `files`, `images`, `instance` and `native`.
 2. `pleat-config`, `pleat-files`, `pleat-images`, `pleat-instance` and `pleat-native` take their messages from it.
 
-Decided here: one crate for the whole table, since R-039a asks for one; it adds a small dependency to each crate that has messages. A name that is the same in each language stays where it is: encodings, whose names the recovery files have too, and fonts. So do the errors of `pleat-kernel`, which only standard error shows.
+Decided here: one crate for the whole table, since R-039a asks for one; it adds a small dependency to each crate that has messages. A name that is the same in each language stays where it is: encodings, whose names the recovery files have too, and fonts. So do the errors of `pleat-kernel`.
 
-Not in 14f: the messages of `pleat-plugins` and of the API that it checks (14g). The texts of the operating system and of other libraries inside a message stay as they are.
+Not in 14f: the messages of `pleat-plugins` (14g). The texts of the operating system and of other libraries inside a message stay as they are.
 Verification: both checks; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
 Needs OK: none.
 
@@ -800,7 +800,7 @@ Work: the part `plugins` of the table has what the window says about a plugin: e
 
 Decided here: the reasons are in the table although a plugin can get one through `error_get`, because the same checks read the file and the answers of a plugin, and then only the user sees the reason.
 
-Not in 14g: the reasons of `pleat-plugin-api`, which a plugin links too and which may have no dependency, and the errors of an edit from `pleat-kernel`. The window shows one inside the message "the plugin's output is wrong: ..", so AC-039a stays open for them.
+Not in 14g: the reasons of `pleat-plugin-api`, which a plugin links too and which may have no dependency, and the errors of an edit from `pleat-kernel`. The window shows one inside the message "the plugin's output is wrong: ..", so AC-039a stays open for them. No increment has them yet.
 
 Verification: the check; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
 Needs OK: none.

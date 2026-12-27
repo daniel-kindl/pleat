@@ -32,7 +32,11 @@ pub struct Target {
 }
 
 const X86_64: (&str, u16, u16) = ("x86-64", elf::EM_X86_64.0, pe::IMAGE_FILE_MACHINE_AMD64.0);
-const ARM64: (&str, u16, u16) = ("ARM64", elf::EM_AARCH64.0, pe::IMAGE_FILE_MACHINE_ARM64.0);
+const ARM64: (&str, u16, u16) = (
+    strings::reason::ARM64,
+    elf::EM_AARCH64.0,
+    pe::IMAGE_FILE_MACHINE_ARM64.0,
+);
 
 impl Target {
     /// The system that Pleat runs on.
@@ -66,9 +70,9 @@ impl Target {
 /// and no PE file.
 pub fn section<'a>(file: &'a [u8], target: &Target) -> Option<Result<&'a [u8], Refusal>> {
     let (format, system) = if file.starts_with(b"\x7fELF") {
-        (Format::Elf, "Linux")
+        (Format::Elf, strings::reason::LINUX)
     } else if file.starts_with(b"MZ") {
-        (Format::Pe, "Windows")
+        (Format::Pe, strings::reason::WINDOWS)
     } else {
         return None;
     };
