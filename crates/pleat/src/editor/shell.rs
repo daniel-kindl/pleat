@@ -228,7 +228,7 @@ impl Shell {
                     let Pressed { panel, action } = pressed;
                     let editor = shell.editor().clone();
                     editor.update(cx, |editor, cx| {
-                        editor.press_button(panel, *action, window, cx)
+                        editor.press_button(panel, *action, window, cx);
                     });
                 },
             ),
