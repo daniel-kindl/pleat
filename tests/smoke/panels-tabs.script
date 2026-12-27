@@ -1,0 +1,10 @@
+# The panel fails for one tab, and is drawn for the other one, whose text is as
+# new (plan increment 12m, R-017).
+open panels.txt
+key ctrl-tab
+wait-for-start fail
+key f4
+wait-for-panel Pictures | The plugin failed: the plugin returned error -1: the text begins with fail
+key ctrl-tab
+wait-for-panel Pictures | plain | the end
+close

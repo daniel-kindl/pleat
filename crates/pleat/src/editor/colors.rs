@@ -25,21 +25,30 @@ struct Span {
     token: SharedString,
 }
 
+/// A highlighter for a document. After Save As a document can have another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Subject {
+    /// The host that runs it, as in [`Offer`].
+    host: u64,
+    highlighter: String,
+    document: u64,
+}
+
 /// What a highlighter was asked and has not answered.
 struct Asked {
     tag: u64,
+    of: Subject,
     text: TextKey,
     range: Range<usize>,
     /// The tokens of its styles.
     tokens: Rc<[SharedString]>,
 }
 
-/// A question that another one replaced.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A question whose colors are of no use any more.
+#[derive(Debug, PartialEq, Eq)]
 struct Cancelled {
     tag: u64,
-    /// The host and the document that it was for.
-    of: (u64, u64),
+    of: Subject,
 }
 
 /// The language of a document, which the plugins of the window decide.
@@ -85,9 +94,9 @@ pub(super) struct Colors {
     waits: bool,
     /// The highlighter failed for this text.
     refused: Option<TextKey>,
-    /// The highlighter failed so that its plugin stopped: the host and the
-    /// document that are not tried again.
-    given_up: Option<(u64, u64)>,
+    /// The highlighters that failed so that their plugin stopped. They are not
+    /// tried again.
+    given_up: Vec<Subject>,
 }
 
 fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
@@ -95,6 +104,17 @@ fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
 }
 
 impl Colors {
+    /// The highlighter for `document`, if its language has one.
+    fn subject(&self, document: u64) -> Option<Subject> {
+        let known = self.known.as_ref()?;
+        let (highlighter, _) = known.highlighter.as_ref()?;
+        Some(Subject {
+            host: known.offer.host,
+            highlighter: highlighter.clone(),
+            document,
+        })
+    }
+
     /// Follows the text to `text` with `len` bytes, whose caret is at `caret`.
     fn follow(&mut self, text: TextKey, len: usize, caret: usize) {
         if self.text == Some(text) {
@@ -203,14 +223,19 @@ impl Colors {
     }
 
     /// Forgets what the highlighter was asked, and returns the tag of it.
-    fn cancel(&mut self, host: u64) -> Option<u64> {
-        let Asked { tag, text, .. } = self.asked.take()?;
-        self.cancelled.retain(|old| old.of.0 == host);
-        self.cancelled.push(Cancelled {
-            tag,
-            of: (host, text.0),
-        });
+    fn cancel(&mut self) -> Option<u64> {
+        let Asked { tag, of, .. } = self.asked.take()?;
+        self.cancelled.retain(|old| old.of.host == of.host);
+        self.cancelled.push(Cancelled { tag, of });
         Some(tag)
+    }
+
+    /// Does not ask this highlighter again.
+    fn give_up(&mut self, of: Subject) {
+        self.given_up.retain(|old| old.host == of.host);
+        if !self.given_up.contains(&of) {
+            self.given_up.push(of);
+        }
     }
 
     /// Follows the ends of cancelled questions. Their colors are of no use, but
@@ -222,16 +247,17 @@ impl Colors {
                 continue;
             };
             if matches!(&answer.result, Some(Err(error)) if error.stopped_plugin()) {
-                self.given_up = Some(old.of);
+                self.give_up(old.of);
             }
         }
     }
 
-    /// Forgets all but the language.
+    /// Forgets all but the language and what went wrong.
     fn clear(&mut self) {
+        self.cancel();
         *self = Self {
             known: self.known.take(),
-            given_up: self.given_up,
+            given_up: std::mem::take(&mut self.given_up),
             cancelled: std::mem::take(&mut self.cancelled),
             ..Self::default()
         };
@@ -292,9 +318,8 @@ impl Editor {
 
     /// The part to ask for, if the last frame lacks colors.
     fn wanted_colors(&self) -> Option<Range<usize>> {
-        let known = self.colors.known.as_ref()?;
-        known.highlighter.as_ref()?;
-        if self.colors.given_up == Some((known.offer.host, self.content_key().0)) {
+        let subject = self.colors.subject(self.content_key().0)?;
+        if self.colors.given_up.contains(&subject) {
             return None;
         }
         let (first, last) = self.visible_lines()?;
@@ -338,13 +363,14 @@ impl Editor {
         let Some(range) = self.wanted_colors() else {
             return;
         };
-        let known = self.colors.known.as_ref();
-        let host = known.map_or(0, |known| known.offer.host);
-        let old = self.colors.cancel(host);
+        let text = self.content_key();
+        let Some(of) = self.colors.subject(text.0) else {
+            return;
+        };
+        let old = self.colors.cancel();
         let Some(Known {
             language: Some(language),
             highlighter: Some((highlighter, tokens)),
-            offer,
             ..
         }) = &self.colors.known
         else {
@@ -357,12 +383,12 @@ impl Editor {
             let is_open = tools.shows(id) && !is_read_only;
             tools.start_highlight(asked, range.clone(), old, is_open, &self.buffer, cx)
         });
-        let text = self.content_key();
         match started {
             Ok(tag) => {
                 self.colors.last_range = range.clone();
                 self.colors.asked = Some(Asked {
                     tag,
+                    of,
                     text,
                     range,
                     tokens: Rc::clone(tokens),
@@ -370,10 +396,7 @@ impl Editor {
             }
             // What runs ends with a `JobEnded`.
             Err(PluginError::Busy) => self.colors.waits = true,
-            Err(error) => {
-                let host = offer.host;
-                self.give_up(&error, text, host);
-            }
+            Err(error) => self.give_up(&error, text, of),
         }
     }
 
@@ -423,10 +446,10 @@ impl Editor {
         }
     }
 
-    fn give_up(&mut self, error: &PluginError, text: TextKey, host: u64) {
+    fn give_up(&mut self, error: &PluginError, text: TextKey, of: Subject) {
         if error.stopped_plugin() {
             // Each try would start the plugin anew, until it is disabled.
-            self.colors.given_up = Some((host, text.0));
+            self.colors.give_up(of);
         } else {
             self.colors.refused = Some(text);
         }
@@ -452,11 +475,7 @@ impl Editor {
                     cx.notify();
                 }
             }
-            Some(Err(error)) => {
-                let known = self.colors.known.as_ref();
-                let host = known.map_or(0, |known| known.offer.host);
-                self.give_up(error, asked.text, host);
-            }
+            Some(Err(error)) => self.give_up(error, asked.text, asked.of),
         }
     }
 
@@ -497,7 +516,7 @@ mod tests {
     use gpui::SharedString;
     use pleat_plugins::{Highlighted, PluginError, StyledRange};
 
-    use super::{Asked, Colors, contains};
+    use super::{Asked, Colors, Known, Offer, Subject, contains};
 
     /// Styles each digit with 0, and each string between two `"` with 1, over
     /// the ends of the lines.
@@ -521,9 +540,32 @@ mod tests {
         spans.collect()
     }
 
+    fn subject(host: u64, highlighter: &str) -> Subject {
+        Subject {
+            host,
+            highlighter: highlighter.to_owned(),
+            document: 1,
+        }
+    }
+
+    /// What is known of a document with this highlighter.
+    fn known(host: u64, highlighter: &str) -> Known {
+        Known {
+            name: None,
+            offer: Offer {
+                host,
+                file_types: 1,
+                highlighters: 2,
+            },
+            language: Some("a language".to_owned()),
+            highlighter: Some((highlighter.to_owned(), [].into())),
+        }
+    }
+
     fn asked(colors: &Colors, range: Range<usize>) -> Asked {
         Asked {
             tag: 0,
+            of: subject(5, "first"),
             text: colors.text.unwrap_or_default(),
             range,
             tokens: ["digit".into(), "string".into()].into(),
@@ -565,7 +607,9 @@ mod tests {
         let mut text = "a 1\n\"b 2\n3\" c\n".repeat(20);
         let mut colors = Colors::default();
         colors.follow((1, 0), text.len(), 0);
-        for revision in 1..2000 {
+        let (mut revision, mut compared) = (0, 0);
+        while compared < 2000 {
+            revision += 1;
             let at = random(text.len() + 1);
             let caret = if random(3) == 0 {
                 let end = (at + random(9)).min(text.len());
@@ -588,6 +632,7 @@ mod tests {
             if random(4) == 0 {
                 continue;
             }
+            compared += 1;
             // It shows an edit, then scrolls.
             for _ in 0..2 {
                 let start = random(text.len() + 1);
@@ -637,12 +682,13 @@ mod tests {
     fn a_cancelled_question_that_stops_the_plugin_counts() {
         let trap = || Some(Err(PluginError::Trap("out of fuel".to_owned())));
         let refused = || Some(Err(PluginError::ViewClosed));
-        for (end, given_up) in [(trap(), Some((5, 1))), (refused(), None), (None, None)] {
+        let first = subject(5, "first");
+        for (end, given_up) in [(trap(), vec![first]), (refused(), vec![]), (None, vec![])] {
             let mut colors = Colors::default();
             colors.follow((1, 0), 9, 0);
             colors.asked = Some(asked(&colors, 0..9));
             colors.follow((1, 1), 10, 1);
-            assert_eq!(colors.cancel(5), Some(0));
+            assert_eq!(colors.cancel(), Some(0));
             // Nothing else is asked while the plugin is busy with it.
             assert!(colors.asked.is_none());
             let answer = |tag, result| Highlighted {
@@ -657,10 +703,48 @@ mod tests {
         // Those of an old host never end.
         let mut colors = Colors::default();
         for host in [5, 5, 6] {
-            colors.asked = Some(asked(&colors, 0..9));
-            colors.cancel(host);
+            colors.asked = Some(Asked {
+                of: subject(host, "first"),
+                ..asked(&colors, 0..9)
+            });
+            colors.cancel();
         }
         assert_eq!(colors.cancelled.len(), 1);
+    }
+
+    /// After Save As, a document can have another highlighter.
+    #[test]
+    fn a_highlighter_that_stopped_its_plugin_is_given_up_alone() {
+        let is_given_up = |colors: &Colors| {
+            let now = colors.subject(1);
+            now.is_some_and(|now| colors.given_up.contains(&now))
+        };
+        let mut colors = Colors {
+            known: Some(known(5, "first")),
+            ..Colors::default()
+        };
+        colors.asked = Some(asked(&colors, 0..9));
+        // The document has the other one before the first one fails.
+        colors.known = Some(known(5, "second"));
+        colors.clear();
+        let trap = Highlighted {
+            tag: 0,
+            revision: 0,
+            result: Some(Err(PluginError::Trap("out of fuel".to_owned()))),
+        };
+        colors.end_cancelled(&[trap]);
+        assert!(!is_given_up(&colors));
+        colors.known = Some(known(5, "first"));
+        colors.clear();
+        assert!(is_given_up(&colors));
+        // Both fail: neither is tried again.
+        colors.give_up(subject(5, "second"));
+        assert!(is_given_up(&colors));
+        colors.known = Some(known(5, "second"));
+        assert!(is_given_up(&colors));
+        // The plugins started anew.
+        colors.known = Some(known(6, "second"));
+        assert!(!is_given_up(&colors));
     }
 
     #[test]

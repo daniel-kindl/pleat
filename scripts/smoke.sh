@@ -1278,6 +1278,9 @@ change_panels() {
 }
 config=$(printf '[ui]\ntheme = "example.pictures.dusk"\n' && plugin_table lines.wasm "$(plugin_digest "$(dirname "$binary")" lines.wasm)" document.read,ui.render && printf 'mode = "eager"') \
   mode=eager launches=change_panels plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case panels "$work/panels.txt" "$work/panels-expected.txt" "$here/../tests/smoke/panels.script"
+printf 'fail\nthe end\n' >"$work/panels-tabs.txt"
+cp "$work/panels-tabs.txt" "$work/panels-tabs-expected.txt"
+mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case panels-tabs "$work/panels-tabs.txt" "$work/panels-tabs-expected.txt" "$here/../tests/smoke/panels-tabs.script"
 
 # The local logs (plan increment 14a, R-040, a part of AC-040): the entries are
 # there without the text of the document or of a setting, which standard error
