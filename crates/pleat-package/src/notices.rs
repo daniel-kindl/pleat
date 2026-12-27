@@ -235,8 +235,8 @@ fn license_files(folder: &Path, named: Option<&str>) -> std::io::Result<Found> {
         let mut text = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
         // Without the right to make links, Git for Windows writes the target of
         // a link into a file.
-        if text.starts_with("../") && text.lines().count() == 1 {
-            let target = path.parent().unwrap_or(folder).join(text.trim());
+        let target = path.parent().unwrap_or(folder).join(text.trim());
+        if text.lines().count() == 1 && target.is_file() {
             text = String::from_utf8_lossy(&std::fs::read(target)?).into_owned();
         }
         if text.trim().is_empty() {
@@ -527,6 +527,9 @@ mod tests {
         assert_eq!(found(), ("notice protocols unicode".to_owned(), false));
         write("LICENSES/MIT.txt", "mit");
         assert_eq!(found(), ("mit notice protocols unicode".to_owned(), true));
+        // A link to a file beside it, as Git for Windows writes one.
+        write("LICENSE", "NOTICE");
+        assert_eq!(found().0, "mit notice notice protocols unicode");
         std::fs::remove_file(folder.join("LICENSES/MIT.txt")).unwrap();
         write("legal/terms.txt", "terms");
         let named = license_files(&folder, Some("legal/terms.txt")).unwrap();

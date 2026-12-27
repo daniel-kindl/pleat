@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the portable archive of Pleat for this system from a checkout: the
-# program, the bundled plugins, a pleat.toml under which they run, and the
-# license (spec R-001, R-002, R-045). Needs the target wasm32-unknown-unknown,
-# which rust-toolchain.toml names.
+# program, the bundled plugins, a pleat.toml under which they run, the license and
+# the ones of others (spec R-001, R-002, R-043, R-045). Needs the target
+# wasm32-unknown-unknown, which rust-toolchain.toml names.
 #
 # Usage: scripts/package.sh <folder>, for example target/release/dist
 # The folder gets pleat-<version>-<system>-x64.tar.gz, or .zip on Windows, with

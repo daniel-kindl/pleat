@@ -133,13 +133,14 @@ pub fn log_missing(missing: &[String], cx: &mut App) {
 
 pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) -> Installed {
     let mut missing = Vec::new();
-    let installed = RefCell::new(BTreeSet::new());
+    // One for each file that says which plugin it is.
+    let installed = RefCell::new(Vec::new());
     let host = PluginHost::new(
         files.plugins.to_vec(),
         &settings.policy(),
         quarantine,
         |id| {
-            installed.borrow_mut().insert(id.to_owned());
+            installed.borrow_mut().push(id.to_owned());
             settings.plugins.get(id).cloned()
         },
     );
