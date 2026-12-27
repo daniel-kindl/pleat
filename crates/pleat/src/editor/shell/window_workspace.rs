@@ -205,7 +205,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Opened { state, folders } = opened;
-        let count = folders.len();
+        let (count, looks) = (folders.len(), self.looks.get());
         let folders = folders.into_iter().filter_map(|path| {
             let opened = match session::trust(&state.provider, &path, cx) {
                 Trust::Opened => true,
@@ -213,7 +213,7 @@ impl Shell {
                 Trust::Unknown if shows_all => false,
                 Trust::Unknown => return None,
             };
-            Some(Folder::new(FolderState { path, opened }))
+            Some(Folder::new(FolderState { path, opened }, looks))
         });
         self.folders = folders.collect();
         self.workspace = (self.folders.len() == count).then_some(state);
