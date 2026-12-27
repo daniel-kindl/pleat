@@ -242,6 +242,43 @@ jobs:
           git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md |
             scripts/perf-exception.sh check "$PR_NUMBER" "Binary size" "$OWNER" "$HEAD_SHA" "$AUTHOR"
 
+      # R-042 for all that the archive holds. On Linux alone: the plugins are the
+      # same on both systems, and the program has the gate above.
+      - name: Check the size of the distribution
+        id: distribution
+        if: ${{ runner.os == 'Linux' }}
+        env:
+          IS_PR: ${{ github.event_name != 'push' }}
+        run: |
+          status=0
+          baseline=()
+          if [[ "$IS_PR" == "true" && -f "$RUNNER_TEMP/base/scripts/package.sh" ]]; then
+            toolchain="$(rustup show active-toolchain | cut -d ' ' -f 1)"
+            (cd "$RUNNER_TEMP/base" && RUSTUP_TOOLCHAIN="$toolchain" scripts/package.sh "$RUNNER_TEMP/base-dist")
+            baseline=("$RUNNER_TEMP"/base-dist/pleat-*.tar.gz)
+          fi
+          scripts/size-gate.sh target/release/dist/pleat-*.tar.gz "${baseline[@]}" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          # 0: ok. 2: regression, checked in the next step. Anything else fails.
+          if [[ "$status" != "0" && "$status" != "2" ]]; then exit 1; fi
+
+      - name: Check the performance exception of the distribution
+        if: ${{ steps.distribution.outputs.status == '2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "error: size regression on push" >&2
+            exit 1
+          fi
+          git diff "$BASE_SHA" HEAD -- docs/perf-exceptions.md |
+            scripts/perf-exception.sh check "$PR_NUMBER" "Distribution size" "$OWNER" "$HEAD_SHA" "$AUTHOR"
+
   # R-042: instruction counts of the kernel benchmarks under Callgrind
   # (iai-callgrind, Linux only), against the base branch (plan increment 7d).
   # Counts are deterministic, so one run of each tree is enough.

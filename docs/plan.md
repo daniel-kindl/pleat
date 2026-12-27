@@ -1054,6 +1054,13 @@ Limit: the audit of the writes on Windows needs Process Monitor, so it is one of
 Verification: the tests above on X11 and Wayland, and the ones of the plugins on Windows too.
 Needs OK: none.
 
+#### 15d. The size of the archive (the rest of the size gate of AC-042)
+Depends on: 15b, 15c
+Evidence first: `scripts/test-gates.sh`: an archive whose files are 6 % larger than the ones of the baseline is flagged, 5 % is not, and one over 50 MB fails; a row and an approval for the distribution let it pass.
+Work: `scripts/size-gate.sh` takes an archive too and counts the files in it. CI builds the archive of the base branch as it builds the base binary, and compares the two on Linux. A flagged one needs a row `Distribution size` in `docs/perf-exceptions.md` and the OK of the owner.
+Verification: the tests above on Linux and Windows; CI of the first pull request after it, which has a baseline.
+Needs OK: none.
+
 ## AC map
 
 An AC is checked in full in the listed increment. Some get partial checks earlier (noted) and some need later UI to complete: AC-008 IME and bidi E2E, AC-013 startup instrumentation, AC-017 live theme, AC-022 and AC-025 UI checks and AC-045 full release build complete once 12 and 13 exist.

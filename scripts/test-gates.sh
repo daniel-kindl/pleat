@@ -28,6 +28,23 @@ expect 2 "size: +6% flags" "$here/size-gate.sh" "$(sized c 1060)" "$tmp/base"
 expect 1 "size: above ceiling" "$here/size-gate.sh" "$(sized d 20000001)"
 expect 1 "size: missing binary" "$here/size-gate.sh" "$tmp/missing"
 
+# The same for an archive, whose size is the one of the files in it.
+packed() {
+  mkdir -p "$tmp/$1/plugins"
+  head -c 400 /dev/zero > "$tmp/$1/pleat"
+  head -c "$(($2 - 400))" /dev/zero > "$tmp/$1/plugins/search.wasm"
+  tar -C "$tmp" -c "$1" | gzip > "$tmp/$1.tar.gz"
+  echo "$tmp/$1.tar.gz"
+}
+expect 0 "archive: no baseline" "$here/size-gate.sh" "$(packed one 1000)"
+expect 0 "archive: +5% passes" "$here/size-gate.sh" "$(packed two 1050)" "$tmp/one.tar.gz"
+expect 2 "archive: +6% flags" "$here/size-gate.sh" "$(packed three 1060)" "$tmp/one.tar.gz"
+expect 0 "archive: above the ceiling of the program" "$here/size-gate.sh" "$(packed four 50000000)"
+expect 1 "archive: above its ceiling" "$here/size-gate.sh" "$(packed five 50000001)"
+expect 1 "archive: missing baseline" "$here/size-gate.sh" "$tmp/one.tar.gz" "$tmp/missing.tar.gz"
+echo broken > "$tmp/broken.tar.gz"
+expect 1 "archive: broken" "$here/size-gate.sh" "$tmp/broken.tar.gz"
+
 # instruction-gate.sh, with a stub for cargo that acts as iai-callgrind: a
 # base run (--save-baseline=base) stores BASE_IR under --home; a head run with
 # --baseline=base compares HEAD_IR with it and exits 3 above the limit, which
@@ -126,6 +143,7 @@ approved='[{"user":{"login":"owner"},"state":"APPROVED","commit_id":"HEADSHA"}]'
 row='+| 2026-12-21 | #42 | Instructions, move_by_word | 1 | 2 | +100% | reason |'
 expect 0 "check: approved row for the metric" check "$approved" Instructions "$row"
 expect 1 "check: approved row without a rationale" check "$approved" Instructions "+| 2026-12-21 | #42 | Instructions, move_by_word | 1 | 2 | +100% |  |"
+expect 0 "check: approved row for the distribution" check "$approved" "Distribution size" "+| 2026-12-28 | #42 | Distribution size, Linux x64 | 1 | 2 | +100% | reason |"
 expect 1 "check: row without approval" check '[]' Instructions "$row"
 expect 1 "check: approved row for another metric" check "$approved" Instructions "+| 2026-12-21 | #42 | Binary size, Linux x64 | 1 | 2 | +100% | reason |"
 
