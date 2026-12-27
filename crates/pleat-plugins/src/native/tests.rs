@@ -160,17 +160,22 @@ fn written(name: &str, bytes: Vec<u8>) -> PluginFile {
 
 /// A host with one lazy plugin that is trusted as native code.
 fn host(file: PluginFile) -> PluginHost {
+    // Enough for the long case of the WASM sample.
+    let limits = Limits {
+        fuel: 1_000_000_000,
+        ..Limits::default()
+    };
+    host_with(file, limits)
+}
+
+fn host_with(file: PluginFile, limits: Limits) -> PluginHost {
     let digest = Some(Digest::of(&file.bytes));
     PluginHost::new(vec![file], &Policy::Digest, &Quarantine::default(), |_| {
         Settings {
             mode: Mode::Lazy,
             digest,
             native_trusted: true,
-            // Enough for the long case of the WASM sample.
-            limits: Limits {
-                fuel: 1_000_000_000,
-                ..Limits::default()
-            },
+            limits,
             grants: sample_grants(),
         }
     })
@@ -337,7 +342,8 @@ fn the_bundled_highlighter_has_enough_fuel() {
     let plugin = ("../../plugins/syntax-highlight", "pleat_syntax_highlight");
     cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
-    let mut host = host(written("syntax-highlight-run", bytes));
+    let file = written("syntax-highlight-run", bytes);
+    let mut host = host_with(file, Limits::default());
     // Many short parts, and lines that never end.
     let backticks: String = (1..80).map(|count| "`".repeat(count) + " ").collect();
     for (language, piece) in [
