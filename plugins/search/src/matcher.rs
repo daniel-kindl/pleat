@@ -1,7 +1,7 @@
 //! What the user searches for (spec R-032a). Both engines need time in proportion to
 //! the text for each expression, but one is much slower, so what it does is counted.
 
-use regex_automata::hybrid::{dfa, regex as fast};
+use regex_automata::hybrid::{LazyStateID, dfa, regex as fast};
 use regex_automata::nfa::thompson::{self, State, Transition, WhichCaptures, pikevm as slow};
 use regex_automata::util::syntax;
 use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind};
@@ -21,6 +21,9 @@ const BYTES_FOR_ONE: usize = 4;
 /// Half of a job. A search that could cost more than what is left of it waits for the
 /// next job, so that one with many matches in a long line still finds many.
 const RESERVE: usize = 2_000_000;
+/// In a line with more bytes, the search can stop at each byte and go on in the next
+/// job. That takes longer, as much for a byte as to read it.
+const LONG: usize = 1_000_000;
 
 /// The fast engine keeps the states that it has met. A new one costs as much as some
 /// bytes in the slow engine, so the memory for them is smaller for a large expression.
@@ -54,9 +57,10 @@ pub struct Matcher {
     by_line: bool,
     /// What a byte costs in the slow engine.
     cost: usize,
-    /// The end of a match whose start is not known yet. The way back is another
-    /// search, which can be long too.
-    end: Option<usize>,
+    /// The search in a long line that goes on in the next job.
+    far: Option<Far>,
+    /// A line with more bytes is a long one.
+    pub long: usize,
     /// What it may cost until the end of the job.
     pub left: usize,
 }
@@ -124,7 +128,8 @@ impl Matcher {
             is_slow: false,
             by_line: query.is_expression && looks_at_ends(&query.text),
             cost,
-            end: None,
+            far: None,
+            long: LONG,
             left: usize::MAX,
         })
     }
@@ -224,35 +229,189 @@ impl Matcher {
         line: &[u8],
         input: &Input,
     ) -> Result<Result<Found, MatchErrorKind>, Costs> {
-        let from = input.start();
-        let end = if let Some(end) = self.end {
-            end
-        } else {
-            self.has_left(line.len() - from)?;
-            let cache = self.fast_cache.as_parts_mut().0;
-            let end = match self.fast.forward().try_search_fwd(cache, input) {
-                Ok(end) => end.map(|end| end.offset()),
-                Err(error) => return Ok(Err(error.kind().clone())),
-            };
-            self.took(end.unwrap_or(line.len()) - from);
-            let Some(end) = end else {
-                return Ok(Ok(None));
-            };
-            end
-        };
-        self.end = Some(end);
-        self.has_left(end - from)?;
-        self.end = None;
-        let back = Input::new(line).range(from..end).anchored(Anchored::Yes);
-        let cache = self.fast_cache.as_parts_mut().1;
-        Ok(match self.fast.reverse().try_search_rev(cache, &back) {
-            Ok(start) => {
-                let start = start.map_or(end, |start| start.offset());
-                self.took(end - start);
-                Ok(Some((start, end)))
+        if line.len() - input.start() > self.long {
+            return self.find_far(line, input.start());
+        }
+        self.has_left(line.len() - input.start())?;
+        Ok(match self.fast.try_search(&mut self.fast_cache, input) {
+            Ok(found) => {
+                let found = found.map(|found| (found.start(), found.end()));
+                let (length, end) =
+                    found.map_or((0, line.len()), |(start, end)| (end - start, end));
+                self.took(end - input.start());
+                // Each byte of it can end or begin a match, which takes longer.
+                self.left = self.left.saturating_sub(length);
+                Ok(found)
             }
             Err(error) => Err(error.kind().clone()),
         })
+    }
+
+    /// The same in a long line, over several jobs.
+    fn find_far(
+        &mut self,
+        line: &[u8],
+        from: usize,
+    ) -> Result<Result<Found, MatchErrorKind>, Costs> {
+        let (forward, backward) = self.fast_cache.as_parts_mut();
+        let there = Input::new(line).range(from..);
+        let mut far = match self.far.take() {
+            Some(far) => far,
+            None => match self.fast.forward().start_state_forward(forward, &there) {
+                Ok(state) => Far::from(state, from),
+                Err(error) => return Ok(Err(error.kind().clone())),
+            },
+        };
+        loop {
+            let result = if let Some(end) = far.end {
+                far.go_back(
+                    self.fast.reverse(),
+                    backward,
+                    &line[..end],
+                    from,
+                    &mut self.left,
+                )
+            } else {
+                far.go(self.fast.forward(), forward, line, &mut self.left)
+            };
+            match result {
+                Err(why) => return Ok(Err(why)),
+                Ok(false) => {
+                    self.far = Some(far);
+                    return Err(Costs(0));
+                }
+                Ok(true) => {}
+            }
+            let Some(last) = far.last else {
+                return Ok(Ok(None));
+            };
+            if let Some(end) = far.end {
+                return Ok(Ok(Some((last, end))));
+            }
+            let back = Input::new(line).range(from..last).anchored(Anchored::Yes);
+            far = match self.fast.reverse().start_state_reverse(backward, &back) {
+                Ok(state) => Far {
+                    end: Some(last),
+                    last: Some(last),
+                    ..Far::from(state, last)
+                },
+                Err(error) => return Ok(Err(error.kind().clone())),
+            };
+        }
+    }
+}
+
+/// Where the fast engine is in a long line.
+#[derive(Clone, Copy, Debug)]
+struct Far {
+    state: LazyStateID,
+    at: usize,
+    /// Where the match ends that it found last, or begins.
+    last: Option<usize>,
+    /// The end of the match, on the way back to its start.
+    end: Option<usize>,
+}
+
+impl Far {
+    const fn from(state: LazyStateID, at: usize) -> Self {
+        Self {
+            state,
+            at,
+            last: None,
+            end: None,
+        }
+    }
+
+    /// Goes on in `line` until the match is known, or `left` is used up: then false.
+    fn go(
+        &mut self,
+        engine: &dfa::DFA,
+        cache: &mut dfa::Cache,
+        line: &[u8],
+        left: &mut usize,
+    ) -> Result<bool, MatchErrorKind> {
+        let stop = line.len().min(self.at.saturating_add(*left));
+        *left -= stop - self.at;
+        while self.at < stop {
+            // The state after a byte says whether a match ended before it.
+            if self.step(engine, cache, line[self.at], self.at)? {
+                return Ok(true);
+            }
+            self.at += 1;
+        }
+        if self.at < line.len() {
+            return Ok(false);
+        }
+        self.end_of_line(engine, cache, line.len())?;
+        Ok(true)
+    }
+
+    /// The same from the end of `line` back to `from`.
+    fn go_back(
+        &mut self,
+        engine: &dfa::DFA,
+        cache: &mut dfa::Cache,
+        line: &[u8],
+        from: usize,
+        left: &mut usize,
+    ) -> Result<bool, MatchErrorKind> {
+        let stop = from.max(self.at.saturating_sub(*left));
+        *left -= self.at - stop;
+        while self.at > stop {
+            if self.step(engine, cache, line[self.at - 1], self.at)? {
+                return Ok(true);
+            }
+            self.at -= 1;
+        }
+        if self.at > from {
+            return Ok(false);
+        }
+        if from > 0 {
+            self.step(engine, cache, line[from - 1], from)?;
+        } else {
+            self.end_of_line(engine, cache, 0)?;
+        }
+        Ok(true)
+    }
+
+    /// Takes the next byte. Returns whether no match can follow. A match that ends, or
+    /// on the way back begins, before this byte is at `place`.
+    fn step(
+        &mut self,
+        engine: &dfa::DFA,
+        cache: &mut dfa::Cache,
+        byte: u8,
+        place: usize,
+    ) -> Result<bool, MatchErrorKind> {
+        let next = engine.next_state(cache, self.state, byte);
+        self.state = next.map_err(|_| MatchErrorKind::GaveUp { offset: place })?;
+        if !self.state.is_tagged() {
+            return Ok(false);
+        }
+        if self.state.is_quit() {
+            return Err(MatchErrorKind::Quit {
+                byte,
+                offset: place,
+            });
+        }
+        if self.state.is_match() {
+            self.last = Some(place);
+        }
+        Ok(self.state.is_dead())
+    }
+
+    fn end_of_line(
+        &mut self,
+        engine: &dfa::DFA,
+        cache: &mut dfa::Cache,
+        place: usize,
+    ) -> Result<(), MatchErrorKind> {
+        let next = engine.next_eoi_state(cache, self.state);
+        self.state = next.map_err(|_| MatchErrorKind::GaveUp { offset: place })?;
+        if self.state.is_match() {
+            self.last = Some(place);
+        }
+        Ok(())
     }
 }
 

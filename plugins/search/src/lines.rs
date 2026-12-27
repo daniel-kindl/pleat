@@ -281,12 +281,35 @@ mod tests {
         hits
     }
 
+    /// The same, when every line is a long one and a job goes over few bytes.
+    fn found_far(expression: &str, text: &[u8], most: usize) -> Vec<Hit> {
+        let mut matcher = matcher(expression);
+        matcher.long = 0;
+        let mut lines = Lines::default();
+        assert_eq!(lines.feed(text, 0), Ok(()));
+        let mut hits = Vec::new();
+        for _ in 0..100_000 {
+            // For the search of the first line, which cannot stop.
+            matcher.left = 64 + text.len() / 4 + most;
+            let is_all = lines.search(&mut matcher, usize::MAX, usize::MAX, |hit| {
+                hits.push(hit);
+                true
+            });
+            if is_all {
+                return hits;
+            }
+        }
+        panic!("{expression} does not end");
+    }
+
     /// The line, the column and the length of each.
     fn places(expression: &str, text: &str) -> Vec<(u32, u32, u32)> {
         let whole = found(expression, text.as_bytes(), text.len());
         for size in 1..=text.len().min(9) {
             let parts = found(expression, text.as_bytes(), size);
             assert_eq!(parts, whole, "{expression} in {size}");
+            let far = found_far(expression, text.as_bytes(), size);
+            assert_eq!(far, whole, "{expression}, {size} at once");
         }
         for hit in &whole {
             let offset = hit.offset as usize;

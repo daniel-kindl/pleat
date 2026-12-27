@@ -403,7 +403,7 @@ fn the_longest_line_has_enough_fuel() {
     let mut window = Window::new(&[], &line);
     window.act(Did::Press(EXPRESSION), "");
     window.settle();
-    for query in ["b", "a*b", "[^x]*b$", "a{1000}", "a.*?b", "c"] {
+    for query in ["b", "a*b", "[^x]*b$", "a+", "a{1000}", "a.*?b", "c"] {
         window.most = (0, 0);
         window.search(query);
         eprintln!("zz {query} {:?}", window.most);
