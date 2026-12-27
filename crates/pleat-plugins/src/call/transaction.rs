@@ -12,7 +12,7 @@ use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
 use crate::storage::Staged;
 use crate::surfaces::{Rendering, StagedTree, Surface};
 use crate::workspaces::{Answer, Question};
-use crate::{Highlights, Service, Theme, WorkspaceProvider};
+use crate::{Highlights, Opening, Service, Theme, WorkspaceProvider};
 
 /// What a call may change, and nothing else changed yet. The effects of the
 /// services that it called are here too, so each names its plugin by index.
@@ -61,6 +61,9 @@ pub struct Transaction {
     pub(super) question: Option<Question>,
     /// What it answered.
     pub workspaces: Option<Answer>,
+    /// The file that it opened for the user. No service can do that, so a
+    /// [`Savepoint`] needs nothing of it.
+    pub opening: Option<Opening>,
 }
 
 /// The owner of an effect whose plugin's instance is gone: no index of one.

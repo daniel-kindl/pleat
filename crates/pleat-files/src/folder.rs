@@ -101,6 +101,16 @@ impl RelativePath {
         (is_path && path.len() <= MAX_PATH_LENGTH).then(|| Self(path.to_owned()))
     }
 
+    /// The path of the same entry of the folder at `folder`, as this system
+    /// writes it.
+    #[must_use]
+    pub fn under(&self, folder: &Path) -> PathBuf {
+        let names = self.0.split('/').filter(|name| !name.is_empty());
+        let mut path = folder.to_path_buf();
+        path.extend(names);
+        path
+    }
+
     /// The names of the folders, and the last name.
     fn split(&self) -> Option<(impl Iterator<Item = &str>, &str)> {
         let mut names = self.0.split('/');

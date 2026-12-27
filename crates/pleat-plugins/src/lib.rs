@@ -104,7 +104,7 @@ pub use metrics::Metrics;
 pub use pleat_files::folder::Folder;
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;
-pub use roots::Root;
+pub use roots::{Opening, Root, TextPlace};
 pub use storage::{Storages, Stored, StoredValues};
 pub use surfaces::{Node, RenderReason, Side, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};
@@ -504,6 +504,7 @@ impl PluginHost {
             jobs: Jobs::default(),
             storages: Storages::default(),
             roots: Roots::default(),
+            opening: None,
         }
     }
 

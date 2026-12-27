@@ -6,8 +6,9 @@
 //! from the values at open or at the last save. The watcher only hints: on
 //! each hint the file is looked at again, and the same comparison decides.
 
+use std::borrow::Borrow;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -88,6 +89,21 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
     read_at_most(path, u64::MAX)
 }
 
+/// The same for a file that is open, from its beginning, whatever is at its
+/// path by now.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read.
+pub fn read_open(file: &File) -> io::Result<(Vec<u8>, Known)> {
+    let again = || {
+        let mut file = file;
+        file.rewind()?;
+        Ok(file)
+    };
+    read_with(again, u64::MAX)
+}
+
 /// The same for a file of at most `most` bytes. Reads no more than that,
 /// whatever is there.
 ///
@@ -95,20 +111,28 @@ pub fn read(path: &Path) -> io::Result<(Vec<u8>, Known)> {
 ///
 /// Also fails when the file is larger.
 pub fn read_at_most(path: &Path, most: u64) -> io::Result<(Vec<u8>, Known)> {
-    use std::io::Read;
+    read_with(|| open_regular(path), most)
+}
+
+/// Reads what `open` gives for each try.
+fn read_with<F: Borrow<File>>(
+    open: impl Fn() -> io::Result<F>,
+    most: u64,
+) -> io::Result<(Vec<u8>, Known)> {
     let mut bytes = Vec::new();
     for _ in 0..3 {
-        let mut file = open_regular(path)?;
-        let before = Stamp::of_file(&file)?;
+        let file = open()?;
+        let file = file.borrow();
+        let before = Stamp::of_file(file)?;
         bytes.clear();
-        let read = (&mut file)
+        let read = file
             .take(most.saturating_add(1))
             .read_to_end(&mut bytes)?;
         if u64::try_from(read).is_ok_and(|read| read > most) {
             let reason = strings::more_than(&most);
             return Err(io::Error::new(io::ErrorKind::FileTooLarge, reason));
         }
-        if Stamp::of_file(&file)? == before {
+        if Stamp::of_file(file)? == before {
             return Ok((bytes, Known::Present(before)));
         }
     }
@@ -125,7 +149,6 @@ pub fn opens(path: &Path) -> bool {
 /// more than that, whatever is there now.
 #[must_use]
 pub fn holds(path: &Path, bytes: &[u8]) -> bool {
-    use std::io::Read;
     let most = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let read = || {
         let mut found = Vec::new();

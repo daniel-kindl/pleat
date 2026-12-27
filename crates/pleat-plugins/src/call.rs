@@ -111,6 +111,8 @@ pub struct Call {
     out_of_fuel: bool,
     /// Whether this is the plugin's last call.
     deactivating: bool,
+    /// Whether the user asked for it.
+    is_asked_for: bool,
     /// Gives handles to what it creates.
     handles: Handles,
     /// The job that it runs, if it does.
@@ -199,6 +201,7 @@ impl Call {
                 rendering: None,
                 question: None,
                 workspaces: None,
+                opening: None,
             },
             surfaces: Vec::new(),
             trees_size: 0,
@@ -213,6 +216,7 @@ impl Call {
             fuel: None,
             out_of_fuel: false,
             deactivating: false,
+            is_asked_for: false,
             handles: Handles::default(),
             job: None,
             has_background_fuel: false,
@@ -407,6 +411,11 @@ impl Call {
     /// 8.8).
     pub const fn deactivating(mut self) -> Self {
         self.deactivating = true;
+        self
+    }
+
+    pub const fn asked_for(mut self) -> Self {
+        self.is_asked_for = true;
         self
     }
 
@@ -685,6 +694,10 @@ impl Call {
             request::FOLDER_READ => {
                 self.grant("workspace.read")?;
                 self.folder_read(input)
+            }
+            request::DOCUMENT_OPEN => {
+                self.grant("workspace.read")?;
+                self.document_open(input)
             }
             request::HIGHLIGHT_RESUME => {
                 self.grant("document.read")?;
