@@ -23,6 +23,22 @@ const MONOSPACED: [&str; 10] = [
     "Courier New",
 ];
 
+/// The fonts that GPUI tries on Linux for the one of the system, in its order.
+/// It forgets that a text is bold or slanted when the first of them is not
+/// there, so such a text names the one that is.
+const OF_SYSTEM: [&str; 10] = [
+    "IBM Plex Sans",
+    "Lilex",
+    "Helvetica",
+    "Segoe UI",
+    "Ubuntu",
+    "Adwaita Sans",
+    "Cantarell",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Arial",
+];
+
 /// The sizes of the headings of level 1 to 6, as parts of the size of a text.
 const HEADINGS: [f32; 6] = [1.8, 1.5, 1.25, 1.1, 1., 0.9];
 
@@ -30,21 +46,39 @@ const HEADINGS: [f32; 6] = [1.8, 1.5, 1.25, 1.1, 1., 0.9];
 pub struct Look {
     text: gpui::TextStyle,
     size: Pixels,
+    fonts: Fonts,
+}
+
+/// The names of the fonts that are there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Fonts {
     monospaced: Option<SharedString>,
+    /// None if GPUI knows the one of the system by itself.
+    of_system: Option<SharedString>,
+}
+
+impl Fonts {
+    fn among(known: &[String]) -> Self {
+        let first = |names: [&'static str; 10]| {
+            let mut names = names.into_iter();
+            let name = names.find(|name| known.iter().any(|known| known == name));
+            name.map(SharedString::new_static)
+        };
+        Self {
+            monospaced: first(MONOSPACED),
+            of_system: first(OF_SYSTEM).filter(|_| cfg!(target_os = "linux")),
+        }
+    }
 }
 
 impl Look {
     pub fn new(window: &Window, size: Pixels, cx: &App) -> Self {
-        static FAMILY: OnceLock<Option<&str>> = OnceLock::new();
-        let family = FAMILY.get_or_init(|| {
-            let known = cx.text_system().all_font_names();
-            let mut names = MONOSPACED.into_iter();
-            names.find(|name| known.iter().any(|known| known == name))
-        });
+        static FONTS: OnceLock<Fonts> = OnceLock::new();
+        let fonts = FONTS.get_or_init(|| Fonts::among(&cx.text_system().all_font_names()));
         Self {
             text: window.text_style(),
             size,
-            monospaced: family.map(SharedString::new_static),
+            fonts: fonts.clone(),
         }
     }
 
@@ -69,7 +103,12 @@ impl Look {
         if style.has(TextStyle::ITALIC) {
             run.font.style = FontStyle::Italic;
         }
-        if let (true, Some(family)) = (style.has(TextStyle::MONOSPACED), &self.monospaced) {
+        let family = if style.has(TextStyle::MONOSPACED) {
+            &self.fonts.monospaced
+        } else {
+            &self.fonts.of_system
+        };
+        if let Some(family) = family {
             run.font.family = family.clone();
         }
         if style.has(TextStyle::STRUCK) {
@@ -113,7 +152,10 @@ mod tests {
         let look = Look {
             text: gpui::TextStyle::default(),
             size: px(10.),
-            monospaced: Some("Mono".into()),
+            fonts: Fonts {
+                monospaced: Some("Mono".into()),
+                of_system: None,
+            },
         };
         let plain = look.run(&text(TextStyle::PLAIN), None);
         assert_eq!(plain, look.text.to_run(3));
@@ -132,12 +174,30 @@ mod tests {
         assert_eq!(colored.color, red.into());
     }
 
+    /// GPUI forgets that a text is bold without it.
+    #[test]
+    fn a_text_names_the_font_of_the_system_on_linux() {
+        let known = ["Arial", "Noto Sans", "Hack"].map(str::to_owned);
+        let fonts = Fonts::among(&known);
+        let of_system = cfg!(target_os = "linux").then(|| "Noto Sans".into());
+        assert_eq!(fonts.of_system, of_system);
+        assert_eq!(fonts.monospaced, Some("Hack".into()));
+        let look = Look {
+            text: gpui::TextStyle::default(),
+            size: px(10.),
+            fonts,
+        };
+        let bold = look.run(&text(TextStyle::BOLD), None);
+        let expected = of_system.unwrap_or(look.text.font_family.clone());
+        assert_eq!(bold.font.family, expected);
+    }
+
     #[test]
     fn only_a_heading_has_another_size() {
         let look = Look {
             text: gpui::TextStyle::default(),
             size: px(10.),
-            monospaced: None,
+            fonts: Fonts::default(),
         };
         assert_eq!(look.heading(&text(TextStyle::BOLD)), None);
         let sizes = [1, 2, 3, 4, 5, 6].map(|level| look.heading(&text(TextStyle::heading(level))));

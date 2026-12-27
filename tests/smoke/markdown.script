@@ -12,7 +12,7 @@ wait-for-view preview f (https://example.invalid/g.png) | <script>alert(1)</scri
 key alt-v
 wait-for-view split One | Two three and four www.five.org.
 type x
-wait-for-view split Markdown | x# One | Two three
+wait-for-view split Markdown | x# One | Two three and four www.five.org.
 key alt-v
 expect-no-view
 key ctrl-s
