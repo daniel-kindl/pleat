@@ -1,7 +1,8 @@
 //! A plugin for the smoke suite (plan increment 12n2): two providers of
 //! workspaces. Each has a workspace whose folders stand in the setting `roots`,
 //! one on each line, and the ones that the user saved since the plugin started. And
-//! a panel on the left with more buttons than fit (13d).
+//! a panel on the left with more buttons than fit (13d). With the setting `ask`,
+//! another one has an input line (13e).
 
 use pleat_plugin_sdk::{
     Action, Error, Host, Node, Plugin, Render, Setting, Side, Status, TextPlace, View, Workspace,
@@ -25,9 +26,17 @@ fn keys(line: &str, numbers: impl Iterator<Item = u16>) -> Node {
     Node::column([Node::text(line)].into_iter().chain(buttons).collect())
 }
 
+/// The panel with an input line and a button.
+fn ask(answer: &str) -> Node {
+    let go = Node::button(2, vec![Node::text("Go")]);
+    Node::column(vec![Node::text(answer), Node::input(1, "start"), go])
+}
+
 struct Spaces {
-    /// The panel.
+    /// The panel with the buttons.
     keys: u64,
+    /// The one with the input line.
+    ask: Option<u64>,
     /// Provider, title and roots of each. The place is the identifier.
     saved: Vec<(String, String, Vec<String>)>,
 }
@@ -42,19 +51,36 @@ impl Plugin for Spaces {
             document_bound: false,
         };
         let keys = host.register_panel_at("example.spaces.keys", &view, Side::Left, Some("f2"))?;
+        let has_line = host.setting("ask")? == Some(Setting::Bool(true));
+        let ask = has_line.then(|| {
+            let view = View {
+                title: "Ask",
+                ..view
+            };
+            host.register_panel_at("example.spaces.ask", &view, Side::Left, Some("f9"))
+        });
         Ok(Self {
             keys,
+            ask: ask.transpose()?,
             saved: Vec::new(),
         })
     }
 
-    fn render(&mut self, _: &Host, _: &Render) -> Result<Node, Error> {
+    fn render(&mut self, _: &Host, render: &Render) -> Result<Node, Error> {
+        if self.ask == Some(render.surface) {
+            return Ok(ask("ask"));
+        }
         Ok(keys("press one", 1..=KEYS))
     }
 
     /// Says which one it was. After the last one, only the first ones are left. With
     /// a folder, the fourth opens a file in it at a place, and the fifth without one.
     fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
+        if self.ask == Some(action.surface) {
+            let text = action.texts.get(&1).map_or("", String::as_str);
+            let answer = format!("{:?} {}: {text}", action.kind, action.action);
+            return host.update_surface(action.surface, None, &ask(&answer));
+        }
         let place = TextPlace {
             line: 2,
             column: 4,

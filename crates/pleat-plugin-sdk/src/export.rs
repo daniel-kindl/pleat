@@ -272,10 +272,12 @@ pub const fn blob<const N: usize>(json: &str) -> [u8; N] {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use pleat_plugin_api::HighlightSpan;
 
     use super::*;
-    use crate::{Reason, WorkspaceAction};
+    use crate::{ActionKind, Reason, WorkspaceAction};
 
     /// Panics when it is dropped.
     struct Bomb;
@@ -429,7 +431,9 @@ mod tests {
         };
         let action = Action {
             surface: 1,
+            kind: ActionKind::Press,
             action: 1,
+            texts: BTreeMap::new(),
             document: None,
         };
         let answers = [
