@@ -54,6 +54,18 @@ pub fn stamp(time: SystemTime) -> String {
     stamp + "Z"
 }
 
+/// The days of a month, or 0 if there is no such month.
+const fn days(year: u32, month: u32) -> u32 {
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
 /// Whether `text` is what [`stamp`] gives.
 pub fn is_stamp(text: &str) -> bool {
     let part =
@@ -61,9 +73,12 @@ pub fn is_stamp(text: &str) -> bool {
     let is_in = |range, all: std::ops::RangeInclusive<u32>| {
         part(range).is_some_and(|part| all.contains(&part))
     };
+    let days = match (part(0..4), part(4..6)) {
+        (Some(year), Some(month)) if year >= 1970 => days(year, month),
+        _ => 0,
+    };
     text.len() == 16
-        && is_in(4..6, 1..=12)
-        && is_in(6..8, 1..=31)
+        && is_in(6..8, 1..=days)
         && is_in(9..11, 0..=23)
         && is_in(11..13, 0..=59)
         && is_in(13..15, 0..=59)
@@ -100,7 +115,14 @@ mod tests {
     fn a_stamp_can_be_in_a_file_name() {
         let stamp = stamp(SystemTime::UNIX_EPOCH + Duration::from_secs(951_782_399));
         assert_eq!(stamp, "20000228T235959Z");
-        assert!(is_stamp(&stamp));
+        for real in [
+            &stamp,
+            "20000229T000000Z",
+            "20280229T000000Z",
+            "20261231T235959Z",
+        ] {
+            assert!(is_stamp(real), "{real}");
+        }
         for other in [
             "",
             "20000228T235959",
@@ -109,6 +131,12 @@ mod tests {
             "20000028T235959Z",
             "20001328T235959Z",
             "20000232T235959Z",
+            "20260231T120000Z",
+            "20260229T120000Z",
+            "21000229T120000Z",
+            "20260431T120000Z",
+            "20261131T120000Z",
+            "19691231T120000Z",
             "20000228T245959Z",
             "99999999T999999Z",
         ] {
