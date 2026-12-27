@@ -210,6 +210,7 @@ typedef struct pleat_highlight {
 #define PLEAT_NODE_TABLE_ROW 6u
 #define PLEAT_NODE_TABLE_CELL 7u
 #define PLEAT_NODE_IMAGE 8u
+#define PLEAT_NODE_BUTTON 9u
 #define PLEAT_NODE_PARAGRAPH 11u
 
 /* The flags of a TEXT node. */
@@ -324,6 +325,7 @@ typedef struct pleat_manifest_blob {
 #define PLEAT_INVOKE_RENDER 6u
 #define PLEAT_INVOKE_JOB 7u
 #define PLEAT_INVOKE_WORKSPACE 8u
+#define PLEAT_INVOKE_ACTION 9u
 
 /* Log levels. */
 #define PLEAT_LOG_ERROR 1u

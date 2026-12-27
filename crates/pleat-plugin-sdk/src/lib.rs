@@ -54,7 +54,8 @@
 //! Plugin API 0.3 has commands with an optional shortcut, highlighters, text
 //! transforms, file types, renderers for previews, themes, workspace providers,
 //! panels, surfaces, services, events and background jobs. Each has a method of [`Host`], and
-//! what the plugin has to answer is a method of [`Plugin`].
+//! what the plugin has to answer is a method of [`Plugin`]. A panel can have
+//! buttons: see [`Node::button`].
 //!
 //! A plugin reads its settings with [`Host::setting`].
 //!
@@ -87,11 +88,11 @@ mod tree;
 
 pub use host::{
     Appearance, Entry, EntryKind, FileType, Host, Level, Listing, Mark, Renderer, Resumed, Root,
-    Service, Setting, Text, Theme, View,
+    Service, Setting, Side, Text, Theme, View,
 };
 pub use json::{strings as json_of_texts, texts as texts_of_json};
 pub use message::{
-    Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall, Workspace,
+    Action, Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall, Workspace,
     WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
 };
 pub use pleat_plugin_api::{
@@ -176,6 +177,18 @@ pub trait Plugin: Send + Sized + 'static {
     fn render(&mut self, host: &Host, render: &Render) -> Result<Node, Error> {
         let _ = (host, render);
         Err(missing("panels"))
+    }
+
+    /// Hears that the user pressed a button in a panel of the plugin. It can do
+    /// what a [`command`](Self::command) can, and normally shows a new tree with
+    /// [`Host::update_surface`].
+    ///
+    /// # Errors
+    ///
+    /// Pleat says so, and none of the call's effects happen.
+    fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
+        let _ = (host, action);
+        Err(missing("buttons"))
     }
 
     /// Answers a call of a service that the plugin registered, with a JSON

@@ -252,6 +252,7 @@ pub mod reason {
         unknown_node_style(index, style, count) =
             "node {index} has style {style}, but the surface has {count}";
         OTHER_DOCUMENT = "the tree is not of the document of the view";
+        BUTTON_OUTSIDE_A_PANEL = "only the tree of a panel can have a button";
     }
 
     // What a plugin registers.
@@ -260,6 +261,7 @@ pub mod reason {
         no_extension_point(point) = "this Pleat has no extension point {point}";
         SHORTCUT_NO_STRING = "`shortcut` is not a string";
         BOUND_NO_BOOLEAN = "`document_bound` is not true or false";
+        UNKNOWN_SIDE = "`side` is neither \"left\" nor \"right\"";
         too_many_languages(limit) = "there are more than {limit} languages";
         UNKNOWN_MODE = "a mode is neither \"preview\" nor \"split\"";
         TOKENS_NO_OBJECT = "`tokens` is not an object";

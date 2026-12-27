@@ -3,9 +3,9 @@
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
+    Action, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
     HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render,
-    Renderer, Replacement, ServiceCall, Status, TextStyle, Theme, Transform, View, Workspace,
+    Renderer, Replacement, ServiceCall, Side, Status, TextStyle, Theme, Transform, View, Workspace,
     WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts, plugin, texts_of_json,
 };
 
@@ -20,6 +20,8 @@ const OTHER: &str = "example.aaaaa.echo";
 struct Points {
     /// The surface that shows what the plugin received last.
     log: u64,
+    /// The panel with a button.
+    keys: u64,
     /// The workspace `kept`: its title and roots.
     kept: Option<(String, Vec<String>)>,
 }
@@ -58,6 +60,13 @@ impl Plugin for Points {
             document_bound: true,
         };
         host.register_panel("example.points.panel", &panel)?;
+        let keys = View {
+            title: "Keys",
+            styles: &["text"],
+            document_bound: false,
+        };
+        let keys =
+            host.register_panel_at("example.points.keys", &keys, Side::Left, Some("f6"))?;
         let log = View {
             title: "Log",
             styles: &["text"],
@@ -66,7 +75,11 @@ impl Plugin for Points {
         let log = host.register_surface("example.points.log", &log)?;
         host.register_service("example.points.echo", "1.2.0")?;
         host.subscribe("example.upper.said")?;
-        Ok(Self { log, kept: None })
+        Ok(Self {
+            log,
+            keys,
+            kept: None,
+        })
     }
 
     /// Calls the other plugin's service and puts what it answers in front of
@@ -157,8 +170,30 @@ impl Plugin for Points {
         }])
     }
 
-    /// Shows the request and a node of each kind.
+    /// Shows the press in place of the button, and in the document if there is one.
+    fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
+        let is_own = action.surface == self.keys;
+        if let Some((document, base_revision)) = action.document {
+            host.edit(&Edit {
+                document,
+                base_revision,
+                replacements: vec![Replacement {
+                    start: 0,
+                    end: 0,
+                    text: "pressed ",
+                }],
+            })?;
+        }
+        let revision = action.document.map(|(_, revision)| revision);
+        let text = format!("{} {is_own} {revision:?}", action.action);
+        host.update_surface(self.keys, None, &Node::text(text))
+    }
+
+    /// Shows the request and a node of each kind, or a button.
     fn render(&mut self, _: &Host, render: &Render) -> Result<Node, Error> {
+        if render.surface == self.keys {
+            return Ok(Node::button(7, vec![Node::text("Press")]));
+        }
         let mut request = format!("{:?} {}x{}", render.reason, render.width, render.height);
         if let Some(view) = &render.view {
             request = format!("{request} {view:?}");

@@ -14,7 +14,7 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Status, Storages, Stored, StoredValues, SurfaceKind, TextStyle, Theme, Transform,
+    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextStyle, Theme, Transform,
     Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
@@ -24,6 +24,7 @@ const COMMAND: &str = "example.points.run";
 const SERVICE: &str = "example.points.echo";
 const PANEL: &str = "example.points.panel";
 const SPACES: &str = "example.points.spaces";
+const KEYS: &str = "example.points.keys";
 const LOG: &str = "example.points.log";
 
 /// The plugin, as a WASM module and as a native library.
@@ -64,6 +65,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         transforms(&mut host(file.clone(), &[]), kind);
         renders(&mut host(file.clone(), &[]), kind);
         shows_a_view(&mut host(file.clone(), &[]), kind);
+        hears_of_a_button(&mut host(file.clone(), &[]), kind);
         keeps_a_workspace(&mut host(file.clone(), &[]), kind);
         provides_a_service(file.clone(), kind);
         reads_its_settings(file.clone(), kind);
@@ -145,6 +147,7 @@ fn registers(host: &mut PluginHost, kind: &str) {
                 s.kind,
                 styles,
                 s.document_bound,
+                (s.side, s.shortcut.as_deref()),
             )
         })
         .collect();
@@ -156,9 +159,25 @@ fn registers(host: &mut PluginHost, kind: &str) {
                 "Panel",
                 SurfaceKind::Panel,
                 "text code".to_owned(),
-                true
+                true,
+                (Side::Right, None)
             ),
-            (LOG, "Log", SurfaceKind::Surface, "text".to_owned(), false),
+            (
+                KEYS,
+                "Keys",
+                SurfaceKind::Panel,
+                "text".to_owned(),
+                false,
+                (Side::Left, Some("f6"))
+            ),
+            (
+                LOG,
+                "Log",
+                SurfaceKind::Surface,
+                "text".to_owned(),
+                false,
+                (Side::Right, None)
+            ),
         ],
         "{kind}"
     );
@@ -287,6 +306,30 @@ fn renders(host: &mut PluginHost, kind: &str) {
         (Some(0), nodes),
         "{kind}"
     );
+}
+
+/// With the document of the window, and without one.
+fn hears_of_a_button(host: &mut PluginHost, kind: &str) {
+    for (has_document, shown, text) in [
+        (true, "7 true Some(1)", "pressed abc"),
+        (false, "7 true None", "abc"),
+    ] {
+        let mut buffer = abc();
+        let result = host.render_surface(KEYS, RenderReason::Open, (320, 200), &mut buffer);
+        assert_eq!(result, Ok(()), "{kind}");
+        let tree = |host: &PluginHost| {
+            let surfaces = host.surfaces();
+            let keys = surfaces.into_iter().find(|surface| surface.id == KEYS);
+            let tree = keys.and_then(|surface| surface.tree.clone());
+            tree.unwrap_or_else(|| panic!("{kind}: no tree"))
+        };
+        let before = tree(host);
+        assert_eq!(before.nodes[0].kind, NodeKind::Button(7), "{kind}");
+        let result = host.press_button(KEYS, &before, 7, has_document, &mut buffer);
+        assert_eq!(result, Ok(()), "{kind}");
+        assert_eq!(tree(host).nodes[0].text, shown, "{kind}");
+        assert_eq!(buffer.text(), text, "{kind}");
+    }
 }
 
 /// It names its renderer, mode and language, and the document.

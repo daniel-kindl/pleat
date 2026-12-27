@@ -42,6 +42,7 @@ pub struct Code {
     pub render: String,
     pub workspace: String,
     pub job: String,
+    pub action: String,
     /// More keys of the manifest, each with a comma before it.
     pub manifest: String,
     /// More that `contributes` has, and more triggers, in the same way.
@@ -87,6 +88,7 @@ impl Code {
              (if (i32.eq (local.get $kind) (i32.const 6)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 8)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 7)) (then {} (return (i32.const 0))))
+             (if (i32.eq (local.get $kind) (i32.const 9)) (then {} (return (i32.const 0))))
              {} (i32.const 0)",
             self.event,
             self.service,
@@ -95,6 +97,7 @@ impl Code {
             self.render,
             self.workspace,
             self.job,
+            self.action,
             self.command
         );
         let data = format!(

@@ -14,7 +14,7 @@ use crate::manifest::{
     Command, Fields, FileType, Highlighter, Renderer, Transform, bad, identifier, own_identifier,
     strings, version,
 };
-use crate::surfaces::{OwnSurface, Surface, SurfaceKind};
+use crate::surfaces::{OwnSurface, Side, Surface, SurfaceKind};
 use crate::{Appearance, Color, Service, Theme, ViewMode, WorkspaceProvider, json};
 
 impl Call {
@@ -93,11 +93,7 @@ impl Call {
             self.transaction.transforms.push((self.plugin, transform));
             return Ok(b"{}".to_vec());
         }
-        let shortcut = match fields.optional("shortcut") {
-            None => None,
-            Some(json::Value::String(shortcut)) => Some(shortcut),
-            Some(_) => return Err(bad(strings::reason::SHORTCUT_NO_STRING.to_owned())),
-        };
+        let shortcut = shortcut(&mut fields)?;
         fields.end()?;
         self.check_new(&id)?;
         let command = Command {
@@ -123,6 +119,10 @@ impl Call {
             Some(json::Value::Bool(bound)) => bound,
             Some(_) => return Err(bad(strings::reason::BOUND_NO_BOOLEAN.to_owned())),
         };
+        let (side, shortcut) = match kind {
+            SurfaceKind::Panel => (side(&mut fields)?, shortcut(&mut fields)?),
+            SurfaceKind::Surface => (Side::default(), None),
+        };
         fields.end()?;
         check_styles(&styles)?;
         self.check_new(&id)?;
@@ -132,6 +132,8 @@ impl Call {
             kind,
             styles,
             document_bound,
+            side,
+            shortcut,
             tree: None,
             handle: 0,
         };
@@ -317,6 +319,29 @@ impl Call {
             ));
         }
         Ok(())
+    }
+}
+
+/// The shortcut that a command or a panel proposes.
+fn shortcut(fields: &mut Fields) -> Answer<Option<String>> {
+    match fields.optional("shortcut") {
+        None => Ok(None),
+        Some(json::Value::String(shortcut)) => Ok(Some(shortcut)),
+        Some(_) => Err(bad(strings::reason::SHORTCUT_NO_STRING.to_owned())),
+    }
+}
+
+/// The side of a panel.
+fn side(fields: &mut Fields) -> Answer<Side> {
+    match fields.optional("side") {
+        None => Ok(Side::default()),
+        Some(json::Value::String(side)) if side == "left" => Ok(Side::Left),
+        Some(json::Value::String(side)) if side == "right" => Ok(Side::Right),
+        Some(json::Value::String(_)) => Err(Refusal::new(
+            Status::InvalidArgument,
+            strings::reason::UNKNOWN_SIDE.to_owned(),
+        )),
+        Some(_) => Err(bad(strings::reason::UNKNOWN_SIDE.to_owned())),
     }
 }
 

@@ -298,6 +298,8 @@ static int node_value_valid(uint16_t kind, uint32_t value,
     return value <= 16;
   case PLEAT_NODE_TABLE:
     return value >= 1 && value <= 64;
+  case PLEAT_NODE_BUTTON:
+    return value >= 1 && value <= 65535;
   case PLEAT_NODE_IMAGE:
     return value == PLEAT_IMAGE_FROM_PLUGIN ||
            (value == PLEAT_IMAGE_FROM_DOCUMENT && tree_document != 0);
@@ -364,13 +366,18 @@ static pleat_status render_rules(const unsigned char *b, uint32_t count) {
   const uint32_t node_size = (uint32_t)sizeof(pleat_render_node);
   uint64_t tree_document = u64_at(b, 24);
   uint32_t *children;
+  /* Whether each node is a button or in one. */
+  unsigned char *pressed;
   pleat_status status = PLEAT_OK;
   if (u32_at(b, 44) != 0 || count == 0 ||
       (tree_document == 0) != (u64_at(b, 32) == 0)) {
     return PLEAT_ERR_INVALID_ARGUMENT;
   }
   children = (uint32_t *)calloc(count, sizeof *children);
-  if (children == NULL) {
+  pressed = (unsigned char *)calloc(count, 1);
+  if (children == NULL || pressed == NULL) {
+    free(children);
+    free(pressed);
     return PLEAT_ERR_INTERNAL;
   }
   for (uint32_t i = 0; i < count && status == PLEAT_OK; i++) {
@@ -381,7 +388,7 @@ static pleat_status render_rules(const unsigned char *b, uint32_t count) {
     uint16_t parent_kind = 0;
     int leaf_with_text = kind == PLEAT_NODE_TEXT || kind == PLEAT_NODE_IMAGE;
     int is_known = (kind >= PLEAT_NODE_COLUMN && kind <= PLEAT_NODE_IMAGE) ||
-                   kind == PLEAT_NODE_PARAGRAPH;
+                   kind == PLEAT_NODE_BUTTON || kind == PLEAT_NODE_PARAGRAPH;
     if (!is_known || !node_flags_valid(kind, u16_at(b, node + 2)) ||
         !node_value_valid(kind, u32_at(b, node + 12), tree_document) ||
         (!leaf_with_text && text_length != 0) ||
@@ -409,18 +416,35 @@ static pleat_status render_rules(const unsigned char *b, uint32_t count) {
         if (children[parent] > u32_at(b, fixed + table * node_size + 12)) {
           status = PLEAT_ERR_INVALID_ARGUMENT;
         }
-      } else if (parent_kind == PLEAT_NODE_PARAGRAPH) {
+      } else if (parent_kind == PLEAT_NODE_PARAGRAPH ||
+                 parent_kind == PLEAT_NODE_BUTTON) {
         children[parent]++;
+      }
+      pressed[i] = pressed[parent];
+    }
+    if (kind == PLEAT_NODE_BUTTON) {
+      if (pressed[i]) {
+        status = PLEAT_ERR_INVALID_ARGUMENT;
+      }
+      pressed[i] = 1;
+      for (uint32_t k = 0; k < i; k++) {
+        uint32_t other = fixed + k * node_size;
+        if (u16_at(b, other) == PLEAT_NODE_BUTTON &&
+            u32_at(b, other + 12) == u32_at(b, node + 12)) {
+          status = PLEAT_ERR_INVALID_ARGUMENT;
+        }
       }
     }
   }
   for (uint32_t i = 0; i < count && status == PLEAT_OK; i++) {
-    if (u16_at(b, fixed + i * node_size) == PLEAT_NODE_PARAGRAPH &&
+    uint16_t kind = u16_at(b, fixed + i * node_size);
+    if ((kind == PLEAT_NODE_PARAGRAPH || kind == PLEAT_NODE_BUTTON) &&
         children[i] == 0) {
       status = PLEAT_ERR_INVALID_ARGUMENT;
     }
   }
   free(children);
+  free(pressed);
   return status;
 }
 
@@ -1108,6 +1132,36 @@ static void check_render_tree(void) {
   free(b);
 }
 
+static void check_render_buttons(void) {
+  uint32_t length = 0;
+  unsigned char *b =
+      load("render-buttons.hex", PLEAT_MAGIC_RENDER_TREE, &length);
+  /* kind, parent, value for the six nodes. */
+  static const uint32_t expected[6][3] = {
+      {PLEAT_NODE_COLUMN, PLEAT_NODE_NO_PARENT, 0},
+      {PLEAT_NODE_BUTTON, 0, 1},
+      {PLEAT_NODE_TEXT, 1, 0},
+      {PLEAT_NODE_BUTTON, 0, 65535},
+      {PLEAT_NODE_ROW, 3, 0},
+      {PLEAT_NODE_TEXT, 4, 0},
+  };
+  if (b == NULL) {
+    return;
+  }
+  CHECK(length == 194);
+  check_header(b, PLEAT_MAGIC_RENDER_TREE, 194);
+  CHECK(u32_at(b, 40) == 6);
+  for (uint32_t i = 0; i < 6; i++) {
+    uint32_t at = 48 + i * 24;
+    CHECK(u16_at(b, at) == expected[i][0]);
+    CHECK(u32_at(b, at + 4) == expected[i][1]);
+    CHECK(u32_at(b, at + 12) == expected[i][2]);
+  }
+  CHECK(span_is(b, 48 + 2 * 24 + 16, "a"));
+  CHECK(span_is(b, 48 + 5 * 24 + 16, "b"));
+  free(b);
+}
+
 static void check_render_text(void) {
   uint32_t length = 0;
   unsigned char *b = load("render-text.hex", PLEAT_MAGIC_RENDER_TREE, &length);
@@ -1370,6 +1424,7 @@ int main(int argc, char **argv) {
   check_highlight();
   check_render_tree();
   check_render_text();
+  check_render_buttons();
   check_command();
   check_highlight_request();
   check_transform();
@@ -1401,6 +1456,8 @@ int main(int argc, char **argv) {
   check_malformed("bad-render-flag.hex", PLEAT_MAGIC_RENDER_TREE,
                   PLEAT_ERR_INVALID_ARGUMENT);
   check_malformed("bad-empty-paragraph.hex", PLEAT_MAGIC_RENDER_TREE,
+                  PLEAT_ERR_INVALID_ARGUMENT);
+  check_malformed("bad-nested-button.hex", PLEAT_MAGIC_RENDER_TREE,
                   PLEAT_ERR_INVALID_ARGUMENT);
   check_malformed("bad-root-row.hex", PLEAT_MAGIC_RENDER_TREE,
                   PLEAT_ERR_INVALID_ARGUMENT);

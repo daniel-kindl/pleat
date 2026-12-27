@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use pleat_plugin_api::{Items, Record, Refusal, RenderTree, Status, read_items, tree_text_size};
+use pleat_plugin_api::{
+    Items, NodeKind, Record, Refusal, RenderTree, Status, read_items, tree_text_size,
+};
 use pleat_strings::plugins as strings;
 
 use super::document::stale_document;
@@ -121,6 +123,13 @@ impl Call {
                     strings::reason::unknown_node_style(&index, &node.style, &styles),
                 ));
             }
+        }
+        let mut kinds = tree.nodes.iter().map(|node| node.kind);
+        if !self.surfaces[place].panel && kinds.any(|kind| matches!(kind, NodeKind::Button(_))) {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                strings::reason::BUTTON_OUTSIDE_A_PANEL.to_owned(),
+            ));
         }
         if self.surfaces[place].view {
             let document = self.transaction.document.as_ref();

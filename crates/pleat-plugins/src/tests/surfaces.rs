@@ -11,7 +11,7 @@ use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, RenderTarget, Settings, Status, Surface, SurfaceKind, TextStyle,
+    Quarantine, RenderReason, RenderTarget, Settings, Side, Status, Surface, SurfaceKind, TextStyle,
     Tree,
 };
 
@@ -1203,5 +1203,147 @@ fn an_unknown_surface_starts_nothing() {
     assert_eq!(
         unknown.to_string(),
         "no plugin has registered the surface \"example.upper.panel\""
+    );
+}
+
+/// A plugin whose panel shows a button, and that runs `action` for a press.
+fn with_button(action: &str) -> Code {
+    let button = record(&[(9, ROOT, 7, 0, ""), (3, 0, 0, 0, "a")]);
+    let mut code = plugin();
+    code.bytes(TREE, &button);
+    code.activate += &(aim(TREE, PANEL_HANDLE) + &update(TREE, button.len()));
+    action.clone_into(&mut code.action);
+    code
+}
+
+fn button(host: &PluginHost) -> Tree {
+    let shown = tree(host, PANEL).cloned();
+    shown.unwrap_or_else(|| panic!("the panel shows nothing"))
+}
+
+#[test]
+fn a_press_says_which_button_and_which_document() {
+    let says = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
+          (i32.const 4000) (i32.const 1000)))
+        (drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
+        (return (i32.const 1))";
+    let mut host = started(&[with_button(says).build(UPPER)]);
+    let mut buffer = abc();
+    assert_eq!(buffer.replace(0..0, "x"), Ok(()));
+    let shown = button(&host);
+    let mut says = |has_document| {
+        let result = host.press_button(PANEL, &shown, 7, has_document, &mut buffer);
+        match result {
+            Err(PluginError::Failed { status: 1, message }) => message,
+            other => panic!("{other:?}"),
+        }
+    };
+    let text = says(false);
+    assert!(text.starts_with(r#"{"surface":"00000000000000"#), "{text}");
+    let end = r#","action":7,"kind":"press","document":null,"revision":0}"#;
+    assert_eq!(text[29..], *end);
+    let text = says(true);
+    let end = r#","action":7,"kind":"press","document":"00000000000000"#;
+    assert!(text[29..].starts_with(end), "{text}");
+    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2}"#);
+}
+
+/// The plugin does not even run, so nothing fails.
+#[test]
+fn a_press_in_another_tree_is_dropped() {
+    let mut host = started(&[with_button("unreachable").build(UPPER)]);
+    let mut buffer = abc();
+    let shown = button(&host);
+    let mut older = shown.clone();
+    "b".clone_into(&mut older.nodes[1].text);
+    for (id, tree, action) in [
+        (PANEL, &older, 7),
+        (PANEL, &shown, 8),
+        (VIEW, &shown, 7),
+        ("example.upper.none", &shown, 7),
+    ] {
+        let result = host.press_button(id, tree, action, true, &mut buffer);
+        assert_eq!(result, Ok(()), "{id} {action}");
+    }
+    let result = host.press_button(PANEL, &shown, 7, true, &mut buffer);
+    assert!(matches!(result, Err(PluginError::Trap(_))), "{result:?}");
+}
+
+#[test]
+fn a_press_edits_the_document_in_one_step() {
+    let before =
+        r#"{"surface":"0000000000000000","action":7,"kind":"press","document":""#;
+    let know = format!(
+        "(drop (call $input_read (local.get $call) (i32.const {}) (i32.const 8000)
+           (i32.const 16) (i32.const 1000)))",
+        before.len()
+    );
+    let edits = know + &hex(8_000, 144) + &edit(1, 'x') + &edit(2, 'y');
+    let mut host = started(&[with_button(&edits).build(UPPER)]);
+    let mut buffer = abc();
+    let shown = button(&host);
+    let result = host.press_button(PANEL, &shown, 7, true, &mut buffer);
+    assert_eq!(result, Ok(()));
+    assert_eq!(buffer.text(), "ybc");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "abc");
+}
+
+/// The user waits for the press, and nobody for the job.
+#[test]
+fn a_press_takes_the_plugin_from_its_job() {
+    let mut code = with_button("");
+    code.job = "(loop $on (br $on))".to_owned();
+    let spawn = code.request(0x0207, r#"{"name":"example.upper.long","params":{}}"#);
+    code.activate += &spawn;
+    let mut host = started(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let call = host.start_job(&buffer);
+    let call = call.unwrap_or_else(|| panic!("no job"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(move || call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    let shown = button(&host);
+    let result = host.press_button(PANEL, &shown, 7, true, &mut buffer);
+    assert_eq!(result, Ok(()));
+    assert!(worker.join().is_ok());
+}
+
+#[test]
+fn only_a_panel_has_buttons_a_side_and_a_shortcut() {
+    let button = record(&[(9, ROOT, 7, 0, ""), (3, 0, 0, 0, "a")]);
+    let mut code = plugin();
+    code.bytes(TREE, &button);
+    code.activate += &(aim(TREE, VIEW_HANDLE) + &update(TREE, button.len()));
+    let refused = |code: &Code, status| {
+        let mut host = host_with(&[code.build(UPPER)], &Quarantine::default(), |_| {
+            Limits::default()
+        });
+        host.start(&mut abc());
+        let problem = Problem::Start(failed(status));
+        assert_eq!(problems(&host), [(UPPER, &problem)]);
+    };
+    refused(&code, Status::InvalidArgument);
+    for (point, more, status) in [
+        ("panel", r#","side":"top""#, Status::InvalidArgument),
+        ("panel", r#","side":1"#, Status::BadJson),
+        ("panel", r#","shortcut":1"#, Status::BadJson),
+        ("surface", r#","side":"left""#, Status::BadJson),
+        ("surface", r#","shortcut":"f6""#, Status::BadJson),
+    ] {
+        let mut code = Code::default();
+        code.activate = code.surface(PANEL_HANDLE, &input(point, PANEL, more));
+        refused(&code, status);
+    }
+    let mut code = Code::default();
+    let more = r#","side":"left","shortcut":"f6""#;
+    code.activate = code.surface(PANEL_HANDLE, &input("panel", PANEL, more));
+    let host = started(&[code.build(UPPER)]);
+    let panel = host.surfaces()[0];
+    assert_eq!(
+        (panel.side, panel.shortcut.as_deref()),
+        (Side::Left, Some("f6"))
     );
 }

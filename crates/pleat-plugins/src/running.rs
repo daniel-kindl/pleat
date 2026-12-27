@@ -223,8 +223,8 @@ impl PluginHost {
             unreachable!("the caller checked that the plugin can run");
         };
         let mut call = self.call(index, input, transaction);
-        // Every kind but these two has an output (section 8.6).
-        if ![invoke::COMMAND, invoke::EVENT].contains(&kind) {
+        // Every kind but these has an output (section 8.6).
+        if ![invoke::COMMAND, invoke::EVENT, invoke::ACTION].contains(&kind) {
             call = call.with_output();
         }
         if kind == invoke::RENDER {

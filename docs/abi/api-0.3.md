@@ -66,8 +66,8 @@ for handles, paths and links hold for this request too.
 | `document_open` | 0x020E | `{"root": <handle>, "path": <relative path>, "line": <integer>, "column": <integer>, "length": <integer>}` | `{}` | `workspace.read` | Shows the file after the commit |
 | `document_select` | 0x020F | `{"document": <handle>, "revision": <integer>, "start": <integer>, "end": <integer>}` | `{}` | `document.read` | Selects the range after the commit |
 
-- Only a call that the user started can do this: `command` and `action` (section
-  4). Another invocation, and a `service` that such a call asks for something, fails
+- Only a call that the user started can do this: `command` and `action` (11.13 of
+  [v1.md](v1.md)). Another invocation, and a `service` that such a call asks for something, fails
   with `PLEAT_ERR_DENIED`, so no plugin takes the keyboard away by itself. One
   transaction can have one of the two requests, once; another one fails with
   `PLEAT_ERR_INVALID_ARGUMENT`.
@@ -88,32 +88,19 @@ for handles, paths and links hold for this request too.
   document as for one that a staged tree names: if the user changed it meanwhile, the
   transaction fails.
 
-## 4. Buttons and an input line
+## 4. An input line
 
-Two new node kinds of a render tree (7.8), for panels alone. In a surface and in the
-view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
+Buttons, the `action` invocation and the keys `side` and `shortcut` of a panel are in
+[v1.md](v1.md), sections 7.8, 11.3 and 11.13. What they say of a button holds for this
+node too: it is for panels alone, and does not stand in a button.
 
 | Kind | Value | `value` | `text` | Children |
 | --- | --- | --- | --- | --- |
-| Button | 9 | Action number, from 1 | empty | Any but a button or an input line, at least one |
-| Input line | 10 | Action number, from 1 | The text that it starts with, without a line break | None |
+| Input line | 10 | Action number, 1 to 65,535, unique among those of the buttons too | The text that it starts with, without a line break | None |
 
-- An action number is 1 to 65,535 and unique in its tree. A tree has at most 16
-  input lines. No button or input line stands in a button, at any depth.
-- **Into a panel and out of it.** The command of the user that opens a panel (`F4`,
-  the palette or its shortcut) gives it the keyboard, on its first button or input
-  line. If the panel is open without the keyboard, the same command gives it the
-  keyboard, and if it has it, closes the panel. `Escape` gives the keyboard back to
-  the text, after a running job has stopped; the panel stays open. A plugin cannot
-  do any of this.
-- `Down` and `Up`, or `Tab` and `Shift+Tab`, go to the next and the previous button
-  or input line of the panel, and stop at the last and the first one. `Enter` and a
-  click run a button. The focused one has the outline of DESIGN.md, and it stays in
-  view.
-- After a new tree, a panel that has the keyboard keeps it on the control of the same
-  kind with the same action number. Without one, the keyboard is on the panel itself,
-  where typing does nothing, and the next arrow key goes to a control. A new tree
-  never moves the keyboard into a panel.
+- A tree has at most 16 input lines.
+- The arrow keys and `Tab` go to an input line as to a button. After a new tree, the
+  keyboard stays on a control of the same kind with the same action number.
 - The text of an input line belongs to the user. It is one line of at most 4,096
   bytes, and the input of an `action` with all texts of the panel fits one message of
   the plugin: typing and pasting take no more than that, and the line shows it. A new
@@ -123,36 +110,18 @@ view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
   node has another `text` than in the tree before: then it has that one. An input
   line that a tree does not have is forgotten.
 - Input methods, selection and clipboard work in it as in the palette.
-- Pleat draws the title of a panel, and it always names the plugin.
 
-A new invocation tells the plugin:
+The input of `action` gets one more `kind` and one more key:
 
-| Kind | Value | Input | Output | Fuel (WASM) | Cancelled when |
-| --- | --- | --- | --- | --- | --- |
-| `action` | 9 | JSON | Empty | Interactive | The plugin or the host shuts down |
+- `kind` is `"submit"` for `Enter` in an input line, with its action number. There is
+  none for each typed character in 0.3.
+- `texts`, such as `{"1": "needle"}`, has the text of each input line of the surface.
+  Each key is its action number in decimal digits without a leading zero.
+- A plugin that shows results of a document compares `document` and `revision`: the
+  user may have gone to another one or changed the text since.
 
-```json
-{"surface": "0000000300000001", "action": 7, "kind": "press",
- "texts": {"1": "needle"}, "document": "0000000100000002", "revision": 7}
-```
-
-- `kind` is `"press"` for a button, and `"submit"` for `Enter` in an input line.
-  There is none for each typed character in 0.3.
-- `texts` has the text of each input line of the surface. Each key is its action
-  number in decimal digits without a leading zero.
-- `document` and `revision` are the active document of the window and its revision, as
-  for a `command` (7.9), or null and 0 if there is none. So `document_select` works
-  for it. A plugin that shows results of a document compares both: the user may have
-  gone to another one or changed the text since.
-- An action belongs to the tree that was shown when the user did it. If that tree,
-  the surface or the window is gone before the call begins, it is dropped.
-- The call can do what a `command` can. Its answer is normally a
-  `surface_update`.
-- A new trigger is not needed: the plugin made the tree, so it runs.
-
-`register` of a `panel` gets the optional key `side`: `"left"` or `"right"`, which
-is the default, and the optional key `shortcut`, as for a command: it runs the
-command that opens the panel. A panel on the left stands below the document list.
+`Escape` in a panel first stops a running job (section 2), and then gives the keyboard
+back.
 
 ## 5. Text styles and paragraphs
 

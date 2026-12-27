@@ -106,7 +106,7 @@ pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;
 pub use roots::Root;
 pub use storage::{Storages, Stored, StoredValues};
-pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
+pub use surfaces::{Node, RenderReason, Side, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
 pub use views::{View, ViewId, ViewMode};

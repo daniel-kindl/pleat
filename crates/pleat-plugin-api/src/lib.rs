@@ -116,6 +116,8 @@ pub mod invoke {
     pub const JOB: u32 = 7;
     /// Asks a provider for its workspaces.
     pub const WORKSPACE: u32 = 8;
+    /// Tells a plugin that the user pressed a button in its panel.
+    pub const ACTION: u32 = 9;
 }
 
 #[cfg(test)]
@@ -146,6 +148,7 @@ mod tests {
             ("MAX_FOLDER_ENTRIES", MAX_FOLDER_ENTRIES as u64),
             ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
+            ("INVOKE_ACTION", u64::from(invoke::ACTION)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
         ] {

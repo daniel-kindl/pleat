@@ -80,6 +80,15 @@ pub struct View<'a> {
     pub document_bound: bool,
 }
 
+/// The side of the text on which a panel stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Below the list of the documents.
+    Left,
+    /// Where each other panel is.
+    Right,
+}
+
 /// Which files have a language, by their names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileType<'a> {
@@ -376,7 +385,31 @@ impl Host {
     ///
     /// As for [`register_command`](Self::register_command).
     pub fn register_panel(&self, id: &str, view: &View) -> Result<u64, Error> {
-        self.register_view("panel", id, view)
+        self.register_view("panel", id, view, "")
+    }
+
+    /// Adds a panel on this side of the text and returns its handle. `shortcut`
+    /// proposes the keys that open it, as for
+    /// [`register_command_with_shortcut`](Self::register_command_with_shortcut).
+    /// Needs the capability `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_panel_at(
+        &self,
+        id: &str,
+        view: &View,
+        side: Side,
+        shortcut: Option<&str>,
+    ) -> Result<u64, Error> {
+        let side = match side {
+            Side::Left => "left",
+            Side::Right => "right",
+        };
+        let shortcut = shortcut.map(|keys| format!(r#","shortcut":{}"#, string(keys)));
+        let more = format!(r#","side":"{side}"{}"#, shortcut.unwrap_or_default());
+        self.register_view("panel", id, view, &more)
     }
 
     /// Adds a surface and returns its handle. Needs the capability
@@ -386,7 +419,7 @@ impl Host {
     ///
     /// As for [`register_command`](Self::register_command).
     pub fn register_surface(&self, id: &str, view: &View) -> Result<u64, Error> {
-        self.register_view("surface", id, view)
+        self.register_view("surface", id, view, "")
     }
 
     /// Adds a service that other plugins can call, in this version. Needs the
@@ -744,9 +777,16 @@ impl Host {
         self.request(request::REGISTER, input.as_bytes())
     }
 
-    fn register_view(&self, point: &str, id: &str, view: &View) -> Result<u64, Error> {
+    /// `more` are further fields, each with a comma before it.
+    fn register_view(
+        &self,
+        point: &str,
+        id: &str,
+        view: &View,
+        more: &str,
+    ) -> Result<u64, Error> {
         let more = format!(
-            r#""title":{},"styles":{},"document_bound":{}"#,
+            r#""title":{},"styles":{},"document_bound":{}{more}"#,
             string(view.title),
             strings(view.styles),
             view.document_bound
