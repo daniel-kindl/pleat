@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use pleat_plugin_api::{ABI_VERSION, Refusal, Status};
 
 use crate::{no_call, running};
+use pleat_strings::native as strings;
 
 /// The start of each table.
 #[derive(Clone, Copy)]
@@ -88,35 +89,32 @@ pub type Entry = unsafe extern "C" fn(*const HostTable, *mut *const RawPluginTab
 /// Checks the table that the entry function returned, in the order of
 /// section 3.4, and copies its functions.
 pub fn read_table(table: *const RawPluginTable) -> Result<PluginTable, Refusal> {
-    let refuse = |status, what: &str| Refusal::new(status, format!("the plugin table {what}"));
+    let refuse = |status, what: &str| Refusal::new(status, strings::table(&what));
     if table.is_null() {
-        return Err(refuse(Status::InvalidArgument, "is a null pointer"));
+        return Err(refuse(Status::InvalidArgument, strings::NULL_POINTER));
     }
     #[allow(unsafe_code)]
     // SAFETY: the pointer is not null, and the plugin promises a table that
     // starts with a header and stays valid while the library is loaded.
     let header = unsafe { table.cast::<Header>().read_unaligned() };
     if header.magic != *b"PPLG" {
-        return Err(refuse(Status::BadMagic, "has a wrong magic number"));
+        return Err(refuse(Status::BadMagic, strings::WRONG_MAGIC_NUMBER));
     }
     if header.version != ABI_VERSION {
-        return Err(refuse(Status::BadVersion, "has another ABI version"));
+        return Err(refuse(Status::BadVersion, strings::OTHER_VERSION));
     }
     if header.flags != 0 || header.reserved != 0 {
-        return Err(refuse(
-            Status::InvalidArgument,
-            "has a reserved field that is not 0",
-        ));
+        return Err(refuse(Status::InvalidArgument, strings::RESERVED_FIELD));
     }
     // A larger table has functions of a later API version at its end.
     if header.size < size_of_table::<RawPluginTable>() {
-        return Err(refuse(Status::BadSize, "is too small"));
+        return Err(refuse(Status::BadSize, strings::TOO_SMALL));
     }
     #[allow(unsafe_code)]
     // SAFETY: as above, and its size covers every function of version 1.
     // Any bytes are valid integers, and a null function is `None`.
     let table = unsafe { table.read_unaligned() };
-    let missing = || refuse(Status::InvalidArgument, "has a function that is null");
+    let missing = || refuse(Status::InvalidArgument, strings::NULL_FUNCTION);
     Ok(PluginTable {
         activate: table.activate.ok_or_else(missing)?,
         deactivate: table.deactivate.ok_or_else(missing)?,

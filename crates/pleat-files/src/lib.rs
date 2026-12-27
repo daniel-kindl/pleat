@@ -20,6 +20,7 @@ pub use save::{save, save_checked, save_unattended};
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{DecoderResult, EncoderResult, Encoding};
+use pleat_strings::files as strings;
 
 /// The encodings Pleat reads and writes (spec R-008).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,14 +166,12 @@ impl Unrepresentable {
 
 impl fmt::Display for Unrepresentable {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "'{}' (U+{:04X}) on line {} cannot be saved as {}",
-            self.character,
-            u32::from(self.character),
-            self.line,
-            self.encoding.name()
-        )
+        formatter.write_str(&strings::unrepresentable(
+            &self.character,
+            &format!("{:04X}", u32::from(self.character)),
+            &self.line,
+            &self.encoding.name(),
+        ))
     }
 }
 

@@ -1,29 +1,70 @@
-//! Fails on a text for the user that stands outside the table (R-039a).
+//! Fails on a text for the user that stands outside the table (R-039a), and on
+//! one of the table that nothing uses.
 //!
-//! It reads the tokens of each source file of this crate, so it also sees what
+//! It reads the tokens of each source file of the crates, so it also sees what
 //! is inside of a macro. A literal is a text for the user when a word in it
 //! begins with a capital letter or when it has a space between words, and each
 //! word that an expression gives an element as its child. The rest names
 //! something: an identifier, a key, a file, a variable like `PLEAT_LOGS`. So one
 //! word in small letters that reaches the window another way is not found.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
-/// What has no text for the user, or only the table's: the smoke driver, the
-/// benchmark, the messages of the log and the table itself.
-const LEFT_OUT: &[&str] = &[
-    "bench.rs",
-    "editor/probe.rs",
-    "log.rs",
-    "smoke.rs",
-    "smoke/",
-    "strings.rs",
-    "strings/",
-    "synthetic.rs",
+/// The crates whose texts are in the table.
+const CRATES: &[&str] = &[
+    "pleat",
+    "pleat-config",
+    "pleat-files",
+    "pleat-images",
+    "pleat-instance",
+    "pleat-native",
 ];
+
+/// What has no text for the user: the smoke driver, the benchmark, the messages
+/// of the log.
+const LEFT_OUT: &[&str] = &[
+    "pleat/src/bench.rs",
+    "pleat/src/editor/probe.rs",
+    "pleat/src/log.rs",
+    "pleat/src/smoke.rs",
+    "pleat/src/smoke/",
+    "pleat/src/synthetic.rs",
+];
+
+/// What is the same in each language: encodings and fonts, a part of a file of
+/// Pleat and of one of Linux.
+const NAMES: &[&str] = &[
+    "UTF-8",
+    "UTF-16LE",
+    "UTF-16BE",
+    "Windows-1252",
+    "GB18030",
+    "EUC-KR",
+    "Arial",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Cantarell",
+    "Times New Roman",
+    "Noto Serif",
+    "DejaVu Serif",
+    "Liberation Serif",
+    "Courier New",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
+    "VmRSS:",
+    " kB",
+];
+
+/// Fields of a struct that only a test reads: what the reference says about a
+/// setting.
+const FIELDS: &[&str] = &["meaning", "values"];
 
 /// Macros that write for a developer: to standard error or to the end of a
 /// broken program.
@@ -65,21 +106,14 @@ fn texts(source: &str) -> Result<Vec<Found>, String> {
 /// Notes the texts of `tokens`, which are what an element takes as its child if
 /// `is_child`.
 fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
-    let tokens: Vec<_> = tokens.into_iter().collect();
-    let mut at = 0;
-    while let Some(token) = tokens.get(at) {
-        if let Some(attribute) = attribute(&tokens, at) {
-            at += 2;
-            if is_for_tests(attribute) {
-                at = after_item(&tokens, at);
-            }
-            continue;
-        }
+    let tokens = shipped(tokens);
+    for (at, token) in tokens.iter().enumerate() {
+        let before = &tokens[..at];
         match token {
-            TokenTree::Group(group) if !is_for_developers(&tokens[..at], group) => {
-                look(group.stream(), is_in_child(&tokens[..at], is_child), found);
+            TokenTree::Group(group) if !is_for_developers(before, group) => {
+                look(group.stream(), is_in_child(before, is_child), found);
             }
-            TokenTree::Literal(literal) => {
+            TokenTree::Literal(literal) if !is_for_a_test(before) => {
                 let text = content(&literal.to_string());
                 let is_text = |text: &String| {
                     is_text(text) || is_child && plain(text).contains(char::is_alphabetic)
@@ -90,8 +124,28 @@ fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
             }
             _ => {}
         }
+    }
+}
+
+/// The tokens without the attributes, so also without the comments for the
+/// documentation, and without the items that are only for tests. The groups in
+/// them are as they were.
+fn shipped(tokens: TokenStream) -> Vec<TokenTree> {
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    let mut kept = Vec::new();
+    let mut at = 0;
+    while let Some(token) = tokens.get(at) {
+        if let Some(attribute) = attribute(&tokens, at) {
+            at += 2;
+            if is_for_tests(attribute) {
+                at = after_item(&tokens, at);
+            }
+            continue;
+        }
+        kept.push(token.clone());
         at += 1;
     }
+    kept
 }
 
 /// The brackets of the attribute that begins at `at`: `#[..]`, and a comment
@@ -155,6 +209,12 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
     }
 }
 
+/// Whether the literal after `before` is the value of one of [`FIELDS`].
+fn is_for_a_test(before: &[TokenTree]) -> bool {
+    matches!(before, [.., TokenTree::Ident(field), colon]
+        if is_punct(colon, ':') && FIELDS.iter().any(|name| field == name))
+}
+
 /// Whether the group after `before` gives a child its text: it is the argument of
 /// `.child(..)`, or it stands in one and does not name the element.
 fn is_in_child(before: &[TokenTree], is_child: bool) -> bool {
@@ -177,7 +237,8 @@ fn content(literal: &str) -> Option<String> {
 }
 
 fn is_text(literal: &str) -> bool {
-    if PREFIXES.iter().any(|prefix| literal.starts_with(prefix)) {
+    let has_prefix = PREFIXES.iter().any(|prefix| literal.starts_with(prefix));
+    if has_prefix || NAMES.contains(&literal) {
         return false;
     }
     let mut words = 0;
@@ -226,9 +287,13 @@ fn plain(literal: &str) -> String {
     plain
 }
 
+/// Notes the sources in `folder` that are no tests.
 fn sources(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
+        if path.file_stem().is_some_and(|name| name == "tests") {
+            continue;
+        }
         if path.is_dir() {
             sources(&path, files)?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
@@ -238,41 +303,134 @@ fn sources(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The sources of [`CRATES`], each with its name and its text.
+fn all_sources() -> Result<Vec<(String, String)>, String> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for name in CRATES {
+        let folder = crates.join(name).join("src");
+        sources(&folder, &mut files).map_err(|error| format!("{name}: {error}"))?;
+    }
+    files.sort();
+    let read = files.into_iter().map(|file| {
+        let name = file.strip_prefix(&crates).unwrap_or(&file);
+        let name = name.to_string_lossy().replace('\\', "/");
+        let text = fs::read_to_string(&file).map_err(|error| format!("{name}: {error}"))?;
+        Ok((name, text))
+    });
+    read.collect()
+}
+
 #[test]
 fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    sources(&root, &mut files).map_err(|error| error.to_string())?;
-    files.sort();
-    let (mut read, mut wrong) = (0, Vec::new());
-    for file in files {
-        let name = file
-            .strip_prefix(&root)
-            .map_err(|error| error.to_string())?;
-        let name = name.to_string_lossy().replace('\\', "/");
+    let mut wrong = Vec::new();
+    for (name, source) in all_sources()? {
         if LEFT_OUT.iter().any(|left_out| {
             name == *left_out || left_out.ends_with('/') && name.starts_with(left_out)
         }) {
             continue;
         }
-        let source = fs::read_to_string(&file).map_err(|error| format!("{name}: {error}"))?;
-        read += 1;
         for (line, text) in texts(&source).map_err(|error| format!("{name}: {error}"))? {
             wrong.push(format!("{name}:{line}: {text:?}"));
         }
     }
-    assert!(read > 20, "only {read} files were read");
     assert!(
         wrong.is_empty(),
-        "move each text for the user to crates/pleat/src/strings.rs:\n{}",
+        "move each text for the user to crates/pleat-strings:\n{}",
         wrong.join("\n")
     );
     Ok(())
 }
 
+/// A module and a name in it, as in `strings::SAVE`.
+type Place = (String, String);
+
+/// The texts of the tables in `tokens`, which stand in `module`: what is in a
+/// `texts!` before `=`, with or without values.
+fn entries(tokens: TokenStream, module: &str, is_table: bool, found: &mut Vec<Place>) {
+    let tokens = shipped(tokens);
+    for (at, token) in tokens.iter().enumerate() {
+        match (&tokens[..at], token) {
+            ([.., TokenTree::Ident(word), TokenTree::Ident(inner)], TokenTree::Group(group))
+                if word == "mod" =>
+            {
+                entries(group.stream(), &inner.to_string(), false, found);
+            }
+            ([.., TokenTree::Ident(called), mark], TokenTree::Group(group))
+                if called == "texts" && is_punct(mark, '!') =>
+            {
+                entries(group.stream(), module, true, found);
+            }
+            (_, TokenTree::Ident(name)) if is_table => {
+                found.push((module.to_owned(), name.to_string()));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Each `module::name` in `tokens`, but not in the tests.
+fn places(tokens: TokenStream, found: &mut BTreeSet<Place>) {
+    let tokens = shipped(tokens);
+    for window in tokens.windows(4) {
+        if let [
+            TokenTree::Ident(module),
+            first,
+            second,
+            TokenTree::Ident(name),
+        ] = window
+            && is_punct(first, ':')
+            && is_punct(second, ':')
+        {
+            found.insert((module.to_string(), name.to_string()));
+        }
+    }
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            places(group.stream(), found);
+        }
+    }
+}
+
+/// The texts of `part` of the table that the crate `name` does not use. `all`
+/// has the sources of every crate: another one can have a text with the same
+/// name. A crate calls its part `strings`.
+fn unused(part: &str, name: &str, all: &[(String, String)]) -> Result<Vec<Place>, String> {
+    let parse = |source: &str| {
+        let tokens: Result<TokenStream, _> = source.parse();
+        tokens.map_err(|error| format!("{error}"))
+    };
+    let (mut texts, mut used) = (Vec::new(), BTreeSet::new());
+    entries(parse(part)?, "strings", false, &mut texts);
+    let of_crate = format!("{name}/");
+    for (_, source) in all.iter().filter(|(file, _)| file.starts_with(&of_crate)) {
+        places(parse(source)?, &mut used);
+    }
+    if texts.is_empty() {
+        return Err("this part of the table has no text".to_owned());
+    }
+    texts.retain(|place| !used.contains(place));
+    Ok(texts)
+}
+
+/// The compiler does not tell, as the table is the interface of its crate.
+#[test]
+fn each_text_of_the_table_is_used() -> Result<(), String> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let all = all_sources()?;
+    for name in CRATES {
+        let part = name.strip_prefix("pleat-").unwrap_or("shell");
+        let table = fs::read_to_string(folder.join(part).with_extension("rs"));
+        let table = table.map_err(|error| format!("{part}: {error}"))?;
+        let unused = unused(&table, name, &all).map_err(|error| format!("{part}: {error}"))?;
+        assert!(unused.is_empty(), "{name} does not use {unused:?}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_text, texts};
+    use super::{is_text, texts, unused};
 
     fn found(source: &str) -> Vec<String> {
         let found = texts(source).unwrap_or_else(|error| panic!("{source}: {error}"));
@@ -336,6 +494,7 @@ mod tests {
             r#"const A: &[u8] = b"It is open";"#,
             r#"fn a() { div().key_context("Editor") }"#,
             r#"fn a() { div().child(div().id("panel")) }"#,
+            r#"const A: Key = Key { values: "a list", meaning: "It is on." };"#,
             r#"const A: B = KeyBinding::new("tab", Right, Some("Dialog"));"#,
         ] {
             assert_eq!(found(source), [""; 0], "{source}");
@@ -367,5 +526,53 @@ mod tests {
         ] {
             assert!(is_text(text), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_text_of_the_table_counts_as_used_only_in_its_place() {
+        let table = r#"
+            texts! { SAVE = "Save"; saved(name) = "Saved {name}"; }
+            pub mod button { texts! { SAVE = "Save"; } }
+        "#;
+        let place = |module: &str, name: &str| (module.to_owned(), name.to_owned());
+        let (save, saved) = (place("strings", "SAVE"), place("strings", "saved"));
+        let button = place("button", "SAVE");
+        let left = |sources: &[&str]| {
+            let of_crate = |source: &&str| ("pleat/src/a.rs".to_owned(), (*source).to_owned());
+            let all: Vec<_> = sources.iter().map(of_crate).collect();
+            unused(table, "pleat", &all).unwrap_or_else(|error| panic!("{error}"))
+        };
+        assert_eq!(left(&[]), [save.clone(), saved.clone(), button.clone()]);
+        let both = [
+            "fn a() { b(strings::SAVE) }",
+            "fn a() { c![strings::saved(&d)] }",
+        ];
+        assert_eq!(left(&both), [button]);
+        let source = r#"
+            // strings::SAVE
+            /// `strings::SAVE`
+            fn a() { button::SAVE; b("strings::SAVE") }
+            #[cfg(test)] mod tests { fn a() { strings::SAVE; } }
+        "#;
+        assert_eq!(left(&[source]), [save, saved]);
+        assert!(unused("texts! {}", "pleat", &[]).is_err());
+    }
+
+    #[test]
+    fn a_text_with_the_same_name_of_another_crate_is_another_one() {
+        let table = r#"texts! { NO_ANSWER = "no answer"; }"#;
+        let source = |file: &str, text: &str| (file.to_owned(), text.to_owned());
+        let all = [
+            source(
+                "pleat-images/src/lib.rs",
+                "fn a() { b(strings::NO_ANSWER) }",
+            ),
+            source("pleat-instance/src/lib.rs", "fn a() {}"),
+            source("pleat/src/main.rs", "fn a() {}"),
+        ];
+        let left = |name: &str| unused(table, name, &all).map(|left| left.len());
+        assert_eq!(left("pleat-images"), Ok(0));
+        assert_eq!(left("pleat-instance"), Ok(1));
+        assert_eq!(left("pleat"), Ok(1));
     }
 }

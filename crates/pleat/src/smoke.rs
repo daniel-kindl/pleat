@@ -166,7 +166,7 @@ fn pass_at_the_end(run: &Rc<Run>, cx: &App) {
 }
 
 /// A text that only the smoke driver reads. The lint of the texts for the user
-/// (`strings/lint.rs`) leaves it out.
+/// (`crates/pleat-strings/src/lint.rs`) leaves it out.
 pub fn note(text: impl Into<String>) -> String {
     text.into()
 }

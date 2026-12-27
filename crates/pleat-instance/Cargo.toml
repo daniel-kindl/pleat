@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 # The endpoint's name is the SHA-256 of the installation path (R-047).
 sha2 = "0.11.3"
+pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 
 # Who is at the other end: SO_PEERCRED on Linux, the pipe's owner on Windows.
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]

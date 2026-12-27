@@ -1,29 +1,4 @@
-//! Every text of this crate that the user reads (R-039a): what a window shows
-//! and what the command line answers. The test in `strings/lint.rs` fails on
-//! one that stands elsewhere.
-//!
-//! A text with values is a function, so a value cannot be forgotten. What only
-//! a developer reads is not here: the log, the lines on standard error that the
-//! log has too, and the smoke driver.
-
-#[cfg(test)]
-mod lint;
-
-/// `NAME = "text";` is a constant and `name(value) = "text with {value}";` is a
-/// function.
-macro_rules! texts {
-    ($($name:ident $(($($value:ident),+))? = $text:literal;)*) => {
-        $(texts!(@ $name $(($($value),+))? $text);)*
-    };
-    (@ $name:ident $text:literal) => {
-        pub const $name: &str = $text;
-    };
-    (@ $name:ident ($($value:ident),+) $text:literal) => {
-        pub fn $name($($value: &dyn std::fmt::Display),+) -> String {
-            format!($text)
-        }
-    };
-}
+//! What a window shows and what the command line answers.
 
 /// The titles of the commands, as the palette lists them.
 pub mod command {

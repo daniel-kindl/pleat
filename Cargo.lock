@@ -3849,8 +3849,8 @@ dependencies = [
  "pleat-kernel",
  "pleat-logs",
  "pleat-plugins",
+ "pleat-strings",
  "pleat-workers",
- "proc-macro2",
  "unicode-bidi",
  "unicode-segmentation",
 ]
@@ -3872,6 +3872,7 @@ name = "pleat-config"
 version = "0.0.0"
 dependencies = [
  "pleat-plugins",
+ "pleat-strings",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -3884,6 +3885,7 @@ dependencies = [
  "encoding_rs",
  "notify",
  "pleat-os",
+ "pleat-strings",
 ]
 
 [[package]]
@@ -3899,6 +3901,7 @@ version = "0.0.0"
 dependencies = [
  "image",
  "pleat-os",
+ "pleat-strings",
  "resvg",
 ]
 
@@ -3907,6 +3910,7 @@ name = "pleat-instance"
 version = "0.0.0"
 dependencies = [
  "pleat-os",
+ "pleat-strings",
  "sha2",
 ]
 
@@ -3951,6 +3955,7 @@ dependencies = [
  "libc",
  "libloading",
  "pleat-plugin-api",
+ "pleat-strings",
 ]
 
 [[package]]
@@ -3989,6 +3994,13 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "wasmi",
  "wat",
+]
+
+[[package]]
+name = "pleat-strings"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
 ]
 
 [[package]]

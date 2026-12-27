@@ -16,6 +16,7 @@ use pleat_plugins::{Grants, Mode, Policy, Publisher, is_identifier};
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
+use pleat_strings::config as strings;
 pub use shortcut::{NoShortcut, Shortcut};
 pub use theme::{Theme, ThemeReading, Token, read_theme};
 pub use values::read_values;
@@ -103,7 +104,7 @@ pub struct Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "line {}: {}", self.line, self.reason)
+        formatter.write_str(&strings::problem(&self.line, &self.reason))
     }
 }
 
@@ -130,7 +131,7 @@ const KEYS: &[Key<Settings>] = &[
         meaning: "Save a document that has a file without a key press.",
         set: |settings, value| {
             let DeValue::Boolean(on) = value else {
-                return Err("`true` or `false`".to_owned());
+                return Err(strings::TRUE_OR_FALSE.to_owned());
             };
             settings.autosave = *on;
             Ok(())
@@ -142,7 +143,7 @@ const KEYS: &[Key<Settings>] = &[
         default: Some("30"),
         meaning: "How long after the last edit autosave saves.",
         set: |settings, value| {
-            let seconds = whole(value, "seconds", 3_600)?;
+            let seconds = whole(value, strings::SECONDS, 3_600)?;
             settings.autosave_delay = Duration::from_secs(seconds.into());
             Ok(())
         },
@@ -156,7 +157,7 @@ const KEYS: &[Key<Settings>] = &[
             settings.reload = match value {
                 DeValue::String(text) if text == "auto" => Reload::Auto,
                 DeValue::String(text) if text == "prompt" => Reload::Prompt,
-                _ => return Err("`\"auto\"` or `\"prompt\"`".to_owned()),
+                _ => return Err(strings::RELOAD.to_owned()),
             };
             Ok(())
         },
@@ -178,9 +179,7 @@ const KEYS: &[Key<Settings>] = &[
         meaning: "The colors of the windows.",
         set: |settings, value| {
             let name = value.as_str().filter(|name| is_identifier(name));
-            let expected =
-                "the name of a theme: small letters and digits, with `.`, `_` or `-` between them";
-            name.ok_or(expected)?.clone_into(&mut settings.theme);
+            name.ok_or(strings::THEME)?.clone_into(&mut settings.theme);
             Ok(())
         },
     },
@@ -190,7 +189,7 @@ const KEYS: &[Key<Settings>] = &[
         default: Some("256"),
         meaning: "The most disk space for the checkpoints of unsaved edits.",
         set: |settings, value| {
-            let megabytes = whole(value, "MB", 65_536)?;
+            let megabytes = whole(value, strings::MEGABYTES, 65_536)?;
             settings.recovery_cap = u64::from(megabytes) * u64::from(MB);
             Ok(())
         },
@@ -201,7 +200,7 @@ const KEYS: &[Key<Settings>] = &[
         default: Some("7"),
         meaning: "How long Pleat keeps its logs and crash reports.",
         set: |settings, value| {
-            let days = whole(value, "days", 365)?;
+            let days = whole(value, strings::DAYS, 365)?;
             settings.log_age = Duration::from_hours(u64::from(days) * 24);
             Ok(())
         },
@@ -212,7 +211,7 @@ const KEYS: &[Key<Settings>] = &[
         default: Some("25"),
         meaning: "The most disk space for the logs and the crash reports. The oldest go first.",
         set: |settings, value| {
-            let megabytes = whole(value, "MB", 1_000)?;
+            let megabytes = whole(value, strings::MEGABYTES, 1_000)?;
             settings.log_size = u64::from(megabytes) * u64::from(MB);
             Ok(())
         },
@@ -226,7 +225,7 @@ const KEYS: &[Key<Settings>] = &[
             settings.signed = match value {
                 DeValue::String(text) if text == "digest" => false,
                 DeValue::String(text) if text == "signed" => true,
-                _ => return Err("`\"digest\"` or `\"signed\"`".to_owned()),
+                _ => return Err(strings::POLICY.to_owned()),
             };
             Ok(())
         },
@@ -237,10 +236,10 @@ const KEYS: &[Key<Settings>] = &[
         default: Some("[]"),
         meaning: "The publishers whose signature counts with the policy `\"signed\"`.",
         set: |settings, value| {
-            let keys = strings(value).into_iter().flatten();
+            let keys = list(value).into_iter().flatten();
             let keys: Option<Vec<_>> = keys.map(|key| key?.parse().ok()).collect();
             let keys = keys.filter(|_| value.is_array());
-            settings.publishers = keys.ok_or("a list of public keys of minisign")?;
+            settings.publishers = keys.ok_or(strings::PUBLISHERS)?;
             Ok(())
         },
     },
@@ -258,7 +257,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
                 DeValue::String(text) if text == "disabled" => Mode::Disabled,
                 DeValue::String(text) if text == "eager" => Mode::Eager,
                 DeValue::String(text) if text == "lazy" => Mode::Lazy,
-                _ => return Err("`\"disabled\"`, `\"eager\"` or `\"lazy\"`".to_owned()),
+                _ => return Err(strings::MODE.to_owned()),
             };
             Ok(())
         },
@@ -270,7 +269,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         meaning: "The file that you installed. A file with another SHA-256 does not run. It proves that the file did not change, not who made it.",
         set: |plugin, value| {
             let digest = value.as_str().and_then(|text| text.parse().ok());
-            plugin.digest = Some(digest.ok_or("a SHA-256 of 64 hexadecimal digits")?);
+            plugin.digest = Some(digest.ok_or(strings::DIGEST)?);
             Ok(())
         },
     },
@@ -280,7 +279,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         default: Some("false"),
         meaning: "Let a native plugin with this `digest` run. Its code can do all that Pleat can. A WASM plugin does not need it.",
         set: |plugin, value| {
-            plugin.native_trusted = value.as_bool().ok_or("`true` or `false`")?;
+            plugin.native_trusted = value.as_bool().ok_or(strings::TRUE_OR_FALSE)?;
             Ok(())
         },
     },
@@ -290,12 +289,12 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         default: Some("[]"),
         meaning: "What it may do, of the capabilities that it asks for.",
         set: |plugin, value| {
-            let expected = "a list of capabilities";
-            let names: Option<Vec<_>> =
-                strings(value).and_then(|names| names.into_iter().collect());
+            let expected = strings::CAPABILITIES;
+            let names: Option<Vec<_>> = list(value).and_then(|names| names.into_iter().collect());
             let names = names.ok_or(expected)?;
             for name in &names {
-                Grants::new([*name]).map_err(|_| format!("{expected}: there is no {name:?}"))?;
+                Grants::new([*name])
+                    .map_err(|_| strings::no_such_capability(&expected, &format!("{name:?}")))?;
             }
             plugin.grants = Grants::new(names).map_err(|_| expected)?;
             Ok(())
@@ -317,7 +316,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         default: Some("4096"),
         meaning: "The elements of all tables of a WASM plugin.",
         set: |plugin, value| {
-            let elements = whole(value, "elements", 1_000_000)?;
+            let elements = whole(value, strings::ELEMENTS, 1_000_000)?;
             plugin.limits.table_elements = usize::try_from(elements).unwrap_or(usize::MAX);
             Ok(())
         },
@@ -328,7 +327,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         default: Some("10000000"),
         meaning: "The work of one call of a WASM plugin: about one unit for each instruction.",
         set: |plugin, value| {
-            plugin.limits.fuel = whole(value, "units", 1_000_000_000)?.into();
+            plugin.limits.fuel = whole(value, strings::UNITS, 1_000_000_000)?.into();
             Ok(())
         },
     },
@@ -338,7 +337,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         default: Some("1000000000"),
         meaning: "The same for one background job.",
         set: |plugin, value| {
-            plugin.limits.background_fuel = whole(value, "units", 4_000_000_000)?.into();
+            plugin.limits.background_fuel = whole(value, strings::UNITS, 4_000_000_000)?.into();
             Ok(())
         },
     },
@@ -355,14 +354,14 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
 ];
 
 /// The items of a list, each `None` if it is no string.
-fn strings<'a>(value: &'a DeValue<'_>) -> Option<Vec<Option<&'a str>>> {
+fn list<'a>(value: &'a DeValue<'_>) -> Option<Vec<Option<&'a str>>> {
     let items = value.as_array()?.iter();
     Some(items.map(|item| item.get_ref().as_str()).collect())
 }
 
 /// The bytes of a whole number of MB from 1 to `last`.
 fn megabytes(value: &DeValue<'_>, last: u32) -> Result<usize, String> {
-    let bytes = u64::from(whole(value, "MB", last)?) * u64::from(MB);
+    let bytes = u64::from(whole(value, strings::MEGABYTES, last)?) * u64::from(MB);
     // Past the end only where nothing can be that long.
     Ok(usize::try_from(bytes).unwrap_or(usize::MAX))
 }
@@ -374,15 +373,15 @@ fn whole(value: &DeValue<'_>, unit: &str, last: u32) -> Result<u32, String> {
         _ => None,
     };
     let number = number.filter(|number| (1..=last).contains(number));
-    number.ok_or_else(|| format!("a whole number of {unit} from 1 to {last}"))
+    number.ok_or_else(|| strings::whole_number(&unit, &last))
 }
 
 fn not(name: &str, expected: &str) -> String {
-    format!("`{name}` is not {expected}")
+    strings::is_not(&name, &expected)
 }
 
 fn unknown(name: &str) -> String {
-    format!("unknown key `{name}`")
+    strings::unknown_key(&name)
 }
 
 /// Reads the bytes of `pleat.toml`.
@@ -417,7 +416,7 @@ pub fn read(bytes: &[u8]) -> Result<Reading, Vec<Problem>> {
 fn parse(bytes: &[u8]) -> Result<Spanned<DeTable<'_>>, Problem> {
     let text = std::str::from_utf8(bytes).map_err(|error| Problem {
         line: line(bytes, error.valid_up_to()),
-        reason: "not UTF-8".to_owned(),
+        reason: strings::NOT_UTF_8.to_owned(),
     })?;
     DeTable::parse(text).map_err(|error| Problem {
         line: line(bytes, error.span().unwrap_or_default().start),
@@ -482,14 +481,13 @@ impl Reader<'_> {
                 }
             };
             let DeValue::String(command) = value.get_ref() else {
-                let expected = "the identifier of a command, or `\"\"` for none";
-                let problem = self.problem(value, not(&name, expected));
+                let problem = self.problem(value, not(&name, strings::COMMAND));
                 self.errors.push(problem);
                 continue;
             };
             // TOML compares the texts, and `CTRL+S` is `ctrl+s`.
             if !seen.insert(shortcut.clone()) {
-                let problem = self.problem(key, format!("`{name}` is there twice"));
+                let problem = self.problem(key, strings::there_twice(&name));
                 self.errors.push(problem);
                 continue;
             }
@@ -535,7 +533,7 @@ impl Reader<'_> {
         if let DeValue::Table(table) = value.get_ref() {
             return Some(table);
         }
-        let problem = self.problem(value, not(name, "a table"));
+        let problem = self.problem(value, not(name, strings::TABLE));
         self.errors.push(problem);
         None
     }
@@ -566,7 +564,7 @@ impl Settings {
     ///
     /// What is wrong with it; the settings are as they were.
     pub fn set(&mut self, flag: &str) -> Result<Option<String>, String> {
-        let wrong = || format!("`{flag}` is not `<key>=<value>`");
+        let wrong = || strings::not_a_flag(&flag);
         // One line of the file; the value may lack its quotes.
         let (name, value) = flag.split_once('=').ok_or_else(wrong)?;
         let quoted = format!("{name}={:?}", value.trim());

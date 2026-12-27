@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use pleat_plugin_api::{Refusal, Status};
 
+use pleat_strings::native as strings;
 pub use table::Output;
 use table::{Entry, HOST_TABLE, PluginTable, read_table};
 
@@ -72,9 +73,9 @@ impl fmt::Display for LoadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Load(reason) => formatter.write_str(reason),
-            Self::NoEntry => write!(formatter, "the library does not export `{ENTRY_SYMBOL}`"),
+            Self::NoEntry => formatter.write_str(&strings::no_entry(&ENTRY_SYMBOL)),
             Self::Entry(status) => {
-                write!(formatter, "`{ENTRY_SYMBOL}` returned error {status}")
+                formatter.write_str(&strings::entry_failed(&ENTRY_SYMBOL, status))
             }
             Self::Table(refusal) => refusal.fmt(formatter),
         }

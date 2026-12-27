@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder, Limits, RgbaImage, imageops};
+use pleat_strings::images as strings;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::fontdb::{Database, Family, Query};
 use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Tree};
@@ -14,8 +15,6 @@ use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Tree};
 /// 2160 pixels is within them.
 const MOST_SIDE: u32 = 8192;
 const MOST_PIXELS: u32 = 8 * 1024 * 1024;
-
-const TOO_LARGE: &str = "too large";
 
 /// The first bytes of each PNG file.
 const PNG: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
@@ -45,7 +44,7 @@ pub struct Decoded {
 pub fn decode(bytes: &[u8], space: Space) -> Result<Decoded, String> {
     let is_usable = |number: f32| number.is_finite() && number > 0.;
     if !is_usable(space.width) || !is_usable(space.scale) {
-        return Err("no place to draw it".to_owned());
+        return Err(strings::NO_PLACE.to_owned());
     }
     if bytes.starts_with(&PNG) {
         png(bytes, space)
@@ -74,7 +73,7 @@ const fn is_too_large(columns: u32, rows: u32) -> bool {
 }
 
 fn png(bytes: &[u8], space: Space) -> Result<Decoded, String> {
-    let broken = |error: &image::ImageError| format!("not a valid PNG file: {error}");
+    let broken = |error: &image::ImageError| strings::not_a_png(error);
     let mut limits = Limits::default();
     // Up to 8 bytes a pixel.
     limits.max_alloc = Some(u64::from(MOST_PIXELS) * 8 + 1024 * 1024);
@@ -84,7 +83,7 @@ fn png(bytes: &[u8], space: Space) -> Result<Decoded, String> {
     let decoder = decoder.map_err(|error| broken(&error))?;
     let (columns, rows) = decoder.dimensions();
     if is_too_large(columns, rows) {
-        return Err(TOO_LARGE.to_owned());
+        return Err(strings::TOO_LARGE.to_owned());
     }
     let picture = DynamicImage::from_decoder(decoder)
         .map_err(|error| broken(&error))?
@@ -135,15 +134,15 @@ fn part(number: u16, of: u16) -> u8 {
 
 fn svg(bytes: &[u8], space: Space) -> Result<Decoded, String> {
     // Not `from_data`, which also unpacks a compressed one, however large.
-    let text = std::str::from_utf8(bytes).map_err(|_| "neither a PNG nor an SVG file")?;
+    let text = std::str::from_utf8(bytes).map_err(|_| strings::NEITHER_PNG_NOR_SVG)?;
     let tree = Tree::from_str(text, &options())
-        .map_err(|error| format!("neither a PNG nor a valid SVG file: {error}"))?;
+        .map_err(|error| strings::neither_png_nor_valid_svg(&error))?;
     let size = tree.size();
     let (width, height, columns, rows) = fit(size.width(), size.height(), space);
     if is_too_large(columns, rows) {
-        return Err(TOO_LARGE.to_owned());
+        return Err(strings::TOO_LARGE.to_owned());
     }
-    let mut pixmap = Pixmap::new(columns, rows).ok_or(TOO_LARGE)?;
+    let mut pixmap = Pixmap::new(columns, rows).ok_or(strings::TOO_LARGE)?;
     #[expect(clippy::cast_precision_loss, reason = "at most MOST_SIDE")]
     let transform =
         Transform::from_scale(columns as f32 / size.width(), rows as f32 / size.height());

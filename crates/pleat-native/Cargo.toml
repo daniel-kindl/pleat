@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 pleat-plugin-api = { path = "../pleat-plugin-api", version = "0.0.0" }
+pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 libloading = "0.8.9"

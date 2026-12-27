@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::Checkpoint;
 use crate::{FileFormat, TextEncoding};
+use pleat_strings::files as strings;
 
 const MAGIC: &str = "pleat-checkpoint 1";
 
@@ -40,7 +41,7 @@ pub fn decode(mut bytes: Vec<u8>) -> io::Result<Checkpoint> {
 }
 
 pub fn damaged() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "the checkpoint is damaged")
+    io::Error::new(io::ErrorKind::InvalidData, strings::CHECKPOINT_DAMAGED)
 }
 
 /// The path and format in the header at the end of `bytes`, and where the

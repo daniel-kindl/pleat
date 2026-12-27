@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::external::{Change, Known, Stamp, change};
+use pleat_strings::files as strings;
 
 /// The steps of a save, for the test hook that stops a save between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +160,7 @@ fn save_steps(
         // read the private text.
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            "a private file must be new, and this one exists",
+            strings::PRIVATE_FILE_EXISTS,
         ));
     }
     let (temporary, file) = create_temporary(&target, existed || private)?;
@@ -188,17 +189,9 @@ fn save_steps(
             // sequence number, so a file made later never gets this one's.
             #[cfg(windows)]
             drop(file);
-            check_identity(
-                &temporary,
-                identity,
-                "another process replaced the save's temporary file; nothing was saved",
-            )?;
+            check_identity(&temporary, identity, strings::TEMPORARY_FILE_REPLACED)?;
             replace(&temporary, &target, existed)?;
-            check_identity(
-                &target,
-                identity,
-                "another process replaced the saved file right after the save",
-            )?;
+            check_identity(&target, identity, strings::SAVED_FILE_REPLACED)?;
             // Held open until here on Unix, so that no other file could get
             // its inode between the checks.
             #[cfg(unix)]
@@ -216,7 +209,7 @@ fn save_steps(
             // place: the temporary file holds the only copy of the text.
             Err(io::Error::new(
                 error.kind(),
-                format!("{error}; the text is in {}", temporary.display()),
+                strings::text_is_in(&error, &temporary.display()),
             ))
         }
         Err(error) => {
@@ -238,7 +231,7 @@ pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
             if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
                 Err(io::Error::new(
                     io::ErrorKind::NotFound,
-                    "the symbolic link points to a missing file",
+                    strings::LINK_TO_NOTHING,
                 ))
             } else {
                 Ok(path.to_path_buf())
@@ -263,7 +256,7 @@ struct Existing {
 /// folder only, so it would replace a file the user may not write, a
 /// read-only one included.
 fn open_existing(target: &Path) -> io::Result<Option<Existing>> {
-    let read_only = || io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only");
+    let read_only = || io::Error::new(io::ErrorKind::PermissionDenied, strings::FILE_IS_READ_ONLY);
     let mut options = OpenOptions::new();
     // Opening for writing neither truncates nor changes the file.
     options.read(true).write(true);
@@ -287,7 +280,7 @@ fn open_existing(target: &Path) -> io::Result<Option<Existing>> {
     if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "it is not a regular file",
+            strings::NOT_A_REGULAR_FILE,
         ));
     }
     // Root may open a read-only file for writing; it stays read-only.
@@ -388,12 +381,8 @@ fn write_temporary(
         let metadata = &existing.metadata;
         keep_owner(&file, metadata)?;
         #[cfg(target_os = "linux")]
-        pleat_os::copy_access_list(&existing.file, &file).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("the file's access list cannot be kept: {error}"),
-            )
-        })?;
+        pleat_os::copy_access_list(&existing.file, &file)
+            .map_err(|error| io::Error::new(error.kind(), strings::access_list_lost(&error)))?;
         // Last: changing the owner can clear the set-id bits.
         file.set_permissions(metadata.permissions())?;
         // Linux drops the set-group-id bit, without an error, for a user
@@ -467,9 +456,9 @@ fn keep_owner(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
     }
     std::os::unix::fs::fchown(file, owner, group).map_err(|error| {
         let whose = if owner.is_some() {
-            format!("the file belongs to user {}", metadata.uid())
+            strings::belongs_to(&metadata.uid())
         } else {
-            format!("the file's group {} cannot be kept", metadata.gid())
+            strings::group_lost(&metadata.gid())
         };
         io::Error::new(error.kind(), format!("{whose}: {error}"))
     })
@@ -487,7 +476,7 @@ fn keep_mode(file: &File, metadata: &fs::Metadata) -> io::Result<()> {
     } else {
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("the file's mode {wanted:o} cannot be kept (it would be {got:o})"),
+            strings::mode_lost(&format!("{wanted:o}"), &format!("{got:o}")),
         ))
     }
 }
@@ -508,12 +497,9 @@ fn replace(temporary: &Path, target: &Path, _existing: bool) -> io::Result<()> {
     let folder = options.open(folder_of(target))?;
     fs::rename(temporary, target)?;
     // The rename is durable once the folder's entry is on disk.
-    folder.sync_all().map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("the file was saved, but flushing its folder to disk failed: {error}"),
-        )
-    })
+    folder
+        .sync_all()
+        .map_err(|error| io::Error::new(error.kind(), strings::saved_but_not_flushed(&error)))
 }
 
 /// `ReplaceFileW` reports this when it moved the old file to the backup
@@ -543,7 +529,7 @@ fn replace(temporary: &Path, target: &Path, existing: bool) -> io::Result<()> {
                 Ok(()) => Err(error),
                 Err(_) => Err(io::Error::new(
                     error.kind(),
-                    format!("{error}; the old file is now {}", backup.display()),
+                    strings::old_file_is_now(&error, &backup.display()),
                 )),
             }
         }

@@ -14,6 +14,7 @@ use image::{Frame, RgbaImage};
 
 use crate::Picture;
 use crate::decode::{Decoded, Space, decode as decode_here};
+use pleat_strings::images as strings;
 
 /// The first argument of a process of Pleat that decodes one picture. The
 /// width and the scale of its [`Space`] follow.
@@ -53,7 +54,7 @@ pub fn decode(program: &Path, bytes: &[u8], space: Space) -> Result<Picture, Str
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let stopped = |error: &io::Error| format!("cannot run its decoder: {error}");
+    let stopped = |error: &io::Error| strings::cannot_run_decoder(error);
     let mut decoder = command.spawn().map_err(|error| stopped(&error))?;
     let answer = ask(&mut decoder, bytes);
     if answer.is_err() {
@@ -64,10 +65,10 @@ pub fn decode(program: &Path, bytes: &[u8], space: Space) -> Result<Picture, Str
     let answer = answer.map_err(|error| stopped(&error))?;
     let code = status.code().and_then(|code| u8::try_from(code).ok());
     match code {
-        Some(0) => read(&answer).unwrap_or_else(|| Err("its decoder gave no answer".to_owned())),
-        Some(TOO_LONG) => Err("takes too long to draw".to_owned()),
-        Some(TOO_MUCH) => Err("takes too much memory to draw".to_owned()),
-        _ => Err("its decoder failed".to_owned()),
+        Some(0) => read(&answer).unwrap_or_else(|| Err(strings::NO_ANSWER.to_owned())),
+        Some(TOO_LONG) => Err(strings::TOO_LONG.to_owned()),
+        Some(TOO_MUCH) => Err(strings::TOO_MUCH_MEMORY.to_owned()),
+        _ => Err(strings::DECODER_FAILED.to_owned()),
     }
 }
 

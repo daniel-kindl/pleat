@@ -702,7 +702,7 @@ Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plu
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
 
-Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows. 14a and 14b need only the shell up to 12h, not 12i or 12n.
+Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host. 14a and 14b need only the shell up to 12h, not 12i or 12n.
 
 #### 14a. Local logs (R-040, a part of AC-040)
 Depends on: 12h
@@ -777,6 +777,20 @@ Decided here: the table is a source file that is built in, not a file beside the
 
 Not in 14d: the texts of the other crates that a message of the window has inside, such as the errors of `pleat-files`, `pleat-config` and `pleat-plugins`, and the texts of the operating system. AC-039a is not proved before those of the other crates have a table too.
 Verification: the check, which fails on the code before the move; all smoke cases on X11, Wayland and Windows.
+Needs OK: none.
+
+#### 14f. The texts of the libraries (R-039a, a part of AC-039a)
+Depends on: 14d
+Evidence first: the check of 14d reads the sources of each crate that has its texts in the table, and a second test fails on a text of the table that no crate uses.
+Work:
+
+1. The table moves from the crate `pleat` to the crate `pleat-strings`, without a UI and without a dependency. It has a part for each crate: `shell`, `config`, `files`, `images`, `instance` and `native`.
+2. `pleat-config`, `pleat-files`, `pleat-images`, `pleat-instance` and `pleat-native` take their messages from it.
+
+Decided here: one crate for the whole table, since R-039a asks for one; it adds a small dependency to each crate that has messages. A name that is the same in each language stays where it is: encodings, whose names the recovery files have too, and fonts. So do the errors of `pleat-kernel`, which only standard error shows.
+
+Not in 14f: the messages of `pleat-plugins` and of the API that it checks (14g). The texts of the operating system and of other libraries inside a message stay as they are.
+Verification: both checks; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
 Needs OK: none.
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)

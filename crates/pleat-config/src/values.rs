@@ -8,6 +8,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::{Problem, line, not, parse, quoted};
+use pleat_strings::config as strings;
 
 /// Reads the bytes of the file of a plugin.
 ///
@@ -45,7 +46,7 @@ impl Reader<'_> {
         for (key, value) in table {
             let name = format!("{prefix}{}", quoted(key.get_ref()));
             if key.get_ref().contains('\0') {
-                self.wrong(key, not(&name, "a key without U+0000"));
+                self.wrong(key, not(&name, strings::KEY_WITHOUT_NUL));
             }
             let value = self.value(&name, value, depth);
             values.insert(key.get_ref().to_string(), value);
@@ -57,18 +58,22 @@ impl Reader<'_> {
     fn value(&mut self, name: &str, value: &Spanned<DeValue<'_>>, depth: usize) -> Value {
         let result = match value.get_ref() {
             DeValue::Boolean(on) => Ok(Value::from(*on)),
-            DeValue::String(text) if text.contains('\0') => Err("a text without U+0000".to_owned()),
+            DeValue::String(text) if text.contains('\0') => {
+                Err(strings::TEXT_WITHOUT_NUL.to_owned())
+            }
             DeValue::String(text) => Ok(Value::from(&**text)),
             DeValue::Integer(number) => i64::from_str_radix(number.as_str(), number.radix())
                 .map(Value::from)
-                .map_err(|_| "a whole number of 64 bits".to_owned()),
+                .map_err(|_| strings::WHOLE_NUMBER_OF_64_BITS.to_owned()),
             DeValue::Float(number) => {
                 let number = number.as_str().parse().ok().and_then(Number::from_f64);
-                number.map(Value::from).ok_or("a finite number".to_owned())
+                number
+                    .map(Value::from)
+                    .ok_or(strings::FINITE_NUMBER.to_owned())
             }
             DeValue::Datetime(time) => Ok(Value::from(time.to_string())),
             DeValue::Array(_) | DeValue::Table(_) if depth == MAX_VALUE_DEPTH => {
-                Err(format!("nested in at most {MAX_VALUE_DEPTH} levels"))
+                Err(strings::nested_at_most(&MAX_VALUE_DEPTH))
             }
             DeValue::Array(items) => {
                 let items = items.iter().map(|item| self.value(name, item, depth + 1));
