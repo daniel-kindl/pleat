@@ -203,7 +203,7 @@ fn change(cx: &mut App, change: impl FnOnce(&mut KnownFolders)) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use super::{KnownFolders, MOST, Trust, Unusable};
 
@@ -298,7 +298,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         let mut known = known();
-        known.add_opened(Path::new(OsStr::from_bytes(b"/\xfe")));
+        known.add_opened(OsStr::from_bytes(b"/\xfe").as_ref());
         let text = known.to_text();
         assert!(text.contains("path_bytes = \"2ffe\""), "{text}");
         assert_eq!(KnownFolders::parse(&text), Ok(known));
