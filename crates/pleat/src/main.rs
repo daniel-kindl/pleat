@@ -2,10 +2,9 @@
 //!
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
 //! text view over the kernel. Usage: [`strings::USAGE`];
-//! `docs/configuration.md` lists the keys. Under the benchmark harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks
-//! of [`bench`] run. One
-//! process runs per installation: a later launch hands its file to it
-//! ([`launch`]).
+//! `docs/configuration.md` lists the keys. Under the benchmark harness
+//! (`PLEAT_BENCH_EVENTS`), the benchmark hooks of [`bench`] run. One process
+//! runs per installation: a later launch hands its file to it ([`launch`]).
 
 mod bench;
 mod caret;
