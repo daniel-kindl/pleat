@@ -1268,6 +1268,13 @@ rm -r "$work/config"
     "$(native_path "$work/session/three.txt")" "$(native_path "$work/session/three.txt")"
 } >"$work/session/twice.toml"
 alone=yes session_case twice session-twice
+# A launch with a file of the session shows its tab, and reads no other file.
+{
+  printf 'version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n[[windows.panes]]\nshown = 1\n'
+  printf "[[windows.panes.tabs]]\npath = '%s'\ncaret = 4\n" "$(native_path "$work/session/one.txt")"
+  printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/four.txt")"
+} >"$work/session/launch.toml"
+session_case launch session-launch
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
 head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/x.txt"
