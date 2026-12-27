@@ -158,9 +158,12 @@ fn a_handle_is_for_one_instance_and_for_as_long_as_the_folder_is_there() {
     let window = Window::new(vec![one.root(), two.root()]);
     let (mut first, mut second) = (window.call(0), window.call(1));
     assert!(ask(&mut first, ROOTS, "{}").is_ok() && ask(&mut second, ROOTS, "{}").is_ok());
-    for (root, own, other) in [(1, &mut first, &mut second), (3, &mut second, &mut first)] {
-        assert!(read(own, root, "", "null").is_ok());
-        assert_eq!(read(other, root, "", "null"), Err(Status::StaleHandle));
+    for (root, is_first) in [(1, true), (3, false)] {
+        let of_first = read(&mut first, root, "", "null");
+        let of_second = read(&mut second, root, "", "null");
+        assert_eq!((of_first.is_ok(), of_second.is_ok()), (is_first, !is_first));
+        let other = if is_first { of_second } else { of_first };
+        assert_eq!(other, Err(Status::StaleHandle));
     }
     // It leaves the window in the middle of the call, and comes back.
     let root = two.root();
