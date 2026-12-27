@@ -349,13 +349,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             expect_selection(run, step, cx)?;
         }
         Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
-        Step::Compose(text) => run.editor(cx).update(cx, |editor, cx| {
-            editor.replace_and_mark_text_in_range(None, text, None, window, cx);
-        }),
+        Step::Compose(text) => compose(run, Some(text), window, cx),
         Step::WaitForClick => return Ok(wait_for_click(run, cx)),
-        Step::Commit => run
-            .editor(cx)
-            .update(cx, |editor, cx| editor.unmark_text(window, cx)),
+        Step::Commit => compose(run, None, window, cx),
         Step::Tab(step) => return perform_tab_step(run, step, window, cx),
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
@@ -429,6 +425,14 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+/// What an input method does: it composes `text`, or is done.
+fn compose(run: &Run, text: Option<&str>, window: &mut Window, cx: &mut App) {
+    run.editor(cx).update(cx, |editor, cx| match text {
+        Some(text) => editor.replace_and_mark_text_in_range(None, text, None, window, cx),
+        None => editor.unmark_text(window, cx),
+    });
 }
 
 fn perform_tab_step(
@@ -524,7 +528,6 @@ fn expect_button(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<()
         _ => None,
     };
     let chosen = run.editor(cx).read(cx).chosen_button(window, cx);
-    let chosen = chosen.map(|chosen| chosen.to_string());
     if chosen.as_ref() == expected {
         Ok(())
     } else {
