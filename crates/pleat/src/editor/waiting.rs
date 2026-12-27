@@ -13,7 +13,6 @@ use super::document::read_file;
 use super::text::line_to_f32;
 use super::window_tools::WindowTools;
 use super::{Document, Editor, Recovery};
-use crate::config::Config;
 use crate::log::{self, Field};
 use crate::session::{Place, TabState, can_name};
 use crate::strings;

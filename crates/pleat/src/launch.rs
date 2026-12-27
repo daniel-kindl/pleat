@@ -216,11 +216,14 @@ fn open_window(
 }
 
 /// Opens a window with the view that `make` makes.
-fn open_shell(
+fn open_shell<Make>(
     bounds: WindowBounds,
     cx: &mut App,
-    make: impl FnOnce(&mut Window, &mut Context<Shell>) -> Shell,
-) -> impl Future<Output = gpui::Result<WindowHandle<Shell>>> + use<> {
+    make: Make,
+) -> impl Future<Output = gpui::Result<WindowHandle<Shell>>> + use<Make>
+where
+    Make: FnOnce(&mut Window, &mut Context<Shell>) -> Shell + 'static,
+{
     let options = WindowOptions {
         window_bounds: Some(bounds),
         ..WindowOptions::default()
