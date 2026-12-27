@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pleat_kernel::Buffer;
 
-use super::events::{Code, ECHO, problems, started};
+use super::events::{Code, ECHO, grants, grants_but, problems, started};
 use super::{MANIFEST, abc};
 use crate::call::Call;
 use crate::manifest::{CAPABILITIES, Manifest};
 use crate::manifest_section::{blob, with_section};
 use crate::roots::Roots;
-use crate::{Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Status};
+use crate::{Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Settings, Status};
 
 const ROOTS: u32 = 0x020B;
 const READ: u32 = 0x020C;
@@ -266,6 +266,25 @@ fn a_plugin_hears_of_other_folders() {
         (Vec::new(), 3),
     ] {
         host.set_roots(roots, &mut Buffer::new());
+        assert_eq!(heard(&host), times);
+    }
+    // With a grant that comes back, the handles are others too.
+    let handle = {
+        host.set_roots(vec![place.root()], &mut Buffer::new());
+        host.roots.of(0, &Handles::default())[0].0
+    };
+    assert!(host.roots.find(0, handle).is_some());
+    for (grants, times) in [
+        (grants_but("workspace.read"), 5),
+        (grants(), 6),
+        (grants(), 6),
+    ] {
+        let settings = Settings {
+            grants,
+            ..Settings::default()
+        };
+        host.configure(|_| Some(&settings), &mut Buffer::new());
+        assert!(host.roots.find(0, handle).is_none());
         assert_eq!(heard(&host), times);
     }
     // Another event of Pleat has no subscription.
