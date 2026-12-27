@@ -82,6 +82,9 @@ type Painted = Rc<RefCell<Vec<PaintedText>>>;
 
 /// Notes a text about what a frame painted at `bounds`, if it is visible.
 fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &Window) {
+    if text.trim().is_empty() {
+        return;
+    }
     let shown = bounds.intersect(&window.content_mask().bounds);
     if shown.size.width > px(0.) && shown.size.height > px(0.) {
         painted.borrow_mut().push(PaintedText {

@@ -1,0 +1,20 @@
+# The bundled plugin markdown shows a document in the preview and in the split
+# view, and an edit changes them (plan increment 13b2, R-033, AC-033).
+# scripts/smoke.sh writes the files. HTML is a text, and an image from the
+# network is only named.
+
+wait-for-start # One
+key ctrl-shift-v
+wait-for-view preview Markdown | One | Two three and four www.five.org. | 1. | six | 2. | seven
+wait-for-view preview ☑ | eight | a | b | c | d | a b.svg 40x20
+key end
+wait-for-view preview f (https://example.invalid/g.png) | <script>alert(1)</script> | code | last
+key alt-v
+wait-for-view split One | Two three and four www.five.org.
+type x
+wait-for-view split Markdown | x# One | Two three
+key alt-v
+expect-no-view
+key ctrl-s
+expect-status Saved
+close
