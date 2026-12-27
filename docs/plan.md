@@ -793,6 +793,16 @@ Not in 14f: the messages of `pleat-plugins` and of the API that it checks (14g).
 Verification: both checks; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
 Needs OK: none.
 
+#### 14g. The texts of the plugin host (R-039a, a part of AC-039a)
+Depends on: 14f
+Evidence first: the check of 14f reads `pleat-plugins` too, and fails on the code before the move.
+Work: the part `plugins` of the table has what the window says about a plugin: errors of a call, problems, limits, missing or failed dependencies and a file that is not trusted.
+
+Decided here: the reason for which Pleat refuses what a plugin sends stays where the check is. It goes back to the plugin for its author, in the terms of the plugin API, and `pleat-plugin-api` may have no dependency. So the check leaves out the modules that only make such reasons, by name.
+
+Verification: the check; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
+Needs OK: none.
+
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
 Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix. Release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.

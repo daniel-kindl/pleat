@@ -147,10 +147,10 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   0.44.0). Put such an entry back by hand and check with
   `cargo metadata --locked`. `scripts/check-lock.sh origin/main` finds them;
   the validate job runs it on each pull request.
-- Each text that the user reads stands in the crate `pleat-strings` (R-039a),
-  except for `pleat-plugins` until plan increment 14g. `cargo test -p
-  pleat-strings` fails on one that stands elsewhere and on one that nothing
-  uses. A text for the smoke driver goes through `smoke::note`.
+- Each text that the user reads stands in the crate `pleat-strings` (R-039a).
+  `cargo test -p pleat-strings` fails on one that stands elsewhere and on one
+  that nothing uses. A text for the smoke driver goes through `smoke::note`. A
+  reason that a plugin gets through its API stays where the check is.
 - A size or instruction-count regression above 5% needs an entry in
   `docs/perf-exceptions.md` for that metric and the owner's approval (R-042).
 
