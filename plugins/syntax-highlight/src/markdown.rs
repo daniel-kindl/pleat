@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::Style;
-use crate::cursor::{Cursor, Set};
+use crate::cursor::{Cursor, LINE_BREAK, Set, is_line_break};
 use crate::state::{Open, State};
 
 /// How much of a line says what kind of line it is.
@@ -12,7 +12,7 @@ const LINE: usize = 1_024;
 /// How far code goes, mostly.
 const NEAR: usize = 64;
 
-const LINE_BREAK: Set = Set::of(b"\n");
+const BREAKS: Set = Set::of(LINE_BREAK);
 /// What is around a line in quotes.
 const QUOTED: Set = Set::of(b" >");
 
@@ -40,8 +40,8 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
 /// A line that is no code, or what is left of it.
 #[inline(never)]
 fn line(state: &mut State, cursor: &mut Cursor) {
-    if cursor.peek(0) == b'\n' {
-        cursor.pass_all(&LINE_BREAK);
+    if cursor.is_at_line_break() {
+        cursor.pass_all(&BREAKS);
         state.in_line = false;
     } else if state.in_line {
         inline(state, cursor);
@@ -54,8 +54,8 @@ fn line(state: &mut State, cursor: &mut Cursor) {
 /// A line in a fence, or what is left of it.
 #[inline(never)]
 fn line_of_code(state: &mut State, cursor: &mut Cursor) {
-    if cursor.peek(0) == b'\n' {
-        cursor.pass_all(&LINE_BREAK);
+    if cursor.is_at_line_break() {
+        cursor.pass_all(&BREAKS);
         state.in_line = false;
         return;
     }
@@ -83,16 +83,13 @@ fn ends_fence(state: State, cursor: &Cursor) -> bool {
 #[inline(never)]
 fn rest_of_line(cursor: &mut Cursor, start: usize, style: Style) {
     cursor.skip_line();
-    let end = cursor.at() - usize::from(cursor.is_after(b'\r'));
-    if start < end {
-        cursor.note_range(start..end, style);
-    }
+    cursor.note(start, style);
 }
 
 /// A title, from its mark or its middle.
 fn title(state: &mut State, cursor: &mut Cursor) {
     rest_of_line(cursor, cursor.at(), Style::Keyword);
-    let has_ended = cursor.peek(0) == b'\n';
+    let has_ended = cursor.is_at_line_break();
     state.open = if has_ended {
         Open::Nothing
     } else {
@@ -108,7 +105,7 @@ fn beginning<'a>(cursor: &Cursor<'a>) -> (&'a str, bool) {
     let length = cursor.count_line();
     let is_whole = length <= LINE && (length < rest.len() || !cursor.is_cut());
     let content = &rest[..rest.floor_char_boundary(length.min(LINE))];
-    (content.trim_end_matches('\r'), is_whole)
+    (content, is_whole)
 }
 
 /// The mark of a fence, how often it is there, and what follows.
@@ -240,7 +237,7 @@ impl Marks {
     #[inline(never)]
     fn after(cursor: &Cursor) -> Self {
         let (at, rest) = (cursor.at(), cursor.rest());
-        let length = rest.find('\n').unwrap_or(rest.len());
+        let length = rest.find(['\r', '\n']).unwrap_or(rest.len());
         let mut starts = BTreeMap::<_, Vec<_>>::new();
         let mut marks = 0;
         for (index, byte) in rest.bytes().take(length).chain(*b"\n").enumerate() {
@@ -286,7 +283,7 @@ fn near_end(cursor: &Cursor, count: usize) -> Near {
             marks += 1;
         } else if marks == count {
             return Near::Ends(ahead);
-        } else if byte == b'\n' {
+        } else if is_line_break(byte) {
             return Near::Never;
         } else {
             marks = 0;
@@ -298,12 +295,12 @@ fn near_end(cursor: &Cursor, count: usize) -> Near {
 /// The text of a line: code, comments and the addresses of links.
 #[inline(never)]
 fn inline(state: &mut State, cursor: &mut Cursor) {
-    const PLAIN: Set = Set::of(b"\\`<]\n").not();
+    const PLAIN: Set = Set::of(b"\\`<]").and(LINE_BREAK).not();
     let mut marks = None;
     while state.open == Open::Nothing {
         cursor.pass_all(&PLAIN);
         let byte = cursor.peek(0);
-        if byte == b'\n' || !cursor.has_room() {
+        if is_line_break(byte) || !cursor.has_room() {
             return;
         }
         if byte == b'`' {
@@ -314,7 +311,7 @@ fn inline(state: &mut State, cursor: &mut Cursor) {
             bracket(cursor);
         } else {
             // A backslash and what it escapes.
-            cursor.skip(1 + usize::from(cursor.peek(1) != b'\n'));
+            cursor.skip(1 + usize::from(!is_line_break(cursor.peek(1))));
         }
     }
 }
@@ -344,7 +341,7 @@ fn code(cursor: &mut Cursor, marks: &mut Option<Marks>) {
 /// What `<` begins.
 #[inline(never)]
 fn angle(state: &mut State, cursor: &mut Cursor) {
-    const ADDRESS: Set = Set::of(b"<> \n").not();
+    const ADDRESS: Set = Set::of(b"<> ").and(LINE_BREAK).not();
     let start = cursor.at();
     if cursor.peek(1) == b'!' && cursor.peek(2) == b'-' && cursor.peek(3) == b'-' {
         cursor.pass(4);
@@ -401,7 +398,7 @@ fn bracket(cursor: &mut Cursor) {
 /// Goes on to the bracket that ends the address of a link, or to the end of the
 /// line.
 fn skip_address(cursor: &mut Cursor) {
-    const ADDRESS: Set = Set::of(b"()\n").not();
+    const ADDRESS: Set = Set::of(b"()").and(LINE_BREAK).not();
     let mut depth = 0_usize;
     loop {
         cursor.pass_all(&ADDRESS);

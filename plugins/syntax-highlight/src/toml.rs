@@ -1,13 +1,13 @@
 //! The parts of a TOML text.
 
 use crate::Style;
-use crate::cursor::{Cursor, Set};
+use crate::cursor::{Cursor, LINE_BREAK, Set};
 use crate::state::{Open, State};
 
 const BARE: Set = Set::LETTERS_AND_DIGITS.and(b"_-");
 const BLANK: Set = Set::of(b" \t");
 /// What has no color, begins nothing and is no line break.
-const PLAIN: Set = BARE.and(b"\n #[]{}\"'+\t").not();
+const PLAIN: Set = BARE.and(b" #[]{}\"'+\t").and(LINE_BREAK).not();
 const NUMBER: Set = BARE.and(b"+:");
 
 pub fn step(state: &mut State, cursor: &mut Cursor) {
@@ -58,7 +58,7 @@ fn outside(state: &mut State, cursor: &mut Cursor) {
 fn mark(state: &mut State, cursor: &mut Cursor, byte: u8) {
     let start = cursor.at();
     match byte {
-        b'\n' => {
+        b'\r' | b'\n' => {
             cursor.pass(1);
             state.in_line = false;
             return;
@@ -105,14 +105,14 @@ fn string(state: &mut State, cursor: &mut Cursor, quote: u8) {
 #[inline(never)]
 fn line_comment(state: &mut State, cursor: &mut Cursor) {
     cursor.skip_line();
-    if cursor.peek(0) == b'\n' {
+    if cursor.is_at_line_break() {
         *state = state.closed();
     }
 }
 
 #[inline(never)]
 fn header(cursor: &mut Cursor) {
-    const PLAIN: Set = Set::of(b"\"']#\n").not();
+    const PLAIN: Set = Set::of(b"\"']#").and(LINE_BREAK).not();
     let start = cursor.at();
     loop {
         cursor.pass_all(&PLAIN);
@@ -202,7 +202,14 @@ fn number(cursor: &mut Cursor) {
     const ALL: Set = NUMBER.and(b".");
     let start = cursor.at();
     cursor.pass_all(&ALL);
-    if cursor.after(&BLANK) == b'=' {
+    // `1 . a` and `1. a` have blanks around the dot of a key.
+    let is_key = match cursor.after(&BLANK) {
+        b'=' | b'.' => true,
+        next => {
+            cursor.since(start).ends_with('.') && (BARE.has(next) || matches!(next, b'"' | b'\''))
+        }
+    };
+    if is_key {
         note_keys(cursor, start);
     } else {
         cursor.note(start, Style::Literal);
