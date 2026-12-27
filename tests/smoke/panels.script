@@ -61,7 +61,8 @@ open panels-read-only.txt
 expect-status Read-only
 wait-for-panel Pictures | Nothing to show: the document is read-only
 expect-panel Lines | Nothing to show: the document is read-only
-expect-panel Drawings | open
+# The banner of the document takes some of the height.
+wait-for-panel Drawings | resize
 key ctrl-tab
 wait-for-panel Pictures | plain | the end
 wait-for-panel Lines | Line breaks | 2
