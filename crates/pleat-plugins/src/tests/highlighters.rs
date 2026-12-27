@@ -219,7 +219,7 @@ fn a_long_line_comes_in_parts() {
         start = found.range.end;
         parts.push(found.range.len());
     }
-    assert_eq!(parts, [65_535, 65_536, 65_536, 3_394]);
+    assert_eq!(parts, [41_665, 41_664, 41_664, 41_664, 33_344]);
 }
 
 #[test]
