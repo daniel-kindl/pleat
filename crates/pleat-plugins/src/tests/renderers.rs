@@ -2,7 +2,7 @@
 
 use pleat_kernel::Buffer;
 
-use super::events::{Code, grants, grants_but, host_with, problems, started};
+use super::events::{Code, grants, grants_but, host_with, patient, problems, started};
 use super::services::providing;
 use super::surfaces::{
     TREE, aim, batch, bind, hex, overlapping, shown, store, update, word, write,
@@ -675,7 +675,7 @@ const UNTIL_CANCELLED: &str = "(loop $again
 
 #[test]
 fn a_render_of_no_use_ends_without_a_result() {
-    let mut host = started(&[renders(BOTH, UNTIL_CANCELLED).build(UPPER)]);
+    let mut host = patient(&[renders(BOTH, UNTIL_CANCELLED).build(UPPER)]);
     let mut buffer = abc();
     let id = open(&mut host, ViewMode::Preview, &mut buffer);
     let other = open(&mut host, ViewMode::Split, &mut buffer);
