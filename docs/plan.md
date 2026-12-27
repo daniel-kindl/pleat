@@ -818,8 +818,8 @@ What 13e has to do within the limits: one job works on a part of the files and t
 
 #### 13a1. A highlighter that goes on from marks (AC-035)
 Depends on: 12k
-Evidence first: in the kernel, the first place that changed since the last look, for each way to change a text. In the host, each rule of section 6 of `docs/abi/api-0.3.md`. In the editor, without a window: a highlighter that reads only a little in each call gives, after each of 2,000 random edits, jumps, undos and changes of several places, the colors of the whole text; it never begins at a mark that an edit made wrong; a line longer than 64 KiB gets all its colors.
-Work: the requests `highlight_resume` and `highlight_keep`, in the host and in the SDKs for Rust and C11; the marks in the editor, with the colors; parts of at most 64 KiB; the API version 0.3.
+Evidence first: in the kernel, the first place that changed since the last look, for each way to change a text. In the host, each rule of section 6 of `docs/abi/api-0.3.md`. In the editor, without a window: a highlighter that reads only a little in each call gives, after each of 2,000 random edits, jumps, undos and changes of several places, the colors of the whole text; it never begins at a mark that an edit made wrong; a line longer than 16 KiB gets all its colors.
+Work: the requests `highlight_resume` and `highlight_keep`, in the host and in the SDKs for Rust and C11; the marks in the editor, with the colors; parts of at most 16 KiB; the API version 0.3.
 Decided here: Pleat keeps the marks, not the plugin. So an instance that is lost costs nothing, a document in another pane has its own marks, and no plugin can forget to follow an edit.
 Not in 13a1: marks after a restart.
 Needs OK: none. The owner asked on 2026-12-27 for exact colors and an addition to the API for them.

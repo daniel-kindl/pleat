@@ -41,7 +41,7 @@ pub struct Highlights {
 const HIGHLIGHT_SIZE: usize = 40;
 const SPAN_SIZE: usize = 24;
 /// The most bytes that a highlighter is asked about at once.
-const MOST_HIGHLIGHTED: usize = 65_536;
+const MOST_HIGHLIGHTED: usize = 16_384;
 
 /// How many bytes a highlighter is asked about at once: its answer must have
 /// room for a span for each of them, and its fuel is limited.

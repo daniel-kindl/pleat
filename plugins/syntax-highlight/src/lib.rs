@@ -1,5 +1,5 @@
 //! The bundled plugin that colors Rust, Markdown, TOML and JSON (spec R-046,
-//! plan increment 13a).
+//! plan increment 13a2).
 //!
 //! It goes through a text in small steps. What a step does depends on a small
 //! state and on the text that it sees, so the plugin can go on at the beginning
@@ -27,8 +27,8 @@ plugin!(Syntax, include_str!("../plugin.json"));
 const HIGHLIGHTER: &str = "pleat.syntax-highlight.colors";
 
 /// How much text one call goes through, at most, so that the fuel is enough:
-/// the longest part that Pleat asks for, 64 KiB, and two steps before it.
-const MOST: usize = 65_536 + 2 * WINDOW;
+/// the longest part that Pleat asks for, 16 KiB, and two steps before it.
+const MOST: usize = 16_384 + 2 * WINDOW;
 /// How far two marks are from each other. Pleat keeps no closer ones.
 const SPACING: usize = 16_384;
 

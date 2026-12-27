@@ -1,4 +1,9 @@
 //! Goes through a text in steps and notes its parts.
+//!
+//! The interpreter of Pleat takes the fuel for all of a function when it
+//! begins, also for the branches that do not run; only a loop pays for each
+//! turn. So the parts of a text that are rare or long have functions of their
+//! own here that are never inlined, and the loops are small.
 
 use std::ops::Range;
 
@@ -8,6 +13,68 @@ use crate::{Spans, Style};
 /// takes long. What the whole of it does not end is taken for something
 /// simpler: a string for a value, though a colon follows somewhere.
 pub const WINDOW: usize = 4_096;
+
+/// How far a step goes in a text without anything open. Each part of the text
+/// sees at least the rest of [`WINDOW`] after it.
+const ROOM: usize = WINDOW / 2;
+
+/// Some of the bytes. A set has to have all bytes that are not ASCII or none.
+pub struct Set([bool; 256]);
+
+impl Set {
+    pub const LETTERS_AND_DIGITS: Self = {
+        let mut set = [false; 256];
+        let mut byte = 0;
+        while byte < 128 {
+            #[expect(clippy::cast_possible_truncation, reason = "it is below 128")]
+            let letter = byte as u8;
+            set[byte] = letter.is_ascii_alphanumeric();
+            byte += 1;
+        }
+        Self(set)
+    };
+
+    /// Letters, digits and what is not ASCII.
+    pub const WORDS: Self = {
+        let Self(mut set) = Self::LETTERS_AND_DIGITS;
+        let mut byte = 128;
+        while byte < 256 {
+            set[byte] = true;
+            byte += 1;
+        }
+        Self(set)
+    };
+
+    pub const fn of(bytes: &[u8]) -> Self {
+        Self([false; 256]).and(bytes)
+    }
+
+    /// With these ASCII characters.
+    pub const fn and(&self, bytes: &[u8]) -> Self {
+        let mut set = self.0;
+        let mut index = 0;
+        while index < bytes.len() {
+            assert!(bytes[index].is_ascii());
+            set[bytes[index] as usize] = true;
+            index += 1;
+        }
+        Self(set)
+    }
+
+    pub const fn not(&self) -> Self {
+        let mut set = self.0;
+        let mut byte = 0;
+        while byte < 256 {
+            set[byte] = !set[byte];
+            byte += 1;
+        }
+        Self(set)
+    }
+
+    pub const fn has(&self, byte: u8) -> bool {
+        self.0[byte as usize]
+    }
+}
 
 /// A place in the text. Each move goes over whole characters and stays in what
 /// the step sees.
@@ -52,14 +119,18 @@ impl<'a> Cursor<'a> {
     }
 
     /// The byte `ahead` of this place; 0 after the end.
-    pub fn peek(&self, ahead: usize) -> u8 {
+    pub const fn peek(&self, ahead: usize) -> u8 {
         let at = self.at + ahead;
-        let byte = self.text.as_bytes().get(at);
-        byte.filter(|_| at < self.step.end).copied().unwrap_or(0)
+        if at < self.step.end {
+            self.text.as_bytes()[at]
+        } else {
+            0
+        }
     }
 
-    pub const fn is_at_end(&self) -> bool {
-        self.at >= self.step.end
+    /// Whether the step can go on with another part.
+    pub const fn has_room(&self) -> bool {
+        self.at < self.step.start + ROOM && self.at < self.step.end
     }
 
     /// Whether the step has to end before a mark of `length` bytes that it may
@@ -77,42 +148,90 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// Goes on while `is_in` holds, and returns what is there. `is_in` must
-    /// give the same answer for all bytes that are not ASCII.
-    pub fn take_while(&mut self, is_in: impl Fn(u8) -> bool) -> &'a str {
-        let rest = self.rest();
-        let length = rest.bytes().position(|byte| !is_in(byte));
-        let length = length.unwrap_or(rest.len());
-        self.at += length;
-        &rest[..length]
+    /// How many bytes from here on are in `set`.
+    #[inline(never)]
+    pub fn count(&self, set: &Set) -> usize {
+        let rest = &self.text.as_bytes()[self.at..self.step.end];
+        let length = rest.iter().position(|byte| !set.has(*byte));
+        length.unwrap_or(rest.len())
+    }
+
+    /// Goes on by ASCII characters that the step has seen.
+    pub const fn pass(&mut self, characters: usize) {
+        self.at += characters;
+    }
+
+    /// Goes on while the bytes are in `set`.
+    pub fn pass_all(&mut self, set: &Set) {
+        // Most are not there at all, and a call takes more fuel.
+        if set.has(self.peek(0)) {
+            self.at += self.count(set);
+        }
+    }
+
+    /// Goes on while the bytes are in `set`, and returns what is there.
+    pub fn take(&mut self, set: &Set) -> &'a str {
+        let start = self.at;
+        self.at += self.count(set);
+        &self.text[start..self.at]
+    }
+
+    /// The first byte after the ones in `set`; 0 after the end.
+    pub fn after(&self, set: &Set) -> u8 {
+        let next = self.peek(0);
+        if set.has(next) {
+            self.peek(self.count(set))
+        } else {
+            next
+        }
+    }
+
+    /// The text from `start` to this place.
+    pub fn since(&self, start: usize) -> &'a str {
+        &self.text[start..self.at]
+    }
+
+    /// Whether `byte` is before this place.
+    pub fn is_after(&self, byte: u8) -> bool {
+        self.at > 0 && self.text.as_bytes()[self.at - 1] == byte
+    }
+
+    /// How many bytes the line goes on.
+    pub fn count_line(&self) -> usize {
+        const LINE: Set = Set::of(b"\n").not();
+        self.count(&LINE)
     }
 
     /// Goes on to the end of the line, before its line break.
     pub fn skip_line(&mut self) {
-        self.take_while(|byte| byte != b'\n');
+        self.at += self.count_line();
     }
 
     /// Goes on in a string that `quote` ends, also from its middle. A backslash
     /// takes the next character with it if `has_escapes`, and a line break ends
     /// the string if it `is_one_line`. Returns whether the string has ended.
+    #[inline(never)]
     pub fn skip_string(&mut self, quote: u8, has_escapes: bool, is_one_line: bool) -> bool {
-        // A backslash and the longest character.
-        while !self.must_stop(5) {
-            match self.peek(0) {
-                b'\n' if is_one_line => return true,
-                b'\\' if has_escapes && !(is_one_line && self.peek(1) == b'\n') => {
-                    self.skip(1);
-                    self.skip(1);
-                }
-                byte => {
-                    self.skip(1);
-                    if byte == quote {
-                        return true;
-                    }
-                }
+        const INSIDE: Set = Set::of(b"\"'\\\n").not();
+        loop {
+            self.pass_all(&INSIDE);
+            let byte = self.peek(0);
+            if byte == quote {
+                self.pass(1);
+                return true;
+            }
+            // A backslash and the longest character.
+            if self.must_stop(5) {
+                return false;
+            }
+            if byte == b'\n' && is_one_line {
+                return true;
+            }
+            self.pass(1);
+            if byte == b'\\' && has_escapes && !(is_one_line && self.peek(0) == b'\n') {
+                self.skip(1);
             }
         }
-        false
     }
 
     /// Notes what is between `start` and this place.
@@ -120,6 +239,7 @@ impl<'a> Cursor<'a> {
         self.note_range(start..self.at, style);
     }
 
+    #[inline(never)]
     pub fn note_range(&mut self, range: Range<usize>, style: Style) {
         if !range.is_empty() {
             self.spans.push((range, style));
