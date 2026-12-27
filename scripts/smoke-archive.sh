@@ -64,17 +64,24 @@ mkdir "$work/steps"
 # Words before the program.
 traced=()
 cp "$here"/../tests/smoke/archive-*.script "$work/steps/"
-# Starts the installation with one script and no other setting than that.
+# Starts the installation with one script and no other setting than that. A driven
+# run keeps its session, folders and data of plugins only in files that a variable
+# names: with keep=yes, they are the ones that Pleat has without a script.
 # Usage: start <case> [file]
 start() {
-  local case=$1 status=0
+  local case=$1 status=0 kept=() data
   shift
+  if [[ ${keep:-} == yes ]]; then
+    data=$(native_path "$installation/data")
+    kept=(PLEAT_SESSION_FILE="$data/session.toml" PLEAT_FOLDERS_FILE="$data/folders.toml"
+      PLEAT_PLUGIN_DATA="$data/plugins")
+  fi
   {
     printf 'compositor %s\n' "$compositor"
     cat "$work/steps/$case.script"
   } >"$work/$case.script"
   # shellcheck disable=SC2046 # The names of variables are words.
-  env $(env | sed -n 's/^\(PLEAT_[A-Z_]*\)=.*/-u \1/p') PLEAT_SMOKE_SCRIPT="$(native_path "$work/$case.script")" \
+  env $(env | sed -n 's/^\(PLEAT_[A-Z_]*\)=.*/-u \1/p') PLEAT_SMOKE_SCRIPT="$(native_path "$work/$case.script")" "${kept[@]}" \
     timeout 180 "${traced[@]}" "$installation/$program" "$@" >"$work/$case.log" 2>&1 || status=$?
   cat "$work/$case.log"
   if ((status != 0)) || ! grep -q -x "smoke: passed ($compositor)" "$work/$case.log"; then
@@ -94,7 +101,7 @@ printf '# Two\n\nwords\n' >"$work/documents/two.md"
 printf 'hay needle\n' >"$work/documents/notes/a.txt"
 if [[ $program == pleat ]] && command -v strace >/dev/null; then
   traced=(strace -f -qq -s 4096 -e trace=%file -o "$work/trace")
-  start archive-first "$work/documents/one.rs"
+  keep=yes start archive-first "$work/documents/one.rs"
   traced=()
   # Pleat may write its own files, the documents and what R-001 leaves out: the
   # caches of the graphics driver and of the fonts, and the devices.
@@ -111,7 +118,7 @@ if [[ $program == pleat ]] && command -v strace >/dev/null; then
   fi
 else
   echo "smoke: skipped (writes): no strace"
-  start archive-first "$work/documents/one.rs"
+  keep=yes start archive-first "$work/documents/one.rs"
 fi
 if [[ $(head -n 1 "$work/documents/two.md") != 'x# Two' ]]; then
   echo "smoke-archive: FAIL: the edit was not saved" >&2
@@ -122,7 +129,7 @@ mkdir "$work/second"
 mv "$installation" "$work/second/moved"
 installation=$work/second/moved
 printf '\n[ui]\ntheme = "pleat-light"\n' >>"$installation/pleat.toml"
-start archive-moved
+keep=yes start archive-moved
 
 # Runs steps on the file one.rs of a new folder, types there and saves. Usage:
 # edits <case> <steps>
@@ -204,7 +211,7 @@ if [[ $program == pleat ]]; then
   trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 fi
 if [[ $program == pleat && ! -w $installation ]]; then
-  edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
+  keep=yes edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
   if [[ $(cd "$installation" && find . -type f | LC_ALL=C sort | tr '\n' ' ') != "$expected" ]]; then
     echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
     exit 1
