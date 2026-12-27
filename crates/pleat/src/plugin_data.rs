@@ -140,10 +140,16 @@ impl Files {
     fn replace(&self, id: &str, values: &StoredValues) -> io::Result<()> {
         std::fs::create_dir_all(&self.folder)?;
         let known = self.known().get(id).copied().unwrap_or_default();
-        let bytes = format!("{values}\n");
-        let stamp = pleat_files::save_own(&self.path(id), bytes.as_bytes(), known)?;
-        self.known().insert(id.to_owned(), Known::Present(stamp));
-        Ok(())
+        let (path, bytes) = (self.path(id), format!("{values}\n"));
+        let saved = pleat_files::save_own(&path, bytes.as_bytes(), known);
+        let known = match &saved {
+            Ok(stamp) => Known::Present(*stamp),
+            // The disk can fail after the new file took its place.
+            Err(_) if external::holds(&path, bytes.as_bytes()) => Known::at(&path)?,
+            Err(_) => known,
+        };
+        self.known().insert(id.to_owned(), known);
+        saved.map(drop)
     }
 }
 
@@ -278,6 +284,18 @@ mod tests {
             assert!(fs::remove_file(&path).is_ok());
             assert!(files.replace(ID, &new).is_ok());
         }
+        assert!(fs::remove_dir_all(&files.folder).is_ok());
+    }
+
+    /// As after a save that failed when the file was in its place already.
+    #[test]
+    fn a_file_with_the_same_values_is_known() {
+        let (files, path) = files("same");
+        assert!(files.replace(ID, &values("{}")).is_ok());
+        let new = values(r#"{"a":1}"#);
+        assert!(fs::write(&path, "{\"a\":1}\n").is_ok());
+        assert!(files.replace(ID, &new).is_err());
+        assert!(files.replace(ID, &new).is_ok());
         assert!(fs::remove_dir_all(&files.folder).is_ok());
     }
 
