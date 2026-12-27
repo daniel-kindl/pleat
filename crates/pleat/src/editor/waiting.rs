@@ -56,7 +56,7 @@ impl Editor {
 
     /// Reads the file, if the document still waits for it.
     pub(super) fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(waiting), Some(path)) = (&mut self.waiting, self.path().map(Path::to_path_buf))
+        let (Some(path), Some(waiting)) = (self.path().map(Path::to_path_buf), &mut self.waiting)
         else {
             return;
         };
