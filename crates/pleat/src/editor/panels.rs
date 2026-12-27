@@ -34,10 +34,26 @@ struct Open {
     /// It failed so that its plugin stopped. Each try would start the plugin
     /// anew, until it is disabled: only the user asks again.
     given_up: bool,
-    /// The host has shown a tree in it.
-    has_tree: bool,
+    known: Known,
     /// Where the last frame drew it.
     bounds: Option<Bounds<Pixels>>,
+}
+
+/// What the host had of a surface when it was last looked at.
+#[derive(Debug, Default)]
+struct Known {
+    registration: Option<u64>,
+    has_tree: bool,
+}
+
+impl Known {
+    /// Follows the host. Returns whether what the plugin was asked before is of
+    /// no use now: it started anew, or the document is another one.
+    fn follow(&mut self, registration: u64, has_tree: bool) -> bool {
+        let old = self.registration.replace(registration);
+        let had_tree = std::mem::replace(&mut self.has_tree, has_tree);
+        old.is_some_and(|old| old != registration) || (had_tree && !has_tree)
+    }
 }
 
 /// Those of one window.
@@ -142,7 +158,7 @@ impl Editor {
             panel: cx.new(|_| panel),
             rendering: Rendering::default(),
             given_up: false,
-            has_tree: false,
+            known: Known::default(),
             bounds: None,
         };
         self.tools.update(cx, |tools, _| {
@@ -184,8 +200,11 @@ impl Editor {
         }
         for id in self.open_panels(cx) {
             let shown = self.surface(&id, cx);
-            let shown = shown.map(|surface| (surface.tree.clone(), surface.styles.clone()));
-            let Some((tree, styles)) = shown else {
+            let shown = shown.map(|surface| {
+                let styles = surface.styles.clone();
+                (surface.registration(), surface.tree.clone(), styles)
+            });
+            let Some((registration, tree, styles)) = shown else {
                 self.tools.update(cx, |tools, _| tools.panels.close(&id));
                 self.panels_changed(cx);
                 continue;
@@ -196,9 +215,8 @@ impl Editor {
                 let Some(open) = tools.panels.get_mut(&id) else {
                     return;
                 };
-                let had_tree = std::mem::replace(&mut open.has_tree, tree.is_some());
-                if had_tree && tree.is_none() && !open.rendering.is_running() {
-                    // Its plugin started anew, or the document is another one.
+                let is_lost = open.known.follow(registration, tree.is_some());
+                if is_lost && !open.rendering.is_running() {
                     open.rendering.lose();
                 }
                 open.panel.update(cx, |panel, cx| {
@@ -283,7 +301,9 @@ impl Editor {
         };
         let reason = match open.rendering.reason(wanted)? {
             // Its plugin may have started anew, and has shown nothing since.
-            RenderReason::Update | RenderReason::Resize if !open.has_tree => RenderReason::Open,
+            RenderReason::Update | RenderReason::Resize if !open.known.has_tree => {
+                RenderReason::Open
+            }
             reason => reason,
         };
         Some((wanted, reason))
@@ -389,7 +409,23 @@ impl Editor {
 mod tests {
     use pleat_plugins::SurfaceKind;
 
-    use super::{Panels, to_show};
+    use super::{Known, Panels, to_show};
+
+    #[test]
+    fn a_plugin_that_starts_anew_is_asked_again() {
+        let mut known = Known::default();
+        assert!(!known.follow(1, false));
+        // Its first render failed, and then its plugin stopped.
+        assert!(!known.follow(1, false));
+        assert!(known.follow(2, false));
+        assert!(!known.follow(2, false));
+        assert!(!known.follow(2, true));
+        assert!(known.follow(3, false));
+        // Another document.
+        assert!(!known.follow(3, true));
+        assert!(known.follow(3, false));
+        assert!(!known.follow(3, false));
+    }
 
     /// As when the plugins of the window start anew.
     #[test]

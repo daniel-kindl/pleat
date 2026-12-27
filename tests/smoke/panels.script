@@ -75,7 +75,13 @@ key ctrl-z
 key ctrl-z
 key ctrl-z
 wait-for-panel Lines | Line breaks | 2
-# Only the user has the panel that stopped it drawn again.
+# Only the user has the panel that stopped it drawn again, and no edit.
+wait 500
+expect-panel The plugin failed: the plugin trapped: wasm `unreachable` instruction executed
+type y
+wait 500
+expect-panel The plugin failed: the plugin trapped: wasm `unreachable` instruction executed
+key ctrl-z
 key f4
 key f4
 wait-for-panel Pictures | plain | the end

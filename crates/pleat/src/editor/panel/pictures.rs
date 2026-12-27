@@ -37,7 +37,7 @@ impl Default for Decoder {
 type Name = (ImageFolder, String);
 
 /// Where the images of a tree are.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folders {
     pub plugin: Option<PathBuf>,
     /// None for a document without a file.

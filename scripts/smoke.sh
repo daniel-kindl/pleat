@@ -1329,7 +1329,9 @@ mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.regi
 # The colors of a highlighter (plan increment 12k, R-035, AC-035).
 printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"
 printf 'plugin "other"\n' >"$work/colors-other.pic"
-awk 'BEGIN { for (i = 0; i < 100000; i++) printf "plugin %06d\n", i }' >"$work/colors-large.pic"
+# 8,192 bytes before a line is the middle of an "e" with an accent, where the
+# highlighter cannot begin to read.
+LC_ALL=C awk 'BEGIN { for (i = 0; i < 100000; i++) printf "plugin %04d\303\251\n", i % 10000 }' >"$work/colors-large.pic"
 for name in colors colors-large; do
   cp "$work/$name.pic" "$work/$name-expected.pic"
   plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.pic" "$work/$name-expected.pic" "$here/../tests/smoke/$name.script"
@@ -1344,6 +1346,13 @@ done
 cp "$work/views.pic" "$work/views-expected.pic"
 printf 'other\n' >"$work/views-other.pic"
 plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case views "$work/views.pic" "$work/views-expected.pic" "$here/../tests/smoke/views.script"
+# The images are from the folder of the document, also after Save As.
+mkdir -p "$work/views-folder/other"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>\n' >"$work/views-folder/drawn.svg"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"/>\n' >"$work/views-folder/other/drawn.svg"
+printf 'document drawn.svg\n' >"$work/views-folder/images.pic"
+cp "$work/views-folder/images.pic" "$work/views-folder-expected.pic"
+plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case views-folder "$work/views-folder/images.pic" "$work/views-folder-expected.pic" "$here/../tests/smoke/views-folder.script"
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).
