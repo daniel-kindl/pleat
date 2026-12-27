@@ -90,7 +90,9 @@ impl StoredValues {
             check(&entry)?;
             values.insert(entry.key, compact(&entry.text).into());
         }
-        Ok(Self(values))
+        let values = Self(values);
+        values.check_size(usize::MAX)?;
+        Ok(values)
     }
 
     /// The bytes of [`Display`](fmt::Display).

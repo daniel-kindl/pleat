@@ -173,6 +173,9 @@ fn ask(language: Language, text: &str, part: &Range<usize>, kept: &mut Marks) ->
             marks,
             again,
         } = find(language, state, &text[begin..end], is_last, &inside);
+        // Pleat refuses two marks at one place.
+        let places: Vec<_> = marks.iter().map(|(at, _)| *at).collect();
+        assert!(places.is_sorted_by(|a, b| a < b), "{places:?}");
         if again {
             let mut nearer = marks.iter().map(|(at, _)| begin + at);
             let is_nearer = nearer.any(|at| begin < at && at <= part.start);
@@ -414,6 +417,22 @@ fn what_is_open_reaches_far() {
         for (byte, found) in text.bytes().zip(found).skip(part.start) {
             let is_open = byte == b'\n' || found == Some(style);
             assert!(is_open, "{language:?} {open}");
+        }
+    }
+}
+
+/// A step that sees that a quote has ended goes on, so that no two marks are at one
+/// place.
+#[test]
+fn a_quote_that_ends_leaves_one_mark() {
+    for shorter in 0..16 {
+        let line = |length| format!("> {}\n", "a".repeat(length));
+        let quote = "> ~~~\n".to_owned() + &line(2_052 - shorter) + &line(2_045).repeat(7);
+        let end = quote.len();
+        let text = quote + &"a".repeat(20_000);
+        for start in [end - 1, end, end + 1] {
+            let part = start..start + 16_384;
+            check_part(Language::Markdown, &text, &part, &mut Marks::new());
         }
     }
 }
