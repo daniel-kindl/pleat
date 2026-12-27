@@ -4,6 +4,7 @@
 //! The windows say when something changed, and the file is written a moment
 //! later and when Pleat ends. It never has the text of a document.
 
+mod files;
 mod format;
 
 use std::io;
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use gpui::{App, Bounds, Global, Pixels, WindowBounds, point, px, size};
 
+pub use files::one_tab_each;
 use format::{FARTHEST, LEAST};
 pub use format::{Mode, PaneState, Place, Session, TabState, WindowState, can_name};
 
