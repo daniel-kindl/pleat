@@ -51,6 +51,14 @@ pub(super) struct JobEnded;
 
 impl EventEmitter<JobEnded> for WindowTools {}
 
+/// The user clicked a button in a panel.
+pub(super) struct Pressed {
+    pub panel: String,
+    pub action: u16,
+}
+
+impl EventEmitter<Pressed> for WindowTools {}
+
 impl WindowTools {
     /// Tells the plugins to stop when the window closes or the app quits.
     /// The recovery sessions are closed from their own hooks, whatever a plugin

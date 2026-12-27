@@ -28,6 +28,9 @@ pub struct Command {
 /// The identifier of the palette's own command, which also works in the palette.
 pub const PALETTE: &str = "pleat.palette";
 
+/// The one that a panel has a meaning of its own for.
+pub const SHOW_PANEL: &str = "pleat.show-panel";
+
 /// Those of the commands that the document list has a meaning of its own for.
 pub const CLOSE: &str = "pleat.close";
 pub const DOCUMENT_LIST: &str = "pleat.show-document-list";
@@ -170,7 +173,7 @@ pub const COMMANDS: &[Command] = &[
         action: || Box::new(DiscardRecovery),
     },
     Command {
-        id: "pleat.show-panel",
+        id: SHOW_PANEL,
         title: command::SHOW_PANEL,
         keys: &["f4"],
         action: || Box::new(ShowPanel),
@@ -290,6 +293,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, None),
         // The query of the palette is no document.
         KeyBinding::new("ctrl-v", Paste, Some("Palette")),
+        KeyBinding::new("tab", Down, Some("Panel")),
+        KeyBinding::new("shift-tab", Up, Some("Panel")),
         KeyBinding::new("tab", Right, Some("Dialog")),
         KeyBinding::new("shift-tab", Left, Some("Dialog")),
         KeyBinding::new("space", Newline, Some("Dialog")),

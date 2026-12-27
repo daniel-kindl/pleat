@@ -14,8 +14,8 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextStyle, Theme, Transform,
-    Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
+    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextStyle, Theme,
+    Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";

@@ -778,13 +778,7 @@ impl Host {
     }
 
     /// `more` are further fields, each with a comma before it.
-    fn register_view(
-        &self,
-        point: &str,
-        id: &str,
-        view: &View,
-        more: &str,
-    ) -> Result<u64, Error> {
+    fn register_view(&self, point: &str, id: &str, view: &View, more: &str) -> Result<u64, Error> {
         let more = format!(
             r#""title":{},"styles":{},"document_bound":{}{more}"#,
             string(view.title),

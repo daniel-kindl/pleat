@@ -174,7 +174,7 @@ impl Editor {
                 (old.panel.clone(), old.shown, old.bounds)
             }
             old => {
-                let panel = Panel::of_renderer(&renderer, &title).open(cx);
+                let panel = Panel::of_renderer(&renderer, &title, cx).open(cx);
                 (panel, None, old.as_ref().and_then(|old| old.bounds))
             }
         };

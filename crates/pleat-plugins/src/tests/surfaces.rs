@@ -11,8 +11,8 @@ use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, RenderTarget, Settings, Side, Status, Surface, SurfaceKind, TextStyle,
-    Tree,
+    Quarantine, RenderReason, RenderTarget, Settings, Side, Status, Surface, SurfaceKind,
+    TextStyle, Tree,
 };
 
 const UPPER: &str = "example.upper";
@@ -1271,8 +1271,7 @@ fn a_press_in_another_tree_is_dropped() {
 
 #[test]
 fn a_press_edits_the_document_in_one_step() {
-    let before =
-        r#"{"surface":"0000000000000000","action":7,"kind":"press","document":""#;
+    let before = r#"{"surface":"0000000000000000","action":7,"kind":"press","document":""#;
     let know = format!(
         "(drop (call $input_read (local.get $call) (i32.const {}) (i32.const 8000)
            (i32.const 16) (i32.const 1000)))",

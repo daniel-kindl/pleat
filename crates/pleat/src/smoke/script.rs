@@ -15,6 +15,9 @@
 //!   shortcut, or none for `none`.
 //! - `expect-color <token> <color>`: this token of the theme has this color.
 //! - `expect-panels <title> | <title> ...`: exactly these panels are open.
+//! - `expect-button <texts>`, `wait-for-button <texts>`: the keyboard is on the button
+//!   of a panel with these texts. `expect-no-button`: it is on none.
+//! - `click-panel <text>`: clicks this text of a panel.
 //! - `expect-panel-color <color> <text>`: the last frame painted this text of a
 //!   panel in this color.
 //! - `expect-view <mode> <texts>`, `wait-for-view <mode> <texts>`: the document
@@ -218,6 +221,10 @@ pub enum Step {
     ExpectPanel(String),
     ExpectPanels(String),
     WaitForPanel(String),
+    ExpectButton(String),
+    WaitForButton(String),
+    ExpectNoButton,
+    ClickPanel(String),
     ExpectView(String),
     WaitForView(String),
     ExpectNoView,
@@ -306,6 +313,10 @@ impl fmt::Display for Step {
             Self::ExpectPanel(text) => write!(formatter, "expect-panel {text}"),
             Self::ExpectPanels(titles) => write!(formatter, "expect-panels {titles}"),
             Self::WaitForPanel(text) => write!(formatter, "wait-for-panel {text}"),
+            Self::ExpectButton(text) => write!(formatter, "expect-button {text}"),
+            Self::WaitForButton(text) => write!(formatter, "wait-for-button {text}"),
+            Self::ExpectNoButton => write!(formatter, "expect-no-button"),
+            Self::ClickPanel(text) => write!(formatter, "click-panel {text}"),
             Self::ExpectView(text) => write!(formatter, "expect-view {text}"),
             Self::WaitForView(text) => write!(formatter, "wait-for-view {text}"),
             Self::ExpectNoView => write!(formatter, "expect-no-view"),
@@ -489,6 +500,9 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "expect-panel" => Step::ExpectPanel,
         "expect-panels" => Step::ExpectPanels,
         "wait-for-panel" => Step::WaitForPanel,
+        "expect-button" => Step::ExpectButton,
+        "wait-for-button" => Step::WaitForButton,
+        "click-panel" => Step::ClickPanel,
         "expect-view" => Step::ExpectView,
         "wait-for-view" => Step::WaitForView,
         "expect-other-start" => Step::ExpectOtherStart,
@@ -534,6 +548,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "expect-modified" => Step::ExpectModified,
         "wait-for-checkpoint" => Step::WaitForCheckpoint,
         "expect-no-panel" => Step::ExpectNoPanel,
+        "expect-no-button" => Step::ExpectNoButton,
         "expect-no-view" => Step::ExpectNoView,
         "expect-no-palette" => Step::ExpectNoPalette,
         "wait-for-other-frame" => Step::WaitForOtherFrame,
@@ -569,7 +584,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-button Key 1\nwait-for-button Key 2\nexpect-no-button\nclick-panel a b\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -631,6 +646,10 @@ mod tests {
                 Step::ExpectPanels("Lines | b".to_owned()),
                 Step::WaitForPanel("a.png 2x1".to_owned()),
                 Step::ExpectNoPanel,
+                Step::ExpectButton("Key 1".to_owned()),
+                Step::WaitForButton("Key 2".to_owned()),
+                Step::ExpectNoButton,
+                Step::ClickPanel("a b".to_owned()),
                 Step::ExpectView("split a | b".to_owned()),
                 Step::WaitForView("preview a".to_owned()),
                 Step::ExpectNoView,

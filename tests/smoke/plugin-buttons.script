@@ -1,0 +1,96 @@
+# The buttons of a panel, with the keyboard and the mouse (plan increment 13d).
+# The panel of the plugin `spaces` stands on the left, and F6 is the shortcut that it
+# proposes.
+
+resize 900 500
+expect-no-button
+key f6
+wait-for-button Key 1
+expect-panel Keys | press one | Key | 1 | Key | 2
+# The keyboard is in the panel: this is no text.
+expect-unbound x
+expect-unmodified
+key down
+expect-button Key 2
+key tab
+key shift-tab
+expect-button Key 2
+key up
+key up
+expect-button Key 1
+# A new tree keeps the keyboard on the same button.
+key down
+key enter
+expect-button Key 2
+wait-for-panel Keys | pressed 2 true | Key | 1
+# The button that the keyboard is on comes into view.
+key up
+key up
+key shift-tab
+click-panel 1
+wait-for-panel pressed 1 true
+expect-button Key 1
+# Escape gives the keyboard back, and F6 takes it again.
+key escape
+expect-no-button
+expect-panel Keys
+type a
+expect-start atext
+key f6
+expect-button Key 1
+# The shortcut of another command is for the text.
+key ctrl-z
+expect-start text
+expect-no-button
+type b
+# A click presses a button.
+click-panel 3
+expect-button Key 3
+wait-for-panel pressed 3 true
+# The document list stands above the panel.
+key ctrl-b
+expect-list >[buttons.txt *]
+expect-panel Keys | pressed 3 true
+key f6
+expect-button Key 1
+# Out of the bottom of the panel, and back.
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect-button Key 13
+wait-for-panel Key | 13
+# F6 closes the panel that has the keyboard.
+key f6
+expect-no-button
+expect-no-panel
+key ctrl-b
+type c
+expect-start bctext
+# F4 does the same for all panels.
+key f4
+wait-for-button Key 1
+key f4
+expect-no-panel
+key f6
+wait-for-button Key 1
+# A document that is read-only has nothing to do with it.
+open buttons-read-only.txt
+expect-status Read-only
+key f6
+expect-button Key 1
+key enter
+wait-for-panel pressed 1 false
+key escape
+key ctrl-tab
+key ctrl-s
+expect-status Saved
+close

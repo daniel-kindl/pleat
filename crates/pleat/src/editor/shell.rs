@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use dialog::Question;
-pub use document_list::width as list_width;
+pub use document_list::{WIDTH as LIST_WIDTH, width as list_width};
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
     MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window,
@@ -28,14 +28,14 @@ use gpui::{
 pub use label::{Label, folders};
 pub use layout::Layout;
 use pleat_config::Token;
-use pleat_plugins::Highlighted;
+use pleat_plugins::{Highlighted, Side};
 use window_folders::Folder;
 
 use super::banner::SharedDrawn;
 use super::external::AskToReload;
 use super::panel::panel_width;
 use super::quarantine::Enabled;
-use super::window_tools::{JobEnded, WindowTools};
+use super::window_tools::{JobEnded, Pressed, WindowTools};
 use super::windows::{document_showing, note_use, register, show_in, unregister};
 use super::workspaces::Chosen;
 use super::{
@@ -218,9 +218,28 @@ impl Shell {
                 let answers = editor.update(cx, |editor, cx| editor.finish_jobs(window, cx));
                 shell.take_colors(&answers, window, cx);
             }),
+            cx.subscribe_in(
+                &self.tools,
+                window,
+                |shell, _, pressed: &Pressed, window, cx| {
+                    let Pressed { panel, action } = pressed;
+                    let editor = shell.editor().clone();
+                    editor.update(cx, |editor, cx| {
+                        editor.press_button(panel, *action, window, cx)
+                    });
+                },
+            ),
             // The user may turn them on later.
             cx.observe_global_in::<Plugins>(window, start),
             cx.observe_global_in::<Enabled>(window, move |shell, window, cx| {
+                if shell
+                    .editor()
+                    .read(cx)
+                    .panel_with_keyboard(window, cx)
+                    .is_some()
+                {
+                    window.focus(&shell.focus_handle(cx), cx);
+                }
                 shell.tools.update(cx, |tools, cx| tools.drop_plugins(cx));
                 start(shell, window, cx);
             }),
@@ -774,8 +793,8 @@ impl Shell {
     }
 
     /// The panels of plugins beside the panes, together as high as their texts.
-    fn panels(&self, room: Pixels, cx: &App) -> Option<Div> {
-        let panels = Editor::panel_column(self.editor(), cx)?;
+    fn panels(&self, room: Pixels, window: &Window, cx: &App) -> Option<Div> {
+        let panels = Editor::panel_column(self.editor(), Side::Right, false, window, cx)?;
         let bar = div().flex_none().h(px(36.));
         let column = div().flex_none().w(panel_width(room)).h_full();
         let column = column.flex().flex_col();
@@ -787,16 +806,60 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// The document list and the panels below it.
+    fn left_column(
+        &self,
+        folders: &[Option<SharedString>],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let has_list = self.has_list(cx);
+        let panels = Editor::panel_column(self.editor(), Side::Left, has_list, window, cx);
+        if !has_list && panels.is_none() {
+            return None;
+        }
+        let list = has_list.then(|| {
+            let list = self.document_list(folders, window, cx);
+            div().flex_1().min_h_0().child(list)
+        });
+        // As high as the tabs beside it.
+        let bar = div().flex_none().h(px(36.)).bg(color(Token::Surface, cx));
+        let panels = panels.map(|panels| {
+            let panels = Self::with_text_style(div(), cx).child(panels);
+            panels.flex_1().min_h_0()
+        });
+        let column = div()
+            .flex_none()
+            .w(list_width(window.viewport_size().width))
+            .h_full();
+        let column = column.flex().flex_col().children(list);
+        Some(
+            column
+                .when(!has_list, |column| column.child(bar))
+                .children(panels),
+        )
+    }
+
+    /// The ground and the text of the documents and the panels.
+    fn with_text_style(element: Div, cx: &App) -> Div {
+        element
+            .bg(color(Token::Background, cx))
+            .text_color(color(Token::Text, cx))
+            .text_size(px(15.))
+            .line_height(px(21.))
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let folders = self.folder_names();
-        let list = self.has_list(cx);
-        let list = list.then(|| self.document_list(&folders, window, cx));
+        let left = self.left_column(&folders, window, cx);
         let mut room = window.viewport_size().width;
-        if list.is_some() {
+        if left.is_some() {
             room -= list_width(room);
         }
-        let panels = self.panels(room, cx);
+        let panels = self.panels(room, window, cx);
         let taken = panels.as_ref().map_or(px(0.), |_| panel_width(room));
         let texts = self.panes(room - taken, &folders, cx);
         let drawn = Rc::clone(&self.drawn_banners);
@@ -822,7 +885,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Close, window, cx| {
                 shell.close(shell.editor().entity_id(), window, cx);
             }))
-            .children(list)
+            .children(left)
             .child(
                 div()
                     .flex_1()
@@ -833,16 +896,11 @@ impl Render for Shell {
                     .on_children_prepainted(move |children, _, _| drawn.borrow_mut().note(children))
                     .children(self.banner_elements(cx))
                     .child(
-                        div()
+                        Self::with_text_style(div(), cx)
                             .flex_1()
                             .min_h_0()
                             .flex()
                             .flex_row()
-                            // Also those of the panels.
-                            .bg(color(Token::Background, cx))
-                            .text_color(color(Token::Text, cx))
-                            .text_size(px(15.))
-                            .line_height(px(21.))
                             .child(texts)
                             .children(panels),
                     )

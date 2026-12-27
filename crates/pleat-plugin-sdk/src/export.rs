@@ -10,7 +10,8 @@ use pleat_plugin_api::{
 };
 
 use crate::{
-    Action, Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status, WorkspaceCall,
+    Action, Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status,
+    WorkspaceCall,
 };
 
 /// Exports a plugin: its type, which implements [`Plugin`], and the JSON of

@@ -17,30 +17,40 @@ impl Editor {
     /// Runs the command `id` of a plugin. When it fails, the status line says
     /// why, and it has changed nothing.
     pub fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_read_only(cx) {
+            return;
+        }
         self.run_in_host(id, PluginHost::run_command, window, cx);
     }
 
     /// Runs the text transform `id` of a plugin on the selection, likewise.
     pub(super) fn run_transform(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_in_host(id, PluginHost::run_transform, window, cx);
-    }
-
-    fn run_in_host(
-        &mut self,
-        id: &str,
-        run: fn(&mut PluginHost, &str, &mut Buffer) -> Result<(), PluginError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         if self.refuse_read_only(cx) {
             return;
         }
+        self.run_in_host(id, PluginHost::run_transform, window, cx);
+    }
+
+    /// Runs the part `id` of a plugin, on an empty text instead of a read-only one.
+    pub(super) fn run_in_host(
+        &mut self,
+        id: &str,
+        run: impl FnOnce(&mut PluginHost, &str, &mut Buffer) -> Result<(), PluginError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(mut host) = self.plugin_host(strings::PLUGIN_DID_NOT_RUN, window, cx) else {
             return;
         };
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
-        let result = run(&mut host, id, &mut self.buffer);
+        let mut other = Buffer::new();
+        let buffer = if self.is_read_only() {
+            &mut other
+        } else {
+            &mut self.buffer
+        };
+        let result = run(&mut host, id, buffer);
         if let Err(error) = &result {
             log::command_failed(host.plugin_of(id).unwrap_or("unknown"), error);
         }
@@ -192,7 +202,7 @@ impl Editor {
         };
         self.in_host_or_say(finish, window, cx);
         self.take_rendered(&rendered, cx);
-        self.take_rendered_panels(&rendered, cx);
+        self.take_rendered_panels(&rendered, window, cx);
         answers
     }
 

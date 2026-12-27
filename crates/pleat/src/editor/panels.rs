@@ -13,11 +13,17 @@ use gpui::{
 };
 use pleat_config::Token;
 use pleat_kernel::Buffer;
-use pleat_plugins::{PluginError, RenderReason, RenderTarget, Rendered, Surface, SurfaceKind};
+use pleat_plugins::{
+    PluginError, RenderReason, RenderTarget, Rendered, Side, Surface, SurfaceKind, Tree,
+};
 
-use super::panel::{Folders, PaintedText, Panel, WIDTH, whole};
+use super::commands::SHOW_PANEL;
+use super::panel::{Clicked, Folders, PaintedText, Panel, WIDTH, whole};
 use super::rendering::{Asked, Rendering};
-use super::{Editor, ShowPanel};
+use super::shell::LIST_WIDTH;
+use super::shortcuts::Press;
+use super::window_tools::Pressed;
+use super::{Dismiss, Down, Editor, Newline, ShowPanel, Up};
 use crate::strings;
 use crate::theme::color;
 
@@ -32,6 +38,8 @@ struct Open {
     known: Known,
     /// Where the last frame drew it.
     bounds: Option<Bounds<Pixels>>,
+    /// The user opened it, and it gets the keyboard if it has a button.
+    is_offered: bool,
 }
 
 /// What the host had of a surface when it was last looked at.
@@ -102,8 +110,9 @@ fn to_show(hidden: &[String], known: &[(&str, SurfaceKind)]) -> Vec<String> {
 }
 
 impl Editor {
-    /// F4: hides the open panels, or shows them again. When there is none to
-    /// show, the status line says why.
+    /// F4: shows the panels, with the keyboard on a button if one has any. When
+    /// the keyboard is there, or there is no button, it hides them. When there is
+    /// none to show, the status line says why.
     pub(super) fn show_panels(
         &mut self,
         _: &ShowPanel,
@@ -112,7 +121,16 @@ impl Editor {
     ) {
         let has_open = !self.tools.read(cx).panels.open.is_empty();
         if has_open {
+            let has_keyboard = self.panel_with_keyboard(window, cx).is_some();
+            let with_buttons = (!has_keyboard).then(|| self.panel_with_buttons(cx));
+            if let Some(id) = with_buttons.flatten() {
+                self.enter_panel(&id, window, cx);
+                return;
+            }
             self.tools.update(cx, |tools, _| tools.hide_panels());
+            if has_keyboard {
+                window.focus(&self.focus_handle, cx);
+            }
             self.panels_changed(cx);
             return;
         }
@@ -126,35 +144,182 @@ impl Editor {
         if ids.is_empty() {
             self.report(strings::no_plugin_has_panel(&strings::NO_PANEL_OPENED), cx);
         }
-        for id in ids {
-            self.open_panel(&id, window, cx);
-        }
-    }
-
-    /// Opens the panel or surface `id`, or closes it.
-    pub(super) fn toggle_panel(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
-        let was_open = self.tools.update(cx, |tools, _| tools.close_panel(id));
-        if was_open {
-            self.panels_changed(cx);
-        } else {
+        for id in &ids {
             self.open_panel(id, window, cx);
         }
+        if let Some(first) = ids.first() {
+            self.enter_panel(first, window, cx);
+            self.settle_keyboard(window, cx);
+        }
     }
 
-    fn open_panel(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
-        let panel = self.surface(id, cx).map(Panel::of);
+    /// Opens the panel or surface `id`. An open one gets the keyboard if it has
+    /// a button, or else closes.
+    pub(super) fn toggle_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.tools.read(cx).panels.get(id) else {
+            self.open_panel(id, window, cx);
+            self.enter_panel(id, window, cx);
+            self.settle_keyboard(window, cx);
+            return;
+        };
+        let panel = open.panel.read(cx);
+        let has_keyboard = panel.has_keyboard(window);
+        if !has_keyboard && panel.has_buttons() == Some(true) {
+            self.enter_panel(id, window, cx);
+            return;
+        }
+        self.tools.update(cx, |tools, _| tools.close_panel(id));
+        if has_keyboard {
+            window.focus(&self.focus_handle, cx);
+        }
+        self.panels_changed(cx);
+    }
+
+    /// The open panel that has the keyboard.
+    pub(super) fn panel_with_keyboard(&self, window: &Window, cx: &App) -> Option<String> {
+        let mut open = self.tools.read(cx).panels.open.iter();
+        let found = open.find(|open| open.panel.read(cx).has_keyboard(window))?;
+        Some(found.id.clone())
+    }
+
+    /// The first open panel that has a button.
+    fn panel_with_buttons(&self, cx: &App) -> Option<String> {
+        let mut open = self.tools.read(cx).panels.open.iter();
+        let found = open.find(|open| open.panel.read(cx).has_buttons() == Some(true))?;
+        Some(found.id.clone())
+    }
+
+    /// Gives the keyboard to the open panel `id`.
+    fn enter_panel(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.tools.read(cx).panels.get(id);
+        let Some(panel) = panel.map(|open| open.panel.clone()) else {
+            return;
+        };
+        panel.update(cx, |panel, cx| panel.enter(cx));
+        window.focus(&panel.read(cx).focus().clone(), cx);
+    }
+
+    /// Gives the keyboard back when the panel that the user opened has answered
+    /// and has no button: to the next one that was opened with it, or to the
+    /// text. When the user takes the keyboard elsewhere first, it stays there.
+    fn settle_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(id) = self.panel_with_keyboard(window, cx) {
+            let Some(open) = self.tools.read(cx).panels.get(&id) else {
+                break;
+            };
+            let has_buttons = open.panel.read(cx).has_buttons();
+            match (open.is_offered, has_buttons) {
+                // Its plugin has not answered yet.
+                (true, None) => return,
+                (true, Some(false)) => {}
+                (false, _) | (_, Some(true)) => break,
+            }
+            let next = self.tools.update(cx, |tools, _| {
+                let open = &mut tools.panels.open;
+                open.iter_mut()
+                    .filter(|open| open.id == id)
+                    .for_each(|open| open.is_offered = false);
+                let next = open.iter().find(|open| open.is_offered);
+                next.map(|open| open.id.clone())
+            });
+            match next {
+                Some(next) => self.enter_panel(&next, window, cx),
+                None => window.focus(&self.focus_handle, cx),
+            }
+        }
+        self.tools.update(cx, |tools, _| {
+            for open in &mut tools.panels.open {
+                open.is_offered = false;
+            }
+        });
+    }
+
+    /// Runs the command of a shortcut while the keyboard is in a panel.
+    fn press_in_panels(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
+        let command = self.command_of(press, cx).map(str::to_owned);
+        match command.as_deref() {
+            // Another binding of the key, such as one that goes to a button.
+            None => cx.propagate(),
+            Some("") => {}
+            Some(SHOW_PANEL) => self.show_panels(&ShowPanel, window, cx),
+            Some(id) if self.has_surface(id, cx) => self.toggle_panel(id, window, cx),
+            // The others are for the text.
+            Some(_) => {
+                window.focus(&self.focus_handle, cx);
+                self.press(press, window, cx);
+            }
+        }
+    }
+
+    /// Tells the plugin of the panel `id` that the user pressed the button with
+    /// this action number in the tree that the panel shows.
+    pub(super) fn press_button(
+        &mut self,
+        id: &str,
+        action: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.tools.read(cx).panels.get(id);
+        let tree = open.and_then(|open| open.panel.read(cx).tree().cloned());
+        if let Some(tree) = tree {
+            self.press_in(id, action, &tree, window, cx);
+        }
+    }
+
+    /// The same for the button that the keyboard is on.
+    fn press_chosen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.tools.read(cx).panels.get(id);
+        if let Some((action, tree)) = open.and_then(|open| open.panel.read(cx).chosen()) {
+            self.press_in(id, action, &tree, window, cx);
+        }
+    }
+
+    fn press_in(
+        &mut self,
+        id: &str,
+        action: u16,
+        tree: &Tree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The user can use a panel beside a document that is read-only.
+        let has_document = !self.is_read_only();
+        self.run_in_host(
+            id,
+            |host, id, buffer| host.press_button(id, tree, action, has_document, buffer),
+            window,
+            cx,
+        );
+    }
+
+    fn open_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.surface(id, cx).map(|surface| Panel::of(surface, cx));
         let Some(panel) = panel else {
             // Its plugin stopped since the user saw it in a list.
             self.report(PluginError::UnknownSurface(id.to_owned()).to_string(), cx);
             return;
         };
+        let panel = panel.open(cx);
+        let pressed = id.to_owned();
+        self.tools.update(cx, |_, cx| {
+            // The window follows it with the document that it shows then.
+            cx.subscribe(&panel, move |_, _, clicked: &Clicked, cx| {
+                cx.emit(Pressed {
+                    panel: pressed.clone(),
+                    action: clicked.0,
+                });
+            })
+            .detach();
+        });
         let open = Open {
             id: id.to_owned(),
-            panel: panel.open(cx),
+            panel,
             rendering: Rendering::default(),
             given_up: false,
             known: Known::default(),
             bounds: None,
+            is_offered: true,
         };
         self.tools.update(cx, |tools, _| {
             tools.panels.hidden.clear();
@@ -182,6 +347,10 @@ impl Editor {
         surfaces.find(|surface| surface.id == id)
     }
 
+    pub(super) fn has_surface(&self, id: &str, cx: &App) -> bool {
+        self.surface(id, cx).is_some()
+    }
+
     fn open_panels(&self, cx: &App) -> Vec<String> {
         let open = self.tools.read(cx).panels.open.iter();
         open.map(|open| open.id.clone()).collect()
@@ -189,7 +358,7 @@ impl Editor {
 
     /// Shows what the plugins say now: call it after each call of the host. A
     /// panel whose plugin stopped goes.
-    pub(super) fn sync_panels(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tools.read(cx).shows(cx.entity_id()) {
             return;
         }
@@ -200,12 +369,15 @@ impl Editor {
                 (surface.registration(), surface.tree.clone(), styles)
             });
             let Some((registration, tree, styles)) = shown else {
+                if self.panel_with_keyboard(window, cx).as_ref() == Some(&id) {
+                    window.focus(&self.focus_handle, cx);
+                }
                 self.tools.update(cx, |tools, _| tools.panels.close(&id));
                 self.panels_changed(cx);
                 continue;
             };
             let folders = self.folders(&id, cx);
-            let space = (f32::from(WIDTH), window.scale_factor());
+            let scale = window.scale_factor();
             self.tools.update(cx, |tools, cx| {
                 let Some(open) = tools.panels.get_mut(&id) else {
                     return;
@@ -215,11 +387,16 @@ impl Editor {
                     open.rendering.lose();
                 }
                 open.panel.update(cx, |panel, cx| {
-                    panel.follow(tree.as_ref(), &styles, &folders, space, cx);
+                    let width = match panel.side() {
+                        Side::Left => LIST_WIDTH.into(),
+                        Side::Right => f32::from(WIDTH),
+                    };
+                    panel.follow(tree.as_ref(), &styles, &folders, (width, scale), cx);
                 });
             });
         }
         self.mark_panels(cx);
+        self.settle_keyboard(window, cx);
         cx.notify();
     }
 
@@ -274,7 +451,9 @@ impl Editor {
         });
         if self.wanted_panel(id, cx).is_some() {
             let id = id.to_owned();
-            cx.defer_in(window, move |editor, _, cx| editor.ask_for_panel(&id, cx));
+            cx.defer_in(window, move |editor, window, cx| {
+                editor.ask_for_panel(&id, window, cx);
+            });
         }
     }
 
@@ -304,7 +483,7 @@ impl Editor {
         Some((wanted, reason))
     }
 
-    fn ask_for_panel(&self, id: &str, cx: &mut Context<Self>) {
+    fn ask_for_panel(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((wanted, reason)) = self.wanted_panel(id, cx) else {
             return;
         };
@@ -320,6 +499,7 @@ impl Editor {
         if let Some(error) = failed {
             self.fail_panel(id, &error, cx);
             self.mark_panels(cx);
+            self.settle_keyboard(window, cx);
         }
     }
 
@@ -334,7 +514,12 @@ impl Editor {
     }
 
     /// Follows the ends of renders. The plugins may be free now.
-    pub(super) fn take_rendered_panels(&self, rendered: &[Rendered], cx: &mut Context<Self>) {
+    pub(super) fn take_rendered_panels(
+        &self,
+        rendered: &[Rendered],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut is_due = false;
         self.tools.update(cx, |tools, _| {
             for open in &mut tools.panels.open {
@@ -356,31 +541,42 @@ impl Editor {
         }
         if is_due {
             self.mark_panels(cx);
+            self.settle_keyboard(window, cx);
             // The next frame asks.
             cx.notify();
         }
     }
 
-    /// The panels of the window with the shown document `editor`, if any is
-    /// open: above each other, each with the same height.
-    pub(super) fn panel_column(editor: &Entity<Self>, cx: &App) -> Option<Div> {
-        let open = &editor.read(cx).tools.read(cx).panels.open;
-        if open.is_empty() {
-            return None;
-        }
-        let panels = open.iter().enumerate().map(|(index, open)| {
-            let (editor, id) = (editor.clone(), open.id.clone());
+    /// The panels on this side of the window with the shown document `editor`, if
+    /// any is open: above each other, each with the same height. `has_above` says
+    /// whether something else is above them.
+    pub(super) fn panel_column(
+        editor: &Entity<Self>,
+        side: Side,
+        has_above: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Div> {
+        let open = editor.read(cx).tools.read(cx).panels.open.iter();
+        let mut open = open
+            .filter(|open| open.panel.read(cx).side() == side)
+            .peekable();
+        open.peek()?;
+        let panels = open.enumerate().map(|(index, open)| {
+            let (shown, id) = (editor.clone(), open.id.clone());
             let place = canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
-                    editor.update(cx, |editor, cx| {
+                    shown.update(cx, |editor, cx| {
                         editor.panel_painted(&id, bounds, window, cx);
                     });
                 },
             );
             let style = StyleRefinement::default().size_full();
-            let panel = div().flex_1().min_h_0().w_full().relative();
-            let panel = panel.when(index > 0, |panel| {
+            let shown_panel = open.panel.read(cx);
+            let panel = Self::keyboard_area(&open.id, shown_panel, editor.clone(), window);
+            let panel = panel.flex_1().min_h_0().w_full().relative();
+            let panel = panel.when(index > 0 || has_above, |panel| {
                 panel.border_t_1().border_color(color(Token::Line, cx))
             });
             panel
@@ -389,6 +585,48 @@ impl Editor {
         });
         let column = div().size_full().flex().flex_col();
         Some(column.children(panels.collect::<Vec<_>>()))
+    }
+
+    /// The place of the panel `id`, with the keys that go through its buttons.
+    /// One without a button does not take the keyboard from the text when the user
+    /// clicks it.
+    fn keyboard_area(id: &str, panel: &Panel, editor: Entity<Self>, window: &Window) -> Div {
+        type Act = fn(&mut Editor, &str, &mut Window, &mut Context<Editor>);
+        let on = |act: Act| {
+            let (editor, id) = (editor.clone(), id.to_owned());
+            move |window: &mut Window, cx: &mut App| {
+                editor.update(cx, |editor, cx| act(editor, &id, window, cx));
+            }
+        };
+        let down = on(|editor, id, _, cx| editor.step_in_panel(id, true, cx));
+        let up = on(|editor, id, _, cx| editor.step_in_panel(id, false, cx));
+        let enter = on(Self::press_chosen);
+        let leave = on(|editor, _, window, cx| window.focus(&editor.focus_handle, cx));
+        let takes_keyboard = panel.has_buttons() != Some(false) || panel.has_keyboard(window);
+        div()
+            .key_context("Panel")
+            .when(takes_keyboard, |area| area.track_focus(panel.focus()))
+            .on_action(move |press: &Press, window, cx| {
+                editor.update(cx, |editor, cx| editor.press_in_panels(press, window, cx));
+            })
+            .on_action(move |_: &Down, window, cx| down(window, cx))
+            .on_action(move |_: &Up, window, cx| up(window, cx))
+            .on_action(move |_: &Newline, window, cx| enter(window, cx))
+            .on_action(move |_: &Dismiss, window, cx| leave(window, cx))
+    }
+
+    fn step_in_panel(&self, id: &str, is_forward: bool, cx: &mut Context<Self>) {
+        let panel = self.tools.read(cx).panels.get(id);
+        if let Some(panel) = panel.map(|open| open.panel.clone()) {
+            panel.update(cx, |panel, cx| panel.step(is_forward, cx));
+        }
+    }
+
+    /// The texts of the button that the keyboard is on, for the smoke driver.
+    pub fn chosen_button(&self, window: &Window, cx: &App) -> Option<String> {
+        let id = self.panel_with_keyboard(window, cx)?;
+        let open = self.tools.read(cx).panels.get(&id)?;
+        open.panel.read(cx).chosen_text()
     }
 
     /// Where the last frame drew each open panel, and its texts, for the smoke

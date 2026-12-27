@@ -3,10 +3,11 @@
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Action, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
-    HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render,
-    Renderer, Replacement, ServiceCall, Side, Status, TextStyle, Theme, Transform, View, Workspace,
-    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts, plugin, texts_of_json,
+    Action, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob,
+    HighlightRequest, HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin,
+    Range, Render, Renderer, Replacement, ServiceCall, Side, Status, TextStyle, Theme, Transform,
+    View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts, plugin,
+    texts_of_json,
 };
 
 #[cfg(target_family = "wasm")]
@@ -65,8 +66,7 @@ impl Plugin for Points {
             styles: &["text"],
             document_bound: false,
         };
-        let keys =
-            host.register_panel_at("example.points.keys", &keys, Side::Left, Some("f6"))?;
+        let keys = host.register_panel_at("example.points.keys", &keys, Side::Left, Some("f6"))?;
         let log = View {
             title: "Log",
             styles: &["text"],
