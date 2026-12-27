@@ -28,6 +28,7 @@ use pleat_plugins::Color;
 use crate::editor::{Editor, PaintedText, Shell};
 use crate::synthetic::{Older, Rendering};
 pub use script::Step;
+use tabs::TabStep;
 
 /// How long a smoke run may take before the watchdog ends the process.
 const TIMEOUT: Duration = Duration::from_secs(120);
