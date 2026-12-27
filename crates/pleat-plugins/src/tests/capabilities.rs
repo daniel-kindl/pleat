@@ -5,8 +5,8 @@ use super::{ACTIVATE, MANIFEST, RUN, abc, host, module_text, named_files, sample
 use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
-/// The requests of API 0.2 with the capability of each.
-const REQUESTS: [(&str, u32); 9] = [
+/// The requests of API 0.3 with the capability of each.
+const REQUESTS: [(&str, u32); 11] = [
     ("document.read", 0x0101),
     ("document.edit", 0x0102),
     ("ui.render", 0x0103),
@@ -16,6 +16,8 @@ const REQUESTS: [(&str, u32); 9] = [
     ("events.publish", 0x0206),
     ("jobs.spawn", 0x0207),
     ("jobs.spawn", 0x0208),
+    ("document.read", 0x0210),
+    ("document.read", 0x0211),
 ];
 
 /// The extension points with their capabilities.

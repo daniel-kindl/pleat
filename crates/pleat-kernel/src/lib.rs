@@ -195,6 +195,12 @@ impl Change {
             .sum()
     }
 
+    /// The first place that differs before and after it.
+    fn start(&self) -> usize {
+        let starts = self.rest.iter().map(|splice| splice.start);
+        starts.fold(self.first.start, usize::min)
+    }
+
     fn splices(&self) -> impl DoubleEndedIterator<Item = &Splice> {
         std::iter::once(&self.first).chain(&self.rest)
     }
@@ -222,6 +228,9 @@ pub struct TextBuffer<S> {
     undo_budget: usize,
     /// The column, in grapheme clusters, that a run of vertical moves keeps.
     goal: Option<usize>,
+    /// Where the text differs first since the last
+    /// [`take_first_change`](Self::take_first_change).
+    first_change: Option<usize>,
 }
 
 impl<S: Default> Default for TextBuffer<S> {
@@ -235,6 +244,7 @@ impl<S: Default> Default for TextBuffer<S> {
             history_bytes: 0,
             undo_budget: DEFAULT_UNDO_BUDGET,
             goal: None,
+            first_change: Some(0),
         }
     }
 }
@@ -382,6 +392,19 @@ impl<S: TextStorage> TextBuffer<S> {
         self.revision
     }
 
+    /// The first place where the text changed since the last call, if it did:
+    /// what is before it is as it was. For the first call, all of it is new.
+    pub const fn take_first_change(&mut self) -> Option<usize> {
+        self.first_change.take()
+    }
+
+    /// Counts a change of the text that begins at `start`.
+    fn change_from(&mut self, start: usize) {
+        self.revision += 1;
+        let first = self.first_change.map_or(start, |first| first.min(start));
+        self.first_change = Some(first);
+    }
+
     /// The current selection.
     #[must_use]
     pub const fn selection(&self) -> Selection {
@@ -500,13 +523,14 @@ impl<S: TextStorage> TextBuffer<S> {
             return Ok(());
         };
         self.storage = storage;
-        self.revision += 1;
-        self.record(Change {
+        let change = Change {
             first,
             rest: splices.collect(),
             before: self.selection,
             after,
-        });
+        };
+        self.change_from(change.start());
+        self.record(change);
         Ok(())
     }
 
@@ -595,7 +619,7 @@ impl<S: TextStorage> TextBuffer<S> {
             let end = splice.start + splice.inserted.len();
             self.storage.splice(splice.start..end, &splice.removed);
         }
-        self.revision += 1;
+        self.change_from(change.start());
         self.goal = None;
         self.selection = change.before;
         self.redo.push(change);
@@ -613,7 +637,7 @@ impl<S: TextStorage> TextBuffer<S> {
             let end = splice.start + splice.removed.len();
             self.storage.splice(splice.start..end, &splice.inserted);
         }
-        self.revision += 1;
+        self.change_from(change.start());
         self.goal = None;
         self.selection = change.after;
         self.undo.push_back(change);
@@ -632,7 +656,7 @@ impl<S: TextStorage> TextBuffer<S> {
             return;
         }
         self.storage.splice(range.clone(), text);
-        self.revision += 1;
+        self.change_from(range.start);
         self.record(Change {
             first: Splice {
                 start: range.start,

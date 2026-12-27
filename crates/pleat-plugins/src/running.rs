@@ -11,7 +11,7 @@ use crate::call::{Call, Document, Transaction, wrapped_room};
 use crate::metrics::{self, Used};
 use crate::runtime::{Function, Program, Stop};
 use crate::workspaces::Answer;
-use crate::{Active, Kind, Limit, Plugin, PluginError, PluginHost, Problem, StyledRange};
+use crate::{Active, Highlights, Kind, Limit, Plugin, PluginError, PluginHost, Problem};
 
 /// The most event calls after one action of the user. Each has its own fuel,
 /// so without this two plugins that answer each other's events would never
@@ -20,8 +20,8 @@ pub const MAX_EVENT_CALLS: usize = 100;
 
 /// What an invocation answered, for the one that asked.
 pub struct Reply {
-    /// The spans of a highlighter.
-    pub spans: Vec<StyledRange>,
+    /// The answer of a highlighter.
+    pub found: Highlights,
     /// The answer of a workspace provider.
     pub workspaces: Option<Answer>,
 }
@@ -176,7 +176,7 @@ impl PluginHost {
             document.commit(buffer).map_err(PluginError::Commit)?;
         }
         let reply = Reply {
-            spans: std::mem::take(&mut transaction.spans),
+            found: std::mem::take(&mut transaction.found),
             workspaces: transaction.workspaces.take(),
         };
         self.commit(transaction);

@@ -500,3 +500,27 @@ fn each_replacement_counts_against_the_undo_budget() {
     assert!(!buffer.can_undo());
     assert_eq!(buffer.text(), "bcxy");
 }
+
+#[test]
+fn the_first_change_is_known_once() {
+    let mut buffer = Buffer::from_text("abcdef");
+    assert_eq!(buffer.take_first_change(), Some(0));
+    assert_eq!(buffer.take_first_change(), None);
+    ok(buffer.replace(4..5, "xy"));
+    ok(buffer.replace(3..3, "z"));
+    ok(buffer.replace(6..6, "z"));
+    assert_eq!(buffer.take_first_change(), Some(3));
+    // Nothing changes with these.
+    ok(buffer.replace(1..2, "b"));
+    ok(buffer.set_selection(Selection::caret(1)));
+    assert_eq!(buffer.take_first_change(), None);
+    // From the last to the first, and the other way.
+    ok(buffer.replace_all([(5..6, String::new()), (2..3, "cc".to_owned())]));
+    assert_eq!(buffer.take_first_change(), Some(2));
+    assert!(buffer.undo());
+    assert_eq!(buffer.take_first_change(), Some(2));
+    assert!(buffer.redo());
+    assert_eq!(buffer.take_first_change(), Some(2));
+    ok(buffer.replace_all([(1..1, "q".to_owned()), (4..5, String::new())]));
+    assert_eq!(buffer.take_first_change(), Some(1));
+}

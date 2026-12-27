@@ -25,7 +25,7 @@ extern "C" {
 /* The plugin API version (R-020) that this header describes. A plugin
  * declares the API version it needs in its manifest ("api"). */
 #define PLEAT_API_VERSION_MAJOR 0u
-#define PLEAT_API_VERSION_MINOR 2u
+#define PLEAT_API_VERSION_MINOR 3u
 
 /* ---- 3. Magic numbers --------------------------------------------------- */
 
@@ -99,6 +99,8 @@ typedef uint64_t pleat_handle;
 #define PLEAT_MAX_RENDERER_LANGUAGES 256u
 #define PLEAT_MAX_WORKSPACES 4096u
 #define PLEAT_MAX_WORKSPACE_ROOTS 256u
+#define PLEAT_MAX_MARKS 1024u
+#define PLEAT_MAX_MARK_STATE 256u
 #define PLEAT_MAX_FILE_PATTERNS 256u
 #define PLEAT_MAX_FILE_PATTERN_LENGTH 128u
 
@@ -290,6 +292,8 @@ typedef struct pleat_manifest_blob {
 #define PLEAT_REQUEST_EVENT_PUBLISH 0x0206u
 #define PLEAT_REQUEST_JOB_SPAWN 0x0207u
 #define PLEAT_REQUEST_JOB_CANCEL 0x0208u
+#define PLEAT_REQUEST_HIGHLIGHT_RESUME 0x0210u
+#define PLEAT_REQUEST_HIGHLIGHT_KEEP 0x0211u
 
 /* Plugin invocations (invoke). */
 #define PLEAT_INVOKE_COMMAND 1u

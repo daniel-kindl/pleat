@@ -8,6 +8,7 @@
 
 mod autosave;
 mod banner;
+mod color_marks;
 mod colors;
 mod commands;
 mod document;
