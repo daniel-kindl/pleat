@@ -13,8 +13,7 @@ expect-unmodified
 key backspace
 key left
 key delete
-expect-button star
-type t
+expect-button start
 key home
 type 1
 key end
