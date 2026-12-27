@@ -11,4 +11,5 @@ wait-for-folders >src (missing) | notes
 key ctrl-w
 wait-for-folders >notes
 key escape
-close
+close-window
+expect-closed

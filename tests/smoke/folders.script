@@ -44,4 +44,5 @@ choose-folder notes
 wait-for-folders src | >notes
 key escape
 expect-start one 001
-close
+close-window
+expect-closed
