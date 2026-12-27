@@ -121,9 +121,18 @@ impl Plugin for Pictures {
         host: &Host,
         request: &HighlightRequest,
     ) -> Result<Vec<HighlightSpan>, Error> {
-        let start = request.start.saturating_sub(BEFORE);
+        let mut start = request.start.saturating_sub(BEFORE);
         let (document, revision) = (request.document, request.revision);
-        let text = part(host, document, revision, start..request.end)?;
+        let mut text = part(host, document, revision, start..request.end);
+        // That can be inside a character, which has at most four bytes.
+        for _ in 0..3 {
+            if start == 0 || text.is_ok() {
+                break;
+            }
+            start -= 1;
+            text = part(host, document, revision, start..request.end);
+        }
+        let text = text?;
         let mut spans = Vec::new();
         let mut add = |from: usize, to: usize, style| {
             let (from, to) = (start + from as u64, start + to as u64);

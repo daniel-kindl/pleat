@@ -18,6 +18,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 
 use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
+use crate::running::refuse_edits;
 use crate::runtime::{Function, Program, Stop};
 use crate::{
     Active, Highlights, Kind, Plugin, PluginError, PluginHost, Problem, RenderReason, ViewId,
@@ -700,14 +701,7 @@ impl PluginHost {
             let Some(buffer) = buffer else {
                 return Ok(None);
             };
-            // Each edit would ask for the next render, without an end.
-            let document = transaction.document.as_ref();
-            if document.is_some_and(Document::is_edited) {
-                return Err(PluginError::Commit(Refusal::new(
-                    Status::Unsupported,
-                    "a render cannot edit the document".to_owned(),
-                )));
-            }
+            refuse_edits(&transaction)?;
             let committed = transaction.commit_later(is_open, buffer);
             committed.map(Some).map_err(PluginError::Commit)
         });

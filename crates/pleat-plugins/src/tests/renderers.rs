@@ -760,9 +760,29 @@ fn a_renderer_that_fails_beside_the_user_is_named_once() {
     assert_eq!(view(&host, id).handle, None);
 }
 
+/// The view stays until somebody closes it, also one that never had a tree.
+#[test]
+fn a_disabled_plugin_has_no_renderer_for_its_view() {
+    let failing = [renders(BOTH, ECHO).build(UPPER)];
+    let mut host = started(&failing);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Preview, &mut buffer);
+    let _ = received(&mut host, id, RenderReason::Open, &mut buffer);
+    assert_eq!(view(&host, id).tree, None);
+    assert!(host.has_renderer(view(&host, id)));
+    assert!(view(&host, id).is_known());
+    let disabled = Settings {
+        mode: Mode::Disabled,
+        ..Settings::default()
+    };
+    host.configure(|_| Some(&disabled), &mut buffer);
+    assert!(!host.has_renderer(view(&host, id)));
+    assert!(!view(&host, id).is_known());
+}
+
 /// Its edit would ask for the next render, without an end.
 #[test]
-fn a_render_beside_the_user_cannot_edit() {
+fn the_render_of_a_view_cannot_edit() {
     let length = word("hello").len();
     // The record of an edit, for the document that this render has.
     let edit = format!(
@@ -774,16 +794,24 @@ fn a_render_beside_the_user_cannot_edit() {
     let render = edit + &of_view(TREE, FIRST, 2) + &write(TREE, length);
     let mut code = renders(BOTH, &render);
     code.bytes(TREE, &word("hello"));
-    let mut host = started(&[code.build(UPPER)]);
-    let mut buffer = abc();
-    let id = open(&mut host, ViewMode::Preview, &mut buffer);
-    assert!(begin(&mut host, id, &buffer).join().is_ok());
-    match &ends(&mut host, &mut buffer)[..] {
-        [(_, 0, Some(Err(PluginError::Commit(refusal))))] => {
-            assert_eq!(refusal.status(), Status::Unsupported);
+    let file = code.build(UPPER);
+    for is_beside in [true, false] {
+        let mut host = started(std::slice::from_ref(&file));
+        let mut buffer = abc();
+        let id = open(&mut host, ViewMode::Preview, &mut buffer);
+        let result = if is_beside {
+            assert!(begin(&mut host, id, &buffer).join().is_ok());
+            ends(&mut host, &mut buffer).pop().and_then(|end| end.2)
+        } else {
+            Some(host.render_view(id, RenderReason::Open, SIZE, &mut buffer))
+        };
+        match result {
+            Some(Err(PluginError::Commit(refusal))) => {
+                assert_eq!(refusal.status(), Status::Unsupported);
+            }
+            other => panic!("{is_beside}: {other:?}"),
         }
-        other => panic!("{other:?}"),
+        assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
+        assert_eq!(view(&host, id).tree, None);
     }
-    assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
-    assert_eq!(view(&host, id).tree, None);
 }

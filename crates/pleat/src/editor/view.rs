@@ -32,8 +32,8 @@ struct Open {
     host: u64,
     id: ViewId,
     language: String,
-    /// The host has shown a tree in it.
-    has_tree: bool,
+    /// The plugin knew it when the host was last looked at.
+    is_known: bool,
 }
 
 /// The view of one document.
@@ -152,7 +152,7 @@ impl Editor {
         let mut views = host.views().iter();
         let view = views.find(|view| view.id == id).ok_or_else(gone)?;
         let renderer = view.renderer.clone();
-        let has_tree = view.tree.is_some();
+        let is_known = view.is_known();
         let mut renderers = host.renderers().into_iter();
         let title = renderers.find(|known| known.id == renderer);
         let title = title.map_or_else(|| renderer.clone(), |known| known.title.clone());
@@ -160,7 +160,7 @@ impl Editor {
             host: offer.host,
             id,
             language,
-            has_tree,
+            is_known,
         };
         let old = self.view.take();
         let is_same = old.as_ref().is_some_and(|old| {
@@ -238,7 +238,8 @@ impl Editor {
         }
     }
 
-    /// Whether the host has no view for it, or one for another language.
+    /// Whether the host has no view for it, or one for another language or of a
+    /// renderer that is gone, as after its plugin was disabled.
     fn must_open_view(&self, cx: &Context<Self>) -> bool {
         let tools = self.tools.read(cx);
         let (Some(view), Some(offer), Some(host)) = (&self.view, tools.offer(), &tools.plugins)
@@ -247,7 +248,10 @@ impl Editor {
         };
         let is_open = view.open.as_ref().is_some_and(|open| {
             offer.host == open.host
-                && host.views().iter().any(|known| known.id == open.id)
+                && host
+                    .views()
+                    .iter()
+                    .any(|known| known.id == open.id && host.has_renderer(known))
                 && self.language() == Some(&open.language)
         });
         self.is_shown(cx) && !is_open
@@ -369,15 +373,15 @@ impl Editor {
         let Some(known) = views.find(|known| known.id == open.id) else {
             return;
         };
+        let was_known = std::mem::replace(&mut open.is_known, known.is_known());
+        if was_known && !open.is_known && !view.rendering.is_running() {
+            // The plugin stopped, maybe before the first tree.
+            view.rendering.lose();
+            cx.notify();
+        }
         let Some(tree) = known.tree.clone() else {
-            if std::mem::take(&mut open.has_tree) && !view.rendering.is_running() {
-                // The plugin stopped. A new instance does not know the view.
-                view.rendering.lose();
-                cx.notify();
-            }
             return;
         };
-        open.has_tree = true;
         view.shown = tree.revision.map(|revision| (document, revision));
         let (renderer, styles) = (known.renderer.clone(), known.styles.clone());
         let panel = view.panel.clone();

@@ -3,9 +3,9 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, LayoutId,
-    PaintQuad, Pixels, Point, Rgba, ShapedLine, Style, TextRun, Window, fill, point, prelude::*,
-    px, relative, size,
+    App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
+    LayoutId, PaintQuad, Pixels, Point, Rgba, ShapedLine, Style, TextRun, Window, fill, point,
+    prelude::*, px, relative, size,
 };
 use pleat_config::Token;
 use pleat_kernel::Selection;
@@ -38,6 +38,8 @@ pub struct LaidOutLine {
     /// The parts with a color of their own, from the line's start.
     pub colors: Vec<(Range<usize>, Rgba)>,
     shaped: ShapedLine,
+    /// The bytes that [`shaping_text`] put before the text.
+    prefix: usize,
     /// Where each offset of the line is drawn, relative to `origin`.
     pub geometry: LineGeometry,
     pub origin: Point<Pixels>,
@@ -208,6 +210,7 @@ impl Element for TextElement {
                 marked_pieces: 0,
             },
         );
+        let plain = window.text_style().color;
         layout.caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for quad in prepainted.selection.drain(..) {
                 window.paint_quad(quad);
@@ -215,14 +218,7 @@ impl Element for TextElement {
             }
             for line in &mut layout.lines {
                 line.painted = true;
-                if let Err(error) = line.shaped.paint(
-                    line.origin,
-                    layout.line_height,
-                    gpui::TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                ) {
+                if let Err(error) = line.paint(layout.line_height, plain, window) {
                     line.painted = false;
                     eprintln!("pleat: cannot paint a line: {error:#}");
                 }
@@ -255,9 +251,51 @@ impl LaidOutLine {
     fn caret_x(&self, head: usize, view_width: Pixels) -> Pixels {
         alignment(view_width, &self.geometry) + self.geometry.caret_x(head - self.range.start)
     }
+
+    /// Paints the glyphs, each in its own color. GPUI gives the glyphs of a run
+    /// the colors in the order of the text, so in a right-to-left run all of
+    /// them would get the last one.
+    fn paint(&self, line_height: Pixels, plain: Hsla, window: &mut Window) -> gpui::Result<()> {
+        let line = &self.shaped;
+        let above = (line_height - line.ascent - line.descent) / 2.;
+        let baseline = point(px(0.), above + line.ascent);
+        let seen = window.content_mask().bounds;
+        window.paint_layer(|window| {
+            for run in &line.runs {
+                let size = window
+                    .text_system()
+                    .bounding_box(run.font_id, line.font_size)
+                    .size;
+                for glyph in run.glyphs.iter() {
+                    let origin = self.origin + point(glyph.position.x, px(0.));
+                    if !(Bounds { origin, size }).intersects(&seen) {
+                        continue;
+                    }
+                    let origin = origin + baseline + point(px(0.), glyph.position.y);
+                    if glyph.is_emoji {
+                        window.paint_emoji(origin, run.font_id, glyph.id, line.font_size)?;
+                    } else {
+                        let index = glyph.index.checked_sub(self.prefix);
+                        let color = index.and_then(|index| color_at(&self.colors, index));
+                        let color = color.map_or(plain, Into::into);
+                        window.paint_glyph(origin, run.font_id, glyph.id, line.font_size, color)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
-/// Shapes these `lines` of the text, in the colors that it has.
+/// The color at the byte `index` of a line, of `colors` in their order. `None`
+/// for a part without one.
+fn color_at(colors: &[(Range<usize>, Rgba)], index: usize) -> Option<Rgba> {
+    let next = colors.partition_point(|(part, _)| part.end <= index);
+    let (part, color) = colors.get(next)?;
+    part.contains(&index).then_some(*color)
+}
+
+/// Shapes these `lines` of the text, with the colors that it has.
 fn shape_lines(
     editor: &Editor,
     lines: Range<usize>,
@@ -270,7 +308,7 @@ fn shape_lines(
         let range = editor.buffer.line_range(line)?;
         let text = editor.buffer.slice(range.clone()).unwrap_or_default();
         let colors = editor.colors_of(range.clone(), cx);
-        let (shaped, geometry) = shape_line(&text, &colors, style, font_size, window);
+        let (shaped, prefix, geometry) = shape_line(&text, style, font_size, window);
         Some(LaidOutLine {
             line,
             painted: false,
@@ -279,6 +317,7 @@ fn shape_lines(
             range,
             colors,
             shaped,
+            prefix,
             geometry,
         })
     };
@@ -286,17 +325,16 @@ fn shape_lines(
 }
 
 /// Shapes one line's `text`, a right-to-left line inside an embedding
-/// ([`shaping_text`]), and maps its glyphs back to `text`. A color changes no
-/// glyph.
+/// ([`shaping_text`]), and maps its glyphs back to `text`, which begins after
+/// the returned number of bytes.
 fn shape_line(
     text: &str,
-    colors: &[(Range<usize>, Rgba)],
     style: &gpui::TextStyle,
     font_size: Pixels,
     window: &Window,
-) -> (ShapedLine, LineGeometry) {
+) -> (ShapedLine, usize, LineGeometry) {
     let (shaping, prefix) = shaping_text(text);
-    let runs = text_runs(text, prefix, shaping.len(), colors, style);
+    let runs = [text_run(shaping.len(), style)];
     let shaped = window
         .text_system()
         .shape_line(shaping.into(), font_size, &runs, None);
@@ -310,7 +348,7 @@ fn shape_line(
         })
     });
     let geometry = LineGeometry::new(text, glyphs, shaped.width);
-    (shaped, geometry)
+    (shaped, prefix, geometry)
 }
 
 /// The boxes that show the part of `selection` on one line, whose text
@@ -401,38 +439,6 @@ fn alignment(view_width: Pixels, geometry: &LineGeometry) -> Pixels {
     }
 }
 
-/// The runs for `len` bytes of shaped text, in which `text` begins after
-/// `prefix` bytes: one for each part with a color of its own, and one for what
-/// is between them. A part that an edit moved to the middle of a character has
-/// none until the highlighter answers.
-fn text_runs(
-    text: &str,
-    prefix: usize,
-    len: usize,
-    colors: &[(Range<usize>, Rgba)],
-    style: &gpui::TextStyle,
-) -> Vec<TextRun> {
-    let mut runs = Vec::new();
-    let mut end = 0;
-    for (part, color) in colors {
-        if text.get(part.clone()).is_none_or(str::is_empty) || part.start + prefix < end {
-            continue;
-        }
-        if part.start + prefix > end {
-            runs.push(text_run(part.start + prefix - end, style));
-        }
-        runs.push(TextRun {
-            color: (*color).into(),
-            ..text_run(part.len(), style)
-        });
-        end = part.end + prefix;
-    }
-    if end < len || runs.is_empty() {
-        runs.push(text_run(len - end, style));
-    }
-    runs
-}
-
 /// One run in the view's font for `len` bytes of shaped text. The
 /// composed input method text gets its underline from the caret model, not
 /// from a run: GPUI draws run decorations in byte order, which bidi
@@ -492,31 +498,21 @@ pub fn line_to_f32(line: usize) -> f32 {
 mod tests {
     use gpui::px;
 
-    use super::{horizontal_scroll, text_runs};
+    use super::{color_at, horizontal_scroll};
 
     #[test]
-    fn the_runs_cover_the_shaped_text() {
-        let style = gpui::TextStyle::default();
-        let red = gpui::rgb(0x00ff_0000);
-        let runs = |text: &str, prefix, len, parts: &[(usize, usize)]| {
-            let parts = parts.iter().map(|(start, end)| (*start..*end, red));
-            let parts = parts.collect::<Vec<_>>();
-            let runs = text_runs(text, prefix, len, &parts, &style).into_iter();
-            let runs = runs.map(|run| (run.len, run.color == red.into()));
-            runs.collect::<Vec<_>>()
-        };
-        assert_eq!(runs("", 0, 0, &[]), [(0, false)]);
-        assert_eq!(runs("abc", 0, 3, &[]), [(3, false)]);
-        assert_eq!(runs("abc", 0, 3, &[(0, 3)]), [(3, true)]);
-        let two = [(1, false), (1, true), (1, true), (2, false)];
-        assert_eq!(runs("abcde", 0, 5, &[(1, 2), (2, 3)]), two);
-        // Between the controls of a right-to-left line.
-        assert_eq!(
-            runs("abc", 3, 9, &[(0, 1)]),
-            [(3, false), (1, true), (5, false)]
-        );
-        // In the middle of the é, and after the end.
-        assert_eq!(runs("\u{e9}a", 0, 3, &[(1, 3), (2, 9)]), [(3, false)]);
+    fn each_glyph_has_its_own_color_in_any_order() {
+        let (red, blue) = (gpui::rgb(0x00ff_0000), gpui::rgb(0x0000_00ff));
+        // Three letters of two bytes, of which the first two have a color.
+        let colors = [(0..2, red), (2..4, blue)];
+        let of = |indices: [usize; 3]| indices.map(|index| color_at(&colors, index));
+        assert_eq!(of([0, 2, 4]), [Some(red), Some(blue), None]);
+        // As a right-to-left run has them.
+        assert_eq!(of([4, 2, 0]), [None, Some(blue), Some(red)]);
+        // A part that an edit moved to the middle of the first letter.
+        assert_eq!(color_at(&[(1..4, red)], 0), None);
+        assert_eq!(color_at(&[(1..4, red)], 2), Some(red));
+        assert_eq!(color_at(&[], 0), None);
     }
 
     #[test]

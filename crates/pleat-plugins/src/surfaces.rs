@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::{NodeKind, invoke};
+use pleat_plugin_api::NodeKind;
 
 use crate::call::{Document, Transaction};
 use crate::jobs::{AskedTree, RenderTarget};
@@ -35,6 +35,13 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Another number for each registration, so also after its plugin started
+    /// anew.
+    #[must_use]
+    pub const fn registration(&self) -> u64 {
+        self.handle
+    }
+
     /// The bytes of its texts and of the list, whose texts may be short.
     pub(crate) fn size(&self) -> usize {
         let styles = self.styles.iter();
@@ -222,9 +229,7 @@ impl PluginHost {
         self.begin();
         self.settle();
         let (index, input, transaction, _) = self.surface_call(id, reason, size, buffer)?;
-        let result = self.invoke(index, invoke::RENDER, input, transaction, buffer);
-        self.stop_quarantined();
-        result.map(drop)
+        self.invoke_render(index, input, transaction, buffer)
     }
 
     /// Asks a plugin, as [`render_surface`](Self::render_surface), but on
