@@ -1,5 +1,5 @@
 # The bundled plugin syntax-highlight colors a file of each of its languages,
-# and an edit changes what is a comment (plan increment 13a, R-046, AC-046).
+# and an edit changes what is a comment (plan increment 13a2, R-046, AC-046).
 
 wait-for-color #e0a458 pub
 wait-for-color #8fb8de u8

@@ -1508,7 +1508,7 @@ printf 'a\nb\n' >"$work/plugin-job.txt"
 printf '2 lines\nxa\nb\n' >"$work/plugin-job-expected.txt"
 mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case plugin-job "$work/plugin-job.txt" "$work/plugin-job-expected.txt" "$here/../tests/smoke/plugin-job.script"
 
-# The bundled plugin syntax-highlight (plan increment 13a, R-046, AC-046).
+# The bundled plugin syntax-highlight (plan increment 13a2, R-046, AC-046).
 # Without it, the same edits give the same bytes.
 mkdir "$work/syntax"
 printf '[package]\nname = "a" # b\n' >"$work/syntax/two.toml"
@@ -1520,6 +1520,9 @@ cp "$work/syntax/one.rs" "$work/syntax.rs"
 plugin=syntax-highlight.wasm grants=document.read run_case syntax "$work/syntax/one.rs" "$work/syntax-expected.rs" "$here/../tests/smoke/syntax.script"
 cp "$work/syntax.rs" "$work/syntax/one.rs"
 plugin=syntax-highlight.wasm table=no run_case syntax-off "$work/syntax/one.rs" "$work/syntax-expected.rs" "$here/../tests/smoke/syntax-off.script"
+awk 'BEGIN { print "/*"; for (i = 0; i < 100000; i++) print "let a = \"a\";"; print "\"last\"" }' >"$work/syntax-large.rs"
+cp "$work/syntax-large.rs" "$work/syntax-large-expected.rs"
+plugin=syntax-highlight.wasm grants=document.read run_case syntax-large "$work/syntax-large.rs" "$work/syntax-large-expected.rs" "$here/../tests/smoke/syntax-large.script"
 
 # The colors of a highlighter (plan increment 12k, R-035, AC-035).
 printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"

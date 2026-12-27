@@ -54,11 +54,11 @@ accent = "#8fb8de"
 | The ground of selected text, and of the selected line of a list | `selection` |
 | The lines between the parts of the window | `line` |
 | Text | `text` |
-| Text that says less, such as a shortcut | `muted` |
-| The caret | `accent` |
+| Text that says less, such as a shortcut or a comment | `muted` |
+| The caret, and keywords in source code | `accent` |
 | Text on the accent color | `on-accent` |
 | What you have to look at | `warning` |
-| Types and strings in source code | `syntax-type`, `syntax-string` |
+| Types and keys, and strings and numbers in source code | `syntax-type`, `syntax-string` |
 
 A plugin can add tokens, whose names start with its identifier, for its panels. Set them in the same table, in quotes: `"example.lines.count" = "#8fb8de"`. If the theme has no color for such a token, text and lines there have the colors `text` and `line` of the theme.
 
