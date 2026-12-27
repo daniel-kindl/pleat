@@ -77,7 +77,7 @@ impl Open {
     /// About the memory of what waits.
     fn size(&self) -> usize {
         let names = self.waiting.iter().map(|entry| entry.name.len());
-        names.sum::<usize>() + self.waiting.len() * SIZE_OF_ENTRY
+        names.sum::<usize>() + self.waiting.capacity() * SIZE_OF_ENTRY
     }
 
     /// Forgets the names after that of the folder in it which is read now. They come
@@ -162,6 +162,8 @@ impl Walk {
             };
             let path = join(&self.path, &entry.name);
             let Some(size) = entry.size else {
+                // The place of what was searched is for the folders inside.
+                open.waiting.shrink_to_fit();
                 self.path = path;
                 self.open.push(Open::new(entry.name));
                 continue;
@@ -439,6 +441,27 @@ mod tests {
         // Those of each folder, that of its `m`, and that of the last one.
         assert_eq!(files, DEPTH * (FILES + 5) + 1);
         assert!(parts < DEPTH * 4, "{parts}");
+    }
+
+    /// Files that were searched leave no memory behind in the folders above.
+    #[test]
+    fn folders_after_many_files_need_little_memory() {
+        let mut walk = Walk::new([1]);
+        let mut files = 0;
+        while let Some(next) = walk.step() {
+            let Next::Folder { path, .. } = next else {
+                files += 1;
+                continue;
+            };
+            let places: usize = walk.open.iter().map(|open| open.waiting.capacity()).sum();
+            assert!(places < 200, "{places}");
+            let mut entries = many(EntryKind::File, 4_095, 0);
+            if path.len() < 200 {
+                entries.extend(many(EntryKind::Folder, 1, 5_000));
+            }
+            walk.entries(entries, false);
+        }
+        assert_eq!(files, 24 * 4_095);
     }
 
     #[test]
