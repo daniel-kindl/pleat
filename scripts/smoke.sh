@@ -1281,6 +1281,13 @@ done
 cp "$work/views.pic" "$work/views-expected.pic"
 printf 'other\n' >"$work/views-other.pic"
 plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case views "$work/views.pic" "$work/views-expected.pic" "$here/../tests/smoke/views.script"
+# The images are from the folder of the document, also after Save As.
+mkdir -p "$work/views-folder/other"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>\n' >"$work/views-folder/drawn.svg"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"/>\n' >"$work/views-folder/other/drawn.svg"
+printf 'document drawn.svg\n' >"$work/views-folder/images.pic"
+cp "$work/views-folder/images.pic" "$work/views-folder-expected.pic"
+plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case views-folder "$work/views-folder/images.pic" "$work/views-folder-expected.pic" "$here/../tests/smoke/views-folder.script"
 
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).

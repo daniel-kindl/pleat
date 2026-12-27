@@ -8,6 +8,7 @@ use pleat_plugin_api::invoke;
 
 use crate::call::{Document, Transaction};
 use crate::jobs::JobCall;
+use crate::running::refuse_edits;
 use crate::surfaces::Rendering;
 use crate::{Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger};
 
@@ -68,6 +69,15 @@ pub struct View {
     /// The handle that the plugin's instance has; none before the first
     /// render in it.
     pub(crate) handle: Option<u64>,
+}
+
+impl View {
+    /// Whether the plugin knows the view. An instance that began after the
+    /// last render does not.
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        self.handle.is_some()
+    }
 }
 
 impl PluginHost {
@@ -179,7 +189,10 @@ impl PluginHost {
         self.begin();
         self.settle();
         let (index, input, transaction, _) = self.view_call(id, reason, (width, height), buffer)?;
-        let result = self.invoke(index, invoke::RENDER, input, transaction, buffer);
+        let (transaction, result) = self.enter(index, invoke::RENDER, input, transaction);
+        let result = result
+            .and_then(|_| refuse_edits(&transaction))
+            .and_then(|()| self.take_effect(transaction, buffer));
         self.stop_quarantined();
         result.map(drop)
     }

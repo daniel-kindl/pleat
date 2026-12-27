@@ -117,8 +117,9 @@ pub struct Panel {
     styles: Vec<String>,
     tree: Option<Tree>,
     pictures: Pictures,
-    /// The width that `pictures` were loaded for.
+    /// The width and the folders that `pictures` were loaded for.
     space: f32,
+    folders: Folders,
     /// Whether the text has changed since the tree was built (R-036).
     outdated: bool,
     /// Why there is no newer tree.
@@ -146,6 +147,7 @@ impl Panel {
             tree: None,
             pictures: Pictures::default(),
             space: 0.,
+            folders: Folders::default(),
             outdated: false,
             problem: None,
             scroll: ScrollHandle::new(),
@@ -163,6 +165,7 @@ impl Panel {
         cx: &mut Context<Self>,
     ) {
         self.space = width;
+        self.folders = folders.clone();
         let space = Space {
             width: (width - f32::from(BORDER + 2 * MARGIN)).max(1.),
             scale,
@@ -180,7 +183,8 @@ impl Panel {
         self.id == id
     }
 
-    /// Shows the tree of a view, if it is another one or has another width now.
+    /// Shows the tree of a view, if it is another one or has another width or
+    /// other folders now, as after Save As.
     /// `styles` are the theme tokens of its nodes.
     pub(super) fn show_view(
         &mut self,
@@ -192,7 +196,7 @@ impl Panel {
     ) {
         let is_same = self.tree.as_ref() == Some(tree) && self.styles == styles;
         #[expect(clippy::float_cmp, reason = "it is the same number until a resize")]
-        if !is_same || self.space != width {
+        if !is_same || self.space != width || self.folders != *folders {
             self.styles = styles.to_vec();
             self.show(Some(tree.clone()), folders, (width, scale), cx);
         }

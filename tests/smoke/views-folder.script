@@ -1,0 +1,8 @@
+# Save As into another folder: the preview has the image of that one (plan
+# increment 12l). scripts/smoke.sh writes both.
+
+key ctrl-shift-v
+wait-for-view preview preview of pictures | drawn.svg 40x20
+save-as other/images.pic
+wait-for-view preview preview of pictures | drawn.svg 30x10
+close
