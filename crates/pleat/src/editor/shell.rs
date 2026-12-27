@@ -37,7 +37,7 @@ use super::quarantine::Enabled;
 use super::window_tools::{JobEnded, WindowTools};
 use super::windows::{document_showing, note_use, register, show_in, unregister};
 use super::{
-    Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, Plugins,
+    Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, OpenFolder, Plugins,
     PreviousPane, PreviousTab, Recovery, ShowPluginMetrics, SplitPane, ToggleProfile, file_picker,
     plugin_folder, read_file,
 };
@@ -797,7 +797,7 @@ impl Render for Shell {
             .flex()
             .flex_row()
             .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
-            .on_action(cx.listener(Self::open_folder))
+            .on_action(cx.listener(|_, _: &OpenFolder, window, cx| Self::open_folder(window, cx)))
             .on_action(cx.listener(Self::close_folder))
             .on_action(|_: &NewWindow, _, cx| launch::open_new_window(cx))
             .on_action(cx.listener(Self::next_tab))
