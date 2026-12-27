@@ -203,6 +203,7 @@ run_case() {
   fi
   local open=("$input")
   [[ -z ${alone:-} ]] || open=()
+  [[ -z ${opens:-} ]] || open=("$opens")
   # shellcheck disable=SC2086 # The flags are words.
   PLEAT_PLUGIN_FOLDER=$(native_path "$folder") \
     PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
@@ -1258,7 +1259,12 @@ alone=yes session_case twice session-twice
   printf "[[windows.panes.tabs]]\npath = '%s'\ncaret = 4\n" "$(native_path "$work/session/one.txt")"
   printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/four.txt")"
 } >"$work/session/launch.toml"
+cp "$work/session/launch.toml" "$work/session/launch-new.toml"
 session_case launch session-launch
+# So does one whose file has no tab yet.
+opens=$work/session/three.txt session_case launch-new session-launch-new
+cp "$work/session/launch.toml" "$work/session/launch-absent.toml"
+opens=$work/session/five.txt session_case launch-absent session-launch-absent
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
 head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/x.txt"
