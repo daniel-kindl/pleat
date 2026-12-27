@@ -611,8 +611,9 @@ mod tests {
         while compared < 2000 {
             revision += 1;
             let at = random(text.len() + 1);
-            let caret = if random(3) == 0 {
-                let end = (at + random(9)).min(text.len());
+            // Each edit changes the text.
+            let caret = if at < text.len() && random(3) == 0 {
+                let end = (at + 1 + random(8)).min(text.len());
                 text.replace_range(at..end, "");
                 at
             } else {

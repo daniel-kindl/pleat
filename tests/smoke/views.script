@@ -79,6 +79,12 @@ key alt-v
 expect-no-view
 key alt-v
 wait-for-view split split of pictures | xyone | two
+# That one renderer stopped its plugin does not hold up another one.
+key home
+type trap
+wait-for-view split The renderer failed: the plugin trapped
+save-as views-saved.pix
+wait-for-view split Other view | the other renderer
 # Without a language there is nothing to show.
 save-as views-saved.txt
 wait-for-status The split view closed: no plugin knows its language

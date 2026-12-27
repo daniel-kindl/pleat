@@ -47,9 +47,8 @@ fn line_break(buffer: &Buffer) -> Option<&'static str> {
 
 /// What Enter inserts in place of the selection: a new line ends as the first
 /// one does (R-008). An ending that would join a CR before it or an LF after it
-/// gives no line, which a CRLF does. Between a CR and an LF, which are one
-/// ending without the selection, an LF ends the first line, and theirs the
-/// second.
+/// gives no line, which a CRLF does. Between a CR and an LF, an LF joins
+/// the CR, and the other LF ends the new line.
 pub(super) fn new_line(buffer: &Buffer) -> &'static str {
     let selected = buffer.selection().range();
     let is = |range: Range<usize>, letter| buffer.slice(range).is_ok_and(|text| text == letter);

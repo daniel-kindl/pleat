@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::{Crash, Field, Level, Limits, Log, WATCHED};
+use super::{Crash, Entry, Field, Level, Limits, Log, WATCHED};
 
 const DAY: Duration = Duration::from_hours(24);
 const LIMITS: Limits = Limits {
@@ -81,7 +81,7 @@ impl Drop for Folder {
 }
 
 fn write(log: &Log, now: SystemTime, fields: &[(&'static str, Field<'_>)]) {
-    log.write(now, Level::Warning, "it failed", fields)
+    log.write(&Entry::new(now, Level::Warning, "it failed", fields))
         .unwrap_or_else(|error| panic!("{error}"));
 }
 
@@ -154,11 +154,19 @@ fn many_different_entries_are_all_written_and_not_all_remembered() {
         size: 1_000_000_000,
         ..LIMITS
     });
-    for line in 0..300 {
-        write(&log, at(0), &[("line", Field::Number(line))]);
-    }
+    let entry = |line: i64| {
+        let time = at(0) + Duration::from_millis(line.unsigned_abs());
+        write(&log, time, &[("line", Field::Number(line))]);
+    };
+    (0..300).for_each(entry);
     assert_eq!(folder.entries().len(), 300);
-    assert!(log.state().seen.len() <= WATCHED);
+    assert_eq!(log.state().seen.len(), WATCHED);
+    // The newest ones are.
+    entry(299);
+    entry(299 - 255);
+    assert_eq!(folder.entries().len(), 300);
+    entry(0);
+    assert_eq!(folder.entries().len(), 301);
 }
 
 #[test]
@@ -210,6 +218,8 @@ fn old_files_go_and_other_files_stay() {
         "pleat-20200101T000000Z-1.jsonl",
         "pleat-20200101T000000Z-a-1.jsonl",
         "pleat-2020-1-1.jsonl",
+        "pleat-99999999T999999Z-1-1.jsonl",
+        "pleat-20200101T000000Z-1-0.jsonl",
     ];
     for name in others {
         folder.add(name, now, old);
@@ -236,8 +246,7 @@ fn of_too_many_files_the_oldest_go() {
     }
     let log = folder.log(LIMITS);
     log.prune(now).unwrap_or_else(|error| panic!("{error}"));
-    // 100 of the 1,000 bytes are for the file of this process.
-    let expected: Vec<_> = (1..=9)
+    let expected: Vec<_> = (1..=10)
         .map(|hours| format!("pleat-20200101T0000{hours:02}Z-1-1.jsonl"))
         .collect();
     assert_eq!(folder.names(), expected);
@@ -247,18 +256,15 @@ fn of_too_many_files_the_oldest_go() {
         ..LIMITS
     });
     log.prune(now).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(folder.names(), expected[..2]);
+    assert_eq!(folder.names(), expected[..3]);
 }
 
 #[test]
-fn the_file_in_use_stays_and_comes_back() {
+fn a_file_in_use_that_another_process_deleted_comes_back() {
     let folder = Folder::new("in-use");
     let log = folder.log(WIDE);
     write(&log, at(0), &[]);
     let names = folder.names();
-    log.prune(SystemTime::now() + DAY * 30)
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(folder.names(), names);
     // Another process finds it too old.
     std::fs::remove_file(folder.0.join(&names[0])).unwrap_or_else(|error| panic!("{error}"));
     write(&log, at(60), &[]);
@@ -349,4 +355,71 @@ fn a_report_needs_no_entry() {
     assert!(made.is_ok());
     let path = log.crash(now, &Crash::constant("1.2.3"), "a call");
     assert!(path.is_ok_and(|path| path.is_file()));
+}
+
+/// The limits hold for the file in use too.
+#[test]
+fn a_file_in_use_that_is_too_old_or_too_large_goes() {
+    let folder = Folder::new("own");
+    let log = folder.log(LIMITS);
+    let prune = |now| log.prune(now).unwrap_or_else(|error| panic!("{error}"));
+    let now = SystemTime::now();
+    write(&log, now, &[]);
+    prune(now);
+    assert_eq!(folder.names().len(), 1);
+    prune(now + DAY * 2);
+    assert_eq!(folder.names(), [""; 0]);
+
+    write(&log, now, &[("line", Field::Number(1))]);
+    let names = folder.names();
+    assert_eq!(names.len(), 1);
+    log.set_limits(Limits { size: 20, ..LIMITS });
+    prune(now);
+    assert_eq!(folder.names(), [""; 0]);
+    log.set_limits(LIMITS);
+    write(&log, now, &[("line", Field::Number(2))]);
+    assert_ne!(folder.names(), names);
+    assert_eq!(folder.entries().len(), 1);
+}
+
+#[test]
+fn several_processes_stay_under_the_limit_together() {
+    let folder = Folder::new("processes");
+    let limits = Limits {
+        size: 2_000,
+        ..WIDE
+    };
+    let logs = [7, 8, 9].map(|process| Log::new(folder.0.clone(), process, limits));
+    for line in 0..60 {
+        for log in &logs {
+            write(log, at(0), &[("line", Field::Number(line))]);
+            let sizes = folder.names().into_iter().map(|name| {
+                let metadata = std::fs::metadata(folder.0.join(name));
+                metadata.map_or(0, |metadata| metadata.len())
+            });
+            assert!(sizes.sum::<u64>() <= 2_000);
+        }
+    }
+    assert!(folder.names().len() > 5);
+}
+
+/// An entry that did not get into the file holds no other one up.
+#[test]
+fn a_folder_that_can_be_written_again_gets_the_entries() {
+    let folder = Folder::new("obstacle");
+    let above = folder.0.parent().unwrap_or(&folder.0).to_path_buf();
+    std::fs::write(&above, "a file").unwrap_or_else(|error| panic!("{error}"));
+    let log = folder.log(WIDE);
+    let entry = Entry::new(at(0), Level::Error, "it failed", &[]);
+    assert!(log.write(&entry).is_err());
+    std::fs::remove_file(&above).unwrap_or_else(|error| panic!("{error}"));
+    write(&log, at(1), &[]);
+    let entry = Entry::new(at(1), Level::Error, "it failed", &[]);
+    assert!(log.write(&entry).is_ok());
+    let levels: Vec<_> = folder
+        .entries()
+        .iter()
+        .map(|entry| entry["level"].clone())
+        .collect();
+    assert_eq!(levels, ["warning", "error"]);
 }

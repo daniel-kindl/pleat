@@ -56,7 +56,16 @@ pub fn stamp(time: SystemTime) -> String {
 
 /// Whether `text` is what [`stamp`] gives.
 pub fn is_stamp(text: &str) -> bool {
+    let part = |range| text.get(range).and_then(|part| part.parse::<u32>().ok());
+    let is_in = |range, all: std::ops::RangeInclusive<u32>| {
+        part(range).is_some_and(|part| all.contains(&part))
+    };
     text.len() == 16
+        && is_in(4..6, 1..=12)
+        && is_in(6..8, 1..=31)
+        && is_in(9..11, 0..=23)
+        && is_in(11..13, 0..=59)
+        && is_in(13..15, 0..=59)
         && text.bytes().enumerate().all(|(at, byte)| match at {
             8 => byte == b'T',
             15 => byte == b'Z',
@@ -91,7 +100,17 @@ mod tests {
         let stamp = stamp(SystemTime::UNIX_EPOCH + Duration::from_secs(951_782_399));
         assert_eq!(stamp, "20000228T235959Z");
         assert!(is_stamp(&stamp));
-        for other in ["", "20000228T235959", "20000228-235959Z", "2000022éT23595Z"] {
+        for other in [
+            "",
+            "20000228T235959",
+            "20000228-235959Z",
+            "2000022éT23595Z",
+            "20000028T235959Z",
+            "20001328T235959Z",
+            "20000232T235959Z",
+            "20000228T245959Z",
+            "99999999T999999Z",
+        ] {
             assert!(!is_stamp(other), "{other}");
         }
     }

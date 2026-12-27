@@ -8,7 +8,7 @@ use std::panic::{Location, PanicHookInfo};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::{Field, Level, Log, is_number, time};
+use crate::{Entry, Field, Level, Log, is_number, time};
 
 /// The most reports of a process in a second.
 const MOST: u32 = 100;
@@ -87,7 +87,8 @@ impl Log {
         file.sync_all()?;
         if let Ok(mut state) = self.state.try_lock() {
             let fields = [("report", Field::Name(&name))];
-            let _ = self.write_to(&mut state, now, Level::Error, "Pleat crashed", &fields);
+            let entry = Entry::new(now, Level::Error, "Pleat crashed", &fields);
+            let _ = self.write_to(&mut state, &entry);
         }
         Ok(self.folder.join(name))
     }

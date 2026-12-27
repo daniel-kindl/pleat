@@ -11,7 +11,8 @@
 //! under a line with the mode and the language. Its custom surface (12m) shows
 //! why it was drawn and how often. The panel and the renderer fail for a text
 //! that begins with `fail`, or with `quote`, which they put in their message,
-//! and stop for one that begins with `trap`.
+//! and stop for one that begins with `trap`. Another renderer shows the files
+//! `*.pix`, whatever they have.
 
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, FileType, HighlightRequest, HighlightSpan, Host,
@@ -25,6 +26,9 @@ plugin!(Pictures, include_str!("../wasm.json"));
 plugin!(Pictures, include_str!("../native.json"));
 
 const COUNT: &str = "example.pictures.count";
+
+/// The language of the second renderer.
+const OTHER: &str = "other-pictures";
 
 /// How far before a range the highlighter begins.
 const BEFORE: u64 = 8192;
@@ -80,6 +84,19 @@ impl Plugin for Pictures {
             styles: &["text", "example.pictures.end"],
         };
         host.register_renderer("example.pictures.view", &renderer)?;
+        let other_file = FileType {
+            title: "Other pictures",
+            language: OTHER,
+            extensions: &["pix"],
+            names: &[],
+        };
+        host.register_file_type("example.pictures.other-file", &other_file)?;
+        let other = Renderer {
+            title: "Other view",
+            languages: &[OTHER],
+            ..renderer
+        };
+        host.register_renderer("example.pictures.other-view", &other)?;
         Ok(Self {
             document: (0, 0),
             drawings: 0,
@@ -180,6 +197,13 @@ impl Plugin for Pictures {
             let count = Node::text(self.drawings.to_string());
             return Ok(Node::column(vec![Node::text(reason).style(1), count]));
         };
+        if render
+            .view
+            .as_ref()
+            .is_some_and(|view| view.language == OTHER)
+        {
+            return Ok(Node::text("the other renderer"));
+        }
         let lines = text(host, document, revision)?;
         if lines.starts_with("fail") {
             let message = "the text begins with fail".to_owned();
