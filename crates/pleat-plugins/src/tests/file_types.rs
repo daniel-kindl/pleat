@@ -195,6 +195,30 @@ fn two_plugins_for_one_file_give_one_answer_and_a_diagnostic() {
     }
 }
 
+/// As `markdown` and `syntax-highlight`, which both know Markdown files.
+#[test]
+fn two_plugins_that_agree_on_the_language_of_a_file_are_no_conflict() {
+    let markdown = |id| plugin(id, &[("file", "markdown", r#""extensions":["md"]"#)], "");
+    let mut host = started(&[markdown(A), markdown(B)]);
+    let found = language(&mut host, "a.md");
+    assert_eq!(found.as_deref(), Some("markdown"));
+    assert_eq!(host.diagnostics(), []);
+    // One type of the other plugin agrees and one does not.
+    let types = [
+        ("a", "markdown", r#""extensions":["md"]"#),
+        ("b", "text", r#""extensions":["md"]"#),
+    ];
+    let mut host = started(&[markdown(A), plugin(B, &types, "")]);
+    let found = language(&mut host, "a.md");
+    assert_eq!(found.as_deref(), Some("markdown"));
+    let problem = Problem::FileType {
+        id: "example.bbbbb.b".to_owned(),
+        pattern: FilePattern::Extension("md".to_owned()),
+        used: "example.aaaaa.file".to_owned(),
+    };
+    assert_eq!(problems(&host), [(B, &problem)]);
+}
+
 #[test]
 fn a_conflict_says_which_file_type_is_used() {
     for (pattern, files) in [
