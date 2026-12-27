@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 pleat-plugins = { path = "../pleat-plugins", version = "0.0.0" }
+serde_json = "1.0.157"
 
 [dev-dependencies]
 pleat-config = { path = "../pleat-config", version = "0.0.0" }

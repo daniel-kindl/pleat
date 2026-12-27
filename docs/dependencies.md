@@ -36,8 +36,12 @@ recorded here first.
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | Regular expressions in the bundled plugin `search`, without the exponential time of an engine that goes back (R-032a, plan increment 13e4) | Pure Rust | In `search.wasm` alone. In the lockfile already, through GPUI, with aho-corasick, memchr and regex-syntax; no new crates. Default features off; `std`, `perf-inline`, `syntax`, `unicode` and `hybrid` on; the tests turn `nfa-pikevm` on | The engine of the `regex` crate, by the same authors. `regex` itself always looks for literals before the engine, which costs more in the sandbox than the engine does, and has no option against it. fancy-regex: not linear |
 | memchr | 2.8.3 | Unlicense OR MIT | Finds the ends of the lines in the bundled plugin `search` (R-032a, plan increment 13e4) | Pure Rust | In `search.wasm`, where regex-automata needs it anyway; no new crates | A loop of our own costs several times the fuel |
 
-## Release prerequisites
+## Third-party notices
 
-- Third-party notices: every release archive ships a generated notices file
-  (AC-043). Set up with the release packaging; not needed before the first
-  dependency is released.
+`scripts/package.sh` writes `THIRD-PARTY-NOTICES.txt` into the archive (AC-043,
+plan increment 15b): each crate in the program and in the bundled plugins, the
+standard library of Rust with its own crates, and the text of each license once.
+A crate whose package has no license file gets the text of Apache-2.0, if its
+license allows that alone. Otherwise the archive fails until the license of its
+repository is in `crates/pleat-package/licenses`: so far harfrust, seahash, taffy
+and zed-xim, copied on 2026-12-27.

@@ -1034,6 +1034,14 @@ Not in 15a: the notices, the manifest, the size gate.
 Verification: the tests above on X11, Wayland and Windows.
 Needs OK: none.
 
+#### 15b. The licenses of others (the rest of AC-043)
+Depends on: 15a
+Evidence first: unit tests: a crate that is needed only to build is not listed, a text that several crates have is there once, and a crate without a license stops the archive. `scripts/smoke-archive.sh` looks for crates of the program, of a plugin and of the standard library in the file.
+Work: `pleat-package` reads `cargo metadata` for the program and for the plugins, the license files of each crate, and the notices that the toolchain has for its standard library, and writes `THIRD-PARTY-NOTICES.txt`. No new crate and no new tool.
+Limit: the list can name a crate of which the linker has left nothing in the program.
+Verification: the tests above on Linux and Windows.
+Needs OK: none.
+
 ## AC map
 
 An AC is checked in full in the listed increment. Some get partial checks earlier (noted) and some need later UI to complete: AC-008 IME and bidi E2E, AC-013 startup instrumentation, AC-017 live theme, AC-022 and AC-025 UI checks and AC-045 full release build complete once 12 and 13 exist.
