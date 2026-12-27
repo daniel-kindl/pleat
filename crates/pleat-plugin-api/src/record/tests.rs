@@ -514,7 +514,8 @@ fn tree(document: u64, nodes: &[(u32, u32, u32, &str)]) -> Vec<u8> {
 
 /// Whether a tree of these nodes can be read.
 fn reads(nodes: &[(u32, u32, u32, &str)]) -> bool {
-    let result = RenderTree::read(&tree(0, nodes));
+    let bytes = tree(0, nodes);
+    let result = RenderTree::read(&bytes);
     if let Err(refusal) = &result {
         assert_eq!(refusal.status(), Status::InvalidArgument, "{nodes:?}");
     }
