@@ -1,8 +1,8 @@
 # Later launches of the same installation (plan increments 8f and 12i1, R-047,
 # AC-047). At each signal, scripts/smoke.sh launches pleat again: first with
 # this file by another spelling, with a folder, which cannot be opened, and
-# with another file; then with one that does not exist, with the other file
-# again and without a file.
+# with another file; then with one that does not exist; then with the other file
+# again, without a file and with a third file.
 
 type mine 
 signal ready
@@ -18,10 +18,17 @@ key ctrl-shift-n
 wait-for-windows 2
 expect-window untitled - pleat
 signal opened
-wait-for-start other
+wait-for-other-status Opened
 expect-window second-launch-new.txt - pleat
-expect-tabs second-launch.txt * | [second-launch-other.txt]
+# In place of the untouched untitled document.
+expect-other-tabs [second-launch-new.txt]
+signal new
+wait-for-start third
+expect-tabs second-launch.txt * | second-launch-other.txt | [second-launch-third.txt]
+expect-other-tabs [second-launch-new.txt]
 expect-windows 2
+key ctrl-shift-tab
+expect-start other
 key ctrl-shift-tab
 expect-start mine base
 # A file has one tab, also from the Open and Save As dialogs.

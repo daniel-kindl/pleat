@@ -664,6 +664,7 @@ config=$'[files]\nautosave = true\n' run_case autosave-unrepresentable "$work/au
 printf 'base\n' >"$work/second-launch.txt"
 printf 'mine base\n' >"$work/second-launch-expected.txt"
 printf 'other\n' >"$work/second-launch-other.txt"
+printf 'third\n' >"$work/second-launch-third.txt"
 second_launches() {
   local spelling
   case $compositor in
@@ -686,13 +687,28 @@ second_launches() {
   launch_again 0 "$work/second-launch-other.txt"
   wait_for_signal "$1" opened
   launch_again 0 "$work/second-launch-new.txt"
+  wait_for_signal "$1" new
   launch_again 0 "$work/second-launch-other.txt"
   launch_again 0
+  launch_again 0 "$work/second-launch-third.txt"
 }
 launches=second_launches run_case second-launch "$work/second-launch.txt" "$work/second-launch-expected.txt" "$here/../tests/smoke/second-launch.script"
 if [[ $(cat "$work/second-launch-other.txt") != other || -e $work/second-launch-new.txt ]]; then
   echo "smoke: FAIL (second-launch): a file changed that was not saved" >&2
   exit 1
+fi
+
+# The window that the user turns to is the one used last. X11 only: there the
+# suite can give a window the focus, as a window manager does.
+if [[ $compositor == X11 ]]; then
+  printf 'first\n' >"$work/launch-focus.txt"
+  cp "$work/launch-focus.txt" "$work/launch-focus-expected.txt"
+  focus_first() {
+    wait_for_signal "$1" ready
+    xdotool search --name '^launch-focus\.txt - pleat$' windowfocus --sync
+    launch_again 0 "$work/second-launch-other.txt"
+  }
+  launches=focus_first run_case launch-focus "$work/launch-focus.txt" "$work/launch-focus-expected.txt" "$here/../tests/smoke/launch-focus.script"
 fi
 
 # Edits of a crash are not recovered into a second buffer of a file that
