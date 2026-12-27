@@ -357,7 +357,7 @@ fn the_bundled_highlighter_has_enough_fuel() {
         ("md", "markdown", "[a](b)<"),
         ("md", "markdown", &backticks),
         ("md", "markdown", "`<!---->"),
-        ("md", "markdown", "> "),
+        ("md", "markdown", "> > a\n"),
         ("toml", "toml", "a.b = [1.5, \"c\", 'd'] # e\n"),
         ("toml", "toml", "1.5, "),
         ("toml", "toml", "1.1=''"),
