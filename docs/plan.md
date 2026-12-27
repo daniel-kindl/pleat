@@ -706,16 +706,16 @@ Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling c
 
 #### 14a. Local logs (R-040, a part of AC-040)
 Depends on: 12h
-Evidence first: unit tests of the new crate `pleat-logs`: an entry is one line of JSON with its time, level, process, message and fields; a file has its limit; what is too old or over the total goes, the oldest first; a file with another name and the file in use stay; repeats are counted and not written. A smoke case: a plugin fails with the text of the document in its message, and the log has the entry and not the text.
+Evidence first: unit tests of the new crate `pleat-logs`: an entry is one line of JSON with its time, level, process, message and fields; a file has its limit; what is too old or over the total goes, the oldest first; a file with another name stays; several processes together stay under the total; repeats are counted and not written. A smoke case: a plugin fails with the text of the document in its message, and the log has the entry and not the text.
 Work:
 
-1. Crate `pleat-logs`, without a UI. A message is a constant of the source. A field is a path, a number, an identifier or the kind of a system error. Text that a plugin, a document or a settings file can fill has no kind of field, so it stays out: only standard error shows it, as before.
-2. A process writes its own file in `logs/`, named by its start in UTC and its number, so that two processes never share one. It makes the file at its first entry: a launch that hands its file over, the decoder of images and a process with nothing to say leave none. A folder that cannot be written changes nothing else.
-3. A file takes at most a tenth of the total, then the process starts another. At that time, after the first window is there and once an hour, Pleat deletes its own files that are older than the limit or over the total.
+1. Crate `pleat-logs`, without a UI. A message is a constant of the source. A field is a path, a number, an identifier or the kind of a system error. Text that a plugin, a document or a settings file can fill has no kind of field, so it stays out: only standard error shows it, as before. Of a command that fails, the entry names the plugin and not the command, since the plugin gives that a name while it runs. A path can have what a setting gives, as `ui.theme` names a file.
+2. A process writes its own file in `logs/`, named by its start in UTC and its number, so that two processes never share one. It makes the file at its first entry: a launch that hands its file over, the decoder of images and a process with nothing to say leave none. A folder that cannot be written changes nothing else. A thread writes the entries, so that no window waits for the disk; the end of the process waits for it at most 1 s, and more than 1,024 waiting entries are lost.
+3. A file takes at most a tenth of the total, then the process starts another. After each entry, after the first window is there and once an hour, Pleat deletes its own files that are older than the limit or over the total, also the one that it writes to.
 4. Keys `logs.days` (1 to 365, default 7) and `logs.size` (whole MB, 1 to 1000, default 25). A change applies at the next look for old files.
 5. `PLEAT_LOG_DIR` names another folder, for the smoke suite.
 
-Decided here: Pleat never reads an entry, so the format can change. The same message with the same fields is written once a minute at most, and the next one has the count of the ones left out, since a failure to paint comes with every frame.
+Decided here: Pleat never reads an entry, so the format can change. The same message with the same fields is written once a minute at most, as long as it is one of the last 256 different ones, and the next one has the count of the ones left out, since a failure to paint comes with every frame.
 
 Not in 14a: crash reports, metrics, a view of the logs; messages of the instance endpoint, which stay on standard error.
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.

@@ -39,6 +39,12 @@ use startup::Startup;
 const USAGE: &str = "pleat [--safe-mode] [--set KEY=VALUE]... [FILE]";
 
 fn main() -> ExitCode {
+    let code = run();
+    log::finish();
+    code
+}
+
+fn run() -> ExitCode {
     let process_start = Instant::now();
     let mut words = std::env::args_os().skip(1).peekable();
     // Another process of Pleat asks for one picture: no window, no plugin and

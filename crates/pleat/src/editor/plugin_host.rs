@@ -39,10 +39,10 @@ impl Editor {
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         let result = run(&mut host, id, &mut self.buffer);
-        self.put_host(host, cx);
         if let Err(error) = &result {
-            log::command_failed(id, error);
+            log::command_failed(host.plugin_of(id).unwrap_or("unknown"), error);
         }
+        self.put_host(host, cx);
         let said = result.as_ref().err().map(ToString::to_string);
         let said = said.unwrap_or_default();
         let failure = self.after_plugins(known, revision, &said, window, cx);

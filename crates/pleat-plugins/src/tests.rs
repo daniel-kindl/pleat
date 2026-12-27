@@ -624,6 +624,8 @@ fn an_unknown_command_is_rejected() {
         Err(PluginError::UnknownCommand(unknown.to_owned()))
     );
     assert_eq!(buffer.text(), "abc");
+    assert_eq!(host.plugin_of(unknown), Some("example.upper"));
+    assert_eq!(host.plugin_of("example.uppercase.run"), None);
 }
 
 mod capabilities;

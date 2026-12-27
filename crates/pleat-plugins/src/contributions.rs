@@ -87,6 +87,18 @@ impl PluginHost {
         commands
     }
 
+    /// The identifier of the plugin that `id`, of a command or another
+    /// contribution, begins with.
+    #[must_use]
+    pub fn plugin_of(&self, id: &str) -> Option<&str> {
+        let plugins = self.plugins.iter().map(|plugin| &*plugin.manifest.id);
+        let owns = |plugin: &&str| {
+            let rest = id.strip_prefix(plugin);
+            rest.is_some_and(|rest| rest.starts_with('.'))
+        };
+        plugins.filter(owns).max_by_key(|plugin| plugin.len())
+    }
+
     /// Runs a command on the open document `buffer`, after it started the
     /// plugins that have the command as a trigger. All the edits of the
     /// command together are one undo step, and the selection keeps its place

@@ -149,7 +149,7 @@ These wait for the next start, and the window names them:
 
 ## Logs
 
-What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each entry. The entries name files, plugins and kinds of errors. They have no text of a document, of the clipboard or of a setting. Pleat sends them nowhere. A change of `logs.days` or `logs.size` applies within an hour.
+What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each entry. The entries name files, plugins and kinds of errors. They have no text of a document or of the clipboard, and of the settings only the names of files, such as that of a theme. Pleat sends them nowhere. A change of `logs.days` or `logs.size` applies within an hour.
 
 ## Keys
 

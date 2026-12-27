@@ -229,7 +229,10 @@ impl Editor {
                         return if saved { SavedAs::Yes } else { SavedAs::No };
                     }
                     Ok(None) => return SavedAs::Canceled,
-                    Err(problem) => problem,
+                    Err(problem) => {
+                        log::error("cannot show the save dialog", &[]);
+                        problem
+                    }
                 };
                 editor.report(problem, cx);
                 SavedAs::No
@@ -298,6 +301,11 @@ impl Editor {
                 self.save_conflicted(cx);
             }
             Err(SaveError::Unrepresentable(error)) => {
+                // The error has a part of the text.
+                log::error(
+                    "cannot save a file in its encoding",
+                    &[("file", Field::Path(&path))],
+                );
                 self.save_failed(error.to_string(), cx);
                 self.target.refused(path, overwrite);
             }
