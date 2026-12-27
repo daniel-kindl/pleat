@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use pleat_kernel::Buffer;
 
-use super::events::{Code, grants_but, host_with, problems, started};
+use super::events::{Code, grants_but, host_with, patient, problems, started};
 use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
@@ -1106,7 +1106,7 @@ fn a_surface_that_closes_cancels_its_render() {
           (br_if $again (i32.eqz (call $is_cancelled (local.get $call)))))
         (return (i32.const -12))"
         .to_owned();
-    let mut host = started(&[code.build(UPPER)]);
+    let mut host = patient(&[code.build(UPPER)]);
     let mut buffer = abc();
     let worker = begin(&mut host, PANEL, &buffer);
     host.cancel_surface(VIEW);
