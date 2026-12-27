@@ -98,9 +98,11 @@ impl PluginHost {
         // As near as that one, so for the same files. One for each plugin.
         let mut others: Vec<_> = found
             .take_while(|(pattern, ..)| *pattern == nearest)
-            .filter(|(_, plugin, other)| *plugin != owner && other.language != used.language)
+            .filter(|(_, plugin, _)| *plugin != owner)
             .collect();
         others.dedup_by_key(|(_, plugin, _)| *plugin);
+        // What a plugin alone would give the file is the same then.
+        others.retain(|(.., other)| other.language != used.language);
         let conflicts: Vec<_> = others
             .into_iter()
             .map(|(pattern, plugin, other)| {
