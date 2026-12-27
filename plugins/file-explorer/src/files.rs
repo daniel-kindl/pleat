@@ -463,7 +463,7 @@ mod tests {
                 "!  2 names that are not UTF-8",
             ];
             assert_eq!(lines[1..3], first);
-            let left = count + 5 - (lines.len() - 1);
+            let left = count + 4 - (lines.len() - 1);
             let last = format!("!{left} more lines do not fit");
             assert_eq!(lines.last(), Some(&last));
         }
