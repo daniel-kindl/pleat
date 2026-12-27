@@ -12,6 +12,7 @@ use std::fmt;
 
 pub mod autosave;
 pub mod external;
+pub mod folder;
 pub mod recovery;
 mod save;
 

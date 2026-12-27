@@ -215,6 +215,7 @@ impl PluginHost {
             self.plugins[index].state = State::Ready(source);
             self.plugins[index].counters.stopped();
             self.service_handles.retain(|h| h.holder != index);
+            self.roots.forget(index);
             return Err(error);
         }
         self.plugins[index].restart = Restart::No;
@@ -261,16 +262,17 @@ impl PluginHost {
             plugin.state = State::Off;
             plugin.restart = Restart::No;
         }
-        self.drop_service_handles(index);
+        self.drop_handles(index);
         self.leave_views(index);
         transaction.disown(index);
     }
 
-    /// Makes the service handles of a plugin, and the ones that others have
-    /// of its services, stale.
-    fn drop_service_handles(&mut self, index: usize) {
+    /// Makes the handles of a plugin, and the ones that others have of its
+    /// services, stale.
+    fn drop_handles(&mut self, index: usize) {
         self.service_handles
             .retain(|h| h.holder != index && h.provider != index);
+        self.roots.forget(index);
     }
 
     /// Commits what `activate` or `deactivate` staged for the storages.
@@ -385,7 +387,7 @@ impl PluginHost {
             if plugin.is_waiting() {
                 plugin.state = State::Off;
                 plugin.restart = Restart::No;
-                self.drop_service_handles(index);
+                self.drop_handles(index);
             }
         }
         for index in stopping.into_iter().rev() {
@@ -422,7 +424,7 @@ impl PluginHost {
         self.plugins[index].restart = Restart::No;
         self.plugins[index].counters.stopped();
         // Also if it never started: others may have found its services.
-        self.drop_service_handles(index);
+        self.drop_handles(index);
         self.leave_views(index);
         let Some((mut transaction, result)) = ran else {
             return;

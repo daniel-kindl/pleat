@@ -64,6 +64,20 @@ pub const OPEN_WITHOUT_WAITING: i32 = libc::O_NONBLOCK | libc::O_NOCTTY;
 #[cfg(target_os = "linux")]
 pub const OPEN_FOLDER_WITHOUT_WAITING: i32 = OPEN_WITHOUT_WAITING | libc::O_DIRECTORY;
 
+/// An open flag that refuses a link in place of the last name of a path.
+#[cfg(target_os = "linux")]
+pub const OPEN_WITHOUT_LINK: i32 = libc::O_NOFOLLOW;
+
+/// Open flags for a folder that is only a place to look up names from. It need
+/// not be readable, and reading it takes another open.
+#[cfg(target_os = "linux")]
+pub const OPEN_FOLDER_AS_PLACE: i32 = libc::O_PATH | libc::O_DIRECTORY;
+
+/// Open flags for whatever the last name of a path is, also a link itself. It is
+/// not read and waits for nothing.
+#[cfg(target_os = "linux")]
+pub const OPEN_PLACE_WITHOUT_LINK: i32 = libc::O_PATH | libc::O_NOFOLLOW;
+
 /// Gives `to` the POSIX access list of `from`: a save's temporary file
 /// takes the old file's named-user and named-group entries, which its mode
 /// cannot carry. When `from` has none, `to` loses any it inherited from its

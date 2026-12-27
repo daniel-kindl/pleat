@@ -28,45 +28,17 @@ In [v1.md](v1.md), section 11.11.
 
 ## 2. The folders of the workspace
 
-A window has a workspace: the folders that the user opened in it (plan increment
-12n). A plugin with `workspace.read` can read those that the user opened himself,
-and never one that only a provider named (11.9), also not after a restart.
+`workspace_roots` and `folder_read` are in [v1.md](v1.md), section 11.12. Its rules
+for handles, paths and links hold for this request too.
 
 | Kind | Value | Input | Result | Capability |
 | --- | --- | --- | --- | --- |
-| `workspace_roots` | 0x020B | `{}` | `{"roots": [{"root": <handle>, "name": <string>, "path": <string or null>, "missing": <boolean>}, ...]}` | `workspace.read` |
-| `folder_read` | 0x020C | `{"root": <handle>, "path": <relative path>, "after": <string or null>}` | `{"entries": [{"name": <string>, "kind": <kind>, "size": <integer>}, ...], "skipped": <integer>, "more": <boolean>}` | `workspace.read` |
 | `file_read` | 0x020D | `{"root": <handle>, "path": <relative path>, "offset": <integer>, "length": <integer>}` | The bytes of the file, not JSON | `workspace.read` |
 
-- `workspace_roots` lists only the folders that the plugin can read, in the order
-  of the workspace. `path` is null if it is not valid UTF-8, and `name` then has
-  U+FFFD for each wrong part. The host event `pleat.workspace.changed`, with the
-  payload `{}`, tells each subscriber of a change.
-- A handle is for one plugin instance in one window. It is stale when the folder
-  leaves the workspace or the plugin loses its grant, also between two requests of
-  one call.
-- A relative path is at most 32,768 bytes long. It has the separator `/` on each
-  system, no empty component, no `.` or `..` and no U+0000. The empty path is the
-  folder itself. On Windows a component also has no `\` and no `:`, does not end with
-  a dot or a space, and is not the name of a device, such as `con` or `nul.txt`.
-  Anything else fails with `PLEAT_ERR_INVALID_ARGUMENT`.
-- `kind` is `"file"`, `"folder"`, `"link"` or `"other"`. `size` is 0 for all but a
-  file. Entries are in byte order of their names. JSON cannot hold a name that is
-  not valid UTF-8: such names are in no answer, and `skipped` is how many the folder
-  has. `after` is a name, and the answer begins after it in this order, also when no
-  entry has that name any more. `more` says that there are others. One answer has at
-  most 4,096 entries and fits one message.
-- **Links.** Pleat opens the folder once, when the user opens it, and each component
-  of a path from there without following a link. So a request never leaves the
-  folder, also when something is replaced meanwhile. A path with a link in it fails
-  with `PLEAT_ERR_DENIED`. A junction or another reparse point of Windows that
-  points elsewhere is a link. The folder itself can be a link that the user chose.
 - `offset` and `length` are 0 or more. `file_read` gives at most the bytes that exist
   and that fit one message, and none for a `length` of 0 or at or after the end. Only
   a regular file can be read: a pipe or a device fails with
   `PLEAT_ERR_INVALID_ARGUMENT`, without waiting for it.
-- What does not exist fails with `PLEAT_ERR_NOT_FOUND`, and what the system refuses
-  with `PLEAT_ERR_DENIED`. `error_get` has the reason of the system.
 - A file on disk can differ from its open document. A plugin that wants the text of
   the active document asks for it with `text_read`.
 - **Cancellation.** While a job runs, the user can stop it without the plugin: the

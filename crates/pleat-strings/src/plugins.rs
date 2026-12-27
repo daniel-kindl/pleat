@@ -290,6 +290,16 @@ pub mod reason {
         stored_too_deep(limit) = "a value of the storage has more than {limit} levels";
         storage_full(limit) = "the storage would have more than {limit} bytes";
         STORAGE_UNREADABLE = "Pleat cannot read the storage of this plugin, and leaves it as it is";
+        INPUT_OF_WORKSPACE_ROOTS = "the input of `workspace_roots`";
+        INPUT_OF_FOLDER_READ = "the input of `folder_read`";
+        AFTER_NO_NAME = "`after` of the input of `folder_read` is neither a name nor null";
+        STALE_ROOT = "the window does not have this folder any more";
+        PATH_HAS_LINK = "the path has a link in it";
+        WRONG_KIND_OF_ENTRY = "the path leads to another kind of entry";
+        folder_missing(path) = "the folder {path} is missing";
+        no_relative_path(path) = "{path} is no path inside a folder";
+        roots_too_long(limit) = "the folders of the window need more than {limit} bytes";
+        entry_too_long(limit) = "an entry of the folder does not fit {limit} bytes";
         INPUT_OF_EVENT_SUBSCRIBE = "the input of `event_subscribe`";
         no_event_of_pleat(name) = "no plugin can subscribe to an event {name} of Pleat";
         INPUT_OF_EVENT_PUBLISH = "the input of `event_publish`";

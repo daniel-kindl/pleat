@@ -156,6 +156,55 @@ pub struct Service {
     pub version: String,
 }
 
+/// A folder of the window that the user opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    /// Its handle, for [`Host::read_folder`].
+    pub handle: u64,
+    /// Its name, for the user.
+    pub name: String,
+    /// Where it is; none if the path is not valid Unicode.
+    pub path: Option<String>,
+    /// Whether it was not there when Pleat looked last.
+    pub missing: bool,
+}
+
+/// An entry of a folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub kind: EntryKind,
+    /// The bytes of a file, and 0 for all others.
+    pub size: u64,
+}
+
+/// What an [`Entry`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    /// A file.
+    File,
+    /// A folder.
+    Folder,
+    /// A link, also to a folder. Pleat does not follow it.
+    Link,
+    /// Something else, such as a pipe.
+    Other,
+}
+
+/// A part of the entries of a folder, in byte order of their names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The entries.
+    pub entries: Vec<Entry>,
+    /// How many entries of the whole folder no answer has: their names are not
+    /// valid Unicode.
+    pub skipped: u64,
+    /// Whether there are others after these.
+    pub more: bool,
+}
+
 /// How important a log message is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -466,6 +515,69 @@ impl Host {
         let input = format!(r#"{{"values":{{{values}}}}}"#);
         self.request(request::STORAGE_SET, input.as_bytes())
             .map(drop)
+    }
+
+    /// The folders that the user opened in the window, and not those that only
+    /// a provider of workspaces named. The event `pleat.workspace.changed`
+    /// tells a plugin that [subscribed](Self::subscribe) to it of a change. Needs
+    /// the capability `workspace.read`, as [`read_folder`](Self::read_folder)
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// The host refuses it.
+    pub fn roots(&self) -> Result<Vec<Root>, Error> {
+        let found = self.request(request::WORKSPACE_ROOTS, b"{}")?;
+        let roots = Fields::read(&found)?.objects("roots")?;
+        let roots = roots.into_iter().map(|root| {
+            let has_path = root.raw("path")? != "null";
+            Ok(Root {
+                handle: root.handle("root")?,
+                name: root.string("name")?,
+                path: has_path.then(|| root.string("path")).transpose()?,
+                missing: root.raw("missing")? == "true",
+            })
+        });
+        roots.collect()
+    }
+
+    /// Lists the folder at `path` in `root`: at most 4,096 entries, those after
+    /// the name `after`. `path` has `/` between its names on each system, and the
+    /// empty one is `root` itself. It can take long, so do it in a
+    /// [job](Self::spawn_job).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::StaleHandle`] if the window does not have the folder any more,
+    /// [`Status::NotFound`] if nothing is at `path`, and [`Status::Denied`] if
+    /// the path has a link in it or the system refuses it.
+    pub fn read_folder(
+        &self,
+        root: u64,
+        path: &str,
+        after: Option<&str>,
+    ) -> Result<Listing, Error> {
+        let (path, after) = (string(path), after.map_or("null".to_owned(), string));
+        let input = format!(r#"{{"root":"{root:016x}","path":{path},"after":{after}}}"#);
+        let found = self.request(request::FOLDER_READ, input.as_bytes())?;
+        let fields = Fields::read(&found)?;
+        let entries = fields.objects("entries")?.into_iter().map(|entry| {
+            Ok(Entry {
+                name: entry.string("name")?,
+                kind: match &*entry.string("kind")? {
+                    "file" => EntryKind::File,
+                    "folder" => EntryKind::Folder,
+                    "link" => EntryKind::Link,
+                    _ => EntryKind::Other,
+                },
+                size: entry.integer("size")?,
+            })
+        });
+        Ok(Listing {
+            entries: entries.collect::<Result<_, Error>>()?,
+            skipped: fields.integer("skipped")?,
+            more: fields.raw("more")? == "true",
+        })
     }
 
     /// Finds a service of another plugin. `version` is a requirement as Cargo

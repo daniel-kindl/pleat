@@ -289,6 +289,12 @@ impl fmt::Debug for JobCall {
     }
 }
 
+/// The call that tells `plugin` of an event of Pleat.
+fn from_pleat(plugin: usize, event: &str, payload: &str) -> (usize, String, Vec<u8>) {
+    let input = format!(r#"{{"event":"{event}","payload":{payload},"source":"pleat"}}"#);
+    (plugin, event.to_owned(), input.into_bytes())
+}
+
 /// How a job ended, for its plugin.
 enum End {
     Output(Vec<u8>),
@@ -354,9 +360,15 @@ impl Jobs {
             r#"{{"job":"{:016x}","status":{status},"output":{output}}}"#,
             job.handle
         );
-        let input = format!(r#"{{"event":"{FINISHED}","payload":{payload},"source":"pleat"}}"#);
-        let call = (plugin, FINISHED.to_owned(), input.into_bytes());
-        self.due.push_back(call);
+        self.due.push_back(from_pleat(plugin, FINISHED, &payload));
+    }
+
+    /// Tells a plugin of an event of Pleat that stands for all before it: a
+    /// plugin that has not got the last one gets only this.
+    pub fn notify(&mut self, plugin: usize, event: &str, payload: &str) {
+        self.due
+            .retain(|(owner, name, _)| *owner != plugin || name != event);
+        self.due.push_back(from_pleat(plugin, event, payload));
     }
 }
 

@@ -3993,6 +3993,7 @@ dependencies = [
  "cc",
  "minisign-verify",
  "object",
+ "pleat-files",
  "pleat-kernel",
  "pleat-native",
  "pleat-plugin-api",

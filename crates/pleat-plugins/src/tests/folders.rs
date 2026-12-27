@@ -1,0 +1,275 @@
+//! A plugin reads the folders that the user opened, and nothing else (section
+//! 11.12). `pleat-files` tests the way through a folder.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use pleat_kernel::Buffer;
+
+use super::events::{Code, ECHO, problems, started};
+use super::{MANIFEST, abc};
+use crate::call::Call;
+use crate::manifest::{CAPABILITIES, Manifest};
+use crate::manifest_section::{blob, with_section};
+use crate::roots::Roots;
+use crate::{Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Status};
+
+const ROOTS: u32 = 0x020B;
+const READ: u32 = 0x020C;
+const CHANGED: &str = "pleat.workspace.changed";
+/// The handle of each call here.
+const CALL: u64 = 5;
+
+/// A new folder, which is gone at the end.
+pub struct Place(PathBuf);
+
+impl Place {
+    pub fn new(name: &str) -> Self {
+        let name = format!("pleat-plugins-{name}-{}", std::process::id());
+        let place = Self(std::env::temp_dir().join(name));
+        let made = std::fs::create_dir_all(&place.0);
+        made.unwrap_or_else(|error| panic!("{error}"));
+        place
+    }
+
+    pub fn add(&self, name: &str, text: &str) {
+        let written = std::fs::write(self.0.join(name), text);
+        written.unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+
+    pub fn name(&self) -> String {
+        let name = self.0.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    pub fn root(&self) -> Root {
+        let folder = Folder::open(&self.0).unwrap_or_else(|error| panic!("{error}"));
+        Root {
+            path: self.0.clone(),
+            folder: Some(Arc::new(folder)),
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A window with these folders, which has no plugin of its own.
+struct Window {
+    roots: Roots,
+    handles: Handles,
+}
+
+impl Window {
+    fn new(roots: Vec<Root>) -> Self {
+        let window = Self {
+            roots: Roots::default(),
+            handles: Handles::default(),
+        };
+        assert!(window.roots.set(roots));
+        window
+    }
+
+    /// A call of the plugin `plugin`.
+    fn call(&self, plugin: usize) -> Call {
+        let old = r#""commands.register"]"#;
+        assert_eq!(MANIFEST.matches(old).count(), 1);
+        let json = MANIFEST.replace(old, r#""commands.register", "workspace.read"]"#);
+        let file = with_section(b"\0asm\x01\0\0\0".to_vec(), &blob(&json));
+        let manifest = Manifest::from_file(&file).unwrap_or_else(|error| panic!("{error}"));
+        let grants = Grants::new(CAPABILITIES).unwrap_or_else(|error| panic!("{error}"));
+        Call::new(CALL, Arc::new(manifest), Vec::new(), Vec::new(), None)
+            .continuing(plugin, crate::call::Transaction::default())
+            .with_grants(Arc::new(grants))
+            .with_handles(self.handles.clone())
+            .with_roots(self.roots.clone())
+    }
+}
+
+fn ask(call: &mut Call, kind: u32, input: &str) -> Result<String, Status> {
+    let asked = call.request(CALL, kind, Ok(input.as_bytes()));
+    asked.map_err(|refusal| refusal.status())?;
+    let result = call.result_read(CALL, 0);
+    let result = result.unwrap_or_else(|refusal| panic!("{refusal}"));
+    Ok(String::from_utf8_lossy(result).into_owned())
+}
+
+fn read(call: &mut Call, root: u64, path: &str, after: &str) -> Result<String, Status> {
+    let input = format!(r#"{{"root":"{root:016x}","path":"{path}","after":{after}}}"#);
+    ask(call, READ, &input)
+}
+
+#[test]
+fn a_plugin_lists_the_folders_and_what_is_in_them() {
+    let place = Place::new("lists");
+    place.add("b", "four");
+    place.add("a\u{e9}", "");
+    let missing = Root {
+        path: place.0.join("missing"),
+        folder: None,
+    };
+    let window = Window::new(vec![place.root(), missing]);
+    let mut call = window.call(0);
+    let path = |path: PathBuf| serde_json::json!(path.to_string_lossy());
+    let expected = format!(
+        r#"{{"roots":[{{"root":"{:016x}","name":"{}","path":{},"missing":false}},{{"root":"{:016x}","name":"missing","path":{},"missing":true}}]}}"#,
+        1,
+        place.name(),
+        path(place.0.clone()),
+        2,
+        path(place.0.join("missing")),
+    );
+    assert_eq!(ask(&mut call, ROOTS, "{}"), Ok(expected.clone()));
+    // The same handles, also in the next call.
+    assert_eq!(ask(&mut window.call(0), ROOTS, "{}"), Ok(expected));
+    let all = r#"{"entries":[{"name":"aé","kind":"file","size":0},{"name":"b","kind":"file","size":4}],"skipped":0,"more":false}"#;
+    assert_eq!(read(&mut call, 1, "", "null"), Ok(all.to_owned()));
+    let rest = r#"{"entries":[{"name":"b","kind":"file","size":4}],"skipped":0,"more":false}"#;
+    assert_eq!(read(&mut call, 1, "", "\"aé\""), Ok(rest.to_owned()));
+    for (root, path, after, status) in [
+        (2, "", "null", Status::NotFound),
+        (1, "none", "null", Status::NotFound),
+        (1, "b", "null", Status::InvalidArgument),
+        (1, "..", "null", Status::InvalidArgument),
+        (1, "/", "null", Status::InvalidArgument),
+        (1, "", "1", Status::BadJson),
+        (3, "", "null", Status::StaleHandle),
+    ] {
+        let result = read(&mut call, root, path, after);
+        assert_eq!(result, Err(status), "{root} {path:?} {after}");
+    }
+    for input in [
+        "{}",
+        r#"{"root":"1","path":"","after":null}"#,
+        r#"{"root":"0000000000000001","path":""}"#,
+        r#"{"root":"0000000000000001","path":"","after":null,"more":1}"#,
+    ] {
+        assert_eq!(ask(&mut call, READ, input), Err(Status::BadJson), "{input}");
+    }
+}
+
+#[test]
+fn a_handle_is_for_one_instance_and_for_as_long_as_the_folder_is_there() {
+    let (one, two) = (Place::new("one"), Place::new("two"));
+    let window = Window::new(vec![one.root(), two.root()]);
+    let (mut first, mut second) = (window.call(0), window.call(1));
+    assert!(ask(&mut first, ROOTS, "{}").is_ok() && ask(&mut second, ROOTS, "{}").is_ok());
+    for (root, own, other) in [(1, &mut first, &mut second), (3, &mut second, &mut first)] {
+        assert!(read(own, root, "", "null").is_ok());
+        assert_eq!(read(other, root, "", "null"), Err(Status::StaleHandle));
+    }
+    // It leaves the window in the middle of the call, and comes back.
+    let root = two.root();
+    assert!(window.roots.set(vec![root.clone()]));
+    assert!(!window.roots.set(vec![root]));
+    assert_eq!(read(&mut first, 1, "", "null"), Err(Status::StaleHandle));
+    assert!(read(&mut first, 2, "", "null").is_ok());
+    assert!(window.roots.set(vec![two.root(), one.root()]));
+    assert_eq!(read(&mut first, 1, "", "null"), Err(Status::StaleHandle));
+    window.roots.forget(0);
+    assert_eq!(read(&mut first, 2, "", "null"), Err(Status::StaleHandle));
+    assert!(read(&mut second, 4, "", "null").is_ok());
+}
+
+#[test]
+fn an_answer_fits_a_message() {
+    let place = Place::new("parts");
+    for index in 0..40 {
+        place.add(&format!("{index:02}"), "");
+    }
+    let window = Window::new(vec![place.root()]);
+    let mut call = window.call(0).with_message_limit(400);
+    assert!(ask(&mut call, ROOTS, "{}").is_ok());
+    let (mut names, mut after) = (Vec::new(), "null".to_owned());
+    loop {
+        let part = read(&mut call, 1, "", &after).unwrap_or_else(|status| panic!("{status:?}"));
+        assert!(part.len() <= 400, "{part}");
+        let part: serde_json::Value = serde_json::from_str(&part).unwrap_or_default();
+        let entries = part["entries"].as_array().cloned().unwrap_or_default();
+        names.extend(entries.iter().map(|entry| entry["name"].to_string()));
+        after = names.last().cloned().unwrap_or_default();
+        if part["more"] != true {
+            break;
+        }
+    }
+    let all: Vec<_> = (0..40).map(|index| format!("\"{index:02}\"")).collect();
+    assert_eq!(names, all);
+    let mut call = window.call(0).with_message_limit(80);
+    assert_eq!(
+        read(&mut call, 1, "", "null"),
+        Err(Status::LimitExceeded),
+        "no entry fits"
+    );
+}
+
+#[test]
+fn a_look_at_a_folder_costs_fuel_and_can_be_cancelled() {
+    let place = Place::new("fuel");
+    for index in 0..10 {
+        place.add(&index.to_string(), "");
+    }
+    let window = Window::new(vec![place.root()]);
+    let mut call = window.call(0);
+    assert!(ask(&mut call, ROOTS, "{}").is_ok());
+    call.set_fuel(300);
+    assert_eq!(
+        read(&mut call, 1, "", "null"),
+        Err(Status::LimitExceeded),
+        "each entry costs"
+    );
+    assert!(call.is_out_of_fuel());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut call = window.call(0).beside(Arc::clone(&cancelled));
+    assert!(read(&mut call, 1, "", "null").is_ok());
+    cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(read(&mut call, 1, "", "null"), Err(Status::Cancelled));
+}
+
+fn receiver() -> Vec<u8> {
+    let mut code = Code::default();
+    code.activate = code.subscribe(CHANGED);
+    code.event = ECHO.to_owned();
+    code.build("example.upper")
+}
+
+/// How often the plugin heard of other folders.
+fn heard(host: &PluginHost) -> usize {
+    let input = format!(r#"{{"event":"{CHANGED}","payload":{{}},"source":"pleat"}}"#);
+    let echo = PluginError::Failed {
+        status: 1,
+        message: input,
+    };
+    let expected = Problem::Event(CHANGED.to_owned(), echo);
+    let problems = problems(host);
+    assert!(problems.iter().all(|(_, problem)| **problem == expected));
+    problems.len()
+}
+
+#[test]
+fn a_plugin_hears_of_other_folders() {
+    let place = Place::new("event");
+    let mut host = started(&[receiver()]);
+    let root = place.root();
+    for (roots, times) in [
+        (vec![root.clone()], 1),
+        (vec![root], 1),
+        // The same path, opened again.
+        (vec![place.root()], 2),
+        (Vec::new(), 3),
+        (Vec::new(), 3),
+    ] {
+        host.set_roots(roots, &mut Buffer::new());
+        assert_eq!(heard(&host), times);
+    }
+    // Another event of Pleat has no subscription.
+    let mut code = Code::default();
+    code.command = code.subscribe("pleat.workspace.other");
+    let mut host = started(&[code.build("example.upper")]);
+    let failed = host.run_command(super::RUN, &mut abc());
+    let status = failed.err().and_then(|error| error.status());
+    assert_eq!(status, Some(Status::NotFound.code()));
+}

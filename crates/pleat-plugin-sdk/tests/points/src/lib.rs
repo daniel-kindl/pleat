@@ -203,6 +203,17 @@ impl Plugin for Points {
                     stored.keys()
                 ))
             }
+            // Answers with what the folders have.
+            "folders" => {
+                let mut found = Vec::new();
+                for root in host.roots()? {
+                    let listing = host.read_folder(root.handle, "", Some("a"))?;
+                    found.push(format!("{} {} {listing:?}", root.name, root.missing));
+                    let link = host.read_folder(root.handle, "link/more", None);
+                    found.push(format!("{:?}", link.map_err(|error| Some(error.status()))));
+                }
+                Ok(format!(r#"{{"found":{}}}"#, json_of_texts(&found)))
+            }
             method => Ok(format!(
                 r#"{{"service":"{}","method":"{method}","params":{},"caller":"{}"}}"#,
                 call.service, call.params, call.caller

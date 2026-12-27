@@ -90,6 +90,13 @@ impl<'a> Fields<'a> {
         texts(self.raw(key)?).ok_or_else(|| broken(&format!("has no strings as {key:?}")))
     }
 
+    /// The objects in the array that `key` has.
+    pub fn objects(&self, key: &str) -> Result<Vec<Self>, Error> {
+        let items = array(self.raw(key)?);
+        let objects = items.and_then(|items| items.into_iter().map(Self::parse).collect());
+        objects.ok_or_else(|| broken(&format!("has no objects as {key:?}")))
+    }
+
     /// The integer that `key` has.
     pub fn integer(&self, key: &str) -> Result<u64, Error> {
         let integer = self.raw(key)?.parse();
@@ -273,6 +280,18 @@ mod tests {
             let status = read(wrong).err().map(|error| error.status());
             assert_eq!(status, Some(Status::Internal), "{wrong}");
         }
+    }
+
+    #[test]
+    fn an_array_of_objects_is_read() -> Result<(), Error> {
+        let fields = Fields::read(br#"{"a":[{"n":1}, {"n":2}],"none":[],"b":[1],"c":{}}"#)?;
+        let numbers = fields.objects("a")?.into_iter().map(|o| o.integer("n"));
+        assert_eq!(numbers.collect::<Result<Vec<_>, _>>()?, [1, 2]);
+        assert_eq!(fields.objects("none")?.len(), 0);
+        for wrong in ["b", "c", "d"] {
+            assert!(fields.objects(wrong).is_err(), "{wrong}");
+        }
+        Ok(())
     }
 
     #[test]

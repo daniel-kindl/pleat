@@ -8,6 +8,7 @@ use pleat_kernel::{Buffer, Selection};
 
 use super::{WASM_TARGET, cargo_plugin, library_path, written};
 use crate::tests::events::{self, Code, grants, problems};
+use crate::tests::folders::Place;
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
@@ -67,6 +68,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         provides_a_service(file.clone(), kind);
         reads_its_settings(file.clone(), kind);
         keeps_values(&file, kind);
+        reads_a_folder(file.clone(), kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file.clone(), kind);
         runs_a_job(&mut host(file.clone(), &[]), kind);
@@ -415,6 +417,30 @@ fn keeps_values(file: &PluginFile, kind: &str) {
     let kept: Vec<_> = kept.iter().map(|(id, v)| (&**id, v.to_string())).collect();
     let expected = "{\"list\":[\"a \\\"b\\\"\",\"\u{e9}\"],\"n\":1.50,\"other\":[]}";
     assert_eq!(kept, [(POINTS, expected.to_owned())], "{kind}");
+}
+
+fn reads_a_folder(file: PluginFile, kind: &str) {
+    let place = Place::new(&format!("points-{kind}"));
+    place.add("a", "");
+    place.add("b \"\u{e9}\"", "four");
+    let mut caller = Code::default();
+    caller.command = caller.find(SERVICE, "^1.1") + &caller.call("folders", "{}") + SAY;
+    let mut host = host(file, &[caller.build(UPPER)]);
+    host.set_roots(vec![place.root()], &mut abc());
+    let result = host.run_command(RUN, &mut abc());
+    let Err(PluginError::Failed { message, .. }) = result else {
+        panic!("{kind}: {result:?}");
+    };
+    let entry = r#"Entry { name: "b \"é\"", kind: File, size: 4 }"#;
+    let found = [
+        format!(
+            "{} false Listing {{ entries: [{entry}], skipped: 0, more: false }}",
+            place.name()
+        ),
+        "Err(Some(NotFound))".to_owned(),
+    ];
+    let expected = serde_json::json!({ "found": found }).to_string();
+    assert_eq!(message, expected, "{kind}");
 }
 
 /// A provider in WAT, which answers with what it received and reports the

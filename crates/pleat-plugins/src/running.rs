@@ -53,7 +53,8 @@ impl PluginHost {
             .with_handles(self.handles.clone())
             .with_jobs(self.jobs.queued_of(index))
             .with_values(Arc::clone(&plugin.values))
-            .with_storages(self.storages.clone());
+            .with_storages(self.storages.clone())
+            .with_roots(self.roots.clone());
         match plugin.active() {
             Some(active) => call.with_own(active, &self.views),
             None => call,

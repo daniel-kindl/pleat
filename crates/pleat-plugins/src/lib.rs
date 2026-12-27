@@ -56,6 +56,7 @@ mod manifest;
 mod metrics;
 mod native;
 mod quarantine;
+mod roots;
 mod running;
 mod runtime;
 mod section;
@@ -79,6 +80,7 @@ use call::Event;
 use graph::Graph;
 use jobs::Jobs;
 use metrics::Counters;
+use roots::Roots;
 use running::MAX_EVENT_CALLS;
 use runtime::{Code, Program, Runtime};
 use section::Target;
@@ -99,8 +101,10 @@ pub use manifest::{
     is_identifier,
 };
 pub use metrics::Metrics;
+pub use pleat_files::folder::Folder;
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;
+pub use roots::Root;
 pub use storage::{Storages, Stored, StoredValues};
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};
@@ -343,6 +347,7 @@ pub struct PluginHost {
     handles: Handles,
     jobs: Jobs,
     storages: Storages,
+    roots: Roots,
 }
 
 impl fmt::Debug for PluginHost {
@@ -498,6 +503,7 @@ impl PluginHost {
             handles: Handles::default(),
             jobs: Jobs::default(),
             storages: Storages::default(),
+            roots: Roots::default(),
         }
     }
 

@@ -64,6 +64,9 @@
 //! A WASM plugin forgets what it has when Pleat closes or stops it. It keeps
 //! values with [`Host::store`].
 //!
+//! It reads the folders that the user opened with [`Host::roots`] and
+//! [`Host::read_folder`].
+//!
 //! Not planned for the first release: rendered editing inside the text.
 //!
 //! # Panics
@@ -83,7 +86,8 @@ mod message;
 mod tree;
 
 pub use host::{
-    Appearance, FileType, Host, Level, Mark, Renderer, Resumed, Service, Setting, Text, Theme, View,
+    Appearance, Entry, EntryKind, FileType, Host, Level, Listing, Mark, Renderer, Resumed, Root,
+    Service, Setting, Text, Theme, View,
 };
 pub use json::{strings as json_of_texts, texts as texts_of_json};
 pub use message::{
