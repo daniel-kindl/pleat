@@ -157,16 +157,17 @@ installation=$work/second/moved
 printf '\n[ui]\ntheme = "pleat-light"\n' >>"$installation/pleat.toml"
 keep=yes start archive-moved
 
-# Runs steps on the file one.rs of a new folder, types there and saves. Usage:
-# edits <case> <steps>
+# Runs steps on the file one.rs of a new folder, types there and saves. With
+# twice=yes, a second window opens before the end. Usage: edits <case> <steps>
 edits() {
-  local documents=$work/edits
+  local documents=$work/edits end=$'close-window\nexpect-closed'
+  [[ ${twice:-} != yes ]] || end=$'key ctrl-shift-n\nwait-for-windows 2\nwait-for-other-frame\nquit'
   rm -rf "$documents"
   mkdir "$documents"
   printf 'pub fn one() {}\n' >"$documents/one.rs"
   printf '# Two\n\nwords\n' >"$documents/two.md"
-  printf '%s\n' "$2" 'open one.rs' 'type x ' 'key ctrl-s' 'expect-status Saved' 'close-window' \
-    'expect-closed' >"$work/steps/$1.script"
+  printf '%s\n' "$2" 'open one.rs' 'type x ' 'key ctrl-s' 'expect-status Saved' "$end" \
+    >"$work/steps/$1.script"
   start "$1" "$documents/one.rs"
   if [[ $(<"$documents/one.rs") != 'x pub fn one() {}' ]]; then
     echo "smoke-archive: FAIL ($1): the edit was not saved" >&2
@@ -218,7 +219,8 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
   edits "$plugin-disabled" "$without"
   cp "$work/pleat.toml" "$installation/pleat.toml"
   mv "$installation/plugins/$plugin.wasm" "$work/"
-  edits "$plugin-deleted" "$without"
+  # Each window looks for the plugins, and the log says it once.
+  twice=yes edits "$plugin-deleted" "$without"
   if [[ $(said_to_be_gone "$plugin") != 1 ]]; then
     echo "smoke-archive: FAIL: the log does not say once that $plugin has no file" >&2
     cat "$installation"/logs/*.jsonl >&2
