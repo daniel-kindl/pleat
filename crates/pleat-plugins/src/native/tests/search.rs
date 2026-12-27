@@ -452,28 +452,31 @@ fn a_press_opens_what_was_shown_when_a_drawing_is_dropped() {
 fn the_first_job_that_stops_leaves_whole_results() {
     let text = "a needle in the hay\n".to_owned() + &hay(1, 15_000_000);
     let mut window = Window::new(&[], &text);
-    window.act(Did::Submit(QUERY), "needle");
-    // It only makes the engines.
-    window.next_job();
-    let call = window.host.start_job(&window.buffer);
-    let call = call.unwrap_or_else(|| panic!("no job"));
-    let has_begun = call.has_begun();
-    let worker = std::thread::spawn(|| call.run());
-    while !has_begun() {
-        std::thread::yield_now();
+    let mut has_found = false;
+    // When the job finds it depends on the computer.
+    for time in [5, 10, 20, 40, 80, 160, 320, 640] {
+        window.act(Did::Submit(QUERY), "needle");
+        // It only makes the engines.
+        window.next_job();
+        let call = window.host.start_job(&window.buffer);
+        let call = call.unwrap_or_else(|| panic!("no job"));
+        let worker = std::thread::spawn(|| call.run());
+        std::thread::sleep(Duration::from_millis(time));
+        window.host.stop_jobs(PANEL, &mut window.buffer);
+        assert!(worker.join().is_ok());
+        window.settle();
+        assert_eq!(window.host.job_state(PANEL), JobState::None);
+        assert_eq!(window.host.stores_created(), 1);
+        let lines = window.lines();
+        if lines[3..] == ["Stopped: 0 results"] {
+            continue;
+        }
+        let expected = ["Stopped: 1 result", "1:3 a needle in the hay"];
+        assert_eq!(lines[3..], expected, "{time}");
+        has_found = true;
+        break;
     }
-    std::thread::sleep(Duration::from_millis(20));
-    window.host.stop_jobs(PANEL, &mut window.buffer);
-    assert!(worker.join().is_ok());
-    window.settle();
-    assert_eq!(window.host.job_state(PANEL), JobState::None);
-    assert_eq!(window.host.stores_created(), 1);
-    let lines = window.lines();
-    assert_eq!(
-        lines[3..],
-        ["Stopped: 1 result", "1:3 a needle in the hay"],
-        "{lines:?}"
-    );
+    assert!(has_found);
 }
 
 /// The names of a large folder: a job reads a part of them, and asks often whether it

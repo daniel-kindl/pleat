@@ -55,7 +55,7 @@ impl<'a> Fields<'a> {
             let (key, after) = split_value(rest)?;
             let value = after.trim_start().strip_prefix(':')?.trim_start();
             let (value, after) = split_value(value)?;
-            fields.push((unquoted_key(key)?, value));
+            fields.push((plain(key)?, value));
             let after = after.trim_start();
             if after.starts_with('}') {
                 return Some(Self(fields));
@@ -95,6 +95,11 @@ impl<'a> Fields<'a> {
     /// The string that `key` has.
     pub fn string(&self, key: &str) -> Result<String, Error> {
         unquoted(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
+    }
+
+    /// The same for a short one of a few that the ABI names.
+    pub fn name(&self, key: &str) -> Result<Cow<'a, str>, Error> {
+        plain(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
     }
 
     /// The strings in the array that `key` has.
@@ -220,8 +225,8 @@ fn nested_end(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-/// The text of a key, which most often stands there as it is.
-fn unquoted_key(json: &str) -> Option<Cow<'_, str>> {
+/// The text of a short JSON string, which most often stands there as it is.
+fn plain(json: &str) -> Option<Cow<'_, str>> {
     let text = json.strip_prefix('"')?.strip_suffix('"')?;
     if text.as_bytes().contains(&b'\\') {
         return unquoted(json).map(Cow::Owned);
@@ -286,6 +291,8 @@ mod tests {
             "n":12,"\u0068":"00000001000000ff","none":null,"e":{} } "#;
         let fields = Fields::read(json)?;
         assert_eq!(fields.string("event")?, "a.b");
+        assert_eq!(fields.name("event")?, "a.b");
+        assert_eq!(Fields::read(br#"{"k":"f\u0069le"}"#)?.name("k")?, "file");
         assert_eq!(fields.raw("payload")?, r#"{"a":"}\"","b":[{},1.50]}"#);
         assert_eq!(fields.integer("n")?, 12);
         assert_eq!(fields.handle("h")?, 0x0000_0001_0000_00ff);

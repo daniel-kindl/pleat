@@ -171,7 +171,7 @@ impl Finder {
                     column: hit.column.into(),
                     length: hit.length.into(),
                 };
-                host.open_document(*root, path, Some(place))
+                host.open_document(root, &path, Some(place))
             }
             Source::Document => match action.document {
                 Some((document, revision)) if search.document == action.document => {
@@ -196,7 +196,7 @@ impl Finder {
             let before = hit.column.min(BEFORE);
             let start = u64::from(hit.offset - before);
             let bytes = match source {
-                Source::File { root, path } => host.read_file(*root, path, start, SHOWN),
+                Source::File { root, path } => host.read_file(root, &path, start, SHOWN),
                 Source::Document => read_document(host, search.document, start),
             };
             let bytes = match bytes {

@@ -144,14 +144,15 @@ fn add_results(
         let Some((source, hit)) = search.results.get(first + index) else {
             return;
         };
-        if last != Some(source) {
-            last = Some(source);
-            if let Source::File { root, path } = source {
+        if last.as_ref() != Some(&source) {
+            if let Source::File { root, path } = &source {
                 nodes.push(Node::text(cut(&search.path(*root, path))).style(ACCENT));
             }
+            last = Some(source);
         }
         let place = Node::text(format!("{}:{}", hit.line, hit.shown)).style(MUTED);
-        let text = texts.get(index).cloned().unwrap_or_default();
+        // The user can stop the job that reads the lines.
+        let text = texts.get(index).map_or("\u{2026}", String::as_str);
         let row = Node::row(vec![place, Node::text(text).style(TEXT)]);
         nodes.push(Node::button(action, vec![row]));
     }

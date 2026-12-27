@@ -620,10 +620,10 @@ impl Host {
             let entry = entry?;
             entries.push(Entry {
                 name: entry.string("name")?,
-                kind: match entry.raw("kind")? {
-                    r#""file""# => EntryKind::File,
-                    r#""folder""# => EntryKind::Folder,
-                    r#""link""# => EntryKind::Link,
+                kind: match &*entry.name("kind")? {
+                    "file" => EntryKind::File,
+                    "folder" => EntryKind::Folder,
+                    "link" => EntryKind::Link,
                     _ => EntryKind::Other,
                 },
                 size: entry.integer("size")?,
