@@ -5,8 +5,8 @@
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
     HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render,
-    Renderer, Replacement, ServiceCall, Status, TextStyle, Theme, Transform, View, Workspace, WorkspaceAction,
-    WorkspaceAnswer, WorkspaceCall, plugin,
+    Renderer, Replacement, ServiceCall, Status, TextStyle, Theme, Transform, View, Workspace,
+    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
 #[cfg(target_family = "wasm")]
