@@ -3,12 +3,15 @@
 use std::fmt;
 
 use pleat_plugin_api::Refusal;
+use pleat_strings::plugins as strings;
 
 use crate::running::MAX_EVENT_CALLS;
 use crate::{DependencyProblem, Digest, Distrust, FilePattern, Limit, ViewMode};
 
-/// What the user reads about a plugin in quarantine.
-const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes";
+/// The identifier or the name in quotes: the plugin gives it.
+fn quoted(name: &str) -> String {
+    format!("{name:?}")
+}
 
 /// Why a plugin could not load or run. Its call changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,61 +137,34 @@ impl PluginError {
 
 impl fmt::Display for PluginError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Refused(refusal) => write!(formatter, "the plugin was refused: {refusal}"),
-            Self::Load(reason) => write!(formatter, "the plugin did not load: {reason}"),
-            Self::MissingExport(name) => write!(
-                formatter,
-                "the plugin does not export `{name}` with the type of plugin ABI 1"
-            ),
-            Self::Trap(reason) => write!(formatter, "the plugin trapped: {reason}"),
-            Self::Limit(limit) => {
-                write!(formatter, "the plugin used more than its limit of {limit}")
-            }
+        let text = match self {
+            Self::Refused(refusal) => strings::refused(refusal),
+            Self::Load(reason) => strings::not_loaded(reason),
+            Self::MissingExport(name) => strings::missing_export(name),
+            Self::Trap(reason) => strings::trapped(reason),
+            Self::Limit(limit) => strings::over_limit(limit),
             Self::Failed { status, message } if message.is_empty() => {
-                write!(formatter, "the plugin returned error {status}")
+                strings::returned_error(status)
             }
-            Self::Failed { status, message } => {
-                write!(formatter, "the plugin returned error {status}: {message}")
+            Self::Failed { status, message } => strings::returned_error_with(status, message),
+            Self::Dependency { id, reason } => strings::required_did_not_start(id, reason),
+            Self::UnknownCommand(id) => strings::no_command(&quoted(id)),
+            Self::UnknownTransform(id) => strings::no_transform(&quoted(id)),
+            Self::UnknownHighlighter { id, language } => {
+                strings::no_highlighter(&quoted(id), &quoted(language))
             }
-            Self::Dependency { id, reason } => {
-                write!(formatter, "it requires {id}, which did not start: {reason}")
-            }
-            Self::UnknownCommand(id) => {
-                write!(formatter, "no plugin has registered the command {id:?}")
-            }
-            Self::UnknownTransform(id) => {
-                write!(formatter, "no plugin has registered the transform {id:?}")
-            }
-            Self::UnknownHighlighter { id, language } => write!(
-                formatter,
-                "no plugin has registered the highlighter {id:?} for {language:?}"
-            ),
-            Self::NoRenderer { language, mode } => {
-                write!(formatter, "no plugin shows {language:?} as {mode}")
-            }
-            Self::ViewClosed => formatter.write_str("the view is closed"),
-            Self::UnknownSurface(id) => {
-                write!(formatter, "no plugin has registered the surface {id:?}")
-            }
-            Self::UnknownWorkspaceProvider(id) => write!(
-                formatter,
-                "no plugin has registered the workspace provider {id:?}"
-            ),
-            Self::Input(refusal) => {
-                write!(formatter, "the plugin cannot get the workspace: {refusal}")
-            }
-            Self::SelectionTooLong(limit) => write!(
-                formatter,
-                "the selection does not fit in the plugin's message limit of {limit} bytes"
-            ),
-            Self::Quarantined => formatter.write_str(QUARANTINED),
-            Self::Busy => formatter.write_str("a background job of the plugin runs"),
-            Self::Output(refusal) => write!(formatter, "the plugin's output is wrong: {refusal}"),
-            Self::Commit(refusal) => {
-                write!(formatter, "the plugin's edits could not be made: {refusal}")
-            }
-        }
+            Self::NoRenderer { language, mode } => strings::no_renderer(&quoted(language), mode),
+            Self::ViewClosed => strings::VIEW_CLOSED.to_owned(),
+            Self::UnknownSurface(id) => strings::no_surface(&quoted(id)),
+            Self::UnknownWorkspaceProvider(id) => strings::no_workspace_provider(&quoted(id)),
+            Self::Input(refusal) => strings::no_workspace(refusal),
+            Self::SelectionTooLong(limit) => strings::selection_too_long(limit),
+            Self::Quarantined => strings::QUARANTINED.to_owned(),
+            Self::Busy => strings::BUSY.to_owned(),
+            Self::Output(refusal) => strings::wrong_output(refusal),
+            Self::Commit(refusal) => strings::edits_not_made(refusal),
+        };
+        formatter.write_str(&text)
     }
 }
 
@@ -336,85 +312,41 @@ impl Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Refused(refusal) => PluginError::Refused(refusal.clone()).fmt(formatter),
-            Self::Untrusted(reason) => {
-                write!(formatter, "the plugin does not load: {reason}")
-            }
-            Self::NotConfigured(digest) => write!(
-                formatter,
-                "the plugin does not run: pleat.toml has no table for it. \
-                 The SHA-256 of its file is {digest}"
-            ),
-            Self::Quarantined => formatter.write_str(QUARANTINED),
-            Self::Dependency(problem) => problem.fmt(formatter),
-            Self::Start(error) => write!(formatter, "the plugin did not start: {error}"),
-            Self::Restart(error) => {
-                write!(
-                    formatter,
-                    "the plugin stopped and did not start again: {error}"
-                )
-            }
-            Self::Stop(error) => write!(formatter, "the plugin failed as it stopped: {error}"),
-            Self::Event(name, error) => {
-                write!(
-                    formatter,
-                    "the plugin failed on the event {name:?}: {error}"
-                )
-            }
-            Self::Service(name, error) => {
-                write!(
-                    formatter,
-                    "the plugin failed as the service {name:?}: {error}"
-                )
-            }
-            Self::Job(name, error) => {
-                write!(formatter, "the job {name:?} of the plugin failed: {error}")
-            }
-            Self::Highlight(id, error) => {
-                write!(formatter, "the highlighter {id:?} failed: {error}")
-            }
-            Self::Surface(id, error) => write!(formatter, "the panel {id:?} failed: {error}"),
-            Self::Render(id, error) => write!(formatter, "the renderer {id:?} failed: {error}"),
-            Self::JobLost(name) => write!(
-                formatter,
-                "Pleat lost the job {name:?}: it did not end when it was cancelled, or \
-                 no thread ran it to its end"
-            ),
-            Self::EventTooLong(name) => write!(
-                formatter,
-                "the plugin did not get the event {name:?}, which is longer than its messages may be"
-            ),
-            Self::TooManyEvents(name) => write!(
-                formatter,
-                "Pleat dropped the event {name:?} and the ones after it: more than \
-                 {MAX_EVENT_CALLS} event calls followed from one action"
-            ),
-            Self::FileType { id, pattern, used } => write!(
-                formatter,
-                "Pleat does not use its file type {id:?} for {:?}: {used:?} of another \
-                 plugin is for the same files",
-                pattern.to_string()
+        let text = match self {
+            Self::Refused(refusal) => strings::refused(refusal),
+            Self::Untrusted(reason) => strings::does_not_load(reason),
+            Self::NotConfigured(digest) => strings::not_configured(digest),
+            Self::Quarantined => strings::QUARANTINED.to_owned(),
+            Self::Dependency(problem) => problem.to_string(),
+            Self::Start(error) => strings::did_not_start(error),
+            Self::Restart(error) => strings::did_not_start_again(error),
+            Self::Stop(error) => strings::failed_to_stop(error),
+            Self::Event(name, error) => strings::failed_on_event(&quoted(name), error),
+            Self::Service(name, error) => strings::failed_as_service(&quoted(name), error),
+            Self::Job(name, error) => strings::job_failed(&quoted(name), error),
+            Self::Highlight(id, error) => strings::highlighter_failed(&quoted(id), error),
+            Self::Surface(id, error) => strings::panel_failed(&quoted(id), error),
+            Self::Render(id, error) => strings::renderer_failed(&quoted(id), error),
+            Self::JobLost(name) => strings::job_lost(&quoted(name)),
+            Self::EventTooLong(name) => strings::event_too_long(&quoted(name)),
+            Self::TooManyEvents(name) => strings::too_many_events(&quoted(name), &MAX_EVENT_CALLS),
+            Self::FileType { id, pattern, used } => strings::file_type_not_used(
+                &quoted(id),
+                &quoted(&pattern.to_string()),
+                &quoted(used),
             ),
             Self::Renderer {
                 id,
                 language,
                 mode,
                 used,
-            } => write!(
-                formatter,
-                "Pleat does not use its renderer {id:?} for {language:?} as {mode}: {used:?} \
-                 of another plugin is for the same documents"
-            ),
+            } => strings::renderer_not_used(&quoted(id), &quoted(language), mode, &quoted(used)),
             Self::Deprecated {
                 request,
                 instead,
                 since: (major, minor),
-            } => write!(
-                formatter,
-                "the plugin uses `{request}`, which is deprecated since plugin API \
-                 {major}.{minor}: use `{instead}`"
-            ),
-        }
+            } => strings::deprecated(request, major, minor, instead),
+        };
+        formatter.write_str(&text)
     }
 }

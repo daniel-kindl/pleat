@@ -22,10 +22,12 @@ const CRATES: &[&str] = &[
     "pleat-images",
     "pleat-instance",
     "pleat-native",
+    "pleat-plugins",
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages
-/// of the log.
+/// of the log. Of the plugin host, the modules that check what a plugin sends:
+/// the plugin gets their reasons through its API, for its author.
 const LEFT_OUT: &[&str] = &[
     "pleat/src/bench.rs",
     "pleat/src/editor/probe.rs",
@@ -33,10 +35,28 @@ const LEFT_OUT: &[&str] = &[
     "pleat/src/smoke.rs",
     "pleat/src/smoke/",
     "pleat/src/synthetic.rs",
+    "pleat-plugins/src/call.rs",
+    "pleat-plugins/src/call/",
+    "pleat-plugins/src/grants.rs",
+    "pleat-plugins/src/jobs.rs",
+    "pleat-plugins/src/json.rs",
+    "pleat-plugins/src/manifest.rs",
+    "pleat-plugins/src/native.rs",
+    "pleat-plugins/src/running.rs",
+    "pleat-plugins/src/section.rs",
+    "pleat-plugins/src/section/",
+    "pleat-plugins/src/services.rs",
+    "pleat-plugins/src/surfaces.rs",
+    "pleat-plugins/src/views.rs",
+    "pleat-plugins/src/wasm.rs",
+    "pleat-plugins/src/workspaces.rs",
 ];
 
+/// Functions whose texts only the log has.
+const LOGGED: &[&str] = &["kind"];
+
 /// What is the same in each language: encodings and fonts, a part of a file of
-/// Pleat and of one of Linux.
+/// Pleat and of one of Linux, and the names of types.
 const NAMES: &[&str] = &[
     "UTF-8",
     "UTF-16LE",
@@ -60,6 +80,8 @@ const NAMES: &[&str] = &[
     "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
     "VmRSS:",
     " kB",
+    "PluginHost",
+    "Quarantine",
 ];
 
 /// Fields of a struct that only a test reads: what the reference says about a
@@ -110,7 +132,7 @@ fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
     for (at, token) in tokens.iter().enumerate() {
         let before = &tokens[..at];
         match token {
-            TokenTree::Group(group) if !is_for_developers(before, group) => {
+            TokenTree::Group(group) if !is_for_developers(before, group) && !is_logged(before) => {
                 look(group.stream(), is_in_child(before, is_child), found);
             }
             TokenTree::Literal(literal) if !is_for_a_test(before) => {
@@ -207,6 +229,19 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
         }
         before => is_method(before, "key_context"),
     }
+}
+
+/// Whether the group after `before` is the body of one of [`LOGGED`].
+fn is_logged(before: &[TokenTree]) -> bool {
+    let is_end = |token: &TokenTree| match token {
+        TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
+        token => is_punct(token, ';'),
+    };
+    let start = before.iter().rposition(is_end).map_or(0, |end| end + 1);
+    before[start..].windows(2).any(|words| {
+        matches!(words, [TokenTree::Ident(word), TokenTree::Ident(name)]
+            if word == "fn" && LOGGED.iter().any(|logged| name == logged))
+    })
 }
 
 /// Whether the literal after `before` is the value of one of [`FIELDS`].
@@ -456,6 +491,7 @@ mod tests {
                 "untitled",
             ),
             (r#"fn a() { b("OK") }"#, "OK"),
+            (r#"fn kind() {} fn a() { b("Close") }"#, "Close"),
             (
                 r#"const A: &str = "no command matches";"#,
                 "no command matches",
@@ -495,6 +531,7 @@ mod tests {
             r#"const A: &[u8] = b"It is open";"#,
             r#"fn a() { div().key_context("Editor") }"#,
             r#"fn a() { div().child(div().id("panel")) }"#,
+            r#"const fn kind(&self) -> &'static str { match self { A => "not loaded" } }"#,
             r#"const A: Key = Key { values: "a list", meaning: "It is on." };"#,
             r#"const A: B = KeyBinding::new("tab", Right, Some("Dialog"));"#,
         ] {

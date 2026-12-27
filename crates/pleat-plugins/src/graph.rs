@@ -4,6 +4,7 @@
 use std::fmt;
 
 use crate::manifest::Manifest;
+use pleat_strings::plugins as strings;
 
 /// Why a dependency cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,17 +32,17 @@ pub enum Unavailable {
 
 impl fmt::Display for Unavailable {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing => formatter.write_str("is not installed"),
-            Self::Duplicate => formatter.write_str("is installed more than once"),
-            Self::Disabled => formatter.write_str("is disabled"),
-            Self::Untrusted => formatter.write_str("is not trusted"),
-            Self::Quarantined => formatter.write_str("is disabled because it failed repeatedly"),
+        formatter.write_str(match self {
+            Self::Missing => strings::NOT_INSTALLED,
+            Self::Duplicate => strings::INSTALLED_TWICE,
+            Self::Disabled => strings::DISABLED,
+            Self::Untrusted => strings::NOT_TRUSTED,
+            Self::Quarantined => strings::FAILED_REPEATEDLY,
             Self::Version { needed, found } => {
-                write!(formatter, "has version {found}, but {needed} is needed")
+                return formatter.write_str(&strings::other_version(found, needed));
             }
-            Self::Blocked => formatter.write_str("cannot start itself"),
-        }
+            Self::Blocked => strings::CANNOT_START,
+        })
     }
 }
 
@@ -74,27 +75,13 @@ pub enum DependencyProblem {
 
 impl fmt::Display for DependencyProblem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Duplicate => {
-                formatter.write_str("the plugin does not load: another one has the same identifier")
-            }
-            Self::Required { id, reason } => write!(
-                formatter,
-                "the plugin does not load: it requires {id}, which {reason}"
-            ),
-            Self::Cycle(ids) => write!(
-                formatter,
-                "the plugin does not load: these plugins require each other: {}",
-                ids.join(", ")
-            ),
-            Self::Optional { id, reason } => {
-                write!(formatter, "the plugin runs without {id}, which {reason}")
-            }
-            Self::OptionalCycle(id) => write!(
-                formatter,
-                "the optional dependency on {id} is part of a circle and does not count"
-            ),
-        }
+        formatter.write_str(&match self {
+            Self::Duplicate => strings::SAME_IDENTIFIER.to_owned(),
+            Self::Required { id, reason } => strings::lacks_required(id, reason),
+            Self::Cycle(ids) => strings::circle(&ids.join(", ")),
+            Self::Optional { id, reason } => strings::runs_without(id, reason),
+            Self::OptionalCycle(id) => strings::optional_circle(id),
+        })
     }
 }
 
