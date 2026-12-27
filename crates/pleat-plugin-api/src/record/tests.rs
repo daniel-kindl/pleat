@@ -132,6 +132,16 @@ fn the_golden_records_read_back() {
     };
     assert_eq!(tree.write(), golden!("render-buttons"));
     assert_eq!(RenderTree::read(&golden!("render-buttons")), Ok(tree));
+}
+
+#[test]
+fn the_golden_input_lines_read_back() {
+    let node = |kind, parent, style, text| RenderNode {
+        kind,
+        parent,
+        style,
+        text,
+    };
     let tree = RenderTree {
         surface: 0x0000_0001_0000_0005,
         document: 0,
@@ -502,17 +512,43 @@ fn tree(document: u64, nodes: &[(u32, u32, u32, &str)]) -> Vec<u8> {
     with(&bytes, 8, &size)
 }
 
+/// Whether a tree of these nodes can be read.
+fn reads(nodes: &[(u32, u32, u32, &str)]) -> bool {
+    let result = RenderTree::read(&tree(0, nodes));
+    if let Err(refusal) = &result {
+        assert_eq!(refusal.status(), Status::InvalidArgument, "{nodes:?}");
+    }
+    result.is_ok()
+}
+
+#[test]
+fn a_button_has_its_own_action_number_and_something_to_show() {
+    const ROOT: u32 = u32::MAX;
+    for (value, good) in [(0, false), (1, true), (65_535, true), (65_536, false)] {
+        assert_eq!(
+            reads(&[(9, ROOT, value, ""), (3, 0, 0, "a")]),
+            good,
+            "{value}"
+        );
+        assert!(!reads(&[(9, ROOT, value, "")]));
+        assert!(!reads(&[(9, ROOT, value, "a"), (3, 0, 0, "a")]));
+    }
+    for (second, good) in [(2, true), (1, false)] {
+        let nodes = [
+            (1, ROOT, 0, ""),
+            (9, 0, 1, ""),
+            (3, 1, 0, "a"),
+            (9, 0, second, ""),
+            (8, 3, 0, "a.png"),
+        ];
+        assert_eq!(reads(&nodes), good);
+    }
+    assert!(!reads(&[(9, ROOT, 1, ""), (9, 0, 2, ""), (3, 1, 0, "a")]));
+}
+
 #[test]
 fn each_node_of_a_tree_is_checked() {
     const ROOT: u32 = u32::MAX;
-    let reads = |nodes: &[(u32, u32, u32, &str)]| {
-        let bytes = tree(0, nodes);
-        let result = RenderTree::read(&bytes).map(|tree| tree.nodes.len());
-        if let Err(refusal) = &result {
-            assert_eq!(refusal.status(), Status::InvalidArgument, "{nodes:?}");
-        }
-        result.is_ok()
-    };
     // Every kind that can be alone, and the ones that cannot.
     for (kind, value, text, good) in [
         (0, 0, "", false),
@@ -597,27 +633,6 @@ fn each_node_of_a_tree_is_checked() {
             (child, 0, value, text)
         ]));
     }
-    // A button has an action number of its own, and something to show.
-    for (value, good) in [(0, false), (1, true), (65_535, true), (65_536, false)] {
-        assert_eq!(
-            reads(&[(9, ROOT, value, ""), (3, 0, 0, "a")]),
-            good,
-            "{value}"
-        );
-        assert!(!reads(&[(9, ROOT, value, "")]));
-        assert!(!reads(&[(9, ROOT, value, "a"), (3, 0, 0, "a")]));
-    }
-    for (second, good) in [(2, true), (1, false)] {
-        let nodes = [
-            (1, ROOT, 0, ""),
-            (9, 0, 1, ""),
-            (3, 1, 0, "a"),
-            (9, 0, second, ""),
-            (8, 3, 0, "a.png"),
-        ];
-        assert_eq!(reads(&nodes), good);
-    }
-    assert!(!reads(&[(9, ROOT, 1, ""), (9, 0, 2, ""), (3, 1, 0, "a")]));
     // Two columns: two cells in each row, not three.
     let mut nodes = vec![
         (5, ROOT, 2, ""),
