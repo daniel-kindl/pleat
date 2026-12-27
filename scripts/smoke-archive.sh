@@ -98,14 +98,14 @@ if [[ $program == pleat ]] && command -v strace >/dev/null; then
   traced=()
   # Pleat may write its own files, the documents and what R-001 leaves out: the
   # caches of the graphics driver and of the fonts, and the devices.
-  writes=$(grep -E 'O_WRONLY|O_RDWR|O_CREAT|(mkdir|rename|unlink|link|symlink|truncate|chmod|chown|utimensat|mknod)[a-z0-9]*\(' "$work/trace" |
+  writes=$(grep -E 'O_WRONLY|O_RDWR|O_CREAT|(^|[^a-z])(mkdir|rename|unlink|link|symlink|truncate|chmod|chown|utimensat|mknod)[a-z0-9]*\(' "$work/trace" |
     grep -v ' = -1 ' || true)
   if ! grep -q -F "$installation/data/" <<<"$writes" || ! grep -q -F "$work/documents/two.md" <<<"$writes"; then
     echo "smoke-archive: FAIL (writes): the trace has not the writes of Pleat" >&2
     exit 1
   fi
   if grep -v -F -e "\"$installation/" -e "\"$work/documents/" <<<"$writes" |
-    grep -v -E '"/dev/|"/proc/self/|mesa_shader_cache|fontconfig|"/memfd'; then
+    grep -v -E '"/dev/|"/proc/self/|\.cache"|mesa_shader_cache|fontconfig|"/memfd'; then
     echo "smoke-archive: FAIL (writes): pleat wrote outside its folder" >&2
     exit 1
   fi
