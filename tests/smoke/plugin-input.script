@@ -42,15 +42,12 @@ expect-button 1start2
 key down
 click-panel 1start2
 expect-button 1start2
-# The text of the document fits in without its line break.
+# What the user types is for the document again.
 key escape
 expect-no-button
 type a
-key ctrl-a
-key ctrl-c
 key f5
-key ctrl-v
-expect-button 1start2atext
+expect-button 1start2
 key ctrl-s
 expect-status Saved
 close
