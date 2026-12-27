@@ -2,7 +2,9 @@
 //!
 //! A line ends as in Pleat: with a line feed, a carriage return, or both. A match
 //! never goes over the end of a line. A line that several parts share is looked at as
-//! a whole.
+//! a whole, and the search can stop between two matches and go on later.
+
+use memchr::{memchr2, memrchr};
 
 use crate::matcher::Matcher;
 
@@ -38,35 +40,49 @@ pub struct Lines {
     line: usize,
     /// The offset of `kept`.
     offset: usize,
-    /// The beginning of a line whose end has not come.
+    /// The whole lines that are searched now, and the beginning of a line whose end
+    /// has not come.
     kept: Vec<u8>,
+    /// How many bytes of `kept` are whole lines.
+    whole: usize,
+    /// How many are known to be UTF-8.
+    checked: usize,
+    at: Place,
     /// What comes belongs to a line that is too long.
     skips: bool,
     /// The lines that were too long.
     pub too_long: Vec<usize>,
 }
 
+/// Where the search of the whole lines is.
+#[derive(Debug, Default)]
+struct Place {
+    /// The start of the line in `kept`.
+    start: usize,
+    /// Where it ends, and where the next one starts.
+    ends: Option<(usize, usize)>,
+    /// The first place from here on whose line can have a match, once it is known.
+    candidate: Option<Option<usize>>,
+    /// Where in the line the search goes on.
+    from: usize,
+    /// The start of the last match, and the units of UTF-16 before it.
+    last: (usize, usize),
+}
+
 impl Lines {
-    /// Goes on with the next bytes. `left` is about how many come after them, and 0
-    /// if there are none. `hit` says whether it takes more.
+    /// Takes the next bytes. `left` is about how many come after them, and 0 if there
+    /// are none. [`search`](Self::search) has to have ended.
     ///
     /// # Errors
     ///
     /// [`NoText`] if the bytes are not UTF-8.
-    pub fn feed(
-        &mut self,
-        matcher: &Matcher,
-        mut bytes: &[u8],
-        left: usize,
-        mut hit: impl FnMut(Hit) -> bool,
-    ) -> Result<(), NoText> {
+    pub fn feed(&mut self, mut bytes: &[u8], left: usize) -> Result<(), NoText> {
         if self.offset == 0 && self.kept.is_empty() && !self.skips && bytes.starts_with(MARK) {
             bytes = &bytes[MARK.len()..];
             self.offset = MARK.len();
         }
         if self.skips {
-            let end = bytes.iter().position(|byte| matches!(byte, b'\n' | b'\r'));
-            let end = end.unwrap_or(bytes.len());
+            let end = memchr2(b'\n', b'\r', bytes).unwrap_or(bytes.len());
             self.offset += end;
             bytes = &bytes[end..];
             // The end of the line stays, as an empty line with its number.
@@ -80,31 +96,100 @@ impl Lines {
             self.kept.reserve_exact(bytes.len() + more);
         }
         self.kept.extend_from_slice(bytes);
-        let whole = if left == 0 {
+        self.check(left == 0)?;
+        self.whole = if left == 0 {
             self.kept.len()
         } else {
             // A carriage return at the very end may be half of a line end.
-            let known = &self.kept[..self.kept.len().saturating_sub(1)];
-            let from = old.saturating_sub(1).min(known.len());
-            let new = &self.kept[from..];
-            let feeds = new.iter().rposition(|byte| *byte == b'\n');
-            let returns = known[from..].iter().rposition(|byte| *byte == b'\r');
-            let end = feeds.max(returns.map(|at| {
-                // Both are one end.
-                at + usize::from(new.get(at + 1) == Some(&b'\n'))
-            }));
-            end.map_or(0, |end| from + end + 1)
+            let known = self.kept.len().saturating_sub(1);
+            let from = old.saturating_sub(1).min(known);
+            let feed = memrchr(b'\n', &self.kept[from..]).map(|at| from + at);
+            let after = feed.map_or(from, |feed| feed + 1).min(known);
+            let end = memrchr(b'\r', &self.kept[after..known]).map(|at| after + at);
+            end.or(feed).map_or(0, |end| end + 1)
         };
-        let text = str::from_utf8(&self.kept[..whole]).map_err(|_| NoText)?;
-        let place = (self.line, self.offset);
-        self.line += find(matcher, text, place, &mut self.too_long, &mut hit);
-        self.offset += whole;
-        if whole == self.kept.len() {
+        Ok(())
+    }
+
+    /// Checks what is new. The last character may be a part of one.
+    fn check(&mut self, is_last: bool) -> Result<(), NoText> {
+        let new = &self.kept[self.checked..];
+        self.checked += match str::from_utf8(new) {
+            Ok(new) => new.len(),
+            Err(error) if error.error_len().is_none() && !is_last => error.valid_up_to(),
+            Err(_) => return Err(NoText),
+        };
+        Ok(())
+    }
+
+    /// Finds the matches in the whole lines, at most about `most` of them. Returns
+    /// whether that were all. `hit` says whether it takes more.
+    pub fn search(
+        &mut self,
+        matcher: &Matcher,
+        mut most: usize,
+        mut hit: impl FnMut(Hit) -> bool,
+    ) -> bool {
+        let number = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
+        let text = &self.kept[..self.whole];
+        while self.at.start < text.len() {
+            let at = &mut self.at;
+            let start = at.start;
+            let (end, next) = *at.ends.get_or_insert_with(|| line_end(text, start));
+            let find = || matcher.candidate(text, start);
+            if end - start > MOST_LINE {
+                self.too_long.push(self.line + 1);
+                at.candidate = None;
+            } else if at
+                .candidate
+                .get_or_insert_with(find)
+                .is_some_and(|at| at < next)
+            {
+                let content = &text[start..end];
+                while let Some((from, to)) = matcher.next(content, at.from) {
+                    if most == 0 {
+                        return false;
+                    }
+                    most -= 1;
+                    let units = at.last.1 + units(&content[at.last.0..from]);
+                    at.last = (from, units);
+                    at.from = to;
+                    let takes_more = hit(Hit {
+                        offset: number(self.offset + start + from),
+                        line: number(self.line + 1),
+                        column: number(from),
+                        shown: number(units + 1),
+                        length: number(to - from),
+                    });
+                    if !takes_more {
+                        return true;
+                    }
+                }
+                at.candidate = None;
+            }
+            self.line += usize::from(end < next);
+            self.at = Place {
+                start: next,
+                candidate: at.candidate,
+                ..Place::default()
+            };
+        }
+        self.leave();
+        true
+    }
+
+    /// The whole lines were searched.
+    fn leave(&mut self) {
+        self.at = Place::default();
+        self.offset += self.whole;
+        self.checked -= self.whole;
+        if self.whole == self.kept.len() {
             // The memory of a long line is for others.
             self.kept = Vec::new();
         } else {
-            self.kept.drain(..whole);
+            self.kept.drain(..self.whole);
         }
+        self.whole = 0;
         // This may be the end of the line.
         let returns = usize::from(self.kept.ends_with(b"\r"));
         let length = self.kept.len() - returns;
@@ -112,64 +197,26 @@ impl Lines {
             self.too_long.push(self.line + 1);
             self.offset += length;
             self.kept = self.kept.split_off(length);
+            self.checked = self.kept.len();
             self.skips = self.kept.is_empty();
         }
-        Ok(())
     }
-}
-
-/// Finds the matches in whole lines, which begin after `line` lines at `offset`.
-/// Returns how many lines end.
-fn find(
-    matcher: &Matcher,
-    text: &str,
-    (line, offset): (usize, usize),
-    too_long: &mut Vec<usize>,
-    hit: &mut impl FnMut(Hit) -> bool,
-) -> usize {
-    let number = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
-    let mut candidate = matcher.candidate(text, 0);
-    let (mut ends, mut start) = (0, 0);
-    while start < text.len() {
-        let (end, next) = line_end(text.as_bytes(), start);
-        if end - start > MOST_LINE {
-            too_long.push(line + ends + 1);
-            candidate = matcher.candidate(text, next);
-        } else if candidate.is_some_and(|at| at < next) {
-            let content = &text[start..end];
-            // Up to the last match.
-            let (mut at, mut units) = (0, 0);
-            for (from, to) in matcher.matches(content) {
-                units += content[at..from].encode_utf16().count();
-                at = from;
-                let takes_more = hit(Hit {
-                    offset: number(offset + start + from),
-                    line: number(line + ends + 1),
-                    column: number(from),
-                    shown: number(units + 1),
-                    length: number(to - from),
-                });
-                if !takes_more {
-                    return ends;
-                }
-            }
-            candidate = matcher.candidate(text, next);
-        }
-        ends += usize::from(end < next);
-        start = next;
-    }
-    ends
 }
 
 /// Where the line at `start` ends, and where the next one starts.
 fn line_end(text: &[u8], start: usize) -> (usize, usize) {
-    let rest = &text[start..];
-    let end = rest.iter().position(|byte| matches!(byte, b'\n' | b'\r'));
-    let Some(end) = end.map(|end| start + end) else {
+    let Some(end) = memchr2(b'\n', b'\r', &text[start..]).map(|end| start + end) else {
         return (text.len(), text.len());
     };
     let is_pair = text[end] == b'\r' && text.get(end + 1) == Some(&b'\n');
     (end, end + 1 + usize::from(is_pair))
+}
+
+/// How many units of UTF-16 this text has: one for each character, and one more for
+/// one of four bytes.
+fn units(text: &[u8]) -> usize {
+    let units = |byte: &u8| usize::from(byte & 0xC0 != 0x80) + usize::from(*byte >= 0xF0);
+    text.iter().map(units).sum()
 }
 
 #[cfg(test)]
@@ -194,11 +241,12 @@ mod tests {
         let mut left = text.len();
         for part in text.chunks(size) {
             left -= part.len();
-            let result = lines.feed(&matcher, part, left, |hit| {
+            assert_eq!(lines.feed(part, left), Ok(()));
+            // One match at a time.
+            while !lines.search(&matcher, 1, |hit| {
                 hits.push(hit);
                 true
-            });
-            assert_eq!(result, Ok(()));
+            }) {}
         }
         hits
     }
@@ -259,9 +307,9 @@ mod tests {
             ([&b"a\n"[..], &b"\xff"[..]], Err(NoText)),
         ] {
             let mut lines = Lines::default();
-            let first = lines.feed(&matcher, parts[0], parts[1].len(), |_| true);
-            assert_eq!(first, Ok(()));
-            assert_eq!(lines.feed(&matcher, parts[1], 0, |_| true), expected);
+            assert_eq!(lines.feed(parts[0], parts[1].len()), Ok(()));
+            assert!(lines.search(&matcher, 9, |_| true));
+            assert_eq!(lines.feed(parts[1], 0), expected);
         }
     }
 
@@ -283,11 +331,12 @@ mod tests {
             // The parts end inside the line end too.
             for part in text.chunks(MOST_LINE / 4 + 1) {
                 left -= part.len();
-                let result = lines.feed(&matcher, part, left, |hit| {
+                assert_eq!(lines.feed(part, left), Ok(()));
+                let all = lines.search(&matcher, 9, |hit| {
                     hits.push((hit.line, hit.column, hit.length as usize));
                     true
                 });
-                assert_eq!(result, Ok(()));
+                assert!(all);
             }
             if size > MOST_LINE {
                 assert_eq!(hits, [(1, 0, 1), (3, 1, 1)]);

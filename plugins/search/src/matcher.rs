@@ -1,7 +1,9 @@
 //! What the user searches for (spec R-032a). The engine needs time in proportion to
 //! the text for each expression.
 
-use regex::{Regex, RegexBuilder};
+use regex_automata::Input;
+use regex_automata::meta::Regex;
+use regex_automata::util::syntax;
 
 /// The most bytes of a compiled expression: a larger one would be slow.
 const MOST_COMPILED: usize = 1_000_000;
@@ -15,7 +17,7 @@ pub struct Query {
     pub ignores_case: bool,
 }
 
-/// A query that is ready.
+/// A query that is ready. The texts that it looks at are UTF-8.
 #[derive(Debug)]
 pub struct Matcher {
     expression: Regex,
@@ -32,22 +34,29 @@ impl Matcher {
         let text = if query.is_expression {
             query.text.clone()
         } else {
-            regex::escape(&query.text)
+            literal(&query.text)
         };
-        let expression = RegexBuilder::new(&text)
+        let rules = syntax::Config::new()
             .case_insensitive(query.ignores_case)
             .multi_line(true)
-            .crlf(true)
-            .size_limit(MOST_COMPILED)
-            .build();
-        let expression = expression.map_err(|error| match error {
-            regex::Error::CompiledTooBig(_) => "the expression is too large".to_owned(),
+            .crlf(true);
+        // In the sandbox, the search for literals before the engine costs more than
+        // the engine.
+        let limits = Regex::config()
+            .auto_prefilter(false)
+            .nfa_size_limit(Some(MOST_COMPILED));
+        let expression = Regex::builder()
+            .syntax(rules)
+            .configure(limits)
+            .build(&text);
+        let expression = expression.map_err(|error| match error.syntax_error() {
             // The lines before show the place in the expression.
-            error => {
+            Some(error) => {
                 let error = error.to_string();
                 let last = error.lines().last().unwrap_or_default();
                 last.trim_start_matches("error: ").to_owned()
             }
+            None => "the expression is too large".to_owned(),
         })?;
         Ok(Self {
             expression,
@@ -57,22 +66,39 @@ impl Matcher {
 
     /// The first place from `from` on whose line can have a match: no line before it
     /// has one. `text` is whole lines.
-    pub fn candidate(&self, text: &str, from: usize) -> Option<usize> {
+    pub fn candidate(&self, text: &[u8], from: usize) -> Option<usize> {
         if self.by_line {
             return (from < text.len()).then_some(from);
         }
-        let found = self.expression.find_at(text, from)?;
+        let found = self.expression.find(Input::new(text).range(from..))?;
         Some(found.start())
     }
 
-    /// The matches in a line without its end, each as its start and its end. One
-    /// without a character is nothing to show.
-    pub fn matches<'a>(&'a self, line: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
-        let found = self.expression.find_iter(line);
-        found
-            .map(|found| (found.start(), found.end()))
-            .filter(|(start, end)| start < end)
+    /// The next match from `from` on in a line without its end, as its start and its
+    /// end. One without a character is nothing to show.
+    pub fn next(&self, line: &[u8], mut from: usize) -> Option<(usize, usize)> {
+        while from <= line.len() {
+            let found = self.expression.find(Input::new(line).range(from..))?;
+            if !found.is_empty() {
+                return Some((found.start(), found.end()));
+            }
+            from = found.end() + 1;
+        }
+        None
     }
+}
+
+/// An expression that finds exactly this text.
+fn literal(text: &str) -> String {
+    let mut expression = String::new();
+    for character in text.chars() {
+        // With a backslash, these two are the ends of a word.
+        if character.is_ascii_punctuation() && !matches!(character, '<' | '>') {
+            expression.push('\\');
+        }
+        expression.push(character);
+    }
+    expression
 }
 
 /// Whether the expression has `\A` or `\z`, or sets the flag `m` or `R`. Only the
@@ -88,4 +114,31 @@ fn looks_at_ends(expression: &str) -> bool {
             .take_while(|c| c.is_ascii_alphabetic() || *c == '-');
         flags.any(|flag| matches!(flag, 'm' | 'R'))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Matcher, Query};
+
+    #[test]
+    fn a_plain_text_finds_itself() {
+        for character in (0..128_u8).map(char::from) {
+            for ignores_case in [false, true] {
+                let query = Query {
+                    text: format!("a{character}b"),
+                    is_expression: false,
+                    ignores_case,
+                };
+                let matcher = Matcher::new(&query).unwrap_or_else(|error| panic!("{error}"));
+                let text = format!("ab aab {}", query.text);
+                let found = matcher.next(text.as_bytes(), 0);
+                let start = text.find(&query.text);
+                assert_eq!(
+                    found,
+                    start.map(|start| (start, start + 3)),
+                    "{character:?}"
+                );
+            }
+        }
+    }
 }

@@ -4018,8 +4018,9 @@ dependencies = [
 name = "pleat-search"
 version = "0.0.0"
 dependencies = [
+ "memchr",
  "pleat-plugin-sdk",
- "regex",
+ "regex-automata",
 ]
 
 [[package]]

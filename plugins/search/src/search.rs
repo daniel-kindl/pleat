@@ -12,6 +12,9 @@ use crate::walk::{Next, Walk};
 /// The bytes of one step: the plugin asks after each one whether it is cancelled.
 const PART: u64 = 65_536;
 
+/// The most results of one step.
+const HITS: usize = 1_000;
+
 /// The most problems that the panel names.
 const MOST_PROBLEMS: usize = 50;
 
@@ -59,20 +62,31 @@ struct Reads {
     offset: u64,
     size: u64,
     lines: Lines,
+    /// Whether all of it was read.
+    is_read: bool,
+    /// Whether the lines that were read last were searched.
+    is_searched: bool,
+}
+
+impl Reads {
+    fn new(source: Source, size: u64) -> Self {
+        Self {
+            source,
+            offset: 0,
+            size,
+            lines: Lines::default(),
+            is_read: false,
+            is_searched: true,
+        }
+    }
 }
 
 impl Search {
     /// In the active document, with its handle, its revision.
     pub fn in_document(query: Query, document: (u64, u64)) -> Self {
-        let reads = Reads {
-            source: Source::Document,
-            offset: 0,
-            size: 0,
-            lines: Lines::default(),
-        };
         Self {
             document: Some(document),
-            reads: Some(reads),
+            reads: Some(Reads::new(Source::Document, 0)),
             ..Self::in_folders(query, &[])
         }
     }
@@ -151,19 +165,18 @@ impl Search {
                 }
             }
         }
-        if self.reads.is_some() {
-            return self.read(host);
+        if let Some(reads) = &self.reads {
+            return if reads.is_searched {
+                self.read(host)
+            } else {
+                Ok(self.find())
+            };
         }
         match self.walk.step() {
             None => self.end(State::Done),
             Some(Next::File { root, path, size }) => {
                 if u32::try_from(size).is_ok() {
-                    self.reads = Some(Reads {
-                        source: Source::File { root, path },
-                        offset: 0,
-                        size,
-                        lines: Lines::default(),
-                    });
+                    self.reads = Some(Reads::new(Source::File { root, path }, size));
                 } else {
                     let path = self.path(root, &path);
                     self.problem(&format!("{path}: larger than 4 GB"));
@@ -203,9 +216,9 @@ impl Search {
         Ok(())
     }
 
-    /// Reads and searches the next part of a text.
+    /// Reads the next part of a text.
     fn read(&mut self, host: &Host) -> Result<usize, Error> {
-        let (Some(reads), Some(matcher)) = (&mut self.reads, &self.matcher) else {
+        let Some(reads) = &mut self.reads else {
             return Ok(0);
         };
         let (offset, end) = (reads.offset, reads.offset + PART);
@@ -243,28 +256,40 @@ impl Search {
             }
         };
         reads.offset += bytes.len() as u64;
-        let before = self.results.found();
-        let mut has_room = true;
-        let results = &mut self.results;
         let left = usize::try_from(left).unwrap_or(usize::MAX);
-        let result = reads.lines.feed(matcher, &bytes, left, |hit| {
-            has_room = results.push(hit);
-            has_room
-        });
-        let hits = self.results.found() - before;
-        if result.is_err() {
+        reads.is_read = left == 0;
+        reads.is_searched = false;
+        if reads.lines.feed(&bytes, left).is_err() {
             self.results.forget();
             let reads = self.reads.take();
             if let Some(Source::File { root, path }) = reads.map(|reads| reads.source) {
                 let path = self.path(root, &path);
                 self.problem(&format!("{path}: not UTF-8"));
             }
-        } else if !has_room {
+        }
+        Ok(COST_OF_REQUEST + bytes.len())
+    }
+
+    /// Searches what was read. Returns what it cost.
+    fn find(&mut self) -> usize {
+        let (Some(reads), Some(matcher)) = (&mut self.reads, &self.matcher) else {
+            return 0;
+        };
+        let before = self.results.found();
+        let mut has_room = true;
+        let results = &mut self.results;
+        reads.is_searched = reads.lines.search(matcher, HITS, |hit| {
+            has_room = results.push(hit);
+            has_room
+        });
+        let ends = reads.is_searched && reads.is_read;
+        let hits = self.results.found() - before;
+        if !has_room {
             self.end(State::Full);
-        } else if left == 0 {
+        } else if ends {
             self.end_text();
         }
-        Ok(COST_OF_REQUEST + bytes.len() + hits * COST_OF_HIT)
+        hits * COST_OF_HIT
     }
 
     /// The text was searched to its end.
