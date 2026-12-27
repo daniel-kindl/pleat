@@ -727,7 +727,7 @@ provider = "pleat.workspace.workspaces"
 path = "/srv/shared"
 ```
 
-Each of the two lists has at most 1,000 folders; the oldest goes, and Pleat asks again. If the file is broken or has another version, nothing is known, and it is kept as `folders.toml.old`.
+Each of the two lists has at most 1,000 folders; the oldest goes, and Pleat asks again. If the file is broken or has another version, nothing is known, and it is kept as `folders.toml.old`. So is a file, also `session.toml`, with more than 64 MB. One process runs for an installation (8f). If two installations or computers share one `data/`, the last one that writes wins, and Pleat asks again for a folder of the other one.
 
 In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1:
 

@@ -233,7 +233,7 @@ impl Shell {
             }
             Answer::LeaveOut => {
                 if let Then::OpenWorkspace(opened) = question.then {
-                    self.take_workspace(opened, window, cx);
+                    self.take_workspace(opened, false, window, cx);
                 }
             }
             Answer::Reload => editor.update(cx, |editor, cx| editor.reload_now(window, cx)),
