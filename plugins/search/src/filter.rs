@@ -72,6 +72,7 @@ impl Filter {
 
     /// Where the match ends that ends first of all from `from` on, if there is one. It
     /// takes what it costs from `left`.
+    #[inline(never)]
     pub fn find(
         &mut self,
         text: &[u8],
@@ -124,17 +125,28 @@ impl Filter {
                 return Err(NoAnswer::Later);
             }
             if next.is_unknown() {
-                self.states += 1;
-                take(left, self.cost);
-                let made = self.engine.next_state(&mut self.cache, state, text[at]);
-                next = made.map_err(|_| NoAnswer::TooSlow)?;
-                if self.states > FIRST_STATES && self.states * BYTES_OF_STATE > self.bytes {
-                    return Err(NoAnswer::TooSlow);
-                }
+                next = self.make(state, text[at], left)?;
             }
             state = next;
             at += 1;
         }
+    }
+
+    /// Makes the state that follows `state` with this byte.
+    #[inline(never)]
+    fn make(
+        &mut self,
+        state: LazyStateID,
+        byte: u8,
+        left: &mut usize,
+    ) -> Result<LazyStateID, NoAnswer> {
+        self.states += 1;
+        take(left, self.cost);
+        if self.states > FIRST_STATES && self.states * BYTES_OF_STATE > self.bytes {
+            return Err(NoAnswer::TooSlow);
+        }
+        let made = self.engine.next_state(&mut self.cache, state, byte);
+        made.map_err(|_| NoAnswer::TooSlow)
     }
 }
 

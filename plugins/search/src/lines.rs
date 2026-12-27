@@ -93,6 +93,7 @@ struct Place {
 
 impl Place {
     /// Where the line ends, and where the next one starts.
+    #[inline(never)]
     fn ends(&mut self, matcher: &mut Matcher, text: &[u8]) -> Result<(usize, usize), Later> {
         while self.ends.is_none() {
             if matcher.left == 0 {
@@ -115,6 +116,7 @@ impl Place {
     }
 
     /// Whether the line, which ends before `next`, can have a match.
+    #[inline(never)]
     fn is_candidate(
         &mut self,
         matcher: &mut Matcher,
@@ -138,6 +140,7 @@ impl Place {
     }
 
     /// The next match in this line, once the units before it are counted.
+    #[inline(never)]
     fn next(&mut self, matcher: &mut Matcher, line: &[u8]) -> Result<Found, Later> {
         if self.found.is_none() {
             self.found = matcher.next(line, self.from)?;
@@ -214,6 +217,7 @@ impl Lines {
     /// Finds the matches in the whole lines. Returns whether that were all: false if
     /// the matcher has nothing left and this has to go on later. `hit` says whether it
     /// takes more.
+    #[inline(never)]
     pub fn search(&mut self, matcher: &mut Matcher, mut hit: impl FnMut(Hit) -> bool) -> bool {
         let number = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
         let text = &self.kept[..self.whole];

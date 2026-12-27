@@ -1,14 +1,21 @@
 //! Finds the place of each match in one line. It goes through the line once with all
 //! the places in the expression where a match can be ("Pike's algorithm"), so it can
 //! stop at each byte and go on in another job.
+//!
+//! The interpreter takes the fuel for a whole round of a loop, also for the branches that
+//! the round does not take. So what a loop seldom does, or does only for some states, is
+//! in functions that the compiler keeps apart (`inline(never)`), here and in the other
+//! modules of the search.
 
 use regex_automata::nfa::thompson::{NFA, State};
+use regex_automata::util::look::Look;
 use regex_automata::util::primitives::StateID;
 
 use crate::matcher::{Found, Later, take};
 
-/// What a look at the characters beside a place costs, and what so many bytes do that
-/// can begin no match.
+/// What each state of the expression costs at a place, what a look at the characters
+/// beside the place costs more, and how many bytes cost one that can begin no match.
+const COST_OF_STATE: usize = 2;
 const COST_OF_LOOK: usize = 4;
 const BYTES_FOR_ONE: usize = 8;
 /// So many ranges of bytes, of the many in a class like `\w`, cost one.
@@ -92,6 +99,7 @@ impl Exact {
     /// # Errors
     ///
     /// [`Later`] if `left` is used up. The next call, with the same line, goes on.
+    #[inline(never)]
     pub fn find(&mut self, line: &[u8], from: usize, left: &mut usize) -> Result<Found, Later> {
         let mut search = self.search.take().unwrap_or(Search {
             at: from,
@@ -130,6 +138,7 @@ impl Exact {
     }
 
     /// Takes the byte at the place of the search, or the end of the line.
+    #[inline(never)]
     fn step(&mut self, line: &[u8], search: &mut Search, left: &mut usize) {
         let at = search.at;
         let byte = line.get(at).copied();
@@ -145,7 +154,7 @@ impl Exact {
             self.add(&mut now, thread, (line, at), left);
         }
         self.begin_round();
-        take(left, now.len() + 1);
+        take(left, COST_OF_STATE * (now.len() + 1));
         for thread in now.drain(..) {
             let state = self.expression.state(thread.state);
             if let State::Sparse(parts) = state {
@@ -166,6 +175,7 @@ impl Exact {
     }
 
     /// Adds the states that follow without a character, in the order in which they win.
+    #[inline(never)]
     fn add(
         &mut self,
         threads: &mut Vec<Thread>,
@@ -174,9 +184,9 @@ impl Exact {
         left: &mut usize,
     ) {
         let mut costs = 0;
-        self.waits.push(thread.state);
-        while let Some(state) = self.waits.pop() {
-            costs += 1;
+        let mut first = Some(thread.state);
+        while let Some(state) = first.take().or_else(|| self.waits.pop()) {
+            costs += COST_OF_STATE;
             let met = &mut self.met[state.as_usize()];
             if std::mem::replace(met, self.round) == self.round {
                 continue;
@@ -184,13 +194,16 @@ impl Exact {
             match self.expression.state(state) {
                 State::Look { look, next } => {
                     costs += COST_OF_LOOK;
-                    if self.expression.look_matcher().matches(*look, line, at) {
-                        self.waits.push(*next);
+                    if self.is_there(*look, line, at) {
+                        first = Some(*next);
                     }
                 }
                 State::Union { alternates } => self.waits.extend(alternates.iter().rev()),
-                State::BinaryUnion { alt1, alt2 } => self.waits.extend([*alt2, *alt1]),
-                State::Capture { next, .. } => self.waits.push(*next),
+                State::BinaryUnion { alt1, alt2 } => {
+                    self.waits.push(*alt2);
+                    first = Some(*alt1);
+                }
+                State::Capture { next, .. } => first = Some(*next),
                 State::Fail => {}
                 _ => threads.push(Thread { state, ..thread }),
             }
@@ -198,12 +211,23 @@ impl Exact {
         take(left, costs);
     }
 
+    #[inline(never)]
+    fn is_there(&self, look: Look, line: &[u8], at: usize) -> bool {
+        self.expression.look_matcher().matches(look, line, at)
+    }
+
     fn begin_round(&mut self) {
         if self.round == u32::MAX {
-            self.met.fill(0);
-            self.round = 0;
+            self.forget_rounds();
         }
         self.round += 1;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn forget_rounds(&mut self) {
+        self.met.fill(0);
+        self.round = 0;
     }
 }
 

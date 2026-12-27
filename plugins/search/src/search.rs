@@ -195,6 +195,7 @@ impl Search {
         Ok(COST_OF_REQUEST)
     }
 
+    #[inline(never)]
     fn read_folder(
         &mut self,
         host: &Host,
@@ -223,6 +224,7 @@ impl Search {
     }
 
     /// Reads the next part of a text.
+    #[inline(never)]
     fn read(&mut self, host: &Host) -> Result<usize, Error> {
         let Some(reads) = &mut self.reads else {
             return Ok(0);
@@ -289,6 +291,7 @@ impl Search {
     }
 
     /// Searches what was read. Returns what it cost.
+    #[inline(never)]
     fn find(&mut self) -> usize {
         let (Some(reads), Some(matcher)) = (&mut self.reads, &mut self.matcher) else {
             return 0;
@@ -312,6 +315,7 @@ impl Search {
     }
 
     /// The text was searched to its end.
+    #[inline(never)]
     fn end_text(&mut self) {
         let Some(reads) = self.reads.take() else {
             return;
@@ -332,6 +336,7 @@ impl Search {
     }
 
     /// The text cannot be read, or not any more.
+    #[inline(never)]
     fn leave(&mut self, error: &Error) {
         self.results.forget();
         match self.reads.take().map(|reads| reads.source) {

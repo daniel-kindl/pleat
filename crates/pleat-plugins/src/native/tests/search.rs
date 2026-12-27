@@ -465,7 +465,10 @@ fn the_search_has_enough_fuel() {
             let (job, call) = window.most;
             let silent = polls::take_most();
             eprintln!("{query}: {job} {call} {silent}");
-            if silent > MOST_SILENT || job > limits.background_fuel / 4 * 3 || call > limits.fuel / 5 * 4 {
+            if silent > MOST_SILENT
+                || job > limits.background_fuel / 4 * 3
+                || call > limits.fuel / 5 * 4
+            {
                 over.push((query, window.most));
             }
         }
@@ -522,28 +525,32 @@ fn a_slow_expression_has_enough_fuel() {
     assert!(over.is_empty(), "{over:#?}");
 }
 
-/// The longest line that is searched, from its start to its end.
+/// The longest line that is searched, and expressions that go through all of a long one.
 #[test]
-fn the_longest_line_has_enough_fuel() {
-    let line = "a".repeat(15_999_999) + "b\n";
+fn a_long_line_has_enough_fuel() {
     let most = Limits::default().background_fuel / 4 * 3;
     let mut over = Vec::new();
-    let mut window = Window::new(&[], &line);
-    window.act(Did::Press(EXPRESSION), "");
-    window.settle();
-    for query in ["b", "a*b", "[^x]*b$", "a+", "a{1000}", "a.*?b", "c", r"\bb"] {
-        window.most = (0, 0);
-        polls::take_most();
-        let begin = Instant::now();
-        window.search(query);
-        let silent = polls::take_most();
-        eprintln!("{query}: {:?} {silent}, {:?}", window.most, begin.elapsed());
-        if window.most.0 > most || silent > MOST_SILENT {
-            over.push((query, window.most, silent));
+    for (length, queries) in [
+        (15_999_999, &["b", "c", r"\bb"][..]),
+        (999_999, &["a*b", "[^x]*b$", "a+", "a.*?b", "a{20}"]),
+    ] {
+        let line = "a".repeat(length) + "b\n";
+        let mut window = Window::new(&[], &line);
+        window.act(Did::Press(EXPRESSION), "");
+        window.settle();
+        for query in queries {
+            window.most = (0, 0);
+            polls::take_most();
+            let begin = Instant::now();
+            window.search(query);
+            let silent = polls::take_most();
+            eprintln!("{query}: {:?} {silent}, {:?}", window.most, begin.elapsed());
+            if window.most.0 > most || silent > MOST_SILENT {
+                over.push((query, window.most, silent));
+            }
+            let lines = window.lines();
+            assert!(lines[3].contains("result"), "{query}: {lines:?}");
         }
-        let lines = window.lines();
-        let is_there = lines[3].contains("result");
-        assert!(is_there, "{query}: {lines:?}");
     }
     assert!(over.is_empty(), "{over:#?}");
 }

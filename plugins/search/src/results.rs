@@ -54,6 +54,7 @@ impl Results {
     }
 
     /// Adds a result, unless there are too many: then it says false.
+    #[inline(never)]
     pub fn push(&mut self, hit: Hit) -> bool {
         if self.count >= MOST_HITS {
             return false;
