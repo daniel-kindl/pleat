@@ -41,7 +41,7 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn line(state: &mut State, cursor: &mut Cursor) {
     if cursor.peek(0) == b'\n' {
-        cursor.take(&LINE_BREAK);
+        cursor.pass_all(&LINE_BREAK);
         state.in_line = false;
     } else if state.in_line {
         inline(state, cursor);
@@ -55,13 +55,13 @@ fn line(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn line_of_code(state: &mut State, cursor: &mut Cursor) {
     if cursor.peek(0) == b'\n' {
-        cursor.take(&LINE_BREAK);
+        cursor.pass_all(&LINE_BREAK);
         state.in_line = false;
         return;
     }
     let start = cursor.at();
     if !std::mem::replace(&mut state.in_line, true) {
-        cursor.take(&QUOTED);
+        cursor.pass_all(&QUOTED);
         if cursor.peek(0) == state.quote && ends_fence(*state, cursor) {
             *state = state.closed();
         }
@@ -191,7 +191,7 @@ fn rule_or_item(cursor: &mut Cursor) {
     if is_whole && is_rule(line) {
         rest_of_line(cursor, start, Style::Comment);
     } else if let Some(length) = list_mark(line) {
-        cursor.skip(length);
+        cursor.pass(length);
         cursor.note(start, Style::Keyword);
     }
 }
@@ -301,7 +301,7 @@ fn inline(state: &mut State, cursor: &mut Cursor) {
     const PLAIN: Set = Set::of(b"\\`<]\n").not();
     let mut marks = None;
     while state.open == Open::Nothing {
-        cursor.take(&PLAIN);
+        cursor.pass_all(&PLAIN);
         let byte = cursor.peek(0);
         if byte == b'\n' || !cursor.has_room() {
             return;
@@ -337,7 +337,7 @@ fn code(cursor: &mut Cursor, marks: &mut Option<Marks>) {
             end - cursor.at()
         }
     };
-    cursor.skip(length);
+    cursor.pass(length);
     cursor.note(start, Style::Literal);
 }
 
@@ -347,17 +347,17 @@ fn angle(state: &mut State, cursor: &mut Cursor) {
     const ADDRESS: Set = Set::of(b"<> \n").not();
     let start = cursor.at();
     if cursor.peek(1) == b'!' && cursor.peek(2) == b'-' && cursor.peek(3) == b'-' {
-        cursor.skip(4);
+        cursor.pass(4);
         state.open = Open::Comment;
         comment(state, cursor);
         cursor.note(start, Style::Comment);
         return;
     }
-    cursor.skip(1);
+    cursor.pass(1);
     let length = cursor.count(&ADDRESS);
     // What follows another `<` can be code or a link.
     if cursor.peek(length) == b'>' && is_address(&cursor.rest()[..length]) {
-        cursor.skip(length + 1);
+        cursor.pass(length + 1);
         cursor.note(start, Style::Type);
     }
 }
@@ -372,16 +372,16 @@ fn is_address(text: &str) -> bool {
 fn comment(state: &mut State, cursor: &mut Cursor) {
     const INSIDE: Set = Set::of(b"-").not();
     loop {
-        cursor.take(&INSIDE);
+        cursor.pass_all(&INSIDE);
         if cursor.must_stop(3) {
             return;
         }
         if cursor.peek(1) == b'-' && cursor.peek(2) == b'>' {
-            cursor.skip(3);
+            cursor.pass(3);
             *state = state.closed();
             return;
         }
-        cursor.skip(1);
+        cursor.pass(1);
     }
 }
 
@@ -389,10 +389,10 @@ fn comment(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn bracket(cursor: &mut Cursor) {
     if cursor.peek(1) != b'(' {
-        cursor.skip(1);
+        cursor.pass(1);
         return;
     }
-    cursor.skip(2);
+    cursor.pass(2);
     let start = cursor.at();
     skip_address(cursor);
     cursor.note(start, Style::Type);
@@ -404,12 +404,12 @@ fn skip_address(cursor: &mut Cursor) {
     const ADDRESS: Set = Set::of(b"()\n").not();
     let mut depth = 0_usize;
     loop {
-        cursor.take(&ADDRESS);
+        cursor.pass_all(&ADDRESS);
         match cursor.peek(0) {
             b'(' => depth += 1,
             b')' if depth > 0 => depth -= 1,
             _ => return,
         }
-        cursor.skip(1);
+        cursor.pass(1);
     }
 }

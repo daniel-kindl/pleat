@@ -37,7 +37,7 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
         Open::LongText => raw_text(state, cursor),
         _ => {
             while cursor.has_room() && state.open == Open::Nothing {
-                cursor.take(&PLAIN);
+                cursor.pass_all(&PLAIN);
                 if cursor.has_room() {
                     token(state, cursor);
                 }
@@ -76,7 +76,7 @@ fn slash(state: &mut State, cursor: &mut Cursor) {
             state.open = Open::Comment;
             comment(state, cursor);
         }
-        _ => return cursor.skip(1),
+        _ => return cursor.pass(1),
     }
     cursor.note(start, Style::Comment);
 }
@@ -94,24 +94,24 @@ fn line_comment(state: &mut State, cursor: &mut Cursor) {
 fn comment(state: &mut State, cursor: &mut Cursor) {
     const INSIDE: Set = Set::of(b"/*").not();
     loop {
-        cursor.take(&INSIDE);
+        cursor.pass_all(&INSIDE);
         if cursor.must_stop(2) {
             return;
         }
         match (cursor.peek(0), cursor.peek(1)) {
             (b'/', b'*') => {
-                cursor.skip(2);
+                cursor.pass(2);
                 state.count = state.count.saturating_add(1);
             }
             (b'*', b'/') => {
-                cursor.skip(2);
+                cursor.pass(2);
                 state.count = state.count.saturating_sub(1);
                 if state.count == 0 {
                     *state = State::default();
                     return;
                 }
             }
-            _ => cursor.skip(1),
+            _ => cursor.pass(1),
         }
     }
 }
@@ -120,7 +120,7 @@ fn comment(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn string(state: &mut State, cursor: &mut Cursor, before: usize) {
     let start = cursor.at() - before;
-    cursor.skip(1);
+    cursor.pass(1);
     text(state, cursor);
     cursor.note(start, Style::Literal);
 }
@@ -137,13 +137,13 @@ fn raw_text(state: &mut State, cursor: &mut Cursor) {
     const INSIDE: Set = Set::of(b"\"").not();
     let hashes = usize::try_from(state.count).unwrap_or(MAX_HASHES);
     loop {
-        cursor.take(&INSIDE);
+        cursor.pass_all(&INSIDE);
         if cursor.must_stop(1 + hashes) {
             return;
         }
-        cursor.skip(1);
+        cursor.pass(1);
         if (0..hashes).all(|ahead| cursor.peek(ahead) == b'#') {
-            cursor.skip(hashes);
+            cursor.pass(hashes);
             *state = State::default();
             return;
         }
@@ -154,7 +154,7 @@ fn raw_text(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn quote(cursor: &mut Cursor) {
     let start = cursor.at();
-    cursor.skip(1);
+    cursor.pass(1);
     let next = cursor.peek(0);
     if next == b'\\' {
         cursor.skip_string(b'\'', true, true);
@@ -169,10 +169,10 @@ fn quote(cursor: &mut Cursor) {
         _ => 1,
     };
     if next != b'\'' && next != b'\n' && cursor.peek(character) == b'\'' {
-        cursor.skip(character + 1);
+        cursor.pass(character + 1);
         cursor.note(start, Style::Literal);
     } else {
-        cursor.take(&WORD);
+        cursor.pass_all(&WORD);
     }
 }
 
@@ -182,7 +182,7 @@ fn number(cursor: &mut Cursor) {
     digits(cursor);
     // Not `0..5` and not `1.max(2)`.
     if cursor.peek(0) == b'.' && cursor.peek(1).is_ascii_digit() {
-        cursor.skip(1);
+        cursor.pass(1);
         digits(cursor);
     }
     cursor.note(start, Style::Literal);
@@ -196,8 +196,8 @@ fn digits(cursor: &mut Cursor) {
         && matches!(part.last(), Some(b'e' | b'E'))
         && !part.starts_with(b"0x")
     {
-        cursor.skip(1);
-        cursor.take(&WORD);
+        cursor.pass(1);
+        cursor.pass_all(&WORD);
     }
 }
 
@@ -220,7 +220,7 @@ fn prefixed(state: &mut State, cursor: &mut Cursor, word: &str) {
     match (word, cursor.peek(0)) {
         ("b" | "c", b'"') => string(state, cursor, 1),
         ("b", b'\'') => {
-            cursor.skip(1);
+            cursor.pass(1);
             cursor.skip_string(b'\'', true, true);
             cursor.note(start, Style::Literal);
         }
@@ -228,15 +228,15 @@ fn prefixed(state: &mut State, cursor: &mut Cursor, word: &str) {
             let hashes = cursor.rest().bytes().take_while(|byte| *byte == b'#');
             let hashes = hashes.count();
             if cursor.peek(hashes) == b'"' && hashes <= MAX_HASHES {
-                cursor.skip(hashes + 1);
+                cursor.pass(hashes + 1);
                 state.open = Open::LongText;
                 state.count = u32::try_from(hashes).unwrap_or(0);
                 raw_text(state, cursor);
                 cursor.note(start, Style::Literal);
             } else {
                 // `r#type` is a name.
-                cursor.skip(hashes);
-                cursor.take(&WORD);
+                cursor.pass(hashes);
+                cursor.pass_all(&WORD);
             }
         }
         _ => {

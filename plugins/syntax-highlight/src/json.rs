@@ -20,7 +20,7 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
         return;
     }
     while cursor.has_room() && state.open == Open::Nothing {
-        cursor.take(&PLAIN);
+        cursor.pass_all(&PLAIN);
         if cursor.has_room() {
             token(state, cursor);
         }
@@ -36,7 +36,7 @@ fn token(state: &mut State, cursor: &mut Cursor) {
         word(cursor);
     } else {
         let start = cursor.at();
-        cursor.take(&NUMBER);
+        cursor.pass_all(&NUMBER);
         cursor.note(start, Style::Literal);
     }
 }
@@ -44,7 +44,7 @@ fn token(state: &mut State, cursor: &mut Cursor) {
 #[inline(never)]
 fn text(state: &mut State, cursor: &mut Cursor) {
     let start = cursor.at();
-    cursor.skip(1);
+    cursor.pass(1);
     let has_ended = cursor.skip_string(b'"', true, true);
     if !has_ended {
         state.open = Open::Text;

@@ -119,10 +119,13 @@ impl<'a> Cursor<'a> {
     }
 
     /// The byte `ahead` of this place; 0 after the end.
-    pub fn peek(&self, ahead: usize) -> u8 {
+    pub const fn peek(&self, ahead: usize) -> u8 {
         let at = self.at + ahead;
-        let byte = self.text.as_bytes().get(at);
-        byte.filter(|_| at < self.step.end).copied().unwrap_or(0)
+        if at < self.step.end {
+            self.text.as_bytes()[at]
+        } else {
+            0
+        }
     }
 
     /// Whether the step can go on with another part.
@@ -151,6 +154,19 @@ impl<'a> Cursor<'a> {
         let rest = &self.text.as_bytes()[self.at..self.step.end];
         let length = rest.iter().position(|byte| !set.has(*byte));
         length.unwrap_or(rest.len())
+    }
+
+    /// Goes on by ASCII characters that the step has seen.
+    pub const fn pass(&mut self, characters: usize) {
+        self.at += characters;
+    }
+
+    /// Goes on while the bytes are in `set`.
+    pub fn pass_all(&mut self, set: &Set) {
+        // Most are not there at all, and a call takes more fuel.
+        if set.has(self.peek(0)) {
+            self.at += self.count(set);
+        }
     }
 
     /// Goes on while the bytes are in `set`, and returns what is there.
@@ -188,19 +204,20 @@ impl<'a> Cursor<'a> {
     pub fn skip_string(&mut self, quote: u8, has_escapes: bool, is_one_line: bool) -> bool {
         const INSIDE: Set = Set::of(b"\"'\\\n").not();
         loop {
-            self.take(&INSIDE);
+            self.pass_all(&INSIDE);
+            let byte = self.peek(0);
+            if byte == quote {
+                self.pass(1);
+                return true;
+            }
             // A backslash and the longest character.
             if self.must_stop(5) {
                 return false;
             }
-            let byte = self.peek(0);
             if byte == b'\n' && is_one_line {
                 return true;
             }
-            self.skip(1);
-            if byte == quote {
-                return true;
-            }
+            self.pass(1);
             if byte == b'\\' && has_escapes && !(is_one_line && self.peek(0) == b'\n') {
                 self.skip(1);
             }

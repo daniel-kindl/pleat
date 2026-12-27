@@ -36,8 +36,9 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
 /// What is in no comment and no string.
 #[inline(never)]
 fn outside(state: &mut State, cursor: &mut Cursor) {
-    cursor.take(&BLANK);
-    if !cursor.take(&PLAIN).is_empty() {
+    cursor.pass_all(&BLANK);
+    if PLAIN.has(cursor.peek(0)) {
+        cursor.pass_all(&PLAIN);
         state.in_line = true;
     }
     if !cursor.has_room() {
@@ -61,7 +62,7 @@ fn mark(state: &mut State, cursor: &mut Cursor, byte: u8) {
     let start = cursor.at();
     match byte {
         b'\n' => {
-            cursor.skip(1);
+            cursor.pass(1);
             state.in_line = false;
             return;
         }
@@ -72,11 +73,11 @@ fn mark(state: &mut State, cursor: &mut Cursor, byte: u8) {
         }
         b'[' if !state.in_line && state.depth == 0 => header(cursor),
         b'[' | b'{' => {
-            cursor.skip(1);
+            cursor.pass(1);
             state.depth = state.depth.saturating_add(1);
         }
         b']' | b'}' => {
-            cursor.skip(1);
+            cursor.pass(1);
             state.depth = state.depth.saturating_sub(1);
         }
         // A blank after something plain.
@@ -90,11 +91,11 @@ fn string(state: &mut State, cursor: &mut Cursor, quote: u8) {
     let start = cursor.at();
     state.quote = quote;
     if cursor.peek(1) == quote && cursor.peek(2) == quote {
-        cursor.skip(3);
+        cursor.pass(3);
         state.open = Open::LongText;
         long_text(state, cursor);
     } else {
-        cursor.skip(1);
+        cursor.pass(1);
         state.open = Open::Text;
         text(state, cursor);
     }
@@ -115,14 +116,14 @@ fn header(cursor: &mut Cursor) {
     const PLAIN: Set = Set::of(b"\"']#\n").not();
     let start = cursor.at();
     loop {
-        cursor.take(&PLAIN);
+        cursor.pass_all(&PLAIN);
         match cursor.peek(0) {
             quote @ (b'"' | b'\'') => {
-                cursor.skip(1);
+                cursor.pass(1);
                 cursor.skip_string(quote, quote == b'"', true);
             }
             b']' => {
-                cursor.skip(1);
+                cursor.pass(1);
                 if cursor.peek(0) != b']' {
                     break;
                 }
@@ -147,23 +148,23 @@ fn long_text(state: &mut State, cursor: &mut Cursor) {
     let quote = state.quote;
     // The string can end with one or two quotes of its own.
     loop {
-        cursor.take(&INSIDE);
+        cursor.pass_all(&INSIDE);
         if cursor.must_stop(5) {
             return;
         }
         let ends = (0..3).all(|ahead| cursor.peek(ahead) == quote);
         if ends {
-            cursor.skip(3);
+            cursor.pass(3);
             for _ in 0..2 {
                 if cursor.peek(0) == quote {
-                    cursor.skip(1);
+                    cursor.pass(1);
                 }
             }
             *state = state.closed();
             return;
         }
         let is_escape = cursor.peek(0) == b'\\' && quote == b'"';
-        cursor.skip(1);
+        cursor.pass(1);
         if is_escape {
             cursor.skip(1);
         }
