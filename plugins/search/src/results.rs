@@ -44,11 +44,6 @@ impl Results {
         self.known
     }
 
-    /// How many there are with those of the source that is searched now.
-    pub const fn found(&self) -> usize {
-        self.count
-    }
-
     pub const fn files(&self) -> usize {
         self.sources.len()
     }
@@ -137,10 +132,10 @@ mod tests {
         for line in 0..BLOCK * 2 {
             results.push(hit(line));
         }
-        assert_eq!(results.found(), 3 * BLOCK + 4);
+        assert_eq!(results.count, 3 * BLOCK + 4);
         assert_eq!(results.get(BLOCK + 4), None);
         results.forget();
-        assert_eq!((results.found(), results.files()), (BLOCK + 4, 3));
+        assert_eq!((results.count, results.files()), (BLOCK + 4, 3));
         for (number, path, line) in [
             (0, "a", 0),
             (2, "a", 2),
@@ -163,7 +158,7 @@ mod tests {
         assert!((0..MOST_HITS).all(|line| results.push(hit(line))));
         // Only one more says that there are too many.
         assert!(!results.push(hit(0)));
-        assert_eq!(results.found(), MOST_HITS);
+        assert_eq!(results.count, MOST_HITS);
         assert!(!results.is_full());
     }
 }
