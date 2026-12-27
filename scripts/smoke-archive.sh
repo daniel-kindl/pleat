@@ -174,11 +174,11 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
       ;;
     file-explorer)
       with=$'key ctrl-shift-e\nwait-for-panel Files\nkey escape'
-      without=$'key ctrl-shift-e\nwait 300\nexpect-no-panel\nkey ctrl-shift-p\ntype files\nexpect-palette-not Show or hide Files\nkey escape'
+      without=$'expect-unbound ctrl-shift-e\nexpect-no-panel\nkey ctrl-shift-p\ntype files\nexpect-palette-not Show or hide Files\nkey escape'
       ;;
     search)
       with=$'key ctrl-shift-f\nwait-for-panel In: this document\nkey escape'
-      without=$'key ctrl-shift-f\nwait 300\nexpect-no-panel\nkey ctrl-shift-p\ntype search\nexpect-palette-not Show or hide Search\nkey escape'
+      without=$'expect-unbound ctrl-shift-f\nexpect-no-panel\nkey ctrl-shift-p\ntype search\nexpect-palette-not Show or hide Search\nkey escape'
       ;;
   esac
   without=$'expect-status-not Warning\n'$without
