@@ -5,13 +5,23 @@ use std::path::Path;
 
 use pleat_files::external::canonical;
 
-use super::{PaneState, WindowState};
+use super::{PaneState, Place, TabState, WindowState};
+
+/// Where the tab of the launched file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Launched {
+    /// The number of its window.
+    pub window: usize,
+    /// Whether the session did not name the file.
+    pub is_new: bool,
+}
 
 /// Leaves each file in the first tab that names it, whatever the spelling, and
-/// shows the tab of `launched` in its window. Gives the number of that window.
+/// shows the tab of `launched`: without one it gets one in the last window. None
+/// if no file was launched or no window comes back.
 ///
 /// The active document of a window stays the active one, also in another pane.
-pub fn one_tab_each(windows: &mut [WindowState], launched: Option<&Path>) -> Option<usize> {
+pub fn one_tab_each(windows: &mut [WindowState], launched: Option<&Path>) -> Option<Launched> {
     // The window, the pane and the tab.
     let mut places = HashMap::new();
     for (index, window) in windows.iter_mut().enumerate() {
@@ -55,18 +65,41 @@ pub fn one_tab_each(windows: &mut [WindowState], launched: Option<&Path>) -> Opt
         window.focus = focus.min(panes.len().saturating_sub(1));
         window.panes = panes;
     }
-    let (index, pane, tab) = *places.get(&canonical(launched?))?;
-    let window = &mut windows[index];
-    window.focus = pane;
-    window.panes[pane].shown = tab;
-    Some(index)
+    let launched = launched?;
+    let place = places.get(&canonical(launched)).copied();
+    if let Some((index, pane, tab)) = place {
+        let window = &mut windows[index];
+        window.focus = pane;
+        window.panes[pane].shown = tab;
+    } else {
+        add(launched, windows.last_mut()?);
+    }
+    Some(Launched {
+        window: place.map_or(windows.len() - 1, |(index, ..)| index),
+        is_new: place.is_none(),
+    })
+}
+
+/// Shows a new tab for `file` beside the active one.
+fn add(file: &Path, window: &mut WindowState) {
+    let tab = TabState {
+        path: file.to_path_buf(),
+        place: Place::default(),
+    };
+    if let Some(pane) = window.panes.get_mut(window.focus) {
+        pane.shown += 1;
+        pane.tabs.insert(pane.shown, tab);
+    } else {
+        let tabs = vec![tab];
+        window.panes.push(PaneState { shown: 0, tabs });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::one_tab_each;
+    use super::{Launched, one_tab_each};
     use crate::session::{Mode, PaneState, Place, TabState, WindowState};
 
     /// A window with these panes, each a tab for each letter and the shown one.
@@ -167,10 +200,32 @@ mod tests {
             window(0, &[("c", 0), ("ed", 0)]),
             window(0, &[("d", 0)]),
         ];
-        assert_eq!(one_tab_each(&mut windows, Some(&file)), Some(1));
+        let there = Launched {
+            window: 1,
+            is_new: false,
+        };
+        assert_eq!(one_tab_each(&mut windows, Some(&file)), Some(there));
         assert_eq!(windows.each_ref().map(shown), ["[a]b*", "[c] e[d]*", ""]);
         // The place of the tab stays.
         assert_eq!(windows[1].panes[1].tabs[1].place.caret, 1);
-        assert_eq!(one_tab_each(&mut windows, Some(Path::new("other"))), None);
+    }
+
+    #[test]
+    fn a_launched_file_without_a_tab_gets_one_in_the_last_window() {
+        let there = |window| {
+            Some(Launched {
+                window,
+                is_new: true,
+            })
+        };
+        let file = Some(Path::new("n-is-new"));
+        let mut windows = [window(0, &[("ab", 0)]), window(1, &[("c", 0), ("de", 0)])];
+        assert_eq!(one_tab_each(&mut windows, file), there(1));
+        assert_eq!(windows.each_ref().map(shown), ["[a]b*", "[c] d[n]e*"]);
+        // In place of the untitled document.
+        let mut windows = [window(0, &[])];
+        assert_eq!(one_tab_each(&mut windows, file), there(0));
+        assert_eq!(shown(&windows[0]), "[n]*");
+        assert_eq!(one_tab_each(&mut [], file), None);
     }
 }

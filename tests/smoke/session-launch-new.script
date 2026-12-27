@@ -1,0 +1,11 @@
+# The file of the launch has no tab in the session (plan increment 12i2, AC-029):
+# it gets one beside the active tab, whose file nobody reads.
+
+expect-tabs one.txt | four.txt | [three.txt]
+expect-files-read 1
+expect-start three 001
+key ctrl-shift-tab
+expect-files-read 2
+expect-start four 001
+close-window
+expect-closed
