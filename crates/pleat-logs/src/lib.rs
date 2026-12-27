@@ -11,7 +11,7 @@ mod time;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -117,48 +117,59 @@ impl Entry {
 pub struct Log {
     folder: PathBuf,
     process: u32,
-    /// Apart from the rest, so that a change does not wait for the disk.
-    limits: Mutex<Limits>,
+    /// None before the settings are read. Apart from the rest, so that a change
+    /// does not wait for the disk.
+    limits: Mutex<Option<Limits>>,
     state: Mutex<State>,
 }
 
 #[derive(Debug, Default)]
 struct State {
-    file: Option<File>,
+    file: Option<Open>,
     /// How many files this process began.
     begun: u32,
     /// When each entry was written last, and how often it came since.
     seen: HashMap<String, (SystemTime, u64)>,
 }
 
-/// The file that takes the entries of this process. It is opened for each of
-/// them, so that it comes back if another process deleted it as too old.
+/// The file that takes the entries of this process, which made it. It stays
+/// open, since another file or a link can get its name.
 #[derive(Debug)]
-struct File {
-    name: String,
+struct Open {
+    file: File,
+    path: PathBuf,
     day: u64,
     size: u64,
 }
 
+impl Open {
+    /// Whether the entries still get to the file with this name. Another process
+    /// can have deleted it as too old.
+    fn is_there(&self) -> bool {
+        std::fs::symlink_metadata(&self.path)
+            .is_ok_and(|found| found.is_file() && found.len() == self.size)
+    }
+}
+
 impl Log {
     /// The logs of `process` in `folder`. Neither is touched before the first
-    /// entry.
+    /// entry, and nothing is deleted before [`Self::set_limits`].
     #[must_use]
-    pub fn new(folder: PathBuf, process: u32, limits: Limits) -> Self {
+    pub fn new(folder: PathBuf, process: u32) -> Self {
         Self {
             folder,
             process,
-            limits: Mutex::new(limits),
+            limits: Mutex::default(),
             state: Mutex::default(),
         }
     }
 
     /// From now on, this much is kept. [`Self::prune`] applies it.
     pub fn set_limits(&self, limits: Limits) {
-        *self.limits.lock().unwrap_or_else(PoisonError::into_inner) = limits;
+        *self.limits.lock().unwrap_or_else(PoisonError::into_inner) = Some(limits);
     }
 
-    fn limits(&self) -> Limits {
+    fn limits(&self) -> Option<Limits> {
         *self.limits.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -169,11 +180,8 @@ impl Log {
     /// # Errors
     /// The folder or the file cannot be written.
     pub fn write(&self, entry: &Entry) -> io::Result<()> {
-        self.write_to(&mut self.state(), entry)
-    }
-
-    fn write_to(&self, state: &mut State, entry: &Entry) -> io::Result<()> {
         let Entry { time, said } = entry;
+        let mut state = self.state();
         let Some(left_out) = state.due(said, *time) else {
             return Ok(());
         };
@@ -186,39 +194,52 @@ impl Log {
             let _ = write!(line, ",\"left_out\":{left_out}");
         }
         line.push_str("}\n");
-        self.append(state, *time, line.as_bytes())?;
+        self.append(&mut state, *time, line.as_bytes())?;
         state.written(said, *time);
         // Other processes write there too.
-        self.delete_old(state, *time)
+        drop(state);
+        self.prune(*time)
     }
 
     fn append(&self, state: &mut State, now: SystemTime, line: &[u8]) -> io::Result<()> {
         let length = u64::try_from(line.len()).unwrap_or(u64::MAX);
-        let most = self.limits().size / FILES;
+        let most = self.limits().map_or(u64::MAX, |limits| limits.size / FILES);
         let day = time::day(now);
-        let goes_on = state
-            .file
-            .as_ref()
-            .is_some_and(|file| file.day == day && file.size.saturating_add(length) <= most);
-        if !goes_on {
-            state.begun += 1;
-            let (stamp, process, begun) = (time::stamp(now), self.process, state.begun);
-            state.file = Some(File {
-                name: format!("pleat-{stamp}-{process}-{begun}.jsonl"),
-                day,
-                size: 0,
-            });
-        }
-        if let Some(file) = &mut state.file {
-            // Each time: someone can delete it.
-            std::fs::create_dir_all(&self.folder)?;
-            let path = self.folder.join(&file.name);
-            let mut opened = OpenOptions::new().append(true).create(true).open(path)?;
-            // One write, so that no other thread or process splits the line.
-            opened.write_all(line)?;
-            file.size = file.size.saturating_add(length);
-        }
+        let goes_on = |file: &Open| {
+            file.day == day && file.size.saturating_add(length) <= most && file.is_there()
+        };
+        let mut open = match state.file.take().filter(goes_on) {
+            Some(open) => open,
+            None => self.begin(&mut state.begun, now)?,
+        };
+        // One write, so that no other thread splits the line. If it fails, the
+        // next entry begins another file, as this one can have a part of a line.
+        open.file.write_all(line)?;
+        open.size = open.size.saturating_add(length);
+        state.file = Some(open);
         Ok(())
+    }
+
+    /// A file that was not there, nor a link.
+    fn begin(&self, begun: &mut u32, now: SystemTime) -> io::Result<Open> {
+        std::fs::create_dir_all(&self.folder)?;
+        loop {
+            *begun += 1;
+            let name = format!("pleat-{}-{}-{begun}.jsonl", time::stamp(now), self.process);
+            let path = self.folder.join(name);
+            match OpenOptions::new().append(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    return Ok(Open {
+                        file,
+                        path,
+                        day: time::day(now),
+                        size: 0,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Deletes the files that are too old or too many, the oldest first, also
@@ -229,10 +250,9 @@ impl Log {
     /// The folder cannot be read, or a file cannot be deleted. The other files
     /// are deleted all the same.
     pub fn prune(&self, now: SystemTime) -> io::Result<()> {
-        self.delete_old(&mut self.state(), now)
-    }
-
-    fn delete_old(&self, state: &mut State, now: SystemTime) -> io::Result<()> {
+        let Some(limits) = self.limits() else {
+            return Ok(());
+        };
         let entries = match std::fs::read_dir(&self.folder) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -258,7 +278,6 @@ impl Log {
             }
         }
         files.sort();
-        let limits = self.limits();
         let mut size: u64 = files.iter().map(|(_, _, length)| length).sum();
         let mut result = Ok(());
         for (modified, name, length) in files {
@@ -270,10 +289,7 @@ impl Log {
             }
             match std::fs::remove_file(self.folder.join(&name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => result = Err(error),
-                _ => {
-                    size -= length;
-                    state.file.take_if(|file| file.name == name);
-                }
+                _ => size -= length,
             }
         }
         result
@@ -316,7 +332,9 @@ fn is_new(at: SystemTime, now: SystemTime) -> bool {
 }
 
 fn is_number(text: &str) -> bool {
-    text.bytes().all(|byte| byte.is_ascii_digit()) && text.parse().is_ok_and(|of: u32| of > 0)
+    !text.starts_with('0')
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text.parse::<u32>().is_ok()
 }
 
 /// Whether a [`Log`] gave a file this name.

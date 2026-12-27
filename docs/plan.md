@@ -710,8 +710,8 @@ Evidence first: unit tests of the new crate `pleat-logs`: an entry is one line o
 Work:
 
 1. Crate `pleat-logs`, without a UI. A message is a constant of the source. A field is a path, a number, an identifier or the kind of a system error. Text that a plugin, a document or a settings file can fill has no kind of field, so it stays out: only standard error shows it, as before. Of a command that fails, the entry names the plugin and not the command, since the plugin gives that a name while it runs. A path can have what a setting gives, as `ui.theme` names a file.
-2. A process writes its own file in `logs/`, named by its start in UTC and its number, so that two processes never share one. It makes the file at its first entry: a launch that hands its file over, the decoder of images and a process with nothing to say leave none. A folder that cannot be written changes nothing else. A thread writes the entries, so that no window waits for the disk; the end of the process waits for it at most 1 s, and more than 1,024 waiting entries are lost.
-3. A file takes at most a tenth of the total, then the process starts another. After each entry, after the first window is there and once an hour, Pleat deletes its own files that are older than the limit or over the total, also the one that it writes to.
+2. A process writes its own file in `logs/`, named by its start in UTC and its number, so that two processes never share one. It makes the file at its first entry: a launch that hands its file over, the decoder of images and a process with nothing to say leave none. A folder that cannot be written changes nothing else. It writes only to files that it made: if someone deletes or replaces the file, it begins another. A thread writes the entries, so that no window waits for the disk; the end of the process waits for it at most 1 s, and more than 1,024 waiting entries are lost.
+3. A file takes at most a tenth of the total, then the process starts another. After each entry, after the first window is there and once an hour, Pleat deletes its own files that are older than the limit or over the total, also the one that it writes to. Before the settings are read, it deletes nothing.
 4. Keys `logs.days` (1 to 365, default 7) and `logs.size` (whole MB, 1 to 1000, default 25). A change applies at the next look for old files.
 5. `PLEAT_LOG_DIR` names another folder, for the smoke suite.
 
@@ -723,10 +723,10 @@ Needs OK: none.
 
 #### 14b. Crash reports (R-040, a part of AC-040)
 Depends on: 14a
-Evidence first: unit tests in `pleat-logs`: a report has the version, the system, the time, the thread, the place and the calls; it has no message that was put together, since that can quote the text; it is there also when the thread that crashed holds the log; an old one goes as a log does. A smoke case: Pleat panics with the text of the document in the message, and the report and the log do not have it.
+Evidence first: unit tests in `pleat-logs`: a report has the version, the system, the time, the thread, the place and the calls; it has no message that was put together, since that can quote the text; it is there also when the thread that crashed holds the log, and old files go then too; an old one goes as a log does. A smoke case: Pleat panics with the text of the document in the message, and the report and the log do not have it.
 Work:
 
-1. A panic writes `logs/crash-<time>-<process>-<count>.txt`, a text for a person, and an entry that names it. Standard error has the panic as before, then the path of the report. The process then ends, as before.
+1. A panic writes `logs/crash-<time>-<process>-<count>.txt`, a text for a person, and an entry that names it. If the thread that writes the entries is the one that panics, there is only the report. Standard error has the panic as before, then the path of the report. The process then ends, as before.
 2. A message that is a constant of the source is in the report. Another one is left out.
 3. The limits of the logs count the reports too.
 

@@ -8,7 +8,7 @@ use std::panic::{Location, PanicHookInfo};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::{Entry, Field, Level, Log, is_number, time};
+use crate::{Log, is_number, time};
 
 /// The most reports of a process in a second.
 const MOST: u32 = 100;
@@ -72,41 +72,34 @@ impl<'a> Crash<'a> {
 }
 
 impl Log {
-    /// Writes the report of a panic, and an entry that names it. `calls` are the
-    /// calls that led there. Returns the file of the report.
+    /// Writes the report of a panic, and deletes what is too old or too much, as
+    /// [`Self::prune`]. `calls` are the calls that led there. Returns the file of
+    /// the report.
     ///
-    /// The thread that panicked may hold the log. Then there is no entry, and
-    /// neither is there one if the log cannot be written.
+    /// The thread that panicked may be writing an entry, so this waits for none.
     ///
     /// # Errors
     /// The folder or the report cannot be written.
     pub fn crash(&self, now: SystemTime, crash: &Crash<'_>, calls: &str) -> io::Result<PathBuf> {
         std::fs::create_dir_all(&self.folder)?;
-        let (mut file, name) = self.new_report(now)?;
+        let (mut file, path) = self.new_report(now)?;
         file.write_all(crash.text(now, self.process, calls).as_bytes())?;
         file.sync_all()?;
-        if let Ok(mut state) = self.state.try_lock() {
-            let fields = [("report", Field::Name(&name))];
-            let entry = Entry::new(now, Level::Error, "Pleat crashed", &fields);
-            let _ = self.write_to(&mut state, &entry);
-        }
-        Ok(self.folder.join(name))
+        // The report is there, whatever happens to the other files.
+        let _ = self.prune(now);
+        Ok(path)
     }
 
     /// A file that was not there, nor a link. A second thread can panic before
     /// the process ends, so there can be several in a second.
-    fn new_report(&self, now: SystemTime) -> io::Result<(File, String)> {
+    fn new_report(&self, now: SystemTime) -> io::Result<(File, PathBuf)> {
         let start = format!("crash-{}-{}", time::stamp(now), self.process);
         let mut count = 1;
         loop {
-            let name = format!("{start}-{count}.txt");
+            let path = self.folder.join(format!("{start}-{count}.txt"));
             let mut options = OpenOptions::new();
-            match options
-                .write(true)
-                .create_new(true)
-                .open(self.folder.join(&name))
-            {
-                Ok(file) => return Ok((file, name)),
+            match options.write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok((file, path)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists && count < MOST => {
                     count += 1;
                 }
@@ -125,7 +118,10 @@ pub fn is_report(name: &str) -> bool {
     let [stamp, process, count] = parts[..] else {
         return false;
     };
-    time::is_stamp(stamp) && is_number(process) && is_number(count)
+    time::is_stamp(stamp)
+        && is_number(process)
+        && is_number(count)
+        && count.parse().is_ok_and(|count: u32| count <= MOST)
 }
 
 #[cfg(test)]
@@ -200,10 +196,14 @@ mod tests {
     #[test]
     fn only_reports_have_their_names() {
         assert!(is_report("crash-20261227T021500Z-7-1.txt"));
+        assert!(is_report("crash-20261227T021500Z-7-100.txt"));
         for name in [
             "crash-notes.txt",
             "crash-20261227T021500Z-7-.txt",
             "crash-20261227T021500Z-7.txt",
+            "crash-20261227T021500Z-7-0.txt",
+            "crash-20261227T021500Z-7-101.txt",
+            "crash-20260231T021500Z-7-1.txt",
             "crash-20261227T021500Z-7-1.md",
             "20261227T021500Z-7-1.txt",
             "crash-2026-7-1.txt",

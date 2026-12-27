@@ -5,9 +5,10 @@
 use std::backtrace::Backtrace;
 use std::io::Write as _;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, SystemTime};
 
 use gpui::App;
@@ -32,53 +33,96 @@ const WAITING: usize = 1024;
 /// How long the end of the process waits for the disk.
 const END: Duration = Duration::from_secs(1);
 
-/// The log of the process. A thread writes it, so that no window waits for the
-/// disk.
+/// A thread that writes the entries, so that no window waits for the disk.
 struct Writer {
-    log: Arc<Log>,
-    orders: SyncSender<Order>,
+    orders: Sender<Order>,
+    /// How many entries wait.
+    waiting: Arc<AtomicUsize>,
+    thread: ThreadId,
 }
 
 enum Order {
     Write(Entry),
     /// Tells when all before it is written.
-    Tell(SyncSender<()>),
+    Tell(Sender<()>),
 }
 
-static LOG: OnceLock<Writer> = OnceLock::new();
+impl Writer {
+    /// `write` gets each entry on a thread of its own.
+    fn begin(mut write: impl FnMut(&Entry) + Send + 'static) -> std::io::Result<Self> {
+        let (orders, received) = channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let left = Arc::clone(&waiting);
+        let run = move || {
+            for order in received {
+                match order {
+                    Order::Write(entry) => {
+                        write(&entry);
+                        left.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    // Nobody may wait any more.
+                    Order::Tell(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("log".to_owned());
+        let thread = thread.spawn(run)?.thread().id();
+        Ok(Self {
+            orders,
+            waiting,
+            thread,
+        })
+    }
 
-/// From now on, this process has a log. Nothing is written yet.
+    /// The entry is lost if too many wait, so only if the disk does not answer.
+    fn write(&self, entry: Entry) {
+        if self.waiting.fetch_add(1, Ordering::Relaxed) >= WAITING
+            || self.orders.send(Order::Write(entry)).is_err()
+        {
+            self.waiting.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Waits for all entries before it, but not for long. The thread that writes
+    /// them does not wait for itself.
+    fn finish(&self) {
+        if std::thread::current().id() == self.thread {
+            return;
+        }
+        let (done, is_done) = channel();
+        if self.orders.send(Order::Tell(done)).is_ok() {
+            let _ = is_done.recv_timeout(END);
+        }
+    }
+}
+
+/// The log of the process, and the thread that writes it.
+struct Own {
+    log: Arc<Log>,
+    writer: Writer,
+}
+
+static LOG: OnceLock<Own> = OnceLock::new();
+
+/// From now on, this process has a log. Nothing is written yet, and nothing is
+/// deleted before [`keep`].
 pub fn start() {
     let folder = match crate::data::installed(FOLDER_ENV, "logs".as_ref()) {
         Ok(folder) => folder,
         Err(error) => return eprintln!("pleat: there is no log: {error}"),
     };
-    let limits = limits(&Settings::default());
-    let log = Arc::new(Log::new(folder, std::process::id(), limits));
-    let (orders, waiting) = sync_channel(WAITING);
-    let writer = Writer {
-        log: Arc::clone(&log),
-        orders,
-    };
-    let write = move || {
-        for order in waiting {
-            match order {
-                Order::Write(entry) => {
-                    if let Err(error) = log.write(&entry) {
-                        say_once(&error);
-                    }
-                }
-                // Nobody may wait any more.
-                Order::Tell(done) => {
-                    let _ = done.try_send(());
-                }
-            }
+    let log = Arc::new(Log::new(folder, std::process::id()));
+    let to = Arc::clone(&log);
+    let writer = Writer::begin(move |entry| {
+        if let Err(error) = to.write(entry) {
+            say_once(&error);
         }
-    };
-    let thread = std::thread::Builder::new().name("log".to_owned());
-    match thread.spawn(write) {
-        Ok(_) => {
-            LOG.get_or_init(|| writer);
+    });
+    match writer {
+        Ok(writer) => {
+            LOG.get_or_init(|| Own { log, writer });
             report_panics();
         }
         Err(error) => eprintln!("pleat: there is no log: {error}"),
@@ -88,11 +132,8 @@ pub fn start() {
 /// Waits until what was said before is written, but not for long. The process
 /// ends after this.
 pub fn finish() {
-    if let Some(writer) = LOG.get() {
-        let (done, is_done) = sync_channel(1);
-        if writer.orders.try_send(Order::Tell(done)).is_ok() {
-            let _ = is_done.recv_timeout(END);
-        }
+    if let Some(own) = LOG.get() {
+        own.writer.finish();
     }
 }
 
@@ -102,7 +143,7 @@ fn report_panics() {
     let print = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         print(info);
-        let Some(writer) = LOG.get() else {
+        let Some(own) = LOG.get() else {
             return;
         };
         let thread = std::thread::current();
@@ -111,8 +152,12 @@ fn report_panics() {
         // put the program differs in each process, and where `main` is tells.
         let main: fn() -> ExitCode = crate::main;
         let calls = format!("main: {main:p}\n{:#}", Backtrace::force_capture());
-        let said = match writer.log.crash(SystemTime::now(), &crash, &calls) {
-            Ok(report) => format!("a report of the crash is in {}", report.display()),
+        let said = match own.log.crash(SystemTime::now(), &crash, &calls) {
+            Ok(report) => {
+                let name = report.file_name().unwrap_or_default().to_string_lossy();
+                error("Pleat crashed", &[("report", Field::Name(&name))]);
+                format!("a report of the crash is in {}", report.display())
+            }
             Err(error) => format!("cannot write a report of the crash: {error}"),
         };
         // `eprintln` panics when nobody reads it any more, and a panic in here
@@ -125,15 +170,11 @@ fn report_panics() {
 
 /// The user wants this much of the logs. The next look applies it.
 pub fn keep(settings: &Settings) {
-    if let Some(writer) = LOG.get() {
-        writer.log.set_limits(limits(settings));
-    }
-}
-
-const fn limits(settings: &Settings) -> Limits {
-    Limits {
-        age: settings.log_age,
-        size: settings.log_size,
+    if let Some(own) = LOG.get() {
+        own.log.set_limits(Limits {
+            age: settings.log_age,
+            size: settings.log_size,
+        });
     }
 }
 
@@ -141,8 +182,8 @@ const fn limits(settings: &Settings) -> Limits {
 pub fn delete_old(cx: &App) {
     let background = cx.background_executor().clone();
     let look = async move {
-        while let Some(writer) = LOG.get() {
-            if let Err(error) = writer.log.prune(SystemTime::now()) {
+        while let Some(own) = LOG.get() {
+            if let Err(error) = own.log.prune(SystemTime::now()) {
                 say_once(&error);
             }
             background.timer(LOOK).await;
@@ -189,10 +230,9 @@ fn add(fields: &mut Vec<(&'static str, Field<'_>)>, error: Option<&PluginError>)
 }
 
 fn write(level: Level, message: &'static str, fields: Fields<'_>) {
-    if let Some(writer) = LOG.get() {
-        let entry = Entry::new(SystemTime::now(), level, message, fields);
-        // It is full only if the disk does not answer.
-        let _ = writer.orders.try_send(Order::Write(entry));
+    if let Some(own) = LOG.get() {
+        own.writer
+            .write(Entry::new(SystemTime::now(), level, message, fields));
     }
 }
 
@@ -201,5 +241,58 @@ fn say_once(error: &std::io::Error) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if !SAID.swap(true, Ordering::Relaxed) {
         eprintln!("pleat: cannot write the log: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::channel;
+    use std::sync::{Arc, OnceLock};
+    use std::time::{Duration, Instant, SystemTime};
+
+    use pleat_logs::{Entry, Level};
+
+    use super::{END, WAITING, Writer};
+
+    #[test]
+    fn the_end_waits_also_when_as_many_entries_wait_as_can() {
+        let written = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&written);
+        let (answer, answers) = channel();
+        let writer = Writer::begin(move |_| {
+            if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                // Until then, the disk does not answer.
+                let _ = answers.recv();
+            }
+        });
+        let writer = writer.unwrap_or_else(|error| panic!("{error}"));
+        for _ in 0..WAITING + 10 {
+            writer.write(Entry::new(SystemTime::now(), Level::Error, "failed", &[]));
+        }
+        let disk = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            answer.send(())
+        });
+        writer.finish();
+        assert!(disk.join().is_ok_and(|sent| sent.is_ok()));
+        // The others were too many.
+        assert_eq!(written.load(Ordering::Relaxed), WAITING);
+    }
+
+    /// It can panic, and the hook waits for the log.
+    #[test]
+    fn the_thread_that_writes_does_not_wait_for_itself() {
+        let own = Arc::new(OnceLock::<Writer>::new());
+        let same = Arc::clone(&own);
+        let (took, taken) = channel();
+        let writer = Writer::begin(move |_| {
+            let start = Instant::now();
+            same.wait().finish();
+            let _ = took.send(start.elapsed());
+        });
+        let writer = own.get_or_init(|| writer.unwrap_or_else(|error| panic!("{error}")));
+        writer.write(Entry::new(SystemTime::now(), Level::Error, "failed", &[]));
+        assert!(taken.recv().is_ok_and(|took| took < END));
     }
 }

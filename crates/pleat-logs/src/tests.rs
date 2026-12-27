@@ -29,7 +29,13 @@ impl Folder {
     }
 
     fn log(&self, limits: Limits) -> Log {
-        Log::new(self.0.clone(), 7, limits)
+        self.log_of(7, limits)
+    }
+
+    fn log_of(&self, process: u32, limits: Limits) -> Log {
+        let log = Log::new(self.0.clone(), process);
+        log.set_limits(limits);
+        log
     }
 
     /// The names of the files, in order.
@@ -220,6 +226,8 @@ fn old_files_go_and_other_files_stay() {
         "pleat-2020-1-1.jsonl",
         "pleat-99999999T999999Z-1-1.jsonl",
         "pleat-20200101T000000Z-1-0.jsonl",
+        "pleat-20200101T000000Z-1-01.jsonl",
+        "pleat-20200231T000000Z-1-1.jsonl",
     ];
     for name in others {
         folder.add(name, now, old);
@@ -260,7 +268,7 @@ fn of_too_many_files_the_oldest_go() {
 }
 
 #[test]
-fn a_file_in_use_that_another_process_deleted_comes_back() {
+fn after_another_process_deleted_the_file_in_use_there_is_a_new_one() {
     let folder = Folder::new("in-use");
     let log = folder.log(WIDE);
     write(&log, at(0), &[]);
@@ -268,7 +276,57 @@ fn a_file_in_use_that_another_process_deleted_comes_back() {
     // Another process finds it too old.
     std::fs::remove_file(folder.0.join(&names[0])).unwrap_or_else(|error| panic!("{error}"));
     write(&log, at(60), &[]);
-    assert_eq!(folder.names(), names);
+    assert_eq!(folder.names(), ["pleat-20261227T014303Z-7-2.jsonl"]);
+    assert_eq!(folder.entries().len(), 1);
+}
+
+/// What someone else put in the place of the file gets no entry.
+#[test]
+fn a_file_that_took_the_name_of_the_one_in_use_stays_as_it_is() {
+    let folder = Folder::new("replaced");
+    let log = folder.log(WIDE);
+    write(&log, at(0), &[]);
+    let path = folder.0.join(&folder.names()[0]);
+    let replaced = std::fs::remove_file(&path).and_then(|()| std::fs::write(&path, "notes\n"));
+    assert!(replaced.is_ok());
+    write(&log, at(60), &[]);
+    assert!(std::fs::read(&path).is_ok_and(|bytes| bytes == b"notes\n"));
+    assert_eq!(folder.names().len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_with_the_name_of_a_log_leads_no_entry_elsewhere() {
+    let folder = Folder::new("link");
+    let log = folder.log(WIDE);
+    write(&log, at(0), &[]);
+    let path = folder.0.join(&folder.names()[0]);
+    let target = folder.0.join("target");
+    let next = folder.0.join("pleat-20261227T014303Z-7-2.jsonl");
+    let linked = std::fs::rename(&path, &target)
+        .and_then(|()| std::os::unix::fs::symlink(&target, &path))
+        .and_then(|()| std::os::unix::fs::symlink(&target, next));
+    assert!(linked.is_ok());
+    let before = std::fs::read(&target).unwrap_or_else(|error| panic!("{error}"));
+    write(&log, at(60), &[]);
+    assert!(std::fs::read(&target).is_ok_and(|after| after == before));
+    let third = std::fs::symlink_metadata(folder.0.join("pleat-20261227T014303Z-7-3.jsonl"));
+    assert!(third.is_ok_and(|third| third.is_file()));
+}
+
+/// Before the settings are read, nobody knows what the user wants to keep.
+#[test]
+fn without_limits_nothing_is_deleted() {
+    let folder = Folder::new("no-limits");
+    let now = SystemTime::now();
+    let old = "pleat-20200101T000000Z-1-1.jsonl";
+    folder.add(old, now, DAY * 10);
+    let log = Log::new(folder.0.clone(), 7);
+    write(&log, now, &[]);
+    assert_eq!(folder.names().len(), 2);
+    log.set_limits(LIMITS);
+    assert!(log.prune(now).is_ok());
+    assert!(!folder.0.join(old).exists());
 }
 
 #[test]
@@ -279,34 +337,23 @@ fn without_a_folder_there_is_nothing_to_delete() {
     assert!(!folder.0.exists());
 }
 
+/// The thread that crashed can hold the log.
 #[test]
-fn a_crash_leaves_a_report_and_an_entry() {
+fn a_crash_leaves_a_report_and_deletes_old_files_also_while_the_log_is_held() {
     let folder = Folder::new("crash");
-    let log = folder.log(WIDE);
+    let log = folder.log(LIMITS);
     let now = SystemTime::now();
-    let crash = Crash::constant("1.2.3");
-    let path = log
-        .crash(now, &crash, "a call")
-        .unwrap_or_else(|error| panic!("{error}"));
+    let old = "pleat-20200101T000000Z-1-1.jsonl";
+    folder.add(old, now, DAY * 2);
+    let held = log.state();
+    let path = log.crash(now, &Crash::constant("1.2.3"), "a call");
+    drop(held);
+    let path = path.unwrap_or_else(|error| panic!("{error}"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{error}"));
     assert!(text.ends_with("\n\na call\n"), "{text}");
     let names = folder.names();
-    assert_eq!(names.len(), 2);
+    assert_eq!(names.len(), 1);
     assert_eq!(path, folder.0.join(&names[0]));
-    let entry = std::fs::read_to_string(folder.0.join(&names[1]));
-    let entry = entry.unwrap_or_else(|error| panic!("{error}"));
-    assert!(entry.contains(&format!(
-        "\"level\":\"error\",\"message\":\"Pleat crashed\",\"report\":\"{}\"",
-        names[0]
-    )));
-
-    // The thread that crashed had the log.
-    let held = log.state();
-    let next = now + Duration::from_secs(1);
-    let path = log.crash(next, &crash, "a call");
-    drop(held);
-    assert!(path.is_ok_and(|path| path.exists()));
-    assert_eq!(folder.names().len(), 3);
 }
 
 #[test]
@@ -343,20 +390,6 @@ fn a_report_takes_the_place_of_no_other_file() {
     }
 }
 
-/// The report is there, whatever happens to the log.
-#[test]
-fn a_report_needs_no_entry() {
-    let folder = Folder::new("crash-without-log");
-    let log = folder.log(WIDE);
-    let now = SystemTime::now();
-    let name = format!("pleat-{}-7-1.jsonl", super::time::stamp(now));
-    // A folder has the name of the log.
-    let made = std::fs::create_dir_all(folder.0.join(name));
-    assert!(made.is_ok());
-    let path = log.crash(now, &Crash::constant("1.2.3"), "a call");
-    assert!(path.is_ok_and(|path| path.is_file()));
-}
-
 /// The limits hold for the file in use too.
 #[test]
 fn a_file_in_use_that_is_too_old_or_too_large_goes() {
@@ -389,7 +422,7 @@ fn several_processes_stay_under_the_limit_together() {
         size: 2_000,
         ..WIDE
     };
-    let logs = [7, 8, 9].map(|process| Log::new(folder.0.clone(), process, limits));
+    let logs = [7, 8, 9].map(|process| folder.log_of(process, limits));
     for line in 0..60 {
         for log in &logs {
             write(log, at(0), &[("line", Field::Number(line))]);
