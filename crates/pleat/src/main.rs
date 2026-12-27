@@ -109,24 +109,14 @@ fn run() -> ExitCode {
     let Some(document) = document_at_start(path.as_deref()) else {
         return ExitCode::FAILURE;
     };
-    let script = std::env::var_os("PLEAT_SMOKE_SCRIPT");
-    let steps = match script
-        .map(|script| smoke::load(script.as_ref()))
-        .transpose()
-    {
+    let steps = match smoke::begin() {
         Ok(steps) => steps,
         Err(error) => {
             eprintln!("smoke: FAIL: {error}");
             return ExitCode::FAILURE;
         }
     };
-    if steps.as_ref().and_then(|steps| steps.first()) == Some(&smoke::Step::Crash) {
-        smoke::crash();
-    }
     let smoke_run = steps.is_some();
-    if smoke_run {
-        smoke::start_watchdog();
-    }
 
     let outcome: smoke::Outcome = Rc::new(RefCell::new(None));
     let start = launch::Start {

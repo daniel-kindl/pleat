@@ -42,8 +42,21 @@ static STEP: Mutex<String> = Mutex::new(String::new());
 /// The result of a smoke run: the checked compositor on success.
 pub type Outcome = Rc<RefCell<Option<Result<String, String>>>>;
 
+/// Begins a smoke run, if the environment names a script: its steps.
+pub fn begin() -> Result<Option<Vec<Step>>, String> {
+    let Some(script) = std::env::var_os("PLEAT_SMOKE_SCRIPT") else {
+        return Ok(None);
+    };
+    let steps = load(script.as_ref())?;
+    if steps.first() == Some(&Step::Crash) {
+        crash();
+    }
+    start_watchdog();
+    Ok(Some(steps))
+}
+
 /// Reads and parses a smoke script.
-pub fn load(path: &Path) -> Result<Vec<Step>, String> {
+fn load(path: &Path) -> Result<Vec<Step>, String> {
     let source = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     script::parse(&source).map_err(|error| format!("{}: {error}", path.display()))
@@ -51,7 +64,7 @@ pub fn load(path: &Path) -> Result<Vec<Step>, String> {
 
 /// Ends the process with status 3 if the run takes longer than [`TIMEOUT`],
 /// so a hung window fails the suite instead of blocking it.
-pub fn start_watchdog() {
+fn start_watchdog() {
     std::thread::spawn(|| {
         std::thread::sleep(TIMEOUT);
         let step = STEP.lock().unwrap_or_else(PoisonError::into_inner);
@@ -67,7 +80,7 @@ pub fn start(steps: Vec<Step>, shell: Entity<Shell>, outcome: Outcome, window: &
         steps,
         shell,
         outcome,
-        compositor: RefCell::new(None),
+        compositor: Rc::default(),
         carets: RefCell::new(HashMap::new()),
         resizing: RefCell::new(None),
         clicks_before: RefCell::new(None),
@@ -81,7 +94,7 @@ struct Run {
     steps: Vec<Step>,
     shell: Entity<Shell>,
     outcome: Outcome,
-    compositor: RefCell<Option<String>>,
+    compositor: Rc<RefCell<Option<String>>>,
     /// Where the `caret` steps saw the caret drawn, by name.
     carets: RefCell<HashMap<String, Bounds<Pixels>>>,
     /// The size a `resize` step waits for, and the editor's paint count
@@ -133,7 +146,9 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
             pass_at_the_end(&run, cx);
         }
         match perform(&run, step, window, cx) {
-            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => pass(&run),
+            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => {
+                pass(&run.outcome, &run.compositor);
+            }
             Ok(Flow::Next) => schedule(Rc::clone(&run), index + 1, window),
             Ok(Flow::Again) => {
                 window.refresh();
@@ -148,18 +163,20 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     });
 }
 
-fn pass(run: &Run) {
-    let compositor = run.compositor.borrow().clone();
+fn pass(outcome: &Outcome, compositor: &RefCell<Option<String>>) {
+    let compositor = compositor.borrow().clone();
     let compositor = compositor.unwrap_or_else(|| "compositor not checked".to_owned());
-    *run.outcome.borrow_mut() = Some(Ok(compositor));
+    *outcome.borrow_mut() = Some(Ok(compositor));
 }
 
 /// The run passes when the last window closes, which then has no frame for a step.
-fn pass_at_the_end(run: &Rc<Run>, cx: &App) {
-    let run = Rc::clone(run);
+fn pass_at_the_end(run: &Run, cx: &App) {
+    // Not the run itself: it would keep the window's view alive, whose end the
+    // session follows.
+    let (outcome, compositor) = (Rc::clone(&run.outcome), Rc::clone(&run.compositor));
     cx.on_window_closed(move |cx, _| {
-        if cx.windows().is_empty() && run.outcome.borrow().is_none() {
-            pass(&run);
+        if cx.windows().is_empty() && outcome.borrow().is_none() {
+            pass(&outcome, &compositor);
         }
     })
     .detach();
@@ -173,7 +190,7 @@ pub fn note(text: impl Into<String>) -> String {
 
 /// Ends the process as a crash does. A script whose first step is `crash`
 /// does it before the window opens.
-pub fn crash() -> ! {
+fn crash() -> ! {
     eprintln!("smoke: crashing on purpose");
     std::process::abort();
 }
@@ -302,11 +319,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             *run.compositor.borrow_mut() = Some(actual.to_owned());
         }
         Step::Type(text) => type_text(text, window, cx)?,
-        Step::Key(source) => {
-            if !press(source, window, cx)? {
-                return Err("no key binding handled it".to_owned());
-            }
-        }
+        Step::Key(source) => press(source, window, cx)?
+            .then_some(())
+            .ok_or("no key binding handled it")?,
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
         Step::Caret(_)

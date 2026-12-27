@@ -728,8 +728,8 @@ mod tests {
             ..Highlights::default()
         };
         let mut string = begin;
-        let bytes = text.as_bytes();
-        for at in begin..found.range.end {
+        let bytes = text.bytes().enumerate();
+        for (at, byte) in bytes.take(found.range.end).skip(begin) {
             if at == begin + 64 && at <= part.start {
                 found.again = true;
                 found.spans.clear();
@@ -737,15 +737,15 @@ mod tests {
             }
             let style = |range| StyledRange {
                 range,
-                style: usize::from(is_open || bytes[at] == b'"'),
+                style: usize::from(is_open || byte == b'"'),
             };
-            match bytes[at] {
+            match byte {
                 b'"' if is_open => {
                     found.spans.push(style(string..at + 1));
                     is_open = false;
                 }
                 b'"' => (string, is_open) = (at, true),
-                byte if !is_open && byte.is_ascii_digit() => found.spans.push(style(at..at + 1)),
+                b'0'..=b'9' if !is_open => found.spans.push(style(at..at + 1)),
                 _ => {}
             }
             let offset = at + 1;
@@ -780,8 +780,9 @@ mod tests {
         for _ in 0..2_000 {
             let len = buffer.len();
             let place = |random: &mut dyn FnMut(usize) -> usize| {
-                let start = random(len);
-                start..(start + random(9)).min(len)
+                let start = random(len + 1);
+                // Less than what comes in: the text must not run out.
+                start..(start + random(3)).min(len)
             };
             let new = ["\"", "4", "x\n", "5\"6", ""][random(5)].to_owned();
             match random(6) {
