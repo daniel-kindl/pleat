@@ -337,13 +337,14 @@ jobs:
           persist-credentials: false
 
       # Display servers, lavapipe, the Vulkan tools, a font with Hebrew and
-      # Arabic, xclip and xdotool for the clipboard cases (scripts/smoke.sh),
-      # and the runtime libraries of R-003.
+      # Arabic, xclip and xdotool for the clipboard cases and strace for
+      # workspace-untouched (scripts/smoke.sh), and the runtime libraries of
+      # R-003.
       - name: Install the display packages
         run: |
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            xvfb weston xclip xdotool mesa-vulkan-drivers vulkan-tools fonts-dejavu-core \
+            xvfb weston xclip xdotool strace mesa-vulkan-drivers vulkan-tools fonts-dejavu-core \
             libvulkan1 libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 \
             libxcb1 libx11-xcb1 libfontconfig1 libfreetype6
 
