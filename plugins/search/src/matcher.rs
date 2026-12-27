@@ -149,7 +149,7 @@ impl Matcher {
 
     /// The fast engine is of no use here. It had to do much to know that, so the slow
     /// one begins in another job.
-    const fn give_up(&mut self) {
+    pub const fn give_up(&mut self) {
         self.is_slow = true;
         self.by_line = true;
         self.left = 0;

@@ -343,6 +343,50 @@ fn the_search_has_enough_fuel() {
     assert!(over.is_empty(), "{over:#?}");
 }
 
+/// Expressions with so many states that the fast engine gives up, or that look at the
+/// ends of words that are not ASCII. The first jobs of each are enough to see it.
+#[test]
+fn a_slow_expression_has_enough_fuel() {
+    let short = "na\u{ef}ve text fold \u{e9}\n".repeat(8_000);
+    let long = "\u{e9}a word fee and more of it ".repeat(100) + "\n";
+    let long = long.repeat(60);
+    let ascii = long.replace('\u{e9}', "");
+    let most = Limits::default().background_fuel / 4 * 3;
+    let mut over = Vec::new();
+    for text in [&hay(1, 300_000), &short, &long, &ascii] {
+        let mut window = Window::new(&[], text);
+        window.act(Did::Press(EXPRESSION), "");
+        window.settle();
+        for query in [
+            r"q\b",
+            r"(\bna\w+\b ?)+q",
+            r"(?:[a-z ]{1,60}){1,12}Q",
+            r"(e|f).{200}Q",
+            r"\b.*.*.*.*.*.*.*.*Q",
+            r"\b(\w+\s*){1,12}Q",
+            r"\b[a-z ]{1,300}Q",
+            r"\b(.?){100}Q",
+            r"(\w{1,8} ?){1,3}Q",
+        ] {
+            window.act(Did::Submit(QUERY), query);
+            for _ in 0..8 {
+                let before = window.fuel();
+                let Some(call) = window.host.start_job(&window.buffer) else {
+                    break;
+                };
+                call.run();
+                window.host.finish_jobs(&mut window.buffer);
+                assert_eq!(window.host.diagnostics(), [], "{query}");
+                let used = window.fuel() - before;
+                if used > most {
+                    over.push((query, used));
+                }
+            }
+        }
+    }
+    assert!(over.is_empty(), "{over:#?}");
+}
+
 /// The memory of the plugin holds the most results and the longest line together.
 #[test]
 fn the_most_results_and_the_longest_line_fit() {

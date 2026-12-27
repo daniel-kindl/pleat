@@ -354,7 +354,8 @@ mod tests {
         assert_eq!(search(20_000, 1_000_000), (false, vec![], vec![], false));
     }
 
-    /// An expression that has too many states for the fast engine finds the same.
+    /// Both engines find the same, also for an expression with too many states for the
+    /// fast one.
     #[test]
     fn the_slow_engine_finds_the_same() {
         let mut state = 1_u32;
@@ -383,9 +384,22 @@ mod tests {
             .map(|hit| (hit.line as usize, hit.column as usize))
             .collect();
         assert_eq!(found, expected);
-        let mut matcher = matcher(r"(e|f).{13}x");
-        assert_eq!(matcher.candidate(text.as_bytes(), 0), Some(0));
-        // The fast engine gave up.
+        // The slow one alone finds them too.
+        let text = text.as_bytes();
+        let mut slow = matcher(r"(e|f).{13}x");
+        slow.give_up();
+        slow.left = usize::MAX;
+        let mut lines = Lines::default();
+        assert_eq!(lines.feed(text, 0), Ok(()));
+        let mut found = Vec::new();
+        assert!(lines.search(&mut slow, usize::MAX, usize::MAX, |hit| {
+            found.push((hit.line as usize, hit.column as usize));
+            true
+        }));
+        assert_eq!(found, expected);
+        // The fast engine gives up when it has to go through all of the text.
+        let mut matcher = matcher(r"(e|f).{13}Q");
+        assert_eq!(matcher.candidate(text, 0), Some(0));
         assert_eq!(matcher.left, 0);
     }
 
