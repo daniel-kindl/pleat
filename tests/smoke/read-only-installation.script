@@ -3,5 +3,5 @@
 
 signal ready
 wait-for-start other
-expect-tabs [second-launch-other.txt]
+expect-tabs read-only-installation.txt | [second-launch-other.txt]
 close
