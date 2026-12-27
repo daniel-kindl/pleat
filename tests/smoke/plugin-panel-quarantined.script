@@ -4,17 +4,18 @@
 
 key f4
 wait-for-status fuel
-expect-status-not It is now disabled
+expect-status-not disabled
 expect-panels Lines
 key f4
 expect-no-panel
 key f4
 wait 1000
-expect-status-not It is now disabled
+expect-status-not disabled
 expect-panels Lines
 key f4
 key f4
-wait-for-status . It is now disabled
+wait-for-status the plugin is disabled because it failed 3 times
+expect-status-not It is now disabled
 expect-no-panel
 key f4
 expect-status No panel opened: no plugin that runs has one

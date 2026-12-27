@@ -151,7 +151,7 @@ impl Editor {
             host.set_values(|id| Config::plugin_values(id, cx));
             host.configure(|id| settings.plugins.get(id), buffer);
         };
-        let (_, failure) = self.in_host(configure, window, cx);
+        let (_, failure) = self.in_host(configure, false, window, cx);
         if !failure.is_empty() {
             self.report(format!("A plugin failed{failure}"), cx);
         }
@@ -189,7 +189,7 @@ impl Editor {
         let body = |host: &mut PluginHost, buffer: &mut Buffer, _: &mut Context<Self>| {
             body(host, buffer);
         };
-        let (problems, failure) = self.in_host(body, window, cx);
+        let (problems, failure) = self.in_host(body, true, window, cx);
         if let Some(first) = problems.first() {
             let more = more(problems.len());
             self.report(format!("{first}{more}{failure}"), cx);
@@ -199,10 +199,12 @@ impl Editor {
     }
 
     /// Runs `body` with the host of the window, if it has one, and follows it.
-    /// Returns the new problems, and what [`Self::after_plugins`] does.
+    /// Returns the new problems, and what [`Self::after_plugins`] does. With
+    /// `says_first`, the caller's message has the first problem.
     fn in_host(
         &mut self,
         body: impl FnOnce(&mut PluginHost, &mut Buffer, &mut Context<Self>),
+        says_first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<String>, String) {
@@ -225,7 +227,9 @@ impl Editor {
             eprintln!("pleat: {problem}");
         }
         self.put_host(host, cx);
-        let failure = self.after_plugins(known, revision, "", window, cx);
+        let said = problems.first().filter(|_| says_first);
+        let said = said.map_or("", String::as_str);
+        let failure = self.after_plugins(known, revision, said, window, cx);
         (problems, failure)
     }
 
