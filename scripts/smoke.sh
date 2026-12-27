@@ -150,10 +150,10 @@ plugin_table() {
 # one, and trusted=true trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. session= names the file of the session,
-# by default none, and file=no starts pleat without the input. launches= names a function that runs next to
+# by default none, and alone=yes starts pleat without the input. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
 # [config=<text>] [beside=yes] [flags=<arguments>] [plugins=<folder>] [table=no] [mode=<mode>] [digest=<sha256>] [plugin=<file>] [trusted=true] [grants=<names>]
-# [logged=<line>] [session=<file>] [file=no] [launches=<function>] run_case <name> <input> <expected> <script>
+# [logged=<line>] [session=<file>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
@@ -195,7 +195,7 @@ run_case() {
     launch=(env PLEAT_SESSION_FILE="$(native_path "$session")" "${launch[@]}")
   fi
   local open=("$input")
-  [[ ${file:-} != no ]] || open=()
+  [[ -z ${alone:-} ]] || open=()
   # shellcheck disable=SC2086 # The flags are words.
   PLEAT_PLUGIN_FOLDER=$(native_path "$folder") \
     PLEAT_QUARANTINE_FILE=$(native_path "${quarantine:-$work/quarantine-$name.toml}") \
@@ -1164,13 +1164,13 @@ session_case() {
   session=$work/session/$name.toml run_case "$2" "$work/session/one.txt" "$work/session-expected.txt" "$here/../tests/smoke/$2.script"
 }
 session_case window session-save
-file=no session_case window session-restore
+alone=yes session_case window session-restore
 # The file of a launch gets a tab beside the ones of the session, and a crash
 # offers its edits in the tab of their file.
-file=no session_case window session-crash-prepare
+alone=yes session_case window session-crash-prepare
 session=$work/session/window.toml crash_run session-crash "$work/recovery-session" "$work/session/four.txt" \
   'expect-tabs one.txt | two.txt | [four.txt] || (three.txt)\ntype edited \nkey ctrl-shift-tab\nexpect-tabs one.txt | [two.txt] | four.txt * || (three.txt)\nwait 6000\ncrash\n'
-file=no store=$work/recovery-session session_case window session-recover
+alone=yes store=$work/recovery-session session_case window session-recover
 # In safe mode nothing comes back, and the file stays.
 cp "$work/session/window.toml" "$work/session/window-before.toml"
 safe=yes session_case window session-safe-mode
@@ -1180,7 +1180,7 @@ if ! cmp "$work/session/window-before.toml" "$work/session/window.toml"; then
 fi
 # A file that is gone.
 rm "$work/session/two.txt"
-file=no session_case window session-missing
+alone=yes session_case window session-missing
 if [[ -e $work/session/two.txt ]]; then
   echo "smoke: FAIL (session-missing): pleat wrote a file that was gone" >&2
   exit 1
@@ -1191,7 +1191,7 @@ open_second() {
   launch_again 0 "$work/session/three.txt"
 }
 launches=open_second session_case windows session-windows
-file=no session_case windows session-windows-restore
+alone=yes session_case windows session-windows-restore
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
 head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/many/1.txt"
@@ -1202,7 +1202,7 @@ head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/many/1.txt"
     printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/many/$i.txt")"
   done
 } >"$work/session/many.toml"
-file=no session_case many session-many
+alone=yes session_case many session-many
 rm -r "$work/session"
 # A wrong flag opens no window.
 for flag in files.autosave=1 files.autosave ''; do
