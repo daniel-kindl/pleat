@@ -739,7 +739,7 @@ opened = true # by the user; else only shown
 ```
 
 Not in 12n: a tree of the files, which is the plugin `file-explorer` (13); a workspace that also has its documents and panes, as the session of the window has them.
-Needs OK: the two additions to stored files above.
+Needs OK: none. The owner approved the two additions to stored files on 2026-12-27.
 
 #### 12j. The worker pool (AC-036, R-036, the rest of R-019)
 Depends on: 12c
@@ -797,31 +797,40 @@ Depends on: 11, 12
 
 | Slice | What someone can do after it | Depends on |
 | --- | --- | --- |
-| 13a | See Rust, Markdown, TOML and JSON in colors with the plugin `syntax-highlight` (AC-046) | 12k |
-| 13b | Read a Markdown document as a preview and in the split view (AC-033); text styles and paragraphs of API 0.3 | 12l |
+| 13a1 | Write a highlighter that is exact in a text of any length; the steps of API 0.3 | 12k |
+| 13a2 | See Rust, Markdown, TOML and JSON in colors with the plugin `syntax-highlight` (AC-046) | 13a1 |
+| 13b | Read a Markdown document as a preview and in the split view (AC-033); text styles and paragraphs of API 0.3 | 12l, 13a1 |
 | 13c | Keep workspaces with the plugin `workspace`; private storage of API 0.3 | 12n, 13b |
 | 13d | Go through the folders of a workspace and open a file with `file-explorer` (AC-028); folders, buttons and opening of API 0.3 | 12m, 13c |
 | 13e | Search a document or a workspace, plain or with a regular expression, and go to a result (AC-032a, the rest of AC-039a); files, the input line and "Stop" of API 0.3 | 12j, 13d |
 
-13b raises the API version to 0.3 for all samples, templates and test plugins, and for `syntax-highlight`; the smoke cases of 13a run again with it. The later slices add their parts to 0.3, which is open until 13e, since no Pleat is released.
+13a1 raises the API version to 0.3 for all samples, templates and test plugins. The later slices add their parts to 0.3, which is open until 13e, since no Pleat is released.
 
 The plugins are crates in `plugins/`, members of the workspace, that use only the SDK. All five are WASM modules: the sandbox costs speed, and 13e measures whether `search` stays usable with it on the fixture of AC-032a.
 
-Needs OK, because the spec has no such limits:
+The spec has no such limits. The owner approved them on 2026-12-27:
 
 1. A search stops at 1,000,000 results and says so.
 2. A search names a line over 16 MB as not searched.
 3. A read that hangs in the system, as on a network drive, can outlive the 250 ms of R-032a.
-4. The colors of 13a are exact only for what the first 256 KiB of a file show. Further on, two overlapping parts can have different colors if a longer comment or string is open there, which AC-035 does not allow.
 
 What 13e has to do within the limits: one job works on a part of the files and then spawns the next one. How large that part is comes from the measured fuel of the slowest pattern of the fixture, with half of the fuel to spare. The plugin keeps each result as numbers (file, line, column, length) and each file with the handle of its folder, never its place in the list. When the workspace changes, it stops the search and says that the results are old. It keeps 1,000,000 results at most, because of its 64 MB of memory, and says so when there are more. The panel shows a page of 200 in the order of R-032a, with buttons for the next and the previous page; the test goes through all pages. A line that several reads share is searched whole, up to 16 MB. A longer one and a file that is not UTF-8 are named as not searched.
 
-#### 13a. Colors for four languages (AC-046, R-046)
+#### 13a1. A highlighter that goes on from marks (AC-035)
 Depends on: 12k
-Evidence first: pinned fixtures for each language: the tokens of a file, the same after each of a series of edits, and the same for each part of the file that the shell can ask for. As a smoke case: a Rust file has colors, an edit changes them, and with the plugin off the saved bytes are the same.
-Work: the plugin `pleat.syntax-highlight`: its file types for `rs`, `md`, `markdown`, `toml` and `json`, one highlighter for each language, written by hand and without a dependency. The plugin keeps no state between two calls. For each part it reads the text from the beginning of the file, but at most 256 KiB before the part. Further on it begins at a line that looks like one outside of every comment and string, such as an item of Rust at the edge of the file. So the colors depend on the text alone, an edit leaves no wrong ones behind, and a jump to the end of a long file stays under the fuel of a call. Of one part, 64 KiB get colors, so that a line without an end stays under the fuel of a call.
-A limit of this: beyond the first 256 KiB of a file the start is a guess. If the line where it begins is in a comment or a string after all, the colors after it can be wrong until the text shows it. An exact answer would need a way to learn from Pleat which part of the text did not change, and a pass over the whole file in a job; that can follow if the guess is wrong too often.
-Not in 13a: a grammar that a user can add; colors inside the code blocks of Markdown.
+Evidence first: in the kernel, the first place that changed since the last look, for each way to change a text. In the host, each rule of section 6 of `docs/abi/api-0.3.md`. In the editor, without a window: a highlighter that reads only a little in each call gives, after each of 2,000 random edits, jumps, undos and changes of several places, the colors of the whole text; it never begins at a mark that an edit made wrong; a line longer than 64 KiB gets all its colors.
+Work: the requests `highlight_resume` and `highlight_keep`, in the host and in the SDKs for Rust and C11; the marks in the editor, with the colors; parts of at most 64 KiB; the API version 0.3.
+Decided here: Pleat keeps the marks, not the plugin. So an instance that is lost costs nothing, a document in another pane has its own marks, and no plugin can forget to follow an edit.
+Not in 13a1: marks after a restart.
+Needs OK: none. The owner asked on 2026-12-27 for exact colors and an addition to the API for them.
+
+#### 13a2. Colors for four languages (AC-046, R-046)
+Depends on: 13a1
+Evidence first: pinned fixtures for each language: the tokens of a file, the same after each of a series of edits, and the same for each part of the file and for each way to cut it. As a smoke case: a Rust file has colors, an edit changes them, and with the plugin off the saved bytes are the same.
+Work: the plugin `pleat.syntax-highlight`: its file types for `rs`, `md`, `markdown`, `toml` and `json`, one highlighter for all four, written by hand and without a dependency. It goes through the text in steps. Before each one, a small state says what is open: a comment and its depth, a string and its kind, a block of code. A step looks only a fixed distance ahead, so the state after it depends on a known part of the text, and any place between two steps can have a mark.
+Decided here: what has no end within that distance is something simpler, always and not only at the edge of a part. An example is a key of JSON that is longer than the distance: it has the color of a string.
+A limit of this: the first jump to the end of a long file reads all of it before the colors come, in the background.
+Not in 13a2: a grammar that a user can add; colors inside the code blocks of Markdown.
 Needs OK: none.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)

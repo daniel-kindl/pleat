@@ -16,7 +16,7 @@ samples, the templates and the test plugins.
 
 | Plugin | Needs |
 | --- | --- |
-| `syntax-highlight` | Nothing new |
+| `syntax-highlight` | Highlighting a long text in steps |
 | `markdown` | Text styles, paragraphs |
 | `workspace` | Private storage |
 | `file-explorer` | Folders of the workspace, buttons, opening a file |
@@ -234,7 +234,46 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
   begins another one after it, so an image in a line of Markdown is a block.
 - Outside a paragraph, each text node is a block of its own, as before.
 
-## 6. Changes of rules in v1.md
+## 6. Highlighting a long text in steps
+
+What a line looks like can depend on a comment or a string that opened anywhere
+before it, and one call has too little fuel to read a long text up to there. So a
+highlighter can leave marks in the text and go on from them. Pleat keeps the marks,
+because it knows each edit, and the plugin keeps nothing between two calls.
+
+| Kind | Value | Input | Result | Capability | Effects |
+| --- | --- | --- | --- | --- | --- |
+| `highlight_resume` | 0x0210 | `{}` | `{"offset": <integer>, "state": <string or null>}` | `document.read` | None |
+| `highlight_keep` | 0x0211 | `{"marks": [{"offset": <integer>, "seen": <integer>, "state": <string>}, ...], "again": <boolean>}` | `{}` | `document.read` | Stages the marks |
+
+- Both work only in a `highlight` invocation, and fail in another one with
+  `PLEAT_ERR_UNSUPPORTED`. `highlight_keep` works once in a call.
+- A mark says: the highlighter can go on at `offset` with `state`, a text of its own
+  of at most 256 bytes, as if it had read everything before. Both depend on nothing
+  but the first `seen` bytes of the text, with `offset <= seen`. `seen` can lie
+  after the end: then the mark also depends on where the text ends.
+- `highlight_resume` gives the last mark at or before the `start` of the request.
+  Without one it gives offset 0 and the state null. Pleat can drop any mark at any
+  time.
+- An edit drops each mark whose `seen` lies after the first byte that changed. Undo,
+  redo and a change of several places count from their first place. A text that Pleat
+  reads anew from its file, another language and another highlighter begin without
+  marks.
+- The offsets of one request rise, lie on character boundaries of the text, and are
+  at most 1,024. A wrong one fails with `PLEAT_ERR_INVALID_ARGUMENT`. Pleat keeps only
+  a mark that is at least 16 KiB after the one before it, or after the beginning.
+- `again` says that the highlighter did not get as far as the part. Its answer then has
+  no spans, or it is not valid. Pleat keeps the old colors, and asks again for what is
+  visible then. If Pleat kept no new mark at or before the part, asking again would
+  not end: the highlighter then counts as failed for this revision, as after an error.
+- An answer that was cancelled or failed leaves no marks.
+
+Pleat asks for at most 64 KiB of text at once, and for a longer line in several parts.
+An offset between two parts is on a character boundary, but it can be anywhere in a
+line, a word or a string. The colors of a character must not depend on how the text
+was cut (11.3).
+
+## 7. Changes of rules in v1.md
 
 - Validation (3.4): step 9 allows the bits of `flags` that this document gives a node
   kind. The `flags` of the header stay 0. Pleat checks the API version of a plugin
@@ -245,7 +284,8 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
   Markdown files, and each works without the other.
 - Transactions (8.8): `storage_set`, `document_open` and `document_select` are
   staged, and a nested step that fails takes its own with it.
-- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
+- Limits (6): 1,024 marks in one `highlight_keep`, each with a state of 256 bytes;
+  private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
   input lines in one tree; 4,096 bytes in one input line.
 
 ## Not in 0.3
@@ -269,6 +309,11 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
   native form (AC-012, AC-016), and the fixture of AC-014 tries each one without
   its grant.
 - The fuzz targets of render trees and of JSON input get the new forms.
+- Highlighting: random texts with random edits, undo, redo and changes of several
+  places. After each one, the colors that come from the kept marks are those of a
+  highlighter that reads the text from its beginning. Also a comment that opens far
+  before the part, a highlighter that asks to go on without a new mark, and a part that
+  begins in the middle of a word.
 - Storage: two windows that fill it together, a value exactly at the limit, a failed
   service call, a link and a broken file in its place.
 - Input: a tree that puts an input line where a button had the keyboard, an action
