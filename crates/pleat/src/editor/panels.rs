@@ -24,8 +24,7 @@ use super::shell::LIST_WIDTH;
 use super::shortcuts::Press;
 use super::window_tools::Pressed;
 use super::{
-    AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
-    ShowPanel, Up,
+    Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right, ShowPanel, Up,
 };
 use crate::strings;
 use crate::theme::color;
@@ -127,11 +126,7 @@ fn in_line(panel: &Entity<Panel>) -> Div {
             });
         });
     });
-    let paste = on(|panel, window, cx| {
-        use pleat_kernel::Clipboard;
-        let text = AppClipboard(cx).read_text().unwrap_or_default();
-        panel.change_line(window, cx, |line| line.replace(None, &text));
-    });
+    let paste = on(Panel::paste);
     let left = on(|panel, window, cx| panel.move_in_line(window, cx, |t| t.move_left(false)));
     let right = on(|panel, window, cx| panel.move_in_line(window, cx, |t| t.move_right(false)));
     let home = on(|panel, window, cx| panel.move_in_line(window, cx, |t| t.move_line_start(false)));
@@ -301,7 +296,11 @@ impl Editor {
             // They are not for the text while the user types in the panel.
             Some(id) if EDITS.contains(&id) && self.is_on_line(window, cx) => {}
             Some(PASTE) if self.is_on_line(window, cx) => {
-                window.dispatch_action(Box::new(Paste), cx);
+                let id = self.panel_with_keyboard(window, cx);
+                let open = id.and_then(|id| self.tools.read(cx).panels.get(&id));
+                if let Some(panel) = open.map(|open| open.panel.clone()) {
+                    panel.update(cx, |panel, cx| panel.paste(window, cx));
+                }
             }
             Some(SHOW_PANEL) => self.show_panels(&ShowPanel, window, cx),
             Some(id) if self.has_surface(id, cx) => self.toggle_panel(id, window, cx),

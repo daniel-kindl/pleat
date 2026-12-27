@@ -9,10 +9,11 @@ use gpui::{
     Pixels, Point, Rgba, UTF16Selection, Window, canvas, div, prelude::*, px,
 };
 use pleat_config::Token;
-use pleat_kernel::Buffer;
+use pleat_kernel::{Buffer, Clipboard};
 use pleat_plugins::Did;
 
 use super::Panel;
+use crate::editor::AppClipboard;
 use crate::editor::text_line::TextLine;
 use crate::theme::color;
 
@@ -98,6 +99,12 @@ impl Panel {
             window.notify_text_input_changed(&self.controls.focus);
             cx.notify();
         }
+    }
+
+    /// Puts the clipboard in that line.
+    pub(in crate::editor) fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = AppClipboard(cx).read_text().unwrap_or_default();
+        self.change_line(window, cx, |line| line.replace(None, &text));
     }
 
     /// Moves the caret in that line.
