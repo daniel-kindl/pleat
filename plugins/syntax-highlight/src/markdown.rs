@@ -155,14 +155,14 @@ fn fence(line: &str) -> Option<(u8, u32, &str)> {
 /// The beginning of a line that is no code. An item of a list begins like a line.
 #[inline(never)]
 fn block(state: &mut State, cursor: &mut Cursor) {
-    let mut quotes = 0;
+    let mut depth = 0;
     for _ in 0..LISTS {
         let start = cursor.at();
         let quoted = cursor.take(&QUOTED);
-        quotes += quoted.bytes().filter(|byte| *byte == b'>').count();
+        depth += quoted.bytes().filter(|byte| *byte == b'>').count();
         let first = cursor.peek(0);
         if matches!(first, b'`' | b'~') && begins_fence(state, cursor) {
-            state.depth = u32::try_from(quotes).unwrap_or(u32::MAX);
+            state.depth = u32::try_from(depth).unwrap_or(u32::MAX);
             rest_of_line(cursor, start, Style::Literal);
             return;
         }
