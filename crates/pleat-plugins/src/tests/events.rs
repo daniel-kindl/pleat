@@ -227,7 +227,21 @@ pub fn host_with(
 
 /// A host whose plugins have started without a problem.
 pub fn started(files: &[Vec<u8>]) -> PluginHost {
-    let mut host = host_with(files, &Quarantine::default(), |_| Limits::default());
+    started_with(files, Limits::default().fuel)
+}
+
+/// The same with fuel for a call that runs until the test cancels it, also if
+/// a slow computer does that late.
+pub fn patient(files: &[Vec<u8>]) -> PluginHost {
+    started_with(files, 10_000_000_000)
+}
+
+fn started_with(files: &[Vec<u8>], fuel: u64) -> PluginHost {
+    let limits = |_: &str| Limits {
+        fuel,
+        ..Limits::default()
+    };
+    let mut host = host_with(files, &Quarantine::default(), limits);
     host.start(&mut Buffer::default());
     assert_eq!(host.diagnostics(), []);
     host
