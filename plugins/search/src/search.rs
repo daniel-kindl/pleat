@@ -216,9 +216,7 @@ impl Search {
                     let count = listing.skipped;
                     self.problem(&format!("{shown}: {count} names that are not UTF-8"));
                 }
-                if !self.walk.entries(listing.entries, listing.more) {
-                    self.problem(&format!("{shown}: too many entries, some are left out"));
-                }
+                self.walk.entries(listing.entries, listing.more);
             }
             Err(error) if error.status() == Status::Cancelled => return Err(error),
             Err(error) => {

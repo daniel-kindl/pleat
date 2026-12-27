@@ -7,9 +7,12 @@ use std::collections::VecDeque;
 
 use pleat_plugin_sdk::{Entry, EntryKind};
 
-/// The most entries that wait at a time, for the memory of the plugin. A folder has only
-/// some thousands of them here, so this is for many large ones that are in each other.
-const MOST_WAITING: usize = 200_000;
+/// The most memory of the entries that wait. If they need more, those of the folders
+/// above are forgotten and read again when it is their turn.
+const MOST_WAITING: usize = 3_000_000;
+
+/// What an entry takes beside its name.
+const SIZE_OF_ENTRY: usize = 48;
 
 /// The folders in which a version control keeps its own files.
 const OWN: [&str; 3] = [".git", ".hg", ".svn"];
@@ -59,6 +62,22 @@ impl Open {
             last: None,
             has_more: true,
         }
+    }
+
+    /// About the memory of what waits.
+    fn size(&self) -> usize {
+        let names = self.waiting.iter().map(|entry| entry.name.len());
+        names.sum::<usize>() + self.waiting.len() * SIZE_OF_ENTRY
+    }
+
+    /// Forgets the names after that of the folder in it which is read now. They come
+    /// again after it. A few before it can wait: `a` with its separator comes after `a-`.
+    fn forget(&mut self, path: &str) {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        self.waiting.retain(|entry| *entry.name < *name);
+        self.waiting.shrink_to_fit();
+        self.last = Some(name.to_owned());
+        self.has_more = true;
     }
 
     /// Whether the next part can have something that comes before what waits. After the
@@ -138,16 +157,15 @@ impl Walk {
         }
     }
 
-    /// Entries of the folder that [`step`](Self::step) named. Says whether there is
-    /// room for them. If not, the folder counts as read.
-    pub fn entries(&mut self, entries: Vec<Entry>, has_more: bool) -> bool {
-        let waiting: usize = self.open.iter().map(|open| open.waiting.len()).sum();
-        let has_room = waiting + entries.len() <= MOST_WAITING;
+    /// Entries of the folder that [`step`](Self::step) named.
+    pub fn entries(&mut self, entries: Vec<Entry>, has_more: bool) {
         let Some(open) = self.open.last_mut() else {
-            return true;
+            return;
         };
-        open.has_more = has_more && has_room && !entries.is_empty();
-        open.last = entries.last().map(|entry| entry.name.clone());
+        open.has_more = has_more && !entries.is_empty();
+        if let Some(last) = entries.last() {
+            open.last = Some(last.name.clone());
+        }
         open.waiting.extend(entries.into_iter().filter_map(|entry| {
             let size = match entry.kind {
                 EntryKind::File => Some(entry.size),
@@ -161,7 +179,23 @@ impl Walk {
             })
         }));
         open.waiting.sort_by(|one, other| other.order(one));
-        has_room
+        self.make_room();
+    }
+
+    /// Forgets what waits in the folders above, the first one first.
+    fn make_room(&mut self) {
+        let mut size: usize = self.open.iter().map(Open::size).sum();
+        for index in 1..self.open.len() {
+            if size <= MOST_WAITING {
+                return;
+            }
+            let (above, below) = self.open.split_at_mut(index);
+            if let Some(open) = above.last_mut() {
+                size -= open.size();
+                open.forget(&below[0].path);
+                size += open.size();
+            }
+        }
     }
 
     /// The folder that [`step`](Self::step) named has no more entries.
@@ -223,7 +257,7 @@ mod tests {
                 kind,
                 size,
             });
-            assert!(walk.entries(entries.collect(), more));
+            walk.entries(entries.collect(), more);
         }
         found
     }
@@ -287,26 +321,68 @@ mod tests {
                     assert_eq!(files, parts * PART);
                     let entries = many(EntryKind::File, PART, files);
                     parts += 1;
-                    assert!(walk.entries(entries, parts < 100));
+                    walk.entries(entries, parts < 100);
                 }
             }
         }
         assert_eq!((parts, files), (100, 100 * PART));
     }
 
+    /// A folder with a hundred others in each other, each of them with many files after
+    /// it, some before it, and one folder that comes later than its name.
     #[test]
-    fn large_folders_in_each_other_end() {
+    fn large_folders_in_each_other_are_read_to_their_end() {
+        const DEPTH: usize = 100;
+        const FILES: usize = 3_000;
+        let long = "z".repeat(230);
+        let mut inside: Vec<_> = (0..FILES)
+            .map(|index| (format!("{long}{index:04}"), EntryKind::File))
+            .collect();
+        inside.extend([
+            ("m-".to_owned(), EntryKind::Folder),
+            ("m".to_owned(), EntryKind::Folder),
+            ("a".to_owned(), EntryKind::File),
+        ]);
+        inside.sort_unstable_by(|one, other| one.0.cmp(&other.0));
         let mut walk = Walk::new([1]);
-        let mut answers = Vec::new();
-        for _ in 0..4 {
-            assert!(matches!(walk.step(), Some(Next::Folder { .. })));
-            answers.push(walk.entries(many(EntryKind::Folder, 70_000, 0), false));
+        let (mut files, mut parts, mut last) = (0, 0, String::new());
+        while let Some(next) = walk.step() {
+            let size: usize = walk.open.iter().map(super::Open::size).sum();
+            assert!(size <= super::MOST_WAITING);
+            match next {
+                Next::File { path, .. } => {
+                    assert!(last < path, "{last} {path}");
+                    last = path;
+                    files += 1;
+                }
+                Next::Folder { path, after, .. } => {
+                    parts += 1;
+                    // The folder `m-` goes on, and `m` has one file.
+                    let depth = path.split('/').filter(|name| *name == "m-").count();
+                    let is_end = path.ends_with('m') || depth == DEPTH;
+                    let entries = inside.iter().filter(|(name, kind)| {
+                        let is_new = after.as_deref().is_none_or(|after| **name > *after);
+                        is_new && (!is_end || (*kind == EntryKind::File && name == "a"))
+                    });
+                    let entries = entries.map(|(name, kind)| Entry {
+                        name: name.clone(),
+                        kind: *kind,
+                        size: 0,
+                    });
+                    walk.entries(entries.collect(), false);
+                }
+            }
         }
-        assert_eq!(answers, [true, true, false, false]);
-        // An answer that names no entry has no next one.
+        // Those of each folder, that of its `m`, and that of the last one.
+        assert_eq!(files, DEPTH * (FILES + 2) + 1);
+        assert!(parts < DEPTH * 4, "{parts}");
+    }
+
+    #[test]
+    fn an_answer_without_entries_is_the_last() {
         let mut walk = Walk::new([1]);
         assert!(walk.step().is_some());
-        assert!(walk.entries(Vec::new(), true));
+        walk.entries(Vec::new(), true);
         assert_eq!(walk.step(), None);
     }
 }
