@@ -87,19 +87,24 @@ impl Store {
             Ok(text) => match Session::parse(&text) {
                 Ok(session) => (session, text),
                 Err(problem) => {
-                    let message = match problem {
-                        format::Unusable::Version => "another version of Pleat wrote the session",
-                        format::Unusable::Broken => "the session is broken",
-                    };
-                    eprintln!("pleat: {message}: {}", path.display());
-                    log::warning(message, &[("file", Field::Path(&path))]);
+                    let file = [("file", Field::Path(&path))];
+                    match problem {
+                        format::Unusable::Version => {
+                            log::warning("another version of Pleat wrote the session", &file);
+                        }
+                        format::Unusable::Broken => log::warning("the session is broken", &file),
+                    }
+                    eprintln!(
+                        "pleat: cannot use the session, so it gets another name: {}",
+                        path.display()
+                    );
                     put_aside(&path)?;
                     Default::default()
                 }
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
             Err(error) => {
-                report("cannot read the session", &path, &error);
+                log::warning("cannot read the session", &failure(&path, &error));
                 put_aside(&path)?;
                 Default::default()
             }
@@ -135,14 +140,14 @@ impl Store {
 fn put_aside(path: &Path) -> Option<()> {
     let old = path.with_added_extension("old");
     let kept = std::fs::rename(path, old);
-    kept.map_err(|error| report("cannot keep the old session", path, &error))
+    kept.map_err(|error| log::warning("cannot keep the old session", &failure(path, &error)))
         .ok()
 }
 
-fn report(message: &'static str, path: &Path, error: &io::Error) {
-    eprintln!("pleat: {message}: {}: {error}", path.display());
-    let fields = [("file", Field::Path(path)), ("error", Field::Io(error))];
-    log::warning(message, &fields);
+/// Tells on standard error that the file failed; what it gives is for the log.
+fn failure<'a>(path: &'a Path, error: &'a io::Error) -> [(&'static str, Field<'a>); 2] {
+    eprintln!("pleat: the session: {}: {error}", path.display());
+    [("file", Field::Path(path)), ("error", Field::Io(error))]
 }
 
 impl File {
@@ -159,7 +164,7 @@ impl File {
         }
         match self.replace(&text) {
             Ok(()) => written.text = text,
-            Err(error) => report("cannot write the session", &self.path, &error),
+            Err(error) => log::warning("cannot write the session", &failure(&self.path, &error)),
         }
     }
 
@@ -292,6 +297,7 @@ fn is_on_one(window: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> bool {
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::slice::from_ref;
 
     use gpui::{Bounds, Pixels, point, px, size};
 
@@ -332,14 +338,17 @@ mod tests {
         let (empty, full) = (window(1, 0), window(2, 1));
         assert_eq!(
             windows(vec![empty.clone(), full.clone(), empty.clone()], None),
-            [full.clone()]
+            from_ref(&full)
         );
-        assert_eq!(windows(vec![window(3, 0), empty.clone()], None), [empty]);
+        assert_eq!(
+            windows(vec![window(3, 0), empty.clone()], None),
+            from_ref(&empty)
+        );
         // The last one that closed, only if none is open.
         let closed = window(4, 1);
-        assert_eq!(windows(Vec::new(), Some(&closed)), [closed.clone()]);
-        assert_eq!(windows(vec![full.clone()], Some(&closed)), [full]);
-        assert!(windows(Vec::new(), None).is_empty());
+        assert_eq!(windows(Vec::new(), Some(&closed)), from_ref(&closed));
+        assert_eq!(windows(vec![full.clone()], Some(&closed)), from_ref(&full));
+        assert_eq!(windows(Vec::new(), None), []);
     }
 
     #[test]

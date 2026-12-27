@@ -205,30 +205,8 @@ impl TabStep {
                 let hidden = shown.hidden_tabs();
                 return same("hidden tabs:", &hidden.to_string(), &expected.to_string());
             }
-            Self::ExpectPlaceholder(expected) => {
-                let shown = shown.editor().read(cx).missing();
-                let shown = shown.ok_or("the document has a text")?;
-                let found = shown.contains(expected.as_str());
-                return found
-                    .then_some(())
-                    .ok_or_else(|| format!("it is {shown:?}"));
-            }
-            Self::ExpectFilesRead(expected) => {
-                let read = files_read();
-                return same("files read:", &read.to_string(), &expected.to_string());
-            }
-            Self::ExpectSize(width, height) => {
-                let actual = window.viewport_size();
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a window has a few thousand pixels"
-                )]
-                let differs =
-                    |actual: Pixels, expected: usize| (actual - px(expected as f32)).abs() > px(1.);
-                let wrong = differs(actual.width, *width) || differs(actual.height, *height);
-                return (!wrong)
-                    .then_some(())
-                    .ok_or_else(|| format!("it is {actual:?}"));
+            Self::ExpectPlaceholder(_) | Self::ExpectFilesRead(_) | Self::ExpectSize(..) => {
+                return self.expect_restored(shown, window, cx);
             }
             Self::ExpectList(_) if !shown.has_list(cx) => {
                 return Err("the window shows no document list".to_owned());
@@ -277,6 +255,38 @@ impl TabStep {
             click_at(position, window, cx);
         }
         Ok(())
+    }
+
+    /// The steps of what a session brought back.
+    fn expect_restored(&self, shown: &Shell, window: &Window, cx: &App) -> Result<(), String> {
+        match self {
+            Self::ExpectPlaceholder(expected) => {
+                let shown = shown.editor().read(cx).missing();
+                let shown = shown.ok_or("the document has a text")?;
+                let found = shown.contains(expected.as_str());
+                found
+                    .then_some(())
+                    .ok_or_else(|| format!("it is {shown:?}"))
+            }
+            Self::ExpectFilesRead(expected) => {
+                let read = files_read();
+                same("files read:", &read.to_string(), &expected.to_string())
+            }
+            Self::ExpectSize(width, height) => {
+                let actual = window.viewport_size();
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a window has a few thousand pixels"
+                )]
+                let differs =
+                    |actual: Pixels, expected: usize| (actual - px(expected as f32)).abs() > px(1.);
+                let wrong = differs(actual.width, *width) || differs(actual.height, *height);
+                (!wrong)
+                    .then_some(())
+                    .ok_or_else(|| format!("it is {actual:?}"))
+            }
+            _ => unreachable!("not a step of a session: {self}"),
+        }
     }
 }
 
