@@ -179,6 +179,7 @@ impl Editor {
             host.set_values(|id| Config::plugin_values(id, cx));
             host.configure(|id| settings.plugins.get(id), buffer);
         };
+        self.tools.update(cx, |tools, _| tools.configurations += 1);
         let (_, failure) = self.in_host(configure, false, window, cx);
         if !failure.is_empty() {
             self.report(strings::a_plugin_failed(&failure), cx);
