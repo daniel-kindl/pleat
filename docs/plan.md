@@ -889,7 +889,7 @@ Decided here:
 8. The panel shows columns as the status line of Pleat does.
 
 Not in 13e: replacing, a history of searches, and results that follow edits: another text needs another search.
-A limit of this: an expression that is slow on one very long line can use up the fuel of a job. The panel then says that the search failed, and Pleat goes on.
+Limits: an expression that needs the slow engine does not search a line that is too long for one job, and the panel names each such line. An expression that is larger than 1 MB when it is compiled is refused.
 
 Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
 
