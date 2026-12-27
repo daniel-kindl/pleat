@@ -219,7 +219,10 @@ fn a_long_line_comes_in_parts() {
         start = found.range.end;
         parts.push(found.range.len());
     }
-    assert_eq!(parts, [65_535, 65_536, 65_536, 3_394]);
+    let mut expected = vec![16_384; 13];
+    expected[0] = 16_383;
+    expected[12] = 3_394;
+    assert_eq!(parts, expected);
 }
 
 #[test]
