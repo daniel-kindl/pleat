@@ -4,7 +4,6 @@
 use std::fmt;
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::invoke;
 
 use crate::call::{Document, Transaction};
 use crate::jobs::{AskedTree, JobCall, RenderTarget};
@@ -68,6 +67,15 @@ pub struct View {
     /// The handle that the plugin's instance has; none before the first
     /// render in it.
     pub(crate) handle: Option<u64>,
+}
+
+impl View {
+    /// Whether the plugin knows the view. An instance that began after the
+    /// last render does not.
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        self.handle.is_some()
+    }
 }
 
 impl PluginHost {
@@ -179,9 +187,7 @@ impl PluginHost {
         self.begin();
         self.settle();
         let (index, input, transaction, _) = self.view_call(id, reason, (width, height), buffer)?;
-        let result = self.invoke(index, invoke::RENDER, input, transaction, buffer);
-        self.stop_quarantined();
-        result.map(drop)
+        self.invoke_render(index, input, transaction, buffer)
     }
 
     /// Asks the renderer of a view, as [`render_view`](Self::render_view), but

@@ -11,7 +11,7 @@ use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, RenderTarget, Settings, Status, SurfaceKind, Tree,
+    Quarantine, RenderReason, RenderTarget, Settings, Status, Surface, SurfaceKind, Tree,
 };
 
 const UPPER: &str = "example.upper";
@@ -1142,7 +1142,7 @@ fn a_surface_that_fails_beside_the_user_is_named_once() {
 
 /// Its edit would ask for the next render, without an end.
 #[test]
-fn a_surface_beside_the_user_cannot_edit() {
+fn the_render_of_a_surface_cannot_edit() {
     let length = word("hello").len();
     let know = "(i64.store (i32.const 144) (i64.load (i32.const 14024)))";
     let edit = "(if (call $request (local.get $call) (i32.const 0x0102)
@@ -1151,17 +1151,43 @@ fn a_surface_beside_the_user_cannot_edit() {
     let mut code = plugin();
     code.bytes(TREE, &word("hello"));
     code.render = answer_view(length, 2) + know + edit;
-    let mut host = started(&[code.build(UPPER)]);
-    let mut buffer = abc();
-    assert!(begin(&mut host, VIEW, &buffer).join().is_ok());
-    match &ends(&mut host, &mut buffer)[..] {
-        [(_, Some(Err(PluginError::Commit(refusal))))] => {
-            assert_eq!(refusal.status(), Status::Unsupported);
+    let file = code.build(UPPER);
+    for is_beside in [true, false] {
+        let mut host = started(std::slice::from_ref(&file));
+        let mut buffer = abc();
+        let result = if is_beside {
+            assert!(begin(&mut host, VIEW, &buffer).join().is_ok());
+            ends(&mut host, &mut buffer).pop().and_then(|end| end.1)
+        } else {
+            Some(open(&mut host, VIEW, &mut buffer))
+        };
+        match result {
+            Some(Err(PluginError::Commit(refusal))) => {
+                assert_eq!(refusal.status(), Status::Unsupported);
+            }
+            other => panic!("{is_beside}: {other:?}"),
         }
-        other => panic!("{other:?}"),
+        assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
+        assert_eq!(tree(&host, VIEW), None);
     }
-    assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
-    assert_eq!(tree(&host, VIEW), None);
+}
+
+#[test]
+fn a_new_instance_registers_its_surfaces_anew() {
+    let mut code = plugin();
+    code.command = "unreachable".to_owned();
+    let mut host = started(&[code.build(UPPER)]);
+    let of = |host: &PluginHost| {
+        let ids = host.surfaces().into_iter();
+        ids.map(Surface::registration).collect::<Vec<_>>()
+    };
+    let old = of(&host);
+    assert_eq!(of(&host), old);
+    assert!(host.run_command(RUN, &mut abc()).is_err());
+    let _ = open(&mut host, VIEW, &mut abc());
+    let new = of(&host);
+    assert_eq!(new.len(), old.len());
+    assert!(new.iter().all(|new| !old.contains(new)));
 }
 
 #[test]
