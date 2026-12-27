@@ -26,3 +26,6 @@ pleat-plugins = { path = "../pleat-plugins", version = "0.0.0" }
 pleat-workers = { path = "../pleat-workers", version = "0.0.0" }
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.13.3"
+
+[dev-dependencies]
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }

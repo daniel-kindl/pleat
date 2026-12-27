@@ -18,6 +18,7 @@ use pleat_plugins::{
 use super::panel::{PaintedText, Panel, whole};
 use super::rendering::{Asked, Rendering, TextKey};
 use super::{Down, Editor, End, Home, PageDown, PageUp, ShowPreview, ShowSplitView, Up};
+use crate::strings;
 use crate::theme::color;
 
 /// The space on both sides of the text, in logical pixels.
@@ -54,8 +55,8 @@ pub(super) struct DocumentView {
 
 const fn name(mode: ViewMode) -> &'static str {
     match mode {
-        ViewMode::Preview => "preview",
-        ViewMode::Split => "split view",
+        ViewMode::Preview => strings::PREVIEW,
+        ViewMode::Split => strings::SPLIT_VIEW,
     }
 }
 
@@ -100,7 +101,7 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        let failure = format!("The {} did not open", name(mode));
+        let failure = strings::view_did_not_open(&name(mode));
         let Some(host) = self.plugin_host(&failure, window, cx) else {
             return;
         };
@@ -123,7 +124,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let language = self.language().ok_or("no plugin knows its language")?;
+        let language = self.language().ok_or(strings::LANGUAGE_UNKNOWN)?;
         let language = language.to_owned();
         let old = self.view.as_ref().and_then(|view| view.open.as_ref());
         let old = old.map(|open| (open.id, open.language == language));
@@ -285,7 +286,7 @@ impl Editor {
             return;
         }
         if self.is_read_only() {
-            self.lose_view("the document is read-only now", cx);
+            self.lose_view(strings::NOW_READ_ONLY, cx);
             return;
         }
         self.learn_if_needed(window, cx);
@@ -323,16 +324,19 @@ impl Editor {
 
     /// Closes the view because nothing can show it any more.
     fn lose_view(&mut self, error: &str, cx: &mut Context<Self>) {
-        let mode = self.view.as_ref().map_or("view", |view| name(view.mode));
+        let mode = self
+            .view
+            .as_ref()
+            .map_or(strings::VIEW, |view| name(view.mode));
         self.close_view(cx);
-        self.report(format!("The {mode} closed: {error}"), cx);
+        self.report(strings::view_closed(&mode, &error), cx);
     }
 
     /// Says in the view why its renderer failed. The text stays usable.
     fn fail_view(&mut self, error: &PluginError, host: u64, cx: &mut Context<Self>) {
         let document = self.content_key().0;
         if let Some(view) = &mut self.view {
-            view.rendering.problem = Some(format!("The renderer failed: {error}").into());
+            view.rendering.problem = Some(strings::the_renderer_failed(error).into());
             if error.stopped_plugin() {
                 // Each try would start the plugin anew, until it is disabled.
                 view.given_up = Some((host, document));

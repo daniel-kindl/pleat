@@ -10,6 +10,7 @@ use super::plugin_folder::{self, Installed};
 use super::{Editor, Plugins, quarantine};
 use crate::config::{Config, more};
 use crate::log;
+use crate::strings;
 
 impl Editor {
     /// Runs the command `id` of a plugin. When it fails, the status line says
@@ -33,7 +34,7 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        let Some(mut host) = self.plugin_host("The plugin did not run", window, cx) else {
+        let Some(mut host) = self.plugin_host(strings::PLUGIN_DID_NOT_RUN, window, cx) else {
             return;
         };
         let known = host.diagnostics().len();
@@ -47,10 +48,13 @@ impl Editor {
         let said = said.unwrap_or_default();
         let failure = self.after_plugins(known, revision, &said, window, cx);
         if result.is_err() {
-            self.report(format!("{id} failed: {said}{failure}"), cx);
+            self.report(
+                strings::command_failed(&id, &format!("{said}{failure}")),
+                cx,
+            );
         } else if !failure.is_empty() {
             // An event after the command.
-            self.report(format!("A plugin failed{failure}"), cx);
+            self.report(strings::a_plugin_failed(&failure), cx);
         }
     }
 
@@ -63,7 +67,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<PluginHost> {
         if Plugins::now(cx) != Plugins::On {
-            self.report(format!("{failure}: plugins are off"), cx);
+            self.report(strings::plugins_are_off(&failure), cx);
             return None;
         }
         // What was wrong the first time may be repaired.
@@ -142,7 +146,7 @@ impl Editor {
         }
         let said = problems.first().map(|first| {
             let more = more(problems.len());
-            format!("Warning: {first}{more}")
+            strings::warning(&format!("{first}{more}"))
         });
         let state = self.after_plugins(known, revision, said.as_deref().unwrap_or(""), window, cx);
         self.set_plugin_notice(said.map(|said| said + &state), cx);
@@ -163,7 +167,7 @@ impl Editor {
         };
         let (_, failure) = self.in_host(configure, false, window, cx);
         if !failure.is_empty() {
-            self.report(format!("A plugin failed{failure}"), cx);
+            self.report(strings::a_plugin_failed(&failure), cx);
         }
     }
 
@@ -204,7 +208,7 @@ impl Editor {
             let more = more(problems.len());
             self.report(format!("{first}{more}{failure}"), cx);
         } else if !failure.is_empty() {
-            self.report(format!("A plugin failed{failure}"), cx);
+            self.report(strings::a_plugin_failed(&failure), cx);
         }
     }
 
@@ -279,9 +283,7 @@ impl Editor {
         self.start_jobs(cx);
         let unsaved = quarantine::save(cx)
             .err()
-            .map_or_else(String::new, |error| {
-                format!(". Pleat cannot keep it disabled after a restart: {error}")
-            });
+            .map_or_else(String::new, |error| strings::cannot_keep_disabled(&error));
         format!("{state}{unsaved}")
     }
 
@@ -312,7 +314,7 @@ fn plugin_state(new: &[Diagnostic], said: &str) -> String {
     let mut problems = new.iter().map(|diagnostic| &diagnostic.problem);
     if problems.clone().any(|p| *p == Problem::Quarantined) {
         let disabled = said.contains(&Problem::Quarantined.to_string());
-        let state = if disabled { "" } else { ". It is now disabled" };
+        let state = if disabled { "" } else { strings::NOW_DISABLED };
         return state.to_owned();
     }
     let restart = problems.find_map(|problem| match problem {
@@ -321,8 +323,8 @@ fn plugin_state(new: &[Diagnostic], said: &str) -> String {
     });
     match restart {
         Some((problem, _)) if said.contains(&problem) => String::new(),
-        Some((_, error)) if said.contains(&error) => ". It did not start again".to_owned(),
-        Some((_, error)) => format!(". It did not start again: {error}"),
+        Some((_, error)) if said.contains(&error) => strings::DID_NOT_START_AGAIN.to_owned(),
+        Some((_, error)) => strings::did_not_start_again(&error),
         None => String::new(),
     }
 }

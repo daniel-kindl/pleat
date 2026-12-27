@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::strings;
 use gpui::{App, Global};
 use pleat_config::Settings;
 use pleat_files::external::{holds, opens};
@@ -39,10 +40,7 @@ pub fn read_once(cx: &mut App) {
     let folder = crate::data::installed(FOLDER_ENV, Path::new(NAME));
     let (files, unreadable) = match &folder {
         Ok(folder) => read(folder),
-        Err(error) => (
-            Vec::new(),
-            vec![format!("cannot find the plugins: {error}")],
-        ),
+        Err(error) => (Vec::new(), vec![strings::cannot_find_plugins(error)]),
     };
     let files = Arc::new(files);
     cx.set_global(Files {
@@ -78,8 +76,7 @@ pub fn read_once(cx: &mut App) {
 pub fn notice(cx: &App) -> Option<String> {
     let changed = &cx.try_global::<Files>()?.changed;
     let names = changed.join(", ");
-    (!changed.is_empty())
-        .then(|| format!("Restart Pleat to use the new files in `{NAME}`: {names}"))
+    (!changed.is_empty()).then(|| strings::restart_for_new_files(&NAME, &names))
 }
 
 /// The names of the plugins whose file or signature is not as it was read.
@@ -129,9 +126,7 @@ pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) ->
     let installed = installed.into_inner();
     for (id, plugin) in &settings.plugins {
         if plugin.mode != Mode::Disabled && !installed.contains(id) {
-            missing.push(format!(
-                "{id}: pleat.toml has a table for it, but no plugin in `{NAME}` has this identifier"
-            ));
+            missing.push(strings::no_plugin_for_table(id, &NAME));
         }
     }
     Installed {
@@ -147,10 +142,7 @@ fn read(folder: &Path) -> (Vec<PluginFile>, Vec<String>) {
     let (mut files, mut problems) = (Vec::new(), Vec::new());
     let failed = |path: &Path, error: &io::Error| {
         // Pleat reads them once.
-        format!(
-            "cannot read {}: {error}; restart Pleat to try again",
-            path.display()
-        )
+        strings::cannot_read_plugin(&path.display(), error)
     };
     let paths = match fs::read_dir(folder).and_then(Iterator::collect::<io::Result<Vec<_>>>) {
         Ok(entries) => entries.iter().map(fs::DirEntry::path).collect(),

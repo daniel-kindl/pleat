@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::strings;
 use async_channel::Sender;
 use gpui::{App, Global, PathPromptOptions, Task};
 
@@ -39,7 +40,7 @@ fn scripted(closed: &'static str, cx: &mut App) -> Option<Task<Chosen>> {
 
 /// Asks for a file to open.
 pub(super) fn ask_to_open(cx: &mut App) -> Task<Chosen> {
-    let closed = "The open dialog closed without an answer";
+    let closed = strings::OPEN_DIALOG_CLOSED;
     if let Some(answer) = scripted(closed, cx) {
         return answer;
     }
@@ -51,21 +52,21 @@ pub(super) fn ask_to_open(cx: &mut App) -> Task<Chosen> {
     });
     cx.spawn(async move |_| match chosen.await {
         Ok(Ok(files)) => Ok(files.and_then(|files| files.into_iter().next())),
-        Ok(Err(error)) => Err(format!("Cannot show the open dialog: {error:#}")),
+        Ok(Err(error)) => Err(strings::cannot_show_open_dialog(&error)),
         Err(_) => Err(closed.to_owned()),
     })
 }
 
 /// Asks where to save.
 pub(super) fn ask(directory: &Path, name: Option<&str>, cx: &mut App) -> Task<Chosen> {
-    let closed = "The save dialog closed without an answer";
+    let closed = strings::SAVE_DIALOG_CLOSED;
     if let Some(answer) = scripted(closed, cx) {
         return answer;
     }
     let chosen = cx.prompt_for_new_path(directory, name);
     cx.spawn(async move |_| match chosen.await {
         Ok(Ok(file)) => Ok(file),
-        Ok(Err(error)) => Err(format!("Cannot show the save dialog: {error:#}")),
+        Ok(Err(error)) => Err(strings::cannot_show_save_dialog(&error)),
         Err(_) => Err(closed.to_owned()),
     })
 }

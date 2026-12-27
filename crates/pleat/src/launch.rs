@@ -14,6 +14,7 @@ use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 use crate::config::Config;
 use crate::editor::{self, Editor, Recovery, Shell};
 use crate::startup::Startup;
+use crate::strings;
 use crate::{bench, smoke};
 
 /// How long a launch waits for the running process to open its file.
@@ -45,12 +46,12 @@ pub struct Start {
 pub fn claim(file: Option<&Path>, own_process: bool) -> Result<Option<Requests>, String> {
     let endpoint = installation()
         .and_then(|folder| Endpoint::of(&folder))
-        .map_err(|error| format!("cannot find the installation: {error}"))?;
+        .map_err(|error| strings::cannot_find_installation(&error))?;
     let server = if own_process {
         endpoint
             .claim()
             .map_err(|error| error.to_string())?
-            .ok_or("Pleat already runs from this installation: close it first")?
+            .ok_or(strings::ALREADY_RUNS)?
     } else {
         let files: Vec<PathBuf> = file.map(Path::to_path_buf).into_iter().collect();
         match endpoint.launch(&files, LIMIT) {
@@ -62,7 +63,7 @@ pub fn claim(file: Option<&Path>, own_process: bool) -> Result<Option<Requests>,
     };
     serve(server)
         .map(Some)
-        .map_err(|error| format!("cannot wait for later launches: {error}"))
+        .map_err(|error| strings::cannot_wait_for_launches(&error))
 }
 
 /// The folder of the program, with links resolved.
@@ -71,7 +72,7 @@ fn installation() -> std::io::Result<PathBuf> {
     program
         .parent()
         .map(Path::to_path_buf)
-        .ok_or_else(|| std::io::Error::other("the program's folder is unknown"))
+        .ok_or_else(|| std::io::Error::other(strings::PROGRAM_FOLDER_UNKNOWN))
 }
 
 fn serve(server: Server) -> std::io::Result<Requests> {
@@ -124,7 +125,7 @@ pub fn open_first_window(
                 startup.failed();
             }
             crate::log::error("cannot open the window", &[]);
-            *outcome.borrow_mut() = Some(Err(format!("cannot open the window: {error:#}")));
+            *outcome.borrow_mut() = Some(Err(strings::cannot_open_window(&error)));
             cx.update(|cx| cx.quit());
             return;
         }
@@ -200,7 +201,7 @@ async fn open_files(files: &[PathBuf], cx: &mut AsyncApp) -> Option<Result<(), S
     let mut failures = Vec::new();
     for file in files {
         if let Err(error) = open_file(file, cx).await {
-            failures.push(format!("cannot open {}: {error}", file.display()));
+            failures.push(strings::cannot_open_at_launch(&file.display(), &error));
         }
     }
     Some(if failures.is_empty() {

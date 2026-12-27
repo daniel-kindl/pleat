@@ -765,6 +765,20 @@ Needs OK: none.
 
 ## Phase E: release readiness
 
+#### 14d. The table of UI strings (R-039a, a part of AC-039a)
+Depends on: 14e
+Evidence first: a test that reads the tokens of each source file of the crate `pleat` and fails on a text for the user outside the table, with its file and line; tests of that test, with one text for each place that it must see and each that it must leave alone. The smoke cases and the unit tests keep the texts as they were, so they prove the move.
+Work:
+
+1. `crates/pleat/src/strings.rs` has each text that a window shows and that the command line answers. A text with values is a function, so the compiler checks the values, and an unused text is an error.
+2. The check is a test of `pleat`, so `cargo test --workspace` runs it on Linux and Windows.
+
+Decided here: the table is a source file that is built in, not a file beside the program; another language (R-039b) can replace it then. A text of the user is one with a space between words, one with a word that begins with a capital letter, or any word that is the child of an element. One word in small letters that reaches the window another way is not found. Outside of the check stay the log and the lines on standard error, which are for a developer, the smoke driver and the benchmark.
+
+Not in 14d: the texts of the other crates that a message of the window has inside, such as the errors of `pleat-files`, `pleat-config` and `pleat-plugins`, and the texts of the operating system. AC-039a is not proved before those of the other crates have a table too.
+Verification: the check, which fails on the code before the move; all smoke cases on X11, Wayland and Windows.
+Needs OK: none.
+
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
 Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix. Release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.

@@ -8,6 +8,7 @@ use gpui::{AnyWindowHandle, App, Context, Entity, EntityId, Global, WeakEntity, 
 use pleat_files::external::canonical;
 
 use super::{Editor, Shell};
+use crate::strings;
 
 /// The documents of all windows. A window cannot be read while it is updated,
 /// so a document would not find its neighbors through it.
@@ -81,9 +82,9 @@ impl Editor {
     ) -> Option<&'static str> {
         let (other, _) = document_showing(path, Some(cx.entity_id()), cx)?;
         Some(if other == window.window_handle() {
-            "another tab"
+            strings::ANOTHER_TAB
         } else {
-            "another window"
+            strings::ANOTHER_WINDOW
         })
     }
 
@@ -100,13 +101,7 @@ impl Editor {
         let Some(place) = Self::open_elsewhere(path, window, cx) else {
             return false;
         };
-        self.report(
-            format!(
-                "Not saved: {} is open in {place}. Ctrl+Shift+S: save as",
-                path.display()
-            ),
-            cx,
-        );
+        self.report(strings::not_saved_open(&path.display(), &place), cx);
         true
     }
 

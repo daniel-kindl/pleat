@@ -20,6 +20,7 @@ use super::banner::{self, Banner};
 use super::document::read_file_as;
 use super::{CompareWithDisk, Editor, Overwrite, ReloadFromDisk, Shell};
 use crate::log::{self, Field};
+use crate::strings;
 
 /// Hints of the watcher that arrive this close together are looked at once:
 /// a save by another program is often several writes.
@@ -198,7 +199,7 @@ impl Editor {
             Reaction::Reload => {
                 let name = self.document_name();
                 if self.reload(window, cx) {
-                    self.reloaded(format!("Reloaded {name}: it changed on disk"));
+                    self.reloaded(strings::reloaded_by_itself(&name));
                 }
             }
             Reaction::OfferReload => self.set_standing(Standing::Changed, cx),
@@ -237,10 +238,7 @@ impl Editor {
     /// A save failed because the file changed on disk.
     pub(super) fn save_conflicted(&mut self, cx: &mut Context<Self>) {
         self.set_standing(Standing::Conflict, cx);
-        self.report(
-            format!("Not saved: {} changed on disk", self.document_name()),
-            cx,
-        );
+        self.report(strings::not_saved_changed(&self.document_name()), cx);
     }
 
     /// The document was saved, opened or reloaded: it is in step with its
@@ -281,7 +279,7 @@ impl Editor {
                     "cannot reload a file",
                     &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
                 );
-                self.report(format!("Cannot reload {}: {error}", path.display()), cx);
+                self.report(strings::cannot_reload(&path.display(), &error), cx);
                 false
             }
         }
@@ -313,7 +311,7 @@ impl Editor {
         }
         match self.external.standing {
             Standing::InStep | Standing::Deleted => {
-                self.report(format!("{name} did not change on disk"), cx);
+                self.report(strings::did_not_change(&name), cx);
             }
             Standing::Conflict => cx.emit(AskToReload),
             Standing::Changed => self.reload_now(window, cx),
@@ -324,17 +322,14 @@ impl Editor {
     pub(super) fn reload_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.document_name();
         if self.reload(window, cx) {
-            self.reloaded(format!("Reloaded {name}"));
+            self.reloaded(strings::reloaded(&name));
         }
     }
 
     /// Alt+O: saves over the file that changed on disk.
     pub(super) fn overwrite(&mut self, _: &Overwrite, window: &mut Window, cx: &mut Context<Self>) {
         if self.external.standing != Standing::Conflict {
-            self.report(
-                "Alt+O overwrites a file that changed on disk: there is none".to_owned(),
-                cx,
-            );
+            self.report(strings::NOTHING_TO_OVERWRITE.to_owned(), cx);
             return;
         }
         if let Some(path) = self.target.path().map(Path::to_path_buf) {
@@ -354,10 +349,7 @@ impl Editor {
             self.external.standing,
             Standing::Changed | Standing::Conflict
         ) {
-            self.report(
-                "Alt+C compares with a file that changed on disk: there is none".to_owned(),
-                cx,
-            );
+            self.report(strings::NOTHING_TO_COMPARE.to_owned(), cx);
             return;
         }
         let Some(path) = self.target.path().map(Path::to_path_buf) else {
@@ -370,20 +362,20 @@ impl Editor {
                     "cannot read a file",
                     &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
                 );
-                self.report(format!("Cannot read {}: {error}", path.display()), cx);
+                self.report(strings::cannot_read(&path.display(), &error), cx);
             }
         }
     }
 
     /// What the user has to decide after a change on disk.
     pub(super) fn external_banner(&self) -> Option<Banner> {
-        let (what, choices) = match self.external.standing {
+        let name = self.name();
+        let (text, choices) = match self.external.standing {
             Standing::InStep => return None,
-            Standing::Changed => ("changed on disk", banner::CHANGED),
-            Standing::Conflict => ("changed on disk", banner::CONFLICT),
-            Standing::Deleted => ("was deleted on disk", banner::DELETED),
+            Standing::Changed => (strings::changed_on_disk(&name), banner::CHANGED),
+            Standing::Conflict => (strings::changed_on_disk(&name), banner::CONFLICT),
+            Standing::Deleted => (strings::deleted_on_disk(&name), banner::DELETED),
         };
-        let text = format!("{} {what}", self.name());
         Some(Banner { text, choices })
     }
 }

@@ -3,6 +3,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::strings;
 use pleat_files::external::Known;
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::Buffer;
@@ -81,7 +82,7 @@ pub fn differs_from_file(text: &str, file: Option<io::Result<String>>) -> bool {
 pub fn format_name(format: FileFormat) -> String {
     let name = format.encoding.name();
     if format.bom {
-        format!("{name} with BOM")
+        strings::with_bom(&name)
     } else {
         name.to_owned()
     }
@@ -92,14 +93,10 @@ pub fn format_name(format: FileFormat) -> String {
 pub fn read_only_warning(reason: ReadOnlyReason, format: FileFormat) -> String {
     let encoding = format.encoding.name();
     let problem = match reason {
-        ReadOnlyReason::InvalidBytes { offset } => {
-            format!("invalid {encoding} bytes at byte {offset}")
-        }
-        ReadOnlyReason::WouldChange { offset } => {
-            format!("saving as {encoding} would change the bytes from byte {offset}")
-        }
+        ReadOnlyReason::InvalidBytes { offset } => strings::invalid_bytes(&encoding, &offset),
+        ReadOnlyReason::WouldChange { offset } => strings::would_change(&encoding, &offset),
     };
-    format!("Read-only: {problem}. F6: reopen with another encoding")
+    strings::read_only(&problem)
 }
 
 #[cfg(test)]

@@ -40,6 +40,7 @@ use super::{
 };
 use crate::config::Config;
 use crate::log::{self, Field};
+use crate::strings;
 use crate::theme::color;
 
 /// The widest tab, in logical pixels.
@@ -331,7 +332,7 @@ impl Shell {
         if let Some((other, document)) = document_showing(&path, None, cx) {
             if !self.show_document(document, window, cx) {
                 show_in(other, document, cx);
-                self.report(format!("{} is open in another window", path.display()), cx);
+                self.report(strings::open_in_another_window(&path.display()), cx);
             }
             return;
         }
@@ -342,7 +343,7 @@ impl Shell {
                     "cannot open a file",
                     &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
                 );
-                self.report(format!("Cannot open {}: {error}", path.display()), cx);
+                self.report(strings::cannot_open(&path.display(), &error), cx);
             }
         }
     }
@@ -403,7 +404,7 @@ impl Shell {
             Some(text) => {
                 self.add_document(Document::with_text(&text), None, window, cx);
             }
-            None => self.report("The profile runs until the same command".to_owned(), cx),
+            None => self.report(strings::PROFILE_RUNS.to_owned(), cx),
         }
     }
 
@@ -426,7 +427,7 @@ impl Shell {
     /// Moves the shown tab into a new pane on the right.
     fn split(&mut self, _: &SplitPane, window: &mut Window, cx: &mut Context<Self>) {
         let Some((from, to)) = self.layout.split() else {
-            self.report("This pane has only one tab".to_owned(), cx);
+            self.report(strings::ONLY_ONE_TAB.to_owned(), cx);
             return;
         };
         let tab = self.tabs.remove(from);

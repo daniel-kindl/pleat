@@ -9,6 +9,7 @@ use pleat_config::{Theme, ThemeReading, Token, read_theme};
 use pleat_plugins::Color;
 
 use crate::config::{Config, Held, more, read_file};
+use crate::strings;
 
 /// The folder of the theme files, next to `pleat.toml`.
 const FOLDER: &str = "themes";
@@ -43,7 +44,7 @@ fn read(bytes: io::Result<Vec<u8>>) -> Read {
         Ok(bytes) => {
             read_theme(bytes).map_err(|problems| problems.iter().map(ToString::to_string).collect())
         }
-        Err(error) => Err(vec![format!("cannot read it: {error}")]),
+        Err(error) => Err(vec![strings::cannot_read_it(&error)]),
     };
     Read {
         held: bytes.into(),
@@ -66,9 +67,12 @@ impl Current {
             Ok(ThemeReading { theme, warnings }) => {
                 self.theme = theme;
                 self.is_offer = false;
-                (warnings.iter().map(ToString::to_string).collect(), "")
+                (
+                    warnings.iter().map(ToString::to_string).collect(),
+                    String::new(),
+                )
             }
-            Err(problems) => (problems, "; the colors before it hold"),
+            Err(problems) => (problems, format!("; {}", strings::COLORS_BEFORE_HOLD)),
         };
         let file = format!("{FOLDER}/{}.toml", self.name);
         for problem in &problems {
@@ -79,7 +83,7 @@ impl Current {
         }
         self.notice = problems.first().map(|first| {
             let more = more(problems.len());
-            format!("Warning: {file}, {first}{more}{consequence}")
+            strings::warning(&format!("{file}, {first}{more}{consequence}"))
         });
         true
     }
@@ -99,9 +103,7 @@ impl Current {
             self.theme = Theme::default();
         }
         let name = &self.name;
-        self.notice = Some(format!(
-            "Warning: there is no {FOLDER}/{name}.toml, and no plugin that runs has the theme {name}"
-        ));
+        self.notice = Some(strings::warning(&strings::no_theme(&FOLDER, name)));
     }
 
     /// Takes the themes that the plugins of `window` have now, and says

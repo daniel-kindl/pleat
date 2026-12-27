@@ -13,6 +13,7 @@ use pleat_plugins::PluginHost;
 use super::Editor;
 use super::commands::{COMMANDS, PALETTE};
 use crate::config::Config;
+use crate::strings;
 
 /// Where a shortcut holds. The later one is inside the earlier one, and is the
 /// more specific one.
@@ -133,22 +134,24 @@ impl Shortcuts {
                     command: command.clone(),
                 }),
                 Err(expected) => {
-                    problems.push(format!("{command}: {proposal:?} is not {expected}"));
+                    problems.push(strings::not_a_shortcut(
+                        command,
+                        &format!("{proposal:?}"),
+                        &expected,
+                    ));
                 }
             }
         }
         let (winners, ties) = resolve(&bindings);
         problems.extend(ties.iter().map(|(shortcut, commands)| {
-            let (keys, commands) = (shortcut.label(), commands.join(" and "));
-            format!(
-                "{keys} does nothing, because {commands} want it: choose in [keys] of pleat.toml"
-            )
+            let (keys, commands) = (shortcut.label(), commands.join(strings::AND));
+            strings::shortcut_of_several(&keys, &commands)
         }));
         Self {
             bindings,
             winners,
             proposals,
-            notice: (!problems.is_empty()).then(|| format!("Warning: {}", problems.join("; "))),
+            notice: (!problems.is_empty()).then(|| strings::warning(&problems.join("; "))),
         }
     }
 

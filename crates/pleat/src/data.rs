@@ -1,6 +1,7 @@
 //! Where Pleat keeps its own files: in the installation folder, most of them
 //! in its `data/` (spec R-001 and D-004).
 
+use crate::strings;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -17,13 +18,13 @@ pub fn installed(variable: &str, name: &Path) -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os(variable) {
         if path.is_empty() {
             // Not the working folder: files there would be written anywhere.
-            return Err(io::Error::other(format!("{variable} is empty")));
+            return Err(io::Error::other(strings::variable_is_empty(&variable)));
         }
         return Ok(PathBuf::from(path));
     }
     let program = std::env::current_exe()?;
     let installation = program
         .parent()
-        .ok_or_else(|| io::Error::other("the program's folder is unknown"))?;
+        .ok_or_else(|| io::Error::other(strings::PROGRAM_FOLDER_UNKNOWN))?;
     Ok(installation.join(name))
 }

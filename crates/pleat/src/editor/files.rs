@@ -11,6 +11,7 @@ use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, 
 use crate::config::Config;
 use crate::log::{self, Field};
 use crate::save_target::SaveError;
+use crate::strings;
 
 /// Whether the text is in its file after a save.
 pub(super) enum Saving {
@@ -89,14 +90,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.target.path().map(Path::to_path_buf) else {
-            self.report("Save the file before reopening it".to_owned(), cx);
+            self.report(strings::SAVE_BEFORE_REOPENING.to_owned(), cx);
             return;
         };
         if self.has_unsaved_edits(&path) {
-            self.report(
-                "Save or undo the edits before reopening with another encoding".to_owned(),
-                cx,
-            );
+            self.report(strings::SAVE_OR_UNDO_BEFORE_REOPENING.to_owned(), cx);
             return;
         }
         let next = TextEncoding::ALL
@@ -112,7 +110,7 @@ impl Editor {
                     "cannot open a file",
                     &[("file", Field::Path(&path)), ("error", Field::Io(&error))],
                 );
-                self.report(format!("Cannot open {}: {error}", path.display()), cx);
+                self.report(strings::cannot_open(&path.display(), &error), cx);
             }
         }
     }
@@ -137,7 +135,7 @@ impl Editor {
     pub(super) fn say_opened(&mut self) {
         self.status = match self.read_only {
             Some(reason) => read_only_warning(reason, self.target.format()),
-            None => format!("Opened {}", self.path_display()),
+            None => strings::opened(&self.path_display()),
         }
         .into();
     }
@@ -220,7 +218,7 @@ impl Editor {
             let saved = this.update_in(cx, |editor, window, cx| {
                 let problem = match chosen {
                     Ok(Some(_)) if !editor.target.is_current(document) => {
-                        "Not saved: another document was opened during Save As".to_owned()
+                        strings::NOT_SAVED_OTHER_DOCUMENT.to_owned()
                     }
                     // Picked in the dialog: an explicit choice, also over a
                     // file that changed on disk.
@@ -257,10 +255,7 @@ impl Editor {
                 let overwrite = self.target.utf8_overwrite();
                 self.write_to(path, FileFormat::default(), overwrite, window, cx);
             }
-            None => self.report(
-                "F8 answers a save that was refused: save first".to_owned(),
-                cx,
-            ),
+            None => self.report(strings::NOTHING_TO_SAVE_AS_UTF_8.to_owned(), cx),
         }
     }
 
@@ -287,7 +282,7 @@ impl Editor {
             .save(path.clone(), format, &self.buffer.text(), overwrite)
         {
             Ok(()) => {
-                let message = format!("Saved {shown} as {}", format_name(format));
+                let message = strings::saved(&shown, &format_name(format));
                 self.saved(message, window, cx);
                 // The document can be in another folder now, with other images.
                 self.sync_view(window, cx);
@@ -319,7 +314,7 @@ impl Editor {
                 );
                 // The text stays unsaved, so nothing is lost: R-011.
                 self.target.withdraw_offer();
-                self.save_failed(format!("Cannot save {shown}: {error}"), cx);
+                self.save_failed(strings::cannot_save(&shown, &error), cx);
             }
         }
         false
@@ -339,10 +334,7 @@ impl Editor {
     /// Says why the document cannot change, if it is read-only.
     pub(super) fn refuse_read_only(&mut self, cx: &mut Context<Self>) -> bool {
         if self.comparison {
-            self.report(
-                "Read-only: this window shows the file as it is on disk".to_owned(),
-                cx,
-            );
+            self.report(strings::COMPARISON_IS_READ_ONLY.to_owned(), cx);
             return true;
         }
         let Some(reason) = self.read_only else {

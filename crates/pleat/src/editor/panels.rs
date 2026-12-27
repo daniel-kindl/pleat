@@ -18,13 +18,8 @@ use pleat_plugins::{PluginError, RenderReason, RenderTarget, Rendered, Surface, 
 use super::panel::{Folders, PaintedText, Panel, WIDTH, whole};
 use super::rendering::{Asked, Rendering};
 use super::{Editor, ShowPanel};
+use crate::strings;
 use crate::theme::color;
-
-/// The start of the message that nothing opened.
-const NOT_OPENED: &str = "No panel opened";
-
-/// What a surface shows in place of a document that no plugin sees.
-const READ_ONLY: &str = "Nothing to show: the document is read-only";
 
 /// A panel or a custom surface that is open.
 struct Open {
@@ -121,7 +116,7 @@ impl Editor {
             self.panels_changed(cx);
             return;
         }
-        let Some(host) = self.plugin_host(NOT_OPENED, window, cx) else {
+        let Some(host) = self.plugin_host(strings::NO_PANEL_OPENED, window, cx) else {
             return;
         };
         let surfaces = host.surfaces().into_iter();
@@ -129,7 +124,7 @@ impl Editor {
         let ids = to_show(&self.tools.read(cx).panels.hidden, &known);
         self.put_host(host, cx);
         if ids.is_empty() {
-            self.report(format!("{NOT_OPENED}: no plugin that runs has one"), cx);
+            self.report(strings::no_plugin_has_panel(&strings::NO_PANEL_OPENED), cx);
         }
         for id in ids {
             self.open_panel(&id, window, cx);
@@ -166,7 +161,7 @@ impl Editor {
             tools.panels.open.push(open);
         });
         // Only its own message.
-        if self.status.starts_with(NOT_OPENED) {
+        if self.status.starts_with(strings::NO_PANEL_OPENED) {
             self.status = SharedString::default();
         }
         // What it showed last, until its plugin answers.
@@ -254,7 +249,7 @@ impl Editor {
                 continue;
             };
             let problem = if is_bound && self.is_read_only() {
-                Some(READ_ONLY.into())
+                Some(strings::NO_PANEL_FOR_READ_ONLY.into())
             } else {
                 open.rendering.problem.clone()
             };
@@ -332,7 +327,7 @@ impl Editor {
     fn fail_panel(&self, id: &str, error: &PluginError, cx: &mut Context<Self>) {
         self.tools.update(cx, |tools, _| {
             if let Some(open) = tools.panels.get_mut(id) {
-                open.rendering.problem = Some(format!("The plugin failed: {error}").into());
+                open.rendering.problem = Some(strings::the_plugin_failed(error).into());
                 open.given_up = error.stopped_plugin();
             }
         });
