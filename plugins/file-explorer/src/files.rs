@@ -112,9 +112,10 @@ impl Files {
 
     /// Opens a folder, or closes it with all that is in it.
     pub fn toggle(&mut self, place: Place) {
-        if self.open.contains_key(&place) {
-            self.open.retain(|other, _| !place.has(other));
-        } else {
+        let count = self.open.len();
+        self.open.retain(|other, _| !place.has(other));
+        // It was not open, and neither was anything in it.
+        if self.open.len() == count {
             let open = Open {
                 waits: true,
                 ..Open::default()
@@ -183,19 +184,19 @@ impl Files {
                 _ => &root.name,
             };
             if root.missing {
-                lines.add(0, format!("{name} (missing)"), WARNING, None);
+                lines.add(0, &format!("{name} (missing)"), WARNING, None);
             } else {
                 self.folder(&place, name, 0, &mut lines);
             }
         }
         if self.roots.is_empty() {
-            lines.add(0, "No folder is open".to_owned(), MUTED, None);
+            lines.add(0, "No folder is open", MUTED, None);
         }
         if lines.left > 0 {
             let text = format!("{} more lines do not fit", lines.left);
-            lines.lines.push((text, MUTED, None));
+            lines.shown.push((text, MUTED, None));
         }
-        self.number(lines.lines)
+        self.number(lines.shown)
     }
 
     /// The line of a folder, and those of what is in it if it is open.
@@ -207,13 +208,13 @@ impl Files {
             '\u{25b8}'
         };
         let item = Some(Item::Folder(place.clone()));
-        lines.add(level, format!("{mark} {name}"), TEXT, item);
+        lines.add(level, &format!("{mark} {name}"), TEXT, item);
         let Some(open) = open else {
             return;
         };
         let level = level + 1;
         if let Some(problem) = &open.problem {
-            lines.add(level, problem.clone(), WARNING, None);
+            lines.add(level, problem, WARNING, None);
         }
         for entry in &open.entries {
             let name = &*entry.name;
@@ -221,18 +222,18 @@ impl Files {
                 EntryKind::Folder => self.folder(&place.join(name), name, level, lines),
                 EntryKind::File => {
                     let item = Some(Item::File(place.join(name)));
-                    lines.add(level, format!("  {name}"), TEXT, item);
+                    lines.add(level, &format!("  {name}"), TEXT, item);
                 }
                 // Pleat does not follow it.
                 EntryKind::Link => {
-                    lines.add(level, format!("  {name} (link)"), MUTED, None);
+                    lines.add(level, &format!("  {name} (link)"), MUTED, None);
                 }
-                EntryKind::Other => lines.add(level, format!("  {name}"), MUTED, None),
+                EntryKind::Other => lines.add(level, &format!("  {name}"), MUTED, None),
             }
         }
         if open.has_more {
             let text = format!("Only the first {MOST_READ} entries");
-            lines.add(level, text, MUTED, None);
+            lines.add(level, &text, MUTED, None);
         }
     }
 
@@ -270,7 +271,7 @@ type Line = (String, u32, Option<Item>);
 
 #[derive(Default)]
 struct Lines {
-    lines: Vec<Line>,
+    shown: Vec<Line>,
     /// The bytes of the texts.
     size: usize,
     /// How many did not fit.
@@ -278,16 +279,16 @@ struct Lines {
 }
 
 impl Lines {
-    fn add(&mut self, level: usize, text: String, style: u32, item: Option<Item>) {
-        let text = "  ".repeat(level) + &text;
-        let fits = self.lines.len() < MOST_LINES && self.size + text.len() <= MOST_TEXT;
+    fn add(&mut self, level: usize, text: &str, style: u32, item: Option<Item>) {
+        let text = "  ".repeat(level) + text;
+        let fits = self.shown.len() < MOST_LINES && self.size + text.len() <= MOST_TEXT;
         // Nothing after the first one that is left out.
         if self.left > 0 || !fits {
             self.left += 1;
             return;
         }
         self.size += text.len();
-        self.lines.push((text, style, item));
+        self.shown.push((text, style, item));
     }
 }
 
@@ -366,7 +367,7 @@ mod tests {
             "!b (missing)",
         ];
         assert_eq!(lines(&files.draw()), expected);
-        assert!(files.waiting().is_empty());
+        assert_eq!(files.waiting(), []);
     }
 
     #[test]
@@ -421,7 +422,7 @@ mod tests {
         files.set_roots(vec![root(1, "a", false), root(3, "c", false)]);
         files.toggle(place(3, ""));
         files.set_problem(&place(3, ""), "no");
-        assert!(files.waiting().is_empty());
+        assert_eq!(files.waiting(), []);
         files.set_roots(vec![root(3, "c", false)]);
         files.read_again();
         assert_eq!(files.waiting(), [place(3, "")]);
