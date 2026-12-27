@@ -256,11 +256,13 @@ mod tests {
         for part in text.chunks(size) {
             left -= part.len();
             assert_eq!(lines.feed(part, left), Ok(()));
-            // One match at a time.
+            // One match at a time, each in a new job.
             while !lines.search(&mut matcher, 1, usize::MAX, |hit| {
                 hits.push(hit);
                 true
-            }) {}
+            }) {
+                matcher.left = usize::MAX;
+            }
         }
         hits
     }
@@ -348,8 +350,8 @@ mod tests {
         };
         let all = vec![1, 2, 3, 4];
         assert_eq!(search(1_000_000, 1_000_000), (true, all, vec![], true));
-        assert_eq!(search(10_000, 10_000), (true, vec![2, 3, 4], vec![1], true));
-        assert_eq!(search(10_000, 1_000_000), (false, vec![], vec![], false));
+        assert_eq!(search(20_000, 20_000), (true, vec![2, 3, 4], vec![1], true));
+        assert_eq!(search(20_000, 1_000_000), (false, vec![], vec![], false));
     }
 
     /// An expression that has too many states for the fast engine finds the same.
@@ -382,11 +384,9 @@ mod tests {
             .collect();
         assert_eq!(found, expected);
         let mut matcher = matcher(r"(e|f).{13}x");
-        matcher.candidate(text.as_bytes(), 0);
-        for line in text.split('\n') {
-            assert!(matcher.next(line.as_bytes(), 0).is_ok());
-        }
-        assert!(matcher.left < usize::MAX, "the fast engine did it all");
+        assert_eq!(matcher.candidate(text.as_bytes(), 0), Some(0));
+        // The fast engine gave up.
+        assert_eq!(matcher.left, 0);
     }
 
     #[test]

@@ -2,23 +2,26 @@
 //! the text for each expression, but one is much slower, so what it does is counted.
 
 use regex_automata::hybrid::{dfa, regex as fast};
-use regex_automata::nfa::thompson::{self, WhichCaptures, pikevm as slow};
+use regex_automata::nfa::thompson::{self, State, Transition, WhichCaptures, pikevm as slow};
 use regex_automata::util::syntax;
 use regex_automata::{Input, MatchErrorKind, MatchKind};
 
 /// The most bytes of a compiled expression: a larger one would be slow.
 const MOST_COMPILED: usize = 1_000_000;
 
-/// The memory of the fast engine for the states that it has met, in each direction.
-const STATES: usize = 500_000;
-/// It has to go through so many bytes for each new state once that memory was full,
-/// or it gives up: a new state costs much more than a byte.
-const BYTES_OF_STATE: usize = 200;
-
-/// What a byte costs in the slow engine, as bytes in the fast one: so much, and one
-/// more for each so many states of the expression.
+/// What a byte costs in the slow engine, as bytes in the fast one that have the same
+/// fuel: so much, and so much for each place in the expression, since a match can be
+/// at each of them.
 const COST: usize = 24;
-const STATES_OF_COST: usize = 16;
+const COST_OF_PLACE: usize = 8;
+
+/// The fast engine keeps the states that it has met. A new one costs as much as some
+/// bytes in the slow engine, so the memory for them is smaller for a large expression.
+/// Once it was full, the engine has to get as much from each new state, or it gives up.
+const COST_OF_STATE: usize = 3;
+const STATES: usize = 60_000_000;
+const LEAST_STATES: usize = 30_000;
+const MOST_STATES: usize = 500_000;
 
 /// What the user typed and chose.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,7 +45,7 @@ pub struct Matcher {
     /// It says something about the ends of the text, of a line or of a word, or the
     /// fast engine gave up, so each line has to be looked at alone.
     by_line: bool,
-    /// What a byte costs in the slow engine, as bytes in the fast one.
+    /// What a byte costs in the slow engine.
     cost: usize,
     /// What the slow engine may cost until the end of the job.
     pub left: usize,
@@ -84,15 +87,15 @@ impl Matcher {
         };
         let forward = states(false, WhichCaptures::Implicit)?;
         let reverse = states(true, WhichCaptures::None)?;
-        let cost = COST + forward.states().len() / STATES_OF_COST;
+        let cost = COST + COST_OF_PLACE * places(&forward);
         let engine = |states, kind| {
             let limits = dfa::Config::new()
                 .match_kind(kind)
                 .unicode_word_boundary(true)
                 .skip_cache_capacity_check(true)
-                .cache_capacity(STATES)
+                .cache_capacity((STATES / cost).clamp(LEAST_STATES, MOST_STATES))
                 .minimum_cache_clear_count(Some(1))
-                .minimum_bytes_per_state(Some(BYTES_OF_STATE));
+                .minimum_bytes_per_state(Some(COST_OF_STATE * cost));
             let engine = dfa::DFA::builder().configure(limits).build_from_nfa(states);
             engine.map_err(|_| too_large())
         };
@@ -120,7 +123,7 @@ impl Matcher {
             if let Ok(found) = self.fast.try_search(&mut self.fast_cache, &input) {
                 return Some(found?.start());
             }
-            self.by_line = true;
+            self.give_up();
         }
         (from < text.len()).then_some(from)
     }
@@ -144,15 +147,22 @@ impl Matcher {
         Ok(None)
     }
 
+    /// The fast engine is of no use here. It had to do much to know that, so the slow
+    /// one begins in another job.
+    const fn give_up(&mut self) {
+        self.is_slow = true;
+        self.by_line = true;
+        self.left = 0;
+    }
+
     fn find(&mut self, line: &[u8], from: usize) -> Result<Option<(usize, usize)>, Costs> {
         let input = Input::new(line).range(from..);
         if !self.is_slow {
             match self.fast.try_search(&mut self.fast_cache, &input) {
                 Ok(found) => return Ok(found.map(|found| (found.start(), found.end()))),
                 // It knows the ends of words in ASCII alone, but the next line may be.
-                Err(error) => {
-                    self.is_slow = !matches!(error.kind(), MatchErrorKind::Quit { .. });
-                }
+                Err(error) if matches!(error.kind(), MatchErrorKind::Quit { .. }) => {}
+                Err(_) => self.give_up(),
             }
         }
         let costs = (line.len() - from) * self.cost;
@@ -166,6 +176,19 @@ impl Matcher {
         self.left -= (seen - from) * self.cost;
         Ok(found.map(|found| (found.start(), found.end())))
     }
+}
+
+/// How many states of the expression are between two characters. The others, which wait
+/// for the rest of a character, are many in a class like `\w`, but a match is in few.
+fn places(expression: &thompson::NFA) -> usize {
+    let begins = |part: &Transition| part.start < 0x80 || part.end >= 0xC0;
+    let is_place = |state: &&State| match state {
+        State::ByteRange { trans } => begins(trans),
+        State::Sparse(parts) => parts.transitions.iter().any(begins),
+        State::Fail | State::Match { .. } => false,
+        _ => true,
+    };
+    expression.states().iter().filter(is_place).count()
 }
 
 /// An expression that finds exactly this text.
