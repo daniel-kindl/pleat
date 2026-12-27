@@ -38,17 +38,16 @@ impl Startup {
     /// Counts this start. Pleat starts without the count if that fails, as in
     /// a read-only installation.
     pub fn begin() -> Self {
-        let begun = crate::data::path(FILE_ENV, "startup").and_then(Self::begin_in);
-        begun.unwrap_or_else(|error| {
+        let file = crate::data::path(FILE_ENV, "startup");
+        let folder = file.as_ref().ok().and_then(|file| file.parent());
+        let folder = folder.map(Path::to_owned);
+        file.and_then(Self::begin_in).unwrap_or_else(|error| {
             eprintln!("pleat: cannot count this start: {error}");
             log::warning("cannot count this start", &[("error", Field::Io(&error))]);
             Self {
                 file: None,
                 failed_before: 0,
-                is_read_only: matches!(
-                    error.kind(),
-                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-                ),
+                is_read_only: folder.is_some_and(|folder| refuses_files(&folder)),
             }
         })
     }
@@ -73,7 +72,8 @@ impl Startup {
         self.failed_before >= FAILURES
     }
 
-    /// Whether the folder of Pleat refused this first file of the process.
+    /// Whether the folder of Pleat refuses files, and not only the one of this
+    /// count.
     pub const fn read_only(&self) -> ReadOnly {
         ReadOnly(self.is_read_only)
     }
@@ -106,6 +106,23 @@ impl Drop for Startup {
     }
 }
 
+/// Whether no new file can be in `folder`, as one try shows.
+fn refuses_files(folder: &Path) -> bool {
+    let probe = folder.join(format!("write-test-{}", std::process::id()));
+    let made = std::fs::create_dir_all(folder)
+        .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&probe));
+    match made {
+        Ok(_) => {
+            report(&probe, std::fs::remove_file(&probe));
+            false
+        }
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ),
+    }
+}
+
 fn report(file: &Path, result: io::Result<()>) {
     if let Err(error) = result {
         eprintln!("pleat: cannot update {}: {error}", file.display());
@@ -120,7 +137,7 @@ fn report(file: &Path, result: io::Result<()>) {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::Startup;
+    use super::{Startup, refuses_files};
 
     /// A file in a new folder that does not exist yet.
     fn file(name: &str) -> PathBuf {
@@ -173,6 +190,20 @@ mod tests {
             Some(2)
         );
         begin(&file).ready();
+        remove(&file);
+    }
+
+    #[test]
+    fn a_folder_that_takes_a_file_is_not_read_only() {
+        // The file of the count alone cannot be written.
+        let file = file("blocked");
+        std::fs::create_dir_all(&file).unwrap_or_else(|error| panic!("{error}"));
+        assert!(Startup::begin_in(file.clone()).is_err());
+        let folder = file.parent().unwrap_or(&file);
+        assert!(!refuses_files(folder));
+        // The try left nothing.
+        assert_eq!(std::fs::read_dir(folder).map(Iterator::count).ok(), Some(1));
+        std::fs::remove_dir(&file).ok();
         remove(&file);
     }
 }

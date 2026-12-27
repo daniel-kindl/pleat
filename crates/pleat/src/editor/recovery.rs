@@ -724,6 +724,11 @@ impl Editor {
         self.recovery.warning.clone()
     }
 
+    /// Whether this process has a place for unsaved edits.
+    pub(super) const fn has_recovery(&self) -> bool {
+        self.recovery.store.is_some()
+    }
+
     /// The first edits that an earlier session left.
     pub(super) fn recovery_banner(&self) -> Option<Banner> {
         let (_, name) = self.recovery.offers.first()?;
