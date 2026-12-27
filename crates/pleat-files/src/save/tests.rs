@@ -2,7 +2,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{Step, TEMPORARY_SUFFIX, same_name, save, save_with};
+use super::{Known, Step, TEMPORARY_SUFFIX, same_name, save, save_own, save_own_with, save_with};
+use crate::external::is_changed_on_disk;
 
 /// A new, empty folder for one test. It is created here, never reused: a
 /// folder that exists already is an error, so a test never deletes what
@@ -649,5 +650,59 @@ fn a_swapped_temporary_file_is_not_installed() -> io::Result<()> {
     });
     assert!(result.is_err());
     assert_eq!(fs::read(&file)?, b"old");
+    fs::remove_dir_all(folder)
+}
+
+/// What Pleat alone makes is written over only as Pleat knows it.
+#[test]
+fn an_own_file_is_replaced_only_as_it_is_known() -> io::Result<()> {
+    let folder = folder("own")?;
+    let file = folder.join("a.json");
+    let is_changed = |saved: io::Result<_>| saved.is_err_and(|error| is_changed_on_disk(&error));
+    let known = Known::Present(save_own(&file, b"1", Known::Absent)?);
+    assert!(is_changed(save_own(&file, b"2", Known::Absent)));
+    let known = Known::Present(save_own(&file, b"22", known)?);
+    fs::write(&file, b"{broken")?;
+    assert!(is_changed(save_own(&file, b"3", known)));
+    assert_eq!(fs::read(&file)?, b"{broken");
+    fs::remove_file(&file)?;
+    save_own(&file, b"4", known)?;
+    assert_eq!(fs::read(&file)?, b"4");
+    assert_eq!(temporaries(&folder)?, Vec::<PathBuf>::new());
+    fs::remove_dir_all(folder)
+}
+
+/// Also not one that is put there while the save goes on, even if its file looks
+/// as the known one did.
+#[cfg(unix)]
+#[test]
+fn an_own_file_is_never_saved_through_a_link() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let folder = folder("own-link")?;
+    let (file, other) = (folder.join("a.json"), folder.join("other.json"));
+    symlink(&other, &file)?;
+    assert!(save_own(&file, b"new", Known::Absent).is_err());
+    assert!(!other.exists());
+    for is_there in [false, true] {
+        fs::remove_file(&file)?;
+        let known = if is_there {
+            fs::write(&file, b"old")?;
+            Known::at(&file)?
+        } else {
+            Known::Absent
+        };
+        let saved = save_own_with(&file, b"new", known, &mut |step| {
+            if step == Step::Flushed {
+                if is_there {
+                    fs::rename(&file, &other)?;
+                }
+                symlink(&other, &file)?;
+            }
+            Ok(())
+        });
+        assert!(saved.is_err_and(|error| is_changed_on_disk(&error)));
+        assert!(fs::symlink_metadata(&file)?.is_symlink());
+        assert_eq!(fs::read(&other).ok(), is_there.then(|| b"old".to_vec()));
+    }
     fs::remove_dir_all(folder)
 }
