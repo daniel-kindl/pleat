@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use pleat_kernel::Buffer;
+use pleat_kernel::{Buffer, TextStorage as _};
 
 use super::events::{Code, TEXTS, grants_but, host_with, patient, problems, started};
 use super::{RUN, abc, named_files, trusted};
