@@ -375,7 +375,7 @@ fn written(
 }
 
 /// The panes with their tabs.
-fn panes(shell: &Shell) -> String {
+pub(super) fn panes(shell: &Shell) -> String {
     let (_, layout) = shell.labels();
     let panes = (0..layout.panes()).map(|pane| {
         let brackets = if pane == layout.focused() {

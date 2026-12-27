@@ -360,6 +360,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectWindow(_)
         | Step::WaitForOtherFrame
         | Step::ExpectOtherStart(_)
+        | Step::ExpectOtherTabs(_)
         | Step::WaitForOtherStatus(_)
         | Step::TypeOther(_)
         | Step::KeyOther(_)
@@ -869,6 +870,14 @@ fn perform_window_step(
         Step::ExpectOtherStart(text) => {
             if !other_editor(window, cx)?.text_starts_with(text) {
                 return Err("the other window's text starts otherwise".to_owned());
+            }
+        }
+        Step::ExpectOtherTabs(expected) => {
+            let other = other_window(window, cx)?;
+            let shell = other.read(cx).map_err(|error| format!("{error:#}"))?;
+            let tabs = tabs::panes(shell);
+            if tabs != *expected {
+                return Err(format!("the tabs of the other window are {tabs:?}"));
             }
         }
         Step::WaitForOtherStatus(text) => {
