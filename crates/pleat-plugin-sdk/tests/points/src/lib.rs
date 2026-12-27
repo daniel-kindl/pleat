@@ -6,7 +6,7 @@ use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
     HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render,
     Renderer, Replacement, ServiceCall, Status, TextStyle, Theme, Transform, View, Workspace,
-    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
+    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts, plugin, texts_of_json,
 };
 
 #[cfg(target_family = "wasm")]
@@ -190,6 +190,18 @@ impl Plugin for Points {
                 let settings = keys.map(|key| host.setting(key));
                 let settings: Result<Vec<_>, _> = settings.into_iter().collect();
                 Err(Error::new(Status::NotFound, format!("{:?}", settings?)))
+            }
+            // Keeps two values, forgets another one and answers with the keys.
+            "store" => {
+                let list = json_of_texts(&["a \"b\"", "\u{e9}"]);
+                host.store(&[("list", Some(&list)), ("n", Some("1.50")), ("old", None)])?;
+                let stored = host.stored()?;
+                let list = stored.get("list").and_then(|json| texts_of_json(json));
+                let is_same = list.is_some_and(|list| list == ["a \"b\"", "\u{e9}"]);
+                Ok(format!(
+                    r#"{{"same":{is_same},"keys":{:?}}}"#,
+                    stored.keys()
+                ))
             }
             method => Ok(format!(
                 r#"{{"service":"{}","method":"{method}","params":{},"caller":"{}"}}"#,

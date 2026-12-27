@@ -1,5 +1,7 @@
 //! The request for the plugin's own settings (R-026; section 11.4).
 
+use std::sync::Arc;
+
 use pleat_plugin_api::{Refusal, Status};
 use pleat_strings::plugins as strings;
 
@@ -14,14 +16,26 @@ pub const MAX_VALUE_DEPTH: usize = 62;
 impl Call {
     /// The values of the keys that the plugin names, or of all.
     pub(super) fn settings_get(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
-        let object = json::parse(utf8(input)?)?;
-        let mut fields = Fields::new(strings::reason::INPUT_OF_SETTINGS_GET, object);
+        let values = Arc::clone(&self.values);
+        let values = values.iter().map(|(key, value)| (key, value.as_str()));
+        self.values_of(strings::reason::INPUT_OF_SETTINGS_GET, input, values)
+    }
+
+    /// The object with those of `values` that `input`, which is called `name`,
+    /// asks for.
+    pub(super) fn values_of<'a>(
+        &self,
+        name: &'static str,
+        input: &[u8],
+        values: impl Iterator<Item = (&'a String, &'a str)>,
+    ) -> Answer<Vec<u8>> {
+        let mut fields = Fields::new(name, json::parse(utf8(input)?)?);
         let keys = fields.optional("keys").map(names).transpose()?;
         fields.end()?;
         let wanted = |key: &String| keys.as_ref().is_none_or(|keys| keys.contains(key));
         let mut result = String::from(r#"{"values":{"#);
         let mut first = true;
-        for (key, value) in self.values.iter().filter(|(key, _)| wanted(key)) {
+        for (key, value) in values.filter(|(key, _)| wanted(key)) {
             if !first {
                 result.push(',');
             }
@@ -38,7 +52,7 @@ impl Call {
         if result.len() > self.message_limit {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                strings::reason::settings_too_long(&self.message_limit),
+                strings::reason::values_too_long(&self.message_limit),
             ));
         }
         Ok(result.into_bytes())

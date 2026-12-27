@@ -18,6 +18,7 @@ use super::rendering::Asked;
 use super::shortcuts::Shortcuts;
 use super::work;
 use crate::log;
+use crate::plugin_data;
 
 /// See the module.
 #[derive(Default)]
@@ -254,5 +255,6 @@ impl WindowTools {
             eprintln!("pleat: {error}");
             log::error("cannot write which plugins are disabled", &[]);
         }
+        plugin_data::write_at_the_end(cx);
     }
 }

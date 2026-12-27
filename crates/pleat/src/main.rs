@@ -14,6 +14,7 @@ mod editor;
 mod follow;
 mod launch;
 mod log;
+mod plugin_data;
 mod save_target;
 mod session;
 mod smoke;
@@ -103,6 +104,7 @@ fn run() -> ExitCode {
     let keeps = !is_safe && bench.is_none();
     let session = keeps.then(|| session::Store::at_start(driven)).flatten();
     let folders = keeps.then(|| session::Folders::at_start(driven)).flatten();
+    let plugin_data = plugin_data::PluginData::at_start(driven);
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }
@@ -134,6 +136,7 @@ fn run() -> ExitCode {
             editor::end_at_quit(cx);
             config::follow(config, cx);
             cx.set_global(plugins);
+            cx.set_global(plugin_data);
             if let Some(folders) = folders {
                 folders.keep(cx);
             }

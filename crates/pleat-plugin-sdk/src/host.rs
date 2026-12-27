@@ -1,6 +1,7 @@
 //! The host functions as a plugin uses them (`docs/abi/v1.md`, sections 8.4
 //! and 8.5).
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use pleat_plugin_api::{
@@ -432,6 +433,39 @@ impl Host {
             }
         };
         Ok(Some(setting))
+    }
+
+    /// Everything that the plugin keeps, each key with its value as JSON. Needs
+    /// the capability `storage.private`, as [`store`](Self::store) does.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::Internal`] if Pleat cannot read the file.
+    pub fn stored(&self) -> Result<BTreeMap<String, String>, Error> {
+        let found = self.request(request::STORAGE_GET, b"{}")?;
+        let values = Fields::read(&found)?.raw("values")?;
+        let values = Fields::read(values.as_bytes())?.into_entries();
+        Ok(values.map(|(key, json)| (key, json.to_owned())).collect())
+    }
+
+    /// Keeps values for the plugin alone, also after Pleat closes: each a key
+    /// with its value as JSON, or without one to forget the key. The other keys
+    /// stay. They are kept when the call succeeds.
+    ///
+    /// All of them together have at most 900,000 bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::LimitExceeded`] if there is no room, and [`Status::BadJson`]
+    /// if a value is no JSON.
+    pub fn store(&self, values: &[(&str, Option<&str>)]) -> Result<(), Error> {
+        let values = values
+            .iter()
+            .map(|(key, json)| format!("{}:{}", string(key), json.unwrap_or("null")));
+        let values = values.collect::<Vec<_>>().join(",");
+        let input = format!(r#"{{"values":{{{values}}}}}"#);
+        self.request(request::STORAGE_SET, input.as_bytes())
+            .map(drop)
     }
 
     /// Finds a service of another plugin. `version` is a requirement as Cargo

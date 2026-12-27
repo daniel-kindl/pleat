@@ -52,7 +52,8 @@ impl PluginHost {
             .with_grants(Arc::clone(&plugin.grants))
             .with_handles(self.handles.clone())
             .with_jobs(self.jobs.queued_of(index))
-            .with_values(Arc::clone(&plugin.values));
+            .with_values(Arc::clone(&plugin.values))
+            .with_storages(self.storages.clone());
         match plugin.active() {
             Some(active) => call.with_own(active, &self.views),
             None => call,
@@ -171,16 +172,40 @@ impl PluginHost {
         buffer: &mut Buffer,
     ) -> Result<Reply, PluginError> {
         transaction.check_trees().map_err(PluginError::Commit)?;
-        // First, as it is the only effect that can fail.
-        if let Some(document) = transaction.document.take() {
-            document.commit(buffer).map_err(PluginError::Commit)?;
-        }
+        // First, as only these effects can fail.
+        self.commit_with_storage(&mut transaction, |transaction| {
+            let document = transaction.document.take();
+            document.map_or(Ok(()), |document| document.commit(buffer))
+        })
+        .map_err(PluginError::Commit)?;
         let reply = Reply {
             found: std::mem::take(&mut transaction.found),
             workspaces: transaction.workspaces.take(),
         };
         self.commit(transaction);
         Ok(reply)
+    }
+
+    /// Commits what `transaction` staged for the storages, and what `commit`
+    /// does: both or nothing. Another window may have changed a storage since
+    /// the call began, so it can be too full now.
+    pub(crate) fn commit_with_storage(
+        &self,
+        transaction: &mut Transaction,
+        commit: impl FnOnce(&mut Transaction) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        let stored = std::mem::take(&mut transaction.stored);
+        if stored.is_empty() {
+            return commit(transaction);
+        }
+        let staged = stored.iter().map(|(index, staged)| {
+            let plugin = &self.plugins[*index];
+            (&*plugin.manifest.id, plugin.limits.message, &**staged)
+        });
+        let merged = self.storages.merge(staged)?;
+        commit(transaction)?;
+        merged.keep();
+        Ok(())
     }
 
     /// Runs one invocation of a plugin that has started and does not run. It

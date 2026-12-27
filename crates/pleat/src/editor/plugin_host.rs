@@ -10,6 +10,7 @@ use super::plugin_folder::{self, Installed};
 use super::{Editor, Plugins, quarantine};
 use crate::config::{Config, more};
 use crate::log;
+use crate::plugin_data;
 use crate::strings;
 
 impl Editor {
@@ -115,6 +116,7 @@ impl Editor {
             missing,
         } = plugin_folder::installed(cx.global(), &Config::settings(cx), &quarantine);
         host.set_values(|id| Config::plugin_values(id, cx));
+        host.set_storages(plugin_data::storages(cx));
         let absent = i64::try_from(problems.len() + missing.len()).unwrap_or(i64::MAX);
         if absent > 0 {
             let count = ("files", log::Field::Number(absent));
@@ -281,10 +283,26 @@ impl Editor {
         self.sync_proposals(cx);
         self.offer_themes(cx);
         self.start_jobs(cx);
+        Self::write_plugin_data(cx);
         let unsaved = quarantine::save(cx)
             .err()
             .map_or_else(String::new, |error| strings::cannot_keep_disabled(&error));
         format!("{state}{unsaved}")
+    }
+
+    /// Writes what the plugins keep, if a call changed it. The status line says
+    /// why that failed.
+    fn write_plugin_data(cx: &Context<Self>) {
+        let Some(write) = plugin_data::write_changed(cx) else {
+            return;
+        };
+        cx.spawn(async move |editor, cx| {
+            if let Some(problem) = write.await {
+                // The document may be closed by now.
+                let _ = editor.update(cx, |editor, cx| editor.report(problem, cx));
+            }
+        })
+        .detach();
     }
 
     /// Starts the background jobs of the plugins that can run now.

@@ -124,13 +124,17 @@ at the end of `plugin.c`.
    `config/plugins/<identifier>.toml`, which the user writes. Tell the user which
    keys there are: Pleat does not know them.
 
-6. Do what takes long in a background job: `job_spawn` (section 11.7), in Rust
+6. A WASM plugin forgets what it has when Pleat closes, and when Pleat stops it in
+   a call. Keep what has to stay with `storage_set` (section 11.11), in Rust
+   `Host::store` and `Host::stored`. It needs the capability `storage.private`.
+   Write a value when it changes, not in `deactivate`, which may not run.
+7. Do what takes long in a background job: `job_spawn` (section 11.7), in Rust
    `Host::spawn_job` and `Plugin::job`. It needs the capability `jobs.spawn`.
    Pleat cancels a job when the user runs a command of the same plugin, so ask
    `is_cancelled` every few milliseconds and stop. A WASM plugin that does not
    stop within 100 ms starts anew. The edits of a job count only if the text has
    not changed since the job began. A job cannot use services yet.
-7. Each call of a WASM plugin has a limit of fuel. Entering a function or a turn of
+8. Each call of a WASM plugin has a limit of fuel. Entering a function or a turn of
    a loop takes the fuel for all of its instructions, also for the branches of a
    `match` that do not run. Where a call goes through much text, keep the loops
    small and move rare branches into functions with `#[inline(never)]`. The command

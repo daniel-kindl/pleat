@@ -61,9 +61,10 @@
 //! A call that takes long keeps the user waiting. Do such work in a job: see
 //! [`Host::spawn_job`].
 //!
-//! Not available yet: storage, so a WASM plugin forgets what it has when Pleat
-//! closes. Not planned for the first release: rendered editing
-//! inside the text.
+//! A WASM plugin forgets what it has when Pleat closes or stops it. It keeps
+//! values with [`Host::store`].
+//!
+//! Not planned for the first release: rendered editing inside the text.
 //!
 //! # Panics
 //!
@@ -84,6 +85,7 @@ mod tree;
 pub use host::{
     Appearance, FileType, Host, Level, Mark, Renderer, Resumed, Service, Setting, Text, Theme, View,
 };
+pub use json::{strings as json_of_texts, texts as texts_of_json};
 pub use message::{
     Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall, Workspace,
     WorkspaceAction, WorkspaceAnswer, WorkspaceCall,

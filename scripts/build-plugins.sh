@@ -9,7 +9,7 @@ out=$(cd "$out" && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 wasm=wasm32-unknown-unknown
 target=${CARGO_TARGET_DIR:-target}
-for plugin in syntax-highlight markdown; do
+for plugin in syntax-highlight markdown workspace; do
   cargo build --release --locked --target "$wasm" -p "pleat-$plugin"
   cp "$target/$wasm/release/pleat_${plugin//-/_}.wasm" "$out/$plugin.wasm"
 done

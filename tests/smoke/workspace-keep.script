@@ -1,0 +1,32 @@
+# The bundled plugin workspace keeps the folders of the window (plan increment
+# 13c, R-016).
+
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes
+key escape
+key ctrl-shift-p
+type save workspace
+key enter
+expect-palette Save with Pleat
+type Mine
+key enter
+expect-no-palette
+expect-status Saved the workspace Mine
+key ctrl-shift-o
+choose-folder src
+wait-for-folders notes | >src
+key escape
+# The same workspace, not a second one.
+key ctrl-shift-p
+type save workspace
+key enter
+expect-no-palette
+expect-status Saved the workspace Mine
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Mine
+key escape
+close-window
+expect-closed

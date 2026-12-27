@@ -1,0 +1,13 @@
+# After a restart without a session, the plugin has the workspace (plan
+# increment 13c). The user has opened its folders before, so Pleat does not ask.
+
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Mine
+key enter
+expect-no-dialog
+wait-for-folders >notes | src
+key escape
+close-window
+expect-closed

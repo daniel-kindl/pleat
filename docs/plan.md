@@ -847,6 +847,18 @@ Decided here:
 Not in 13b: links that the user can follow, check boxes that change the text, colors inside blocks of code, and a preview that scrolls with the text.
 Needs OK: none.
 
+#### 13c. Workspaces that stay (R-016, a part of R-014)
+Depends on: 12n, 13b
+Evidence first: in the host, each rule of section 11.11 of `docs/abi/v1.md`: a value exactly at the limit, two windows that fill a storage together, a failed service call, a file that cannot be read. In the editor: a broken file, a folder and a link in place of the file stay as they are. As smoke cases: a workspace that one run saved is there in the next one, which has no session.
+Work: the requests `storage_get` and `storage_set` in the host and the SDK; the files in `data/plugins/`; the plugin `pleat.workspace` with one provider, which keeps each workspace under a key of its own.
+Decided here:
+
+1. Pleat writes the file in the background after each call that changed a value, and waits for it when a window closes. If that fails, the status line says so, and Pleat tries again with the next change and at the end.
+2. The plugin has to start with Pleat (`mode = "eager"`), as each provider of workspaces: no trigger is for one.
+
+Not in 13c: renaming and removing a workspace. The interface of a provider has no such action.
+Needs OK: none. The owner approved the files on 2026-12-27.
+
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.

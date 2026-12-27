@@ -117,7 +117,8 @@ impl Code {
                 r#""commands.register"]"#,
                 r#""commands.register", "events.subscribe", "events.publish",
                    "services.provide", "services.call", "ui.render",
-                   "workspace.read", "workspace.write", "jobs.spawn"]"#
+                   "workspace.read", "workspace.write", "jobs.spawn",
+                   "storage.private"]"#
                     .to_owned(),
             ),
             (
@@ -205,6 +206,7 @@ pub fn grants_but(missing: &str) -> Grants {
         "workspace.read",
         "workspace.write",
         "jobs.spawn",
+        "storage.private",
     ];
     let names = names.into_iter().filter(|name| *name != missing);
     Grants::new(names).unwrap_or_else(|error| panic!("{error}"))
