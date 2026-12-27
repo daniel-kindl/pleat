@@ -1485,13 +1485,14 @@ mkdir -p "$work/config/plugins"
 printf 'ask = true\n' >"$work/config/plugins/example.spaces.toml"
 printf 'text\n' >"$work/input.txt"
 printf 'atext\n' >"$work/input-expected.txt"
-mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render,jobs.spawn \
+config=$'[keys]\n"f7" = "example.spaces.add"' mode=eager plugin=spaces.wasm \
+  grants=workspace.read,workspace.write,ui.render,jobs.spawn,commands.register \
   run_case plugin-input "$work/input.txt" "$work/input-expected.txt" "$here/../tests/smoke/plugin-input.script"
 # On Wayland it needs the click, as the case `clipboard` does.
 printf 'text\n' | tee "$work/input-paste.txt" >"$work/input-paste-expected.txt"
 if [[ $compositor != Wayland || -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
   click=$([[ $compositor != Wayland ]] || echo yes) mode=eager plugin=spaces.wasm \
-    grants=workspace.read,workspace.write,ui.render \
+    grants=workspace.read,workspace.write,ui.render,commands.register \
     run_case plugin-input-paste "$work/input-paste.txt" "$work/input-paste-expected.txt" "$here/../tests/smoke/plugin-input-paste.script"
 fi
 rm -r "$work/config"
@@ -1685,7 +1686,7 @@ mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.regi
 mkdir "$work/syntax"
 printf '[package]\nname = "a" # b\n' >"$work/syntax/two.toml"
 printf '{"key": "value", "is": true}\n' >"$work/syntax/three.json"
-printf '# Title\n\nA `code`.\n' >"$work/syntax/four.md"
+printf '# Title\n\nA \140code\140.\n' >"$work/syntax/four.md"
 printf 'pub fn a() -> u8 {\n    "b"\n}\n' >"$work/syntax/one.rs"
 printf 'x pub fn a() -> u8 {\n    "b"\n}\n' >"$work/syntax-expected.rs"
 cp "$work/syntax/one.rs" "$work/syntax.rs"

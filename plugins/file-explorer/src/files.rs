@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use pleat_plugin_sdk::{Entry, EntryKind, Node, Root};
 
 /// The most entries of a folder that the plugin reads.
-pub const MOST_READ: usize = 20_000;
+pub const MOST_READ: usize = 10_000;
 
 /// The most lines. Pleat draws at most 4,096 nodes of a panel, and a line has two.
 const MOST_LINES: usize = 1_900;
@@ -71,6 +71,8 @@ impl Item {
 struct Open {
     /// Folders first, then by name.
     entries: Vec<Entry>,
+    /// How many names it has that are not UTF-8.
+    skipped: u64,
     /// Whether the plugin read only a part.
     has_more: bool,
     /// Why there are no entries.
@@ -140,7 +142,7 @@ impl Files {
     }
 
     /// What was read of a folder.
-    pub fn set(&mut self, place: &Place, mut entries: Vec<Entry>, has_more: bool) {
+    pub fn set(&mut self, place: &Place, mut entries: Vec<Entry>, skipped: u64, has_more: bool) {
         entries.sort_by_cached_key(|entry| {
             let is_folder = entry.kind == EntryKind::Folder;
             (Reverse(is_folder), entry.name.to_lowercase())
@@ -149,6 +151,7 @@ impl Files {
             place,
             Open {
                 entries,
+                skipped,
                 has_more,
                 ..Open::default()
             },
@@ -225,6 +228,15 @@ impl Files {
         if let Some(problem) = &open.problem {
             lines.add(level, problem, WARNING, None);
         }
+        // They stand first, since the lines after them may not fit.
+        if open.has_more {
+            let text = format!("Only the first {MOST_READ} entries");
+            lines.add(level, &text, MUTED, None);
+        }
+        if open.skipped > 0 {
+            let text = format!("{} names that are not UTF-8", open.skipped);
+            lines.add(level, &text, WARNING, None);
+        }
         for entry in &open.entries {
             let name = &*entry.name;
             match entry.kind {
@@ -239,10 +251,6 @@ impl Files {
                 }
                 EntryKind::Other => lines.add(level, &format!("  {name}"), MUTED, None),
             }
-        }
-        if open.has_more {
-            let text = format!("Only the first {MOST_READ} entries");
-            lines.add(level, &text, MUTED, None);
         }
     }
 
@@ -357,7 +365,7 @@ mod tests {
             entry("link", EntryKind::Link),
             entry("pipe", EntryKind::Other),
         ];
-        files.set(&place(1, ""), entries, false);
+        files.set(&place(1, ""), entries, 0, false);
         files
     }
 
@@ -398,7 +406,12 @@ mod tests {
         assert_eq!(item, Some(Item::File(file.clone())));
         files.toggle(place(1, "in"));
         assert_eq!(files.waiting(), [place(1, "in")]);
-        files.set(&place(1, "in"), vec![entry("new", EntryKind::File)], false);
+        files.set(
+            &place(1, "in"),
+            vec![entry("new", EntryKind::File)],
+            0,
+            false,
+        );
         files.draw();
         assert_eq!(number(&files, &file), before);
         let new = number(&files, &place(1, "in/new"));
@@ -451,7 +464,7 @@ mod tests {
         files.set_roots(vec![root(3, "c", true)]);
         assert!(files.open.is_empty());
         // The job may have read one that has gone meanwhile.
-        files.set(&place(3, ""), Vec::new(), false);
+        files.set(&place(3, ""), Vec::new(), 0, false);
         assert!(files.open.is_empty());
     }
 
@@ -460,11 +473,17 @@ mod tests {
         for (count, name) in [(MOST_LINES * 2, "a"), (1_000, &*"a".repeat(200))] {
             let mut files = opened();
             let entries = (0..count).map(|index| entry(&format!("{name}{index}"), EntryKind::File));
-            files.set(&place(1, ""), entries.collect(), true);
+            files.set(&place(1, ""), entries.collect(), 2, true);
             let lines = lines(&files.draw());
             assert!(lines.len() <= MOST_LINES + 1);
             assert!(lines.iter().map(String::len).sum::<usize>() < 64 * 1024);
-            let left = count + 3 - (lines.len() - 1);
+            // What the user cannot see otherwise is at the start.
+            let first = [
+                "!  Only the first 10000 entries",
+                "!  2 names that are not UTF-8",
+            ];
+            assert_eq!(lines[1..3], first);
+            let left = count + 5 - (lines.len() - 1);
             let last = format!("!{left} more lines do not fit");
             assert_eq!(lines.last(), Some(&last));
         }

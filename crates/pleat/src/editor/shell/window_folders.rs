@@ -355,8 +355,9 @@ impl Label {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
 
-    use super::{Folder, Look};
+    use super::{Folder, Look, OpenFolder};
     use crate::session::FolderState;
 
     fn folder(path: &str) -> Folder {
@@ -378,6 +379,27 @@ mod tests {
         assert!(folder.take(4, missing(false)) && !folder.is_missing());
         // The same again.
         assert!(!folder.take(5, missing(false)));
+    }
+
+    /// The plugins never get a folder that only a provider of workspaces named.
+    #[test]
+    fn a_plugin_reads_only_what_the_user_opened() {
+        let path = std::env::temp_dir();
+        for opened in [true, false] {
+            let state = FolderState {
+                path: path.clone(),
+                opened,
+            };
+            let look = Look::at(&state, None);
+            assert_eq!((look.is_missing, look.folder.is_some()), (false, opened));
+            // Also if a look had opened it.
+            let folder = OpenFolder::open(&path).ok().map(Arc::new);
+            assert!(folder.is_some());
+            let mut shown = Folder::new(state, 0);
+            let is_missing = false;
+            shown.take(1, Look { is_missing, folder });
+            assert_eq!(shown.root().is_some(), opened);
+        }
     }
 
     /// Two spellings that name one place on every system are one folder of the window.
