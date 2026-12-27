@@ -13,7 +13,7 @@ mod window_banner;
 mod window_folders;
 mod window_workspace;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -75,6 +75,8 @@ pub struct Shell {
     folders: Vec<Folder>,
     /// The one that the folders are of.
     workspace: Option<WorkspaceState>,
+    /// How often it looked whether they are there.
+    looks: Cell<u64>,
     tools: Entity<WindowTools>,
     /// The keyboard is in the document list.
     list_focus: FocusHandle,
@@ -166,6 +168,7 @@ impl Shell {
             layout: Layout::default(),
             folders: Vec::new(),
             workspace: None,
+            looks: Cell::new(0),
             tools: cx.new(|cx| WindowTools::new(cx)),
             list_focus: cx.focus_handle(),
             // The first document takes its place.

@@ -22,8 +22,8 @@ impl Shell {
             .tools
             .update(cx, |tools, _| tools.has_list = state.list);
         let folders = state.folders.into_iter();
-        shell.folders = folders.map(Folder::new).collect();
         shell.workspace = state.workspace;
+        shell.folders = folders.map(|state| Folder::new(state, 0)).collect();
         shell.look_for_folders(window, cx);
         let mut panes = Vec::new();
         for pane in state.panes {

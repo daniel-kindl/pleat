@@ -53,6 +53,9 @@ pub fn draw(source: &str, is_whole: bool, is_cancelled: impl Fn() -> bool) -> Op
         }
         drawing.text += event_size(&event);
         drawing.event(event);
+        if drawing.is_full {
+            break;
+        }
     }
     Some(drawing.finish(is_whole && has_room))
 }
@@ -113,6 +116,9 @@ struct Drawing {
     is_in_head: bool,
     nodes: usize,
     text: usize,
+    /// A text had no place any more: one text of the parser can have thousands of
+    /// addresses, each with nodes of its own.
+    is_full: bool,
 }
 
 impl Drawing {
@@ -135,6 +141,7 @@ impl Drawing {
             is_in_head: false,
             nodes: 1,
             text: 0,
+            is_full: false,
         }
     }
 
@@ -297,6 +304,10 @@ impl Drawing {
         if text.is_empty() {
             return;
         }
+        if self.nodes > MOST_NODES {
+            self.is_full = true;
+            return;
+        }
         let mut style = style;
         if self.bold > 0 || self.heading.is_some() || self.is_in_head {
             style = style.and(TextStyle::BOLD);
@@ -456,7 +467,7 @@ impl Drawing {
         }
         self.end_paragraph();
         self.open.truncate(1);
-        if !is_whole {
+        if !is_whole || self.is_full {
             self.block(Node::text(TOO_LONG).style(MUTED));
         }
         column(

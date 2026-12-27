@@ -212,6 +212,8 @@ fn an_address_needs_no_mark() {
         "⟨a.b-c_d@a.b⟩ ⟨a.b-c_d@a.b⟩. a.b-c_d@a.b- a.b-c_d@a.b_",
         "awww.a.b xhttp://a.b http://a https:/a.b www. http://a_b.c ://a.b @a.b",
         "⟨HTTP://A.B⟩ é(⟨www.é.é⟩",
+        "_www.a_b.c_⟨www.d⟩ _www._www.a_b_c",
+        "⟨https://a.b/(c&d;)⟩&e;&f;)",
     ] {
         let text = expected.replace(['⟨', '⟩'], "");
         let mut marked = String::new();
@@ -252,6 +254,9 @@ fn a_long_text_ends_within_the_limits_of_a_view() {
         wide,
         "a\n\n".repeat(20_000),
         "*a* b ".repeat(10_000),
+        "a@b.c ".repeat(3_000),
+        "a@b.c ".repeat(10_000),
+        "> - ".repeat(17) + &"a@b.c ".repeat(10_000),
         "- a\n".repeat(10_000),
         "a".repeat(65_536),
         "> ".repeat(30) + &"a ".repeat(32_000),
@@ -274,6 +279,24 @@ fn a_view_says_that_the_text_goes_on() {
     let expected = Node::column(vec![paragraph("a"), words(" "), end]);
     assert_eq!(tree::draw("a\n", false, || false), Some(expected));
     assert_eq!(tree::draw("a\n", true, || true), None);
+}
+
+#[test]
+fn a_view_says_that_it_has_no_place_for_more_addresses() {
+    let tree = tree::draw(&"a@b.c ".repeat(3_000), true, || false);
+    let last = tree.as_ref().and_then(|tree| tree.children().last());
+    assert!(last.is_some_and(|last| last.content().starts_with("The document goes on.")));
+}
+
+/// Each of these took a time that grows with the square of its length, which is
+/// more than a view may compute.
+#[test]
+fn a_long_text_of_almost_addresses_takes_a_short_time() {
+    let ends = "https://a.b/".to_owned() + &"&zz;".repeat(1_000_000);
+    assert_eq!(links::find(&ends), [0..12]);
+    assert_eq!(links::find(&"_www.".repeat(1_000_000)), []);
+    let dots = "_www.".repeat(500_000) + &".".repeat(1_000_000);
+    assert_eq!(links::find(&dots), []);
 }
 
 #[test]
