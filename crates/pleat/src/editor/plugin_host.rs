@@ -216,7 +216,7 @@ impl Editor {
     /// Runs `body` with the host of the window, if it has one, and follows it.
     /// Returns the new problems, and what [`Self::after_plugins`] does. With
     /// `says_first`, the caller's message has the first problem.
-    fn in_host(
+    pub(super) fn in_host(
         &mut self,
         body: impl FnOnce(&mut PluginHost, &mut Buffer, &mut Context<Self>),
         says_first: bool,

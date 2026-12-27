@@ -8,14 +8,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, EntityId, Focusable, IntoElement, Pixels, SharedString,
-    Window, black, div, prelude::*, px,
+    App, Bounds, ClickEvent, Context, EntityId, Focusable, IntoElement, Pixels, ScrollHandle,
+    SharedString, Window, black, div, prelude::*, px,
 };
 use pleat_config::Token;
 
 use super::Shell;
+use super::window_workspace::Opened;
 use crate::editor::files::{SavedAs, Saving};
-use crate::editor::{Dismiss, Down, Left, Newline, Right, Up};
+use crate::editor::{Dismiss, Down, Left, Newline, PageDown, PageUp, Right, Up};
 use crate::session;
 use crate::strings::{self, button};
 use crate::theme::color;
@@ -32,6 +33,16 @@ const RELOAD: &[(Answer, &str)] = &[
     (Answer::Reload, button::DISCARD_AND_RELOAD),
     (Answer::Cancel, button::CANCEL),
 ];
+const FOLDERS: &[(Answer, &str)] = &[
+    (Answer::Show, button::SHOW_FOLDERS),
+    (Answer::LeaveOut, button::LEAVE_OUT),
+    (Answer::Cancel, button::CANCEL),
+];
+
+/// The most that the paths of a question take of the height.
+const PATHS_HEIGHT: Pixels = px(240.);
+/// How far a key moves them.
+const PATHS_STEP: Pixels = px(200.);
 
 /// More than any question has.
 const MOST_ANSWERS: usize = 4;
@@ -43,6 +54,9 @@ enum Answer {
     GiveUp,
     /// The edits are lost.
     Reload,
+    /// The unknown folders are shown from now on.
+    Show,
+    LeaveOut,
     Cancel,
 }
 
@@ -55,6 +69,7 @@ enum Then {
     CloseTab,
     CloseWindow(GivenUp),
     Reload,
+    OpenWorkspace(Opened),
 }
 
 impl Then {
@@ -62,16 +77,20 @@ impl Then {
         match self {
             Self::CloseTab | Self::CloseWindow(_) => CLOSE,
             Self::Reload => RELOAD,
+            Self::OpenWorkspace(_) => FOLDERS,
         }
     }
 }
 
-/// Asks about the edits of the shown document.
+/// Asks about the edits of the shown document, or about folders.
 pub struct Question {
     /// The number of this question in the window: see [`Shell::asked`].
     number: usize,
     document: EntityId,
     text: SharedString,
+    /// Each path that it is about, on a line of its own.
+    paths: Vec<SharedString>,
+    scroll: ScrollHandle,
     then: Then,
     /// The answer that the keyboard is on.
     selected: usize,
@@ -132,21 +151,62 @@ impl Shell {
     /// Shows the document that the question is about.
     fn ask(&mut self, index: usize, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         self.show(index, window, cx);
-        let editor = self.editor();
-        let name = editor.read(cx).name();
+        let name = self.editor().read(cx).name();
+        let text = match then {
+            Then::Reload => strings::discard_edits_and_reload(&name),
+            _ => strings::save_edits(&name),
+        };
+        self.put_question(text, Vec::new(), then, window, cx);
+    }
+
+    /// Asks whether Pleat may show the folders in `paths`, which `plugin` names.
+    pub(super) fn ask_for_folders(
+        &mut self,
+        opened: Opened,
+        plugin: &str,
+        paths: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(self.layout.active(), window, cx);
+        let text = strings::show_folders(&plugin);
+        self.put_question(text, paths, Then::OpenWorkspace(opened), window, cx);
+    }
+
+    fn put_question(
+        &mut self,
+        text: String,
+        paths: Vec<SharedString>,
+        then: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The keyboard starts on the answer that loses nothing.
-        let (text, selected) = match then {
-            Then::CloseTab | Then::CloseWindow(_) => (strings::save_edits(&name), 0),
-            Then::Reload => (strings::discard_edits_and_reload(&name), 1),
+        let selected = match then {
+            Then::CloseTab | Then::CloseWindow(_) => 0,
+            Then::Reload | Then::OpenWorkspace(_) => 1,
         };
         self.question = Some(Question {
             number: self.asked,
-            document: editor.entity_id(),
+            document: self.editor().entity_id(),
             text: text.into(),
+            paths,
+            scroll: ScrollHandle::new(),
             then,
             selected,
         });
         window.focus(&self.question_focus, cx);
+    }
+
+    /// Moves the paths of the question by a part of what shows of them.
+    fn scroll_paths(&self, step: Pixels, cx: &mut Context<Self>) {
+        if let Some(question) = &self.question {
+            let scroll = &question.scroll;
+            let mut offset = scroll.offset();
+            offset.y = (offset.y + step).clamp(-scroll.max_offset().y, px(0.));
+            scroll.set_offset(offset);
+            cx.notify();
+        }
     }
 
     /// Answers question `number`. A click goes to what the last frame drew, which
@@ -166,6 +226,16 @@ impl Shell {
         window.focus(&editor.focus_handle(cx), cx);
         match question.then.answers()[answer].0 {
             Answer::Cancel => {}
+            Answer::Show => {
+                if let Then::OpenWorkspace(opened) = question.then {
+                    self.show_folders(opened, window, cx);
+                }
+            }
+            Answer::LeaveOut => {
+                if let Then::OpenWorkspace(opened) = question.then {
+                    self.take_workspace(opened, false, window, cx);
+                }
+            }
             Answer::Reload => editor.update(cx, |editor, cx| editor.reload_now(window, cx)),
             Answer::GiveUp => {
                 if let Then::CloseWindow(given_up) = &mut question.then {
@@ -219,7 +289,7 @@ impl Shell {
     fn go_on(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
         match question.then {
             Then::CloseTab => self.close(question.document, window, cx),
-            Then::Reload => {}
+            Then::Reload | Then::OpenWorkspace(_) => {}
             Then::CloseWindow(given_up) => {
                 if self.ask_for_each(given_up, window, cx) {
                     window.remove_window();
@@ -250,7 +320,9 @@ impl Shell {
             }
         });
         let answers: Vec<_> = answers.collect();
-        drawn.then(|| format!("{} | {}", question.text, answers.join(" | ")))
+        let text = [&question.text].into_iter().chain(&question.paths);
+        let text: Vec<_> = text.map(SharedString::as_ref).collect();
+        drawn.then(|| format!("{} | {}", text.join(" "), answers.join(" | ")))
     }
 
     /// Where the last frame drew the answer at `index`.
@@ -284,6 +356,12 @@ impl Shell {
             .on_action(cx.listener(move |shell, _: &Dismiss, window, cx| {
                 shell.answer(number, last, window, cx);
             }))
+            .on_action(cx.listener(|shell, _: &PageDown, _, cx| {
+                shell.scroll_paths(-PATHS_STEP, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &PageUp, _, cx| {
+                shell.scroll_paths(PATHS_STEP, cx);
+            }))
             .w_full()
             .max_w(WIDTH)
             .p(px(16.))
@@ -299,6 +377,18 @@ impl Shell {
             .rounded(px(8.))
             .shadow_lg()
             .child(question.text.clone())
+            .when(!question.paths.is_empty(), |dialog| {
+                let paths = div()
+                    .id("paths")
+                    .max_h(PATHS_HEIGHT)
+                    .overflow_y_scroll()
+                    .track_scroll(&question.scroll)
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.));
+                let lines = question.paths.iter().cloned();
+                dialog.child(paths.children(lines.map(|line| div().flex_none().child(line))))
+            })
             .child(self.answers(question, cx));
         Some(
             div()

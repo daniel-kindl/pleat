@@ -32,6 +32,19 @@ pub struct WindowState {
     /// None for a window with an untitled document alone.
     pub panes: Vec<PaneState>,
     pub folders: Vec<FolderState>,
+    /// The workspace that the folders are of.
+    pub workspace: Option<WorkspaceState>,
+}
+
+/// A workspace of a provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceState {
+    /// By its identifier.
+    pub provider: String,
+    /// The name that the provider gave it.
+    pub id: String,
+    /// What the user sees.
+    pub title: String,
 }
 
 /// A folder of a window.
@@ -94,12 +107,7 @@ impl Mode {
 impl Session {
     /// Reads the text of the file. A key that it does not know changes nothing.
     pub fn parse(text: &str) -> Result<Self, Unusable> {
-        let table: Table = text.parse().map_err(|_| Unusable::Broken)?;
-        match table.get("version").and_then(Value::as_integer) {
-            Some(VERSION) => {}
-            Some(_) => return Err(Unusable::Version),
-            None => return Err(Unusable::Broken),
-        }
+        let table = read_version(text, VERSION)?;
         let windows = read_each(&table, "windows", read_window);
         windows
             .map(|windows| Self { windows })
@@ -116,9 +124,23 @@ impl Session {
     }
 }
 
+/// The keys of a file that has to have this version.
+pub(super) fn read_version(text: &str, version: i64) -> Result<Table, Unusable> {
+    let table: Table = text.parse().map_err(|_| Unusable::Broken)?;
+    match table.get("version").and_then(Value::as_integer) {
+        Some(known) if known == version => Ok(table),
+        Some(_) => Err(Unusable::Version),
+        None => Err(Unusable::Broken),
+    }
+}
+
 /// The tables of the list `key`; none if there is no such list. None at all if
 /// one of them is wrong.
-fn read_each<T>(table: &Table, key: &str, read: fn(&Table) -> Option<T>) -> Option<Vec<T>> {
+pub(super) fn read_each<T>(
+    table: &Table,
+    key: &str,
+    read: fn(&Table) -> Option<T>,
+) -> Option<Vec<T>> {
     let Some(list) = table.get(key) else {
         return Some(Vec::new());
     };
@@ -164,6 +186,19 @@ fn read_window(table: &Table) -> Option<WindowState> {
         focus: focus.min(panes.len().saturating_sub(1)),
         panes,
         folders: read_each(table, "folders", read_folder)?,
+        workspace: match table.get("workspace") {
+            None => None,
+            Some(workspace) => Some(read_workspace(workspace.as_table()?)?),
+        },
+    })
+}
+
+fn read_workspace(table: &Table) -> Option<WorkspaceState> {
+    let text = |key| table.get(key)?.as_str().map(str::to_owned);
+    Some(WorkspaceState {
+        provider: text("provider")?,
+        id: text("id")?,
+        title: text("title")?,
     })
 }
 
@@ -186,7 +221,7 @@ fn read_pane(table: &Table) -> Option<PaneState> {
     })
 }
 
-fn read_path(table: &Table) -> Option<PathBuf> {
+pub(super) fn read_path(table: &Table) -> Option<PathBuf> {
     let path = match table.get("path") {
         Some(path) => PathBuf::from(path.as_str()?),
         None => path_of_bytes(table.get("path_bytes")?.as_str()?)?,
@@ -206,7 +241,7 @@ fn read_tab(table: &Table) -> Option<TabState> {
     })
 }
 
-fn to_table<const N: usize>(entries: [(&str, Value); N]) -> Table {
+pub(super) fn to_table<const N: usize>(entries: [(&str, Value); N]) -> Table {
     let entries = entries.into_iter();
     entries
         .map(|(key, value)| (key.to_owned(), value))
@@ -238,6 +273,16 @@ fn write_window(window: &WindowState) -> Value {
     if !window.folders.is_empty() {
         let folders = window.folders.iter().filter_map(write_folder).collect();
         table.insert("folders".to_owned(), Value::Array(folders));
+    }
+    if let Some(workspace) = &window.workspace {
+        let WorkspaceState {
+            provider,
+            id,
+            title,
+        } = workspace;
+        let texts = [("provider", provider), ("id", id), ("title", title)];
+        let texts = texts.map(|(key, text)| (key, Value::String(text.clone())));
+        table.insert("workspace".to_owned(), Value::Table(to_table(texts)));
     }
     Value::Table(table)
 }
@@ -274,7 +319,7 @@ pub fn can_name(path: &Path) -> bool {
     path.is_absolute() && path_entry(path).is_some()
 }
 
-fn path_entry(path: &Path) -> Option<(&'static str, String)> {
+pub(super) fn path_entry(path: &Path) -> Option<(&'static str, String)> {
     if let Some(path) = path.to_str() {
         return Some(("path", path.to_owned()));
     }
@@ -322,7 +367,10 @@ const fn path_of_bytes(_: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{FolderState, Mode, PaneState, Place, Session, TabState, Unusable, WindowState};
+    use super::{
+        FolderState, Mode, PaneState, Place, Session, TabState, Unusable, WindowState,
+        WorkspaceState,
+    };
 
     /// An absolute path on each system.
     fn path(name: &str) -> PathBuf {
@@ -350,6 +398,7 @@ mod tests {
             focus: 1,
             panes,
             folders: Vec::new(),
+            workspace: None,
         };
         let pane = |shown, tabs| PaneState { shown, tabs };
         let panes = vec![
@@ -363,6 +412,11 @@ mod tests {
         let empty = WindowState {
             focus: 0,
             folders: vec![folder("notes", true), folder("shared", false)],
+            workspace: Some(WorkspaceState {
+                provider: "a.b.c".to_owned(),
+                id: "home \"1\"".to_owned(),
+                title: "Home".to_owned(),
+            }),
             ..window(Mode::Normal, Vec::new())
         };
         Session {
@@ -420,6 +474,7 @@ line = 14
             focus: 0,
             panes: vec![PaneState { shown: 0, tabs }],
             folders: Vec::new(),
+            workspace: None,
         };
         let expected = Session {
             windows: vec![window],
@@ -451,6 +506,8 @@ line = 14
             ("caret = 7", "caret = -7"),
             ("caret = 7", "caret = \"7\""),
             ("opened = true", "opened = 1"),
+            ("title = \"Home\"", "title = 1"),
+            ("title = \"Home\"", ""),
         ] {
             assert!(text.contains(part), "{part} in {text}");
             let text = text.replacen(part, wrong, 1);

@@ -36,6 +36,7 @@ mod waiting;
 mod window_tools;
 mod windows;
 mod work;
+mod workspaces;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -113,6 +114,8 @@ actions!(
         Open,
         OpenFolder,
         CloseFolder,
+        OpenWorkspace,
+        SaveWorkspace,
         NewWindow,
         Copy,
         Cut,

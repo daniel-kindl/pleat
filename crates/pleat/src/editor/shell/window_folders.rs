@@ -92,6 +92,7 @@ impl Shell {
             self.report(strings::cannot_open_folder(&path.display()), cx);
             return;
         }
+        session::opened(&path, cx);
         let known = self.folders.iter().position(|f| f.state.path == path);
         let index = known.unwrap_or(self.folders.len());
         let folder = Folder::new(FolderState { path, opened: true }, self.looks.get());

@@ -1,0 +1,68 @@
+# A provider of workspaces only names folders (plan increment 12n2, R-016). The
+# user has opened `notes` before; `shared` and `gone` are unknown.
+
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes
+key escape
+# The palette lists the workspaces of both providers.
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Team | Team
+key enter
+expect-dialog @PLUGIN@ 1. @SHARED@ 2. @GONE@ | Show | [Leave out] | Cancel
+key escape
+expect-no-dialog
+wait-for-folders notes
+# Leave out opens the rest, and asks the next time.
+key ctrl-shift-p
+type open workspace
+key enter
+key enter
+key enter
+expect-no-dialog
+wait-for-folders >notes
+key escape
+# So the window does not have the workspace: to save it makes a new one.
+key ctrl-shift-p
+type save workspace
+key enter
+expect-palette Save with First | Save with Second
+key enter
+expect-palette Save with First | Save with Second
+type Mine
+key enter
+expect-no-palette
+expect-status Saved the workspace Mine
+key ctrl-shift-o
+choose-folder src
+wait-for-folders notes | >src
+key escape
+key ctrl-shift-p
+type save workspace
+key enter
+expect-no-palette
+expect-status Saved the workspace Mine
+# With Show, the folders are known.
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Team | Mine | Team
+key enter
+key left
+expect-dialog @PLUGIN@ 1. @SHARED@ 2. @GONE@ | [Show] | Leave out | Cancel
+key enter
+wait-for-folders >notes | shared | gone (missing)
+key escape
+# The user opened both folders of this one.
+key ctrl-shift-p
+type open workspace
+key enter
+type mine
+key enter
+expect-no-dialog
+wait-for-folders >notes | src
+key escape
+close-window
+expect-closed

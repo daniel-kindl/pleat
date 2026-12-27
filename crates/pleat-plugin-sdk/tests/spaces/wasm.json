@@ -1,0 +1,10 @@
+{
+  "id": "example.spaces",
+  "name": "Spaces",
+  "version": "0.1.0",
+  "api": "0.3",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["workspace.read", "workspace.write"],
+  "activation": []
+}

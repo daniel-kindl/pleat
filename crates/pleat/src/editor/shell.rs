@@ -11,6 +11,7 @@ mod layout;
 mod restoring;
 mod window_banner;
 mod window_folders;
+mod window_workspace;
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -36,6 +37,7 @@ use super::panel::panel_width;
 use super::quarantine::Enabled;
 use super::window_tools::{JobEnded, WindowTools};
 use super::windows::{document_showing, note_use, register, show_in, unregister};
+use super::workspaces::Chosen;
 use super::{
     Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, OpenFolder, Plugins,
     PreviousPane, PreviousTab, Recovery, ShowPluginMetrics, SplitPane, ToggleProfile, file_picker,
@@ -44,7 +46,7 @@ use super::{
 use crate::config::Config;
 use crate::launch;
 use crate::log::{self, Field};
-use crate::session;
+use crate::session::{self, WorkspaceState};
 use crate::strings;
 use crate::theme::color;
 
@@ -71,6 +73,8 @@ pub struct Shell {
     layout: Layout,
     /// Below the documents in the list.
     folders: Vec<Folder>,
+    /// The one that the folders are of.
+    workspace: Option<WorkspaceState>,
     /// How often it looked whether they are there.
     looks: Cell<u64>,
     tools: Entity<WindowTools>,
@@ -106,7 +110,7 @@ enum Line {
 struct Tab {
     editor: Entity<Editor>,
     label: Label,
-    _hooks: [Subscription; 2],
+    _hooks: [Subscription; 3],
 }
 
 /// Where the last frame drew what the smoke driver clicks.
@@ -163,6 +167,7 @@ impl Shell {
             tabs: Vec::new(),
             layout: Layout::default(),
             folders: Vec::new(),
+            workspace: None,
             looks: Cell::new(0),
             tools: cx.new(|cx| WindowTools::new(cx)),
             list_focus: cx.focus_handle(),
@@ -274,10 +279,13 @@ impl Shell {
                 shell.ask_to_reload(editor.entity_id(), window, cx);
             },
         );
+        let choose = cx.subscribe_in(&editor, window, |shell, _, chosen: &Chosen, window, cx| {
+            shell.follow_choice(chosen, window, cx);
+        });
         Tab {
             label: Label::of(editor.read(cx)),
             editor,
-            _hooks: [follow, ask],
+            _hooks: [follow, ask, choose],
         }
     }
 
@@ -806,6 +814,8 @@ impl Render for Shell {
             .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
             .on_action(cx.listener(|_, _: &OpenFolder, window, cx| Self::open_folder(window, cx)))
             .on_action(cx.listener(Self::close_folder))
+            .on_action(cx.listener(Self::show_workspaces))
+            .on_action(cx.listener(Self::save_workspace))
             .on_action(|_: &NewWindow, _, cx| launch::open_new_window(cx))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))

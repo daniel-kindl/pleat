@@ -1,0 +1,22 @@
+# After a restart, only the other provider asks (plan increment 12n2).
+
+wait-for-folders notes | src
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Team | Team
+type first
+key enter
+expect-no-dialog
+wait-for-folders >notes | shared | gone (missing)
+key escape
+key ctrl-shift-p
+type open workspace
+key enter
+type second
+key enter
+expect-dialog @PLUGIN@ 1. @SHARED@ 2. @GONE@ | Show | [Leave out] | Cancel
+key escape
+wait-for-folders notes | shared | gone (missing)
+close-window
+expect-closed

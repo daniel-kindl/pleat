@@ -13,6 +13,8 @@ pub mod command {
         OPEN = "Open file…";
         OPEN_FOLDER = "Open folder…";
         CLOSE_FOLDER = "Close folder";
+        OPEN_WORKSPACE = "Open workspace…";
+        SAVE_WORKSPACE = "Save workspace…";
         NEW_WINDOW = "New window";
         SAVE = "Save";
         SAVE_AS = "Save as…";
@@ -58,6 +60,8 @@ pub mod button {
         DISCARD = "Discard";
         DO_NOT_SAVE = "Don't save";
         DISCARD_AND_RELOAD = "Discard and reload";
+        SHOW_FOLDERS = "Show";
+        LEAVE_OUT = "Leave out";
         USE_SAFE_MODE = "Use safe mode";
         TURN_PLUGINS_ON = "Turn plugins on";
         ENABLE = "Enable";
@@ -134,6 +138,11 @@ texts! {
     FOLDER_MISSING = "missing";
     NO_FOLDER = "This window has no folder";
     cannot_open_folder(path) = "Cannot open the folder {path}: Pleat cannot write down this path";
+    NO_WORKSPACE_PROVIDER = "No plugin that runs keeps workspaces";
+    save_with(provider) = "Save with {provider}";
+    saved_workspace(title) = "Saved the workspace {title}";
+    show_folders(plugin) =
+        "The plugin {plugin} names folders that you have not opened before. Show them?";
 }
 
 // To save, and the questions before edits are lost.
@@ -216,6 +225,7 @@ texts! {
 // The palette, the panels and the views of a document.
 texts! {
     NO_COMMAND_MATCHES = "No command matches";
+    NO_WORKSPACE_MATCHES = "No workspace matches";
     RENDERING = "Rendering…";
     OUTDATED = "(out of date)";
     PANEL_TOO_LARGE = "This panel is too large to show";
