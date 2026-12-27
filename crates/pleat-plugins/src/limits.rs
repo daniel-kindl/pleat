@@ -4,6 +4,7 @@
 use std::fmt;
 
 use pleat_plugin_api::MESSAGE_LIMIT;
+use pleat_strings::plugins as strings;
 
 /// How much a plugin may use. `Default` gives the limits of the spec. Only
 /// `message` holds for a native plugin: the host cannot stop its code.
@@ -49,11 +50,11 @@ pub enum Limit {
 
 impl fmt::Display for Limit {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Memory(bytes) => write!(formatter, "{bytes} bytes of memory"),
-            Self::TableElements(count) => write!(formatter, "{count} table elements"),
-            Self::Fuel(units) => write!(formatter, "{units} units of fuel for one call"),
-            Self::Message(bytes) => write!(formatter, "{bytes} bytes for one message"),
-        }
+        formatter.write_str(&match self {
+            Self::Memory(bytes) => strings::bytes_of_memory(bytes),
+            Self::TableElements(count) => strings::table_elements(count),
+            Self::Fuel(units) => strings::units_of_fuel(units),
+            Self::Message(bytes) => strings::bytes_of_a_message(bytes),
+        })
     }
 }

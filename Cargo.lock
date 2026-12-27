@@ -3987,6 +3987,7 @@ dependencies = [
  "pleat-kernel",
  "pleat-native",
  "pleat-plugin-api",
+ "pleat-strings",
  "semver",
  "serde",
  "serde_json",

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
+use pleat_strings::plugins as strings;
 
 use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
 use crate::metrics::{self, Used};
@@ -860,6 +861,6 @@ fn job_status(error: &PluginError) -> i32 {
 pub fn not_in_a_job() -> Refusal {
     Refusal::new(
         Status::Unsupported,
-        "a call beside the user cannot use services yet".to_owned(),
+        strings::reason::NO_SERVICES_BESIDE.to_owned(),
     )
 }

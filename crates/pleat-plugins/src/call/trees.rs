@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use pleat_plugin_api::{Items, Record, Refusal, RenderTree, Status, read_items, tree_text_size};
+use pleat_strings::plugins as strings;
 
 use super::document::stale_document;
 use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, item};
@@ -15,7 +16,7 @@ impl Call {
         let mut surfaces = HashSet::new();
         for (index, tree) in items.iter().enumerate() {
             if !surfaces.insert(tree.surface) {
-                let twice = "an earlier item has a tree for the same surface".to_owned();
+                let twice = strings::reason::SURFACE_TWICE.to_owned();
                 return Err(Refusal::new(Status::InvalidArgument, twice).in_item(index));
             }
         }
@@ -39,7 +40,7 @@ impl Call {
         if other {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                "the tree is for another surface or document than the render".to_owned(),
+                strings::reason::OTHER_SURFACE.to_owned(),
             ));
         }
         self.stage_trees(&[tree], false)
@@ -75,7 +76,7 @@ impl Call {
         if kept > limit {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("the trees of the plugin need more than {limit} bytes"),
+                strings::reason::trees_too_large(&limit),
             ));
         }
         self.trees_size = kept;
@@ -109,7 +110,7 @@ impl Call {
         let place = place.ok_or_else(|| {
             Refusal::new(
                 Status::StaleHandle,
-                "the surface handle is not valid".to_owned(),
+                strings::reason::STALE_SURFACE.to_owned(),
             )
         })?;
         let styles = self.surfaces[place].styles;
@@ -117,10 +118,7 @@ impl Call {
             if usize::try_from(node.style).map_or(true, |style| style >= styles) {
                 return Err(Refusal::new(
                     Status::InvalidArgument,
-                    format!(
-                        "node {index} has style {}, but the surface has {styles}",
-                        node.style
-                    ),
+                    strings::reason::unknown_node_style(&index, &node.style, &styles),
                 ));
             }
         }
@@ -130,7 +128,7 @@ impl Call {
             if Some(tree.document) != shown {
                 return Err(Refusal::new(
                     Status::InvalidArgument,
-                    "the tree is not of the document of the view".to_owned(),
+                    strings::reason::OTHER_DOCUMENT.to_owned(),
                 ));
             }
         }

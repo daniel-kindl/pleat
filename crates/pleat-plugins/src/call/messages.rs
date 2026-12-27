@@ -2,6 +2,7 @@
 //! sections 11.5 and 11.6).
 
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 use super::transaction::{Event, ServiceCall, StagedJob, own};
 use super::{Answer, Call, utf8};
@@ -38,7 +39,7 @@ impl Call {
     pub(super) fn service_find(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         self.check_no_job()?;
         let object = json::parse(utf8(input)?)?;
-        let mut fields = Fields::new("the input of `service_find`", object);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_SERVICE_FIND, object);
         let id = identifier(fields.string("service")?)?;
         let version = version_requirement(&fields.string("version")?)?;
         fields.end()?;
@@ -55,7 +56,7 @@ impl Call {
     pub(super) fn service_call(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         self.check_no_job()?;
         let text = utf8(input)?;
-        let mut fields = Fields::new("the input of `service_call`", json::parse(text)?);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_SERVICE_CALL, json::parse(text)?);
         let handle = json_handle(&fields.string("handle")?)?;
         let method = identifier(fields.string("method")?)?;
         let params = fields.required("params")?;
@@ -78,7 +79,7 @@ impl Call {
 
     pub(super) fn event_subscribe(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let object = json::parse(utf8(input)?)?;
-        let mut fields = Fields::new("the input of `event_subscribe`", object);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_EVENT_SUBSCRIBE, object);
         let name = identifier(fields.string("event")?)?;
         fields.end()?;
         // The only one of API 0.2, `pleat.job.finished`, goes to the plugin whose
@@ -86,7 +87,7 @@ impl Call {
         if name.starts_with(HOST_EVENTS) {
             return Err(Refusal::new(
                 Status::NotFound,
-                format!("no plugin can subscribe to an event {name:?} of Pleat"),
+                strings::reason::no_event_of_pleat(&format_args!("{name:?}")),
             ));
         }
         let staged = &self.transaction.subscriptions;
@@ -104,14 +105,14 @@ impl Call {
 
     pub(super) fn event_publish(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let text = utf8(input)?;
-        let mut fields = Fields::new("the input of `event_publish`", json::parse(text)?);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_EVENT_PUBLISH, json::parse(text)?);
         let name = own_identifier(&self.manifest.id, fields.string("event")?)?;
         let payload = fields.required("payload")?;
         fields.end()?;
         if name.starts_with(HOST_EVENTS) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                format!("{name:?} is the name of an event of Pleat"),
+                strings::reason::event_of_pleat(&format_args!("{name:?}")),
             ));
         }
         let payload = self.wrapped(text, "payload", &payload)?;
@@ -119,10 +120,7 @@ impl Call {
         if size > self.message_limit {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!(
-                    "the events of one call need more than {} bytes",
-                    self.message_limit
-                ),
+                strings::reason::events_too_long(&self.message_limit),
             ));
         }
         self.transaction.events_size = size;
@@ -140,7 +138,7 @@ impl Call {
 
     pub(super) fn job_spawn(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let text = utf8(input)?;
-        let mut fields = Fields::new("the input of `job_spawn`", json::parse(text)?);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_JOB_SPAWN, json::parse(text)?);
         let name = own_identifier(&self.manifest.id, fields.string("name")?)?;
         let params = fields.required("params")?;
         fields.end()?;
@@ -152,13 +150,10 @@ impl Call {
         self.charge(sizes.len() as u64)?;
         let over = |what: String| Err(Refusal::new(Status::LimitExceeded, what));
         if sizes.len() >= MAX_JOBS {
-            return over(format!("{MAX_JOBS} jobs of the plugin wait already"));
+            return over(strings::reason::too_many_jobs(&MAX_JOBS));
         }
         if sizes.iter().sum::<usize>() + params.len() > self.message_limit {
-            return over(format!(
-                "the jobs that wait need more than {} bytes",
-                self.message_limit
-            ));
+            return over(strings::reason::jobs_too_long(&self.message_limit));
         }
         let handle = self.handles.next();
         let job = StagedJob {
@@ -172,27 +167,30 @@ impl Call {
 
     pub(super) fn job_cancel(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let object = json::parse(utf8(input)?)?;
-        let mut fields = Fields::new("the input of `job_cancel`", object);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_JOB_CANCEL, object);
         let handle = json_handle(&fields.string("job")?)?;
         fields.end()?;
         if self.job == Some(handle) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                "a job cannot cancel itself: it returns".to_owned(),
+                strings::reason::CANCELS_ITSELF.to_owned(),
             ));
         }
         self.charge(self.jobs.len() as u64)?;
         if !self.transaction.cancel_job(self.plugin, handle) {
             let place = self.jobs.iter().position(|(queued, _)| *queued == handle);
             let place = place.ok_or_else(|| {
-                Refusal::new(Status::StaleHandle, "the job does not wait".to_owned())
+                Refusal::new(
+                    Status::StaleHandle,
+                    strings::reason::JOB_DOES_NOT_WAIT.to_owned(),
+                )
             })?;
             // The host does it after this call, also if it fails: until then
             // no job of this plugin can begin.
             if !self.cancelled_jobs.push(handle) {
                 return Err(Refusal::new(
                     Status::Cancelled,
-                    "the job was cancelled".to_owned(),
+                    strings::reason::JOB_CANCELLED.to_owned(),
                 ));
             }
             self.jobs.remove(place);
@@ -204,19 +202,17 @@ impl Call {
     /// host can wrap it in a message of its own (section 11.1).
     fn wrapped(&self, json: &str, key: &str, value: &json::Value) -> Answer<String> {
         if !matches!(value, json::Value::Object(_)) {
-            return Err(bad(format!("`{key}` is not an object")));
+            return Err(bad(strings::reason::no_object(&key)));
         }
         let too_much = |what: String| Err(Refusal::new(Status::LimitExceeded, what));
         if value.depth() > MAX_WRAPPED_DEPTH {
-            return too_much(format!(
-                "`{key}` nests deeper than {MAX_WRAPPED_DEPTH} levels"
-            ));
+            return too_much(strings::reason::nests_too_deep(&key, &MAX_WRAPPED_DEPTH));
         }
         let text = json::raw(json, key)
-            .ok_or_else(|| Refusal::new(Status::Internal, format!("`{key}` cannot be read")))?;
+            .ok_or_else(|| Refusal::new(Status::Internal, strings::reason::cannot_be_read(&key)))?;
         let room = wrapped_room(self.message_limit);
         if text.len() > room {
-            return too_much(format!("`{key}` is longer than {room} bytes"));
+            return too_much(strings::reason::value_too_long(&key, &room));
         }
         Ok(text)
     }
@@ -230,7 +226,7 @@ pub fn check_wrapped(output: &[u8], message_limit: usize) -> Answer<()> {
     if depth > MAX_WRAPPED_DEPTH || output.len() > room {
         return Err(Refusal::new(
             Status::LimitExceeded,
-            format!("it is longer than {room} bytes or nests deeper than {MAX_WRAPPED_DEPTH}"),
+            strings::reason::too_long_or_deep(&room, &MAX_WRAPPED_DEPTH),
         ));
     }
     Ok(())
@@ -242,10 +238,10 @@ fn json_handle(text: &str) -> Answer<u64> {
     let handle = Some(text).filter(|text| text.len() == 16 && text.bytes().all(digit));
     handle
         .and_then(|text| u64::from_str_radix(text, 16).ok())
-        .ok_or_else(|| bad(format!("{text:?} is not a handle")))
+        .ok_or_else(|| bad(strings::reason::no_handle(&format_args!("{text:?}"))))
 }
 
 /// Only a call that no host makes has none, as in the tests of this module.
 pub fn no_host() -> Refusal {
-    Refusal::new(Status::Internal, "the call has no host".to_owned())
+    Refusal::new(Status::Internal, strings::reason::NO_HOST.to_owned())
 }

@@ -12,6 +12,7 @@ publish.workspace = true
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
 pleat-native = { path = "../pleat-native", version = "0.0.0" }
 pleat-plugin-api = { path = "../pleat-plugin-api", version = "0.0.0" }
+pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 minisign-verify = "0.3.0"
 object = { version = "0.40.0", default-features = false, features = ["elf", "pe", "read_core", "unaligned"] }
 semver = "1.0.28"

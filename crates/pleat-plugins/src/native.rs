@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use pleat_native::{ENTRY_SYMBOL, Host, LoadError, Output, Plugin};
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 use crate::PluginError;
 use crate::call::{Answer, Call, stale_call};
@@ -99,7 +100,7 @@ impl Host for Running {
             if message.len() > output.capacity() {
                 return Err(Refusal::new(
                     Status::BufferTooSmall,
-                    "the message does not fit".to_owned(),
+                    strings::reason::MESSAGE_DOES_NOT_FIT.to_owned(),
                 ));
             }
             output.copy(message.as_bytes());
@@ -120,7 +121,7 @@ impl Host for Running {
         let input = input.ok_or_else(|| {
             Refusal::new(
                 Status::InvalidArgument,
-                "a pointer of the request is null".to_owned(),
+                strings::reason::NULL_POINTER.to_owned(),
             )
         });
         let length = self.answer(|running| running.request(call, kind, input))?;

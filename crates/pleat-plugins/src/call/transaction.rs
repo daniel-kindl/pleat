@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use pleat_kernel::{Buffer, RopeStorage};
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 use super::Document;
 use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
@@ -120,7 +121,7 @@ impl Transaction {
             if last.insert(tree.surface) && old {
                 return Err(Refusal::new(
                     Status::StaleRevision,
-                    "a tree is not of the text after the last edit".to_owned(),
+                    strings::reason::OLD_TREE.to_owned(),
                 ));
             }
         }
@@ -144,7 +145,7 @@ impl Transaction {
         if edited || trees.any(|(_, tree)| tree.revision != 0) {
             return Err(Refusal::new(
                 Status::StaleRevision,
-                "the document changed while the job ran".to_owned(),
+                strings::reason::DOCUMENT_CHANGED_BESIDE_A_JOB.to_owned(),
             ));
         }
         Ok(())

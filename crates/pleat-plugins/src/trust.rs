@@ -6,6 +6,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use minisign_verify::{Error, PublicKey, Signature};
+use pleat_strings::plugins as strings;
 use sha2::{Digest as _, Sha256};
 
 /// A SHA-256, written as 64 hexadecimal digits.
@@ -34,7 +35,7 @@ pub struct ParseError(&'static str);
 
 impl fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "this is not {}", self.0)
+        formatter.write_str(&strings::this_is_not(&self.0))
     }
 }
 
@@ -44,7 +45,7 @@ impl FromStr for Digest {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        let error = ParseError("a SHA-256 of 64 hexadecimal digits");
+        let error = ParseError(strings::DIGEST);
         let (pairs, []) = text.as_bytes().as_chunks::<2>() else {
             return Err(error);
         };
@@ -71,7 +72,7 @@ impl FromStr for Publisher {
     fn from_str(text: &str) -> Result<Self, ParseError> {
         PublicKey::from_base64(text)
             .map(Self)
-            .map_err(|_| ParseError("an Ed25519 public key of minisign"))
+            .map_err(|_| ParseError(strings::PUBLISHER))
     }
 }
 
@@ -108,15 +109,13 @@ pub enum Distrust {
 impl fmt::Display for Distrust {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::NoDigest => "no SHA-256 is recorded for it",
-            Self::Modified => "the file is not the one that was installed: its SHA-256 differs",
-            Self::NoSignature => "it has no signature",
-            Self::MalformedSignature => "its signature is not a pre-hashed Ed25519 one of minisign",
-            Self::UnknownPublisher => "its signature is from an unknown publisher",
-            Self::WrongSignature => "its signature does not match the file",
-            Self::Native => {
-                "it is native code, which can do all that Pleat can, and it is not trusted for that"
-            }
+            Self::NoDigest => strings::NO_DIGEST,
+            Self::Modified => strings::MODIFIED,
+            Self::NoSignature => strings::NO_SIGNATURE,
+            Self::MalformedSignature => strings::MALFORMED_SIGNATURE,
+            Self::UnknownPublisher => strings::UNKNOWN_PUBLISHER,
+            Self::WrongSignature => strings::WRONG_SIGNATURE,
+            Self::Native => strings::NATIVE,
         })
     }
 }

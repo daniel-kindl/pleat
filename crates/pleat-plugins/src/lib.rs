@@ -51,6 +51,7 @@ mod jobs;
 mod json;
 mod lifecycle;
 mod limits;
+mod log_name;
 mod manifest;
 mod metrics;
 mod native;

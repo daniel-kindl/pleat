@@ -1,6 +1,7 @@
 //! The request for the plugin's own settings (R-026; section 11.4).
 
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 use super::{Answer, Call, utf8};
 use crate::json::{self, Value};
@@ -14,7 +15,7 @@ impl Call {
     /// The values of the keys that the plugin names, or of all.
     pub(super) fn settings_get(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
         let object = json::parse(utf8(input)?)?;
-        let mut fields = Fields::new("the input of `settings_get`", object);
+        let mut fields = Fields::new(strings::reason::INPUT_OF_SETTINGS_GET, object);
         let keys = fields.optional("keys").map(names).transpose()?;
         fields.end()?;
         let wanted = |key: &String| keys.as_ref().is_none_or(|keys| keys.contains(key));
@@ -37,10 +38,7 @@ impl Call {
         if result.len() > self.message_limit {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!(
-                    "the settings are longer than {} bytes: ask for some keys",
-                    self.message_limit
-                ),
+                strings::reason::settings_too_long(&self.message_limit),
             ));
         }
         Ok(result.into_bytes())
@@ -49,7 +47,7 @@ impl Call {
 
 /// The strings that `keys` has to be.
 fn names(keys: Value) -> Answer<std::collections::BTreeSet<String>> {
-    let wrong = || bad("`keys` of the input of `settings_get` is not a list of strings".to_owned());
+    let wrong = || bad(strings::reason::KEYS_NO_STRINGS.to_owned());
     let Value::Array(keys) = keys else {
         return Err(wrong());
     };

@@ -7,6 +7,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use pleat_strings::plugins as strings;
 use toml::{Table, Value};
 
 /// This many failures within [`WINDOW`] disable a plugin.
@@ -73,19 +74,19 @@ impl Quarantine {
         let mut table: Table = text.parse().map_err(|error: toml::de::Error| {
             let before = error.span().and_then(|span| text.get(..span.start));
             let line = before.map_or(1, |before| before.matches('\n').count() + 1);
-            format!("line {line}: {}", error.message())
+            strings::problem(&line, &error.message())
         })?;
         let plugins = match table.remove(KEY) {
             None => Vec::new(),
             Some(Value::Array(plugins)) => plugins,
-            Some(_) => return Err(format!("`{KEY}` is not a list")),
+            Some(_) => return Err(strings::not_a_list(&KEY)),
         };
         if let Some(key) = table.keys().next() {
-            return Err(format!("unknown key `{key}`"));
+            return Err(strings::unknown_key(key));
         }
         let plugins = plugins.into_iter().map(|plugin| match plugin {
             Value::String(id) => Ok(id),
-            other => Err(format!("{other} in `{KEY}` is not the name of a plugin")),
+            other => Err(strings::not_a_plugin(&other, &KEY)),
         });
         Ok(Self::new(
             plugins.collect::<Result<_, _>>()?,
@@ -101,7 +102,7 @@ impl Quarantine {
         record.unsaved.then(|| {
             let plugins = record.plugins.iter().cloned().map(Value::String).collect();
             let table = Table::from_iter([(KEY.to_owned(), Value::Array(plugins))]);
-            format!("# Plugins that Pleat disabled because they failed repeatedly.\n{table}")
+            strings::disabled_plugins(&table)
         })
     }
 

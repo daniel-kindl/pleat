@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pleat_plugin_api::{MAX_ERROR_LENGTH, MAX_LOG_LENGTH, Refusal, Status};
+use pleat_strings::plugins as strings;
 use wasmi::{
     Caller, CompilationMode, Config, Engine, Error, Extern, ExternType, Func, Instance, Memory,
     Module, ResourceLimiter, Store, TrapCode, TypedFunc,
@@ -99,11 +100,7 @@ impl Code for Compiled {
             let function = function.ok_or_else(|| {
                 PluginError::Refused(Refusal::new(
                     Status::Incompatible,
-                    format!(
-                        "it imports `{}` `{}`, which is no host function of plugin ABI 1",
-                        import.module(),
-                        import.name()
-                    ),
+                    strings::reason::unknown_import(&import.module(), &import.name()),
                 ))
             })?;
             imports.push(Extern::Func(function));
@@ -527,7 +524,7 @@ fn region(memory: &[u8], at: u32, length: u32) -> Answer<Range<usize>> {
         .ok_or_else(|| {
             Refusal::new(
                 Status::BadLength,
-                format!("{length} bytes at {at} are outside the memory"),
+                strings::reason::outside_the_memory(&length, &at),
             )
         })
 }

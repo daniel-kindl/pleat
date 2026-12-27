@@ -12,6 +12,7 @@ use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visi
 use serde_json::value::RawValue;
 
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 /// The most levels a message may nest, the top object included.
 const MAX_DEPTH: usize = 64;
@@ -74,13 +75,16 @@ pub fn parse(json: &str) -> Result<Object, Refusal> {
         Ok(Value::Object(object)) => Ok(object),
         Ok(_) => Err(Refusal::new(
             Status::BadJson,
-            "the JSON is not an object".to_owned(),
+            strings::reason::NO_JSON_OBJECT.to_owned(),
         )),
         Err(_) if too_deep.get() => Err(Refusal::new(
             Status::LimitExceeded,
-            format!("the JSON nests deeper than {MAX_DEPTH} levels"),
+            strings::reason::json_too_deep(&MAX_DEPTH),
         )),
-        Err(error) => Err(Refusal::new(Status::BadJson, format!("bad JSON: {error}"))),
+        Err(error) => Err(Refusal::new(
+            Status::BadJson,
+            strings::reason::bad_json(&error),
+        )),
     }
 }
 
@@ -137,7 +141,7 @@ impl Seed<'_> {
     fn inside<E: Error>(self) -> Result<Self, E> {
         if self.depth == MAX_DEPTH {
             self.too_deep.set(true);
-            return Err(E::custom("too deep"));
+            return Err(E::custom(strings::reason::TOO_DEEP));
         }
         Ok(Self {
             depth: self.depth + 1,
@@ -158,7 +162,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
     type Value = Value;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON value")
+        formatter.write_str(strings::reason::A_JSON_VALUE)
     }
 
     fn visit_unit<E: Error>(self) -> Result<Value, E> {
@@ -205,7 +209,9 @@ impl<'de> Visitor<'de> for Seed<'_> {
         while let Some(key) = entries.next_key::<String>()? {
             let key = without_nul(key)?;
             if !keys.insert(key.clone()) {
-                return Err(A::Error::custom(format_args!("duplicate key {key:?}")));
+                return Err(A::Error::custom(strings::reason::duplicate_key(
+                    &format_args!("{key:?}"),
+                )));
             }
             object.push((key, entries.next_value_seed(inside)?));
         }
@@ -215,7 +221,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
 
 fn without_nul<E: Error>(text: String) -> Result<String, E> {
     if text.contains('\0') {
-        return Err(E::custom("a string contains U+0000"));
+        return Err(E::custom(strings::reason::NUL_IN_STRING));
     }
     Ok(text)
 }
