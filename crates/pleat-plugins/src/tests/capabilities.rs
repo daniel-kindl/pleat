@@ -6,7 +6,7 @@ use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
 /// The requests of API 0.3 with the capability of each.
-const REQUESTS: [(&str, u32); 16] = [
+const REQUESTS: [(&str, u32); 18] = [
     ("document.read", 0x0101),
     ("document.edit", 0x0102),
     ("ui.render", 0x0103),
@@ -20,7 +20,9 @@ const REQUESTS: [(&str, u32); 16] = [
     ("storage.private", 0x020A),
     ("workspace.read", 0x020B),
     ("workspace.read", 0x020C),
+    ("workspace.read", 0x020D),
     ("workspace.read", 0x020E),
+    ("document.read", 0x020F),
     ("document.read", 0x0210),
     ("document.read", 0x0211),
 ];

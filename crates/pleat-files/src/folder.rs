@@ -4,7 +4,7 @@
 
 use std::collections::BinaryHeap;
 use std::fs::File;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
@@ -238,6 +238,39 @@ impl Folder {
         }
         open_file(&folder, name)
     }
+}
+
+/// The part of `file` from `offset` on, at most `length` bytes. Before each 64 KiB
+/// it asks with their number whether it `is_stopped`.
+///
+/// # Errors
+///
+/// See [`Problem`].
+pub fn read_part(
+    file: &mut File,
+    offset: u64,
+    length: usize,
+    mut is_stopped: impl FnMut(usize) -> bool,
+) -> Result<Vec<u8>, Problem> {
+    const PART: usize = 64 * 1024;
+    let left = file.metadata()?.len().saturating_sub(offset);
+    let length = length.min(usize::try_from(left).unwrap_or(usize::MAX));
+    let mut found = Vec::new();
+    if length > 0 {
+        file.seek(SeekFrom::Start(offset))?;
+    }
+    while found.len() < length {
+        let next = PART.min(length - found.len());
+        if is_stopped(next) {
+            return Err(Problem::Stopped);
+        }
+        let read = file.by_ref().take(next as u64).read_to_end(&mut found)?;
+        if read < next {
+            // It got shorter meanwhile.
+            break;
+        }
+    }
+    Ok(found)
 }
 
 fn kind_of(metadata: &std::fs::Metadata) -> EntryKind {

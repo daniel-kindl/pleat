@@ -4,7 +4,7 @@
 use gpui::{Context, Window};
 use pleat_config::Settings;
 use pleat_kernel::Buffer;
-use pleat_plugins::{Diagnostic, Highlighted, PluginError, PluginHost, Problem};
+use pleat_plugins::{Diagnostic, Highlighted, PluginError, PluginHost, Problem, Showing};
 
 use super::plugin_folder::{self, Installed};
 use super::window_tools::FileOpened;
@@ -55,16 +55,25 @@ impl Editor {
         if let Err(error) = &result {
             log::command_failed(host.plugin_of(id).unwrap_or("unknown"), error);
         }
-        if let Some(opening) = host.take_opening() {
-            self.tools.update(cx, |tools, cx| {
-                tools.opening = Some(opening);
-                cx.emit(FileOpened);
-            });
-        }
+        let range = match host.take_showing() {
+            Some(Showing::File(opening)) => {
+                self.tools.update(cx, |tools, cx| {
+                    tools.opening = Some(opening);
+                    cx.emit(FileOpened);
+                });
+                None
+            }
+            Some(Showing::Range(range)) => Some(range),
+            None => None,
+        };
         self.put_host(host, cx);
         let said = result.as_ref().err().map(ToString::to_string);
         let said = said.unwrap_or_default();
         let failure = self.after_plugins(known, revision, &said, window, cx);
+        if let Some(range) = range {
+            self.select_range(range, window, cx);
+            window.focus(&self.focus_handle, cx);
+        }
         if result.is_err() {
             self.report(
                 strings::command_failed(&id, &format!("{said}{failure}")),

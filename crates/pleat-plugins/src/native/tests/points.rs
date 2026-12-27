@@ -14,8 +14,9 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace, TextStyle,
-    Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
+    Settings, Showing, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace,
+    TextStyle, Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent,
+    WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -327,8 +328,9 @@ fn opens_a_file(host: &mut PluginHost, kind: &str) {
     let tree = tree.unwrap_or_else(|| panic!("{kind}: no tree"));
     let result = host.press_button(KEYS, &tree, 7, true, buffer);
     assert_eq!(result, Ok(()), "{kind}");
-    let opening = host.take_opening();
-    let opening = opening.unwrap_or_else(|| panic!("{kind}: no file"));
+    let Some(Showing::File(opening)) = host.take_showing() else {
+        panic!("{kind}: no file");
+    };
     assert_eq!(opening.path, place.path().join(name), "{kind}");
     let expected = TextPlace {
         line: 1,
@@ -359,6 +361,12 @@ fn hears_of_a_button(host: &mut PluginHost, kind: &str) {
         assert_eq!(result, Ok(()), "{kind}");
         assert_eq!(tree(host).nodes[0].text, shown, "{kind}");
         assert_eq!(buffer.text(), text, "{kind}");
+        let selected = match host.take_showing() {
+            Some(Showing::Range(range)) => Some(range),
+            _ => None,
+        };
+        // The word that the plugin wrote, in the text after its edit.
+        assert_eq!(selected, has_document.then_some(0..7), "{kind}");
     }
 }
 

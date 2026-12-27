@@ -92,8 +92,12 @@ pub mod request {
     pub const WORKSPACE_ROOTS: u32 = 0x020B;
     /// Lists a folder in one of them.
     pub const FOLDER_READ: u32 = 0x020C;
+    /// Reads a part of a file in one of them.
+    pub const FILE_READ: u32 = 0x020D;
     /// Shows a file of one of them.
     pub const DOCUMENT_OPEN: u32 = 0x020E;
+    /// Selects a range of the active document.
+    pub const DOCUMENT_SELECT: u32 = 0x020F;
     /// Asks where a highlighter can go on.
     pub const HIGHLIGHT_RESUME: u32 = 0x0210;
     /// Keeps marks from which a highlighter can go on.
@@ -162,7 +166,9 @@ mod tests {
             ("STORAGE_SET", request::STORAGE_SET),
             ("WORKSPACE_ROOTS", request::WORKSPACE_ROOTS),
             ("FOLDER_READ", request::FOLDER_READ),
+            ("FILE_READ", request::FILE_READ),
             ("DOCUMENT_OPEN", request::DOCUMENT_OPEN),
+            ("DOCUMENT_SELECT", request::DOCUMENT_SELECT),
             ("HIGHLIGHT_RESUME", request::HIGHLIGHT_RESUME),
             ("HIGHLIGHT_KEEP", request::HIGHLIGHT_KEEP),
         ] {

@@ -1,5 +1,6 @@
 //! Opens and saves the document of the window (R-008, R-011).
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Task, Window, px};
@@ -141,16 +142,32 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        const LINES_ABOVE: usize = 4;
         let Some(place) = place else {
             return;
         };
         let line = place.line.min(self.buffer.line_count().saturating_sub(1));
         let text = self.buffer.line_range(line).unwrap_or_default();
         let anchor = text.start.saturating_add(place.column).min(text.end);
+        self.select_range(anchor..anchor.saturating_add(place.length), window, cx);
+    }
+
+    /// Selects `range`, as far as the text has it, and shows it with some lines
+    /// above it.
+    pub(super) fn select_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const LINES_ABOVE: usize = 4;
+        let start = range.start.min(self.buffer.len());
+        // The start can be in a character, which has fewer than four parts before it.
+        let mut before = (start.saturating_sub(3)..=start).rev();
+        let line = before.find_map(|offset| self.buffer.line_of(offset).ok());
+        let line = line.unwrap_or_default();
         self.go_to(Place {
-            anchor,
-            caret: anchor.saturating_add(place.length),
+            anchor: start,
+            caret: range.end,
             line: line.saturating_sub(LINES_ABOVE),
         });
         self.follow_caret_x = true;

@@ -11,8 +11,10 @@ use pleat_plugin_api::{
 };
 use pleat_strings::plugins as strings;
 
-use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, item};
-use crate::StyledRange;
+use super::messages::json_handle;
+use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, item, utf8};
+use crate::manifest::Fields;
+use crate::{Showing, StyledRange, json};
 
 /// The size of a batch without items.
 const BATCH_SIZE: usize = 24;
@@ -206,6 +208,30 @@ impl Call {
         let document = document.ok_or_else(stale_document)?;
         let chunks = places.into_iter().map(|place| document.read(place));
         Ok(answer_items(batch, TextChunk::MAGIC, chunks.collect()))
+    }
+
+    pub(super) fn document_select(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        self.can_show()?;
+        let input = json::parse(utf8(input)?)?;
+        let mut fields = Fields::new(strings::reason::INPUT_OF_DOCUMENT_SELECT, input);
+        let handle = json_handle(&fields.string("document")?)?;
+        let revision = fields.count("revision")? as u64;
+        let (start, end) = (fields.count("start")? as u64, fields.count("end")? as u64);
+        fields.end()?;
+        self.charge(FUEL_PER_ITEM)?;
+        let document = self.transaction.document.as_ref();
+        let document = document.ok_or_else(stale_document)?;
+        document.check(handle, revision)?;
+        let range = document.boundary(start)?..document.boundary(end)?;
+        if range.start > range.end {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                strings::reason::RANGE_BACKWARD.to_owned(),
+            ));
+        }
+        self.transaction.showing = Some(Showing::Range(range));
+        self.transaction.selected_at = Some(revision);
+        Ok(b"{}".to_vec())
     }
 
     pub(super) fn edit(&mut self, input: &[u8]) -> Answer<Vec<u8>> {

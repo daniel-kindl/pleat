@@ -302,7 +302,11 @@ pub mod reason {
         no_relative_path(path) = "{path} is no path inside a folder";
         INPUT_OF_DOCUMENT_OPEN = "the input of `document_open`";
         NOT_ASKED_BY_THE_USER = "only a command and a button of the user can open a document";
-        OPENS_ALREADY = "the call opens a document already";
+        SHOWS_ALREADY = "the call opens a document or selects a text already";
+        INPUT_OF_FILE_READ = "the input of `file_read`";
+        INPUT_OF_DOCUMENT_SELECT = "the input of `document_select`";
+        RANGE_BACKWARD = "the range ends before it starts";
+        OLD_SELECTION = "the selection is in an old revision of the document";
         PLACE_WITHOUT_LINE = "`column` and `length` have to be 0 without a `line`";
         roots_too_long(limit) = "the folders of the window need more than {limit} bytes";
         entry_too_long(limit) = "an entry of the folder does not fit {limit} bytes";

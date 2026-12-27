@@ -201,7 +201,8 @@ impl Call {
                 rendering: None,
                 question: None,
                 workspaces: None,
-                opening: None,
+                showing: None,
+                selected_at: None,
             },
             surfaces: Vec::new(),
             trees_size: 0,
@@ -694,6 +695,14 @@ impl Call {
             request::FOLDER_READ => {
                 self.grant("workspace.read")?;
                 self.folder_read(input)
+            }
+            request::FILE_READ => {
+                self.grant("workspace.read")?;
+                self.file_read(input)
+            }
+            request::DOCUMENT_SELECT => {
+                self.grant("document.read")?;
+                self.document_select(input)
             }
             request::DOCUMENT_OPEN => {
                 self.grant("workspace.read")?;

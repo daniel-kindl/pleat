@@ -174,7 +174,7 @@ impl Plugin for Points {
     fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
         let is_own = action.surface == self.keys;
         if let Some((document, base_revision)) = action.document {
-            host.edit(&Edit {
+            let edited = host.edit(&Edit {
                 document,
                 base_revision,
                 replacements: vec![Replacement {
@@ -183,6 +183,9 @@ impl Plugin for Points {
                     text: "pressed ",
                 }],
             })?;
+            if host.roots()?.is_empty() {
+                host.select(document, edited.revision, 0..7)?;
+            }
         }
         if let Some(root) = host.roots()?.first() {
             let place = TextPlace {

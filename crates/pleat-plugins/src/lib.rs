@@ -104,7 +104,7 @@ pub use metrics::Metrics;
 pub use pleat_files::folder::Folder;
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;
-pub use roots::{Opening, Root, TextPlace};
+pub use roots::{Opening, Root, Showing, TextPlace};
 pub use storage::{Storages, Stored, StoredValues};
 pub use surfaces::{Node, RenderReason, Side, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};
@@ -348,9 +348,8 @@ pub struct PluginHost {
     jobs: Jobs,
     storages: Storages,
     roots: Roots,
-    /// The file that the last command or button opened, until the window shows
-    /// it.
-    opening: Option<Opening>,
+    /// What the last command or button shows, until the window does.
+    showing: Option<Showing>,
 }
 
 impl fmt::Debug for PluginHost {
@@ -507,7 +506,7 @@ impl PluginHost {
             jobs: Jobs::default(),
             storages: Storages::default(),
             roots: Roots::default(),
-            opening: None,
+            showing: None,
         }
     }
 

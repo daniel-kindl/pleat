@@ -28,19 +28,8 @@ In [v1.md](v1.md), section 11.11.
 
 ## 2. The folders of the workspace
 
-`workspace_roots` and `folder_read` are in [v1.md](v1.md), section 11.12. Its rules
-for handles, paths and links hold for this request too.
+`workspace_roots`, `folder_read` and `file_read` are in [v1.md](v1.md), section 11.12.
 
-| Kind | Value | Input | Result | Capability |
-| --- | --- | --- | --- | --- |
-| `file_read` | 0x020D | `{"root": <handle>, "path": <relative path>, "offset": <integer>, "length": <integer>}` | The bytes of the file, not JSON | `workspace.read` |
-
-- `offset` and `length` are 0 or more. `file_read` gives at most the bytes that exist
-  and that fit one message, and none for a `length` of 0 or at or after the end. Only
-  a regular file can be read: a pipe or a device fails with
-  `PLEAT_ERR_INVALID_ARGUMENT`, without waiting for it.
-- A file on disk can differ from its open document. A plugin that wants the text of
-  the active document asks for it with `text_read`.
 - **Cancellation.** While a job runs, the user can stop it without the plugin: the
   title of its panel then has the button "Stop", which `Escape` in the panel also
   runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
@@ -59,22 +48,9 @@ for handles, paths and links hold for this request too.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
-## 3. Selecting in the active document
+## 3. Showing a file or a range
 
-`document_open` is in [v1.md](v1.md), section 11.14. What it says of the calls that can
-open a file, and of one file in a transaction, holds for this request too, and one
-transaction can have only one of the two.
-
-| Kind | Value | Input | Result | Capability | Effects |
-| --- | --- | --- | --- | --- | --- |
-| `document_select` | 0x020F | `{"document": <handle>, "revision": <integer>, "start": <integer>, "end": <integer>}` | `{}` | `document.read` | Selects the range after the commit |
-
-- It is for the document of the call, whose handle the call got.
-  `start <= end`, both within the text and on character boundaries, or it fails with
-  `PLEAT_ERR_INVALID_ARGUMENT`. `revision` is the one that the call sees, or it fails
-  with `PLEAT_ERR_STALE_REVISION`. The conditions 3 and 4 of 8.8 hold for that
-  document as for one that a staged tree names: if the user changed it meanwhile, the
-  transaction fails.
+`document_open` and `document_select` are in [v1.md](v1.md), section 11.14.
 
 ## 4. An input line
 
@@ -128,7 +104,7 @@ In [v1.md](v1.md), section 11.10.
 - File types (11.3): two plugins that give one file the same language are no
   conflict, so there is no diagnostic. `markdown` and `syntax-highlight` both know
   Markdown files, and each works without the other.
-- Transactions (8.8): `storage_set` and `document_select` are staged, and a nested step that fails takes its own with it.
+- Transactions (8.8): `storage_set` is staged, and a nested step that fails takes its own with it.
 - Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
   input lines in one tree; 4,096 bytes in one input line.
 
