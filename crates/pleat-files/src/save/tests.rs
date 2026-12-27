@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{Known, Step, TEMPORARY_SUFFIX, same_name, save, save_own, save_own_with, save_with};
+use super::{Known, Step, TEMPORARY_SUFFIX, same_name, save, save_own, save_with};
 use crate::external::is_changed_on_disk;
 
 /// A new, empty folder for one test. It is created here, never reused: a
@@ -677,6 +677,7 @@ fn an_own_file_is_replaced_only_as_it_is_known() -> io::Result<()> {
 #[cfg(unix)]
 #[test]
 fn an_own_file_is_never_saved_through_a_link() -> io::Result<()> {
+    use super::save_own_with;
     use std::os::unix::fs::symlink;
     let folder = folder("own-link")?;
     let (file, other) = (folder.join("a.json"), folder.join("other.json"));
