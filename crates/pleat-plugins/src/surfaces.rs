@@ -378,12 +378,12 @@ impl PluginHost {
         let surface = surface.map_or(0, |surface| surface.handle);
         let handle = has_document.then(|| *active.document.get_or_insert_with(|| handles.next()));
         let document = Document::new(handle, buffer);
-        let (shown, revision) = handle.map_or_else(
+        let (text, revision) = handle.map_or_else(
             || ("null".to_owned(), 0),
             |handle| (format!("\"{handle:016x}\""), document.revision()),
         );
         let input = format!(
-            r#"{{"surface":"{surface:016x}","action":{action},"kind":"press","document":{shown},"revision":{revision}}}"#
+            r#"{{"surface":"{surface:016x}","action":{action},"kind":"press","document":{text},"revision":{revision}}}"#
         );
         let transaction = Transaction::on(document);
         let input = input.into_bytes();
