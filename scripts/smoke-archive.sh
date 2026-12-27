@@ -166,10 +166,10 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
       ;;
     markdown)
       with=$'open two.md\nkey ctrl-shift-v\nwait-for-view preview Markdown | Two | words'
-      without=$'open two.md\nkey ctrl-shift-v\nexpect-status The preview did not open: no plugin knows its language\nexpect-no-view'
+      without=$'open two.md\nkey ctrl-shift-v\nexpect-status The preview did not open\nexpect-no-view'
       ;;
     workspace)
-      with=$'key ctrl-shift-p\ntype save workspace\nexpect-palette Save workspace\nkey escape'
+      with=$'key ctrl-shift-p\ntype save workspace\nexpect-palette Save workspace…\nkey escape'
       without=$'key ctrl-shift-p\ntype workspace\nexpect-palette-not workspace\nkey escape'
       ;;
     file-explorer)
