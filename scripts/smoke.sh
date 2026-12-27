@@ -1485,7 +1485,7 @@ printf 'ask = true\n' >"$work/config/plugins/example.spaces.toml"
 printf 'text\n' >"$work/input.txt"
 printf 'atext\n' >"$work/input-expected.txt"
 config=$'[keys]\n"f7" = "example.spaces.add"' mode=eager plugin=spaces.wasm \
-  grants=workspace.read,workspace.write,ui.render,commands.register \
+  grants=document.read,document.edit,workspace.read,workspace.write,ui.render,commands.register \
   run_case plugin-input "$work/input.txt" "$work/input-expected.txt" "$here/../tests/smoke/plugin-input.script"
 # On Wayland it needs the click, as the case `clipboard` does.
 printf 'text\n' | tee "$work/input-paste.txt" >"$work/input-paste-expected.txt"
