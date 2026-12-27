@@ -79,7 +79,7 @@ impl Roots {
     }
 
     /// Returns whether something changed.
-    fn set(&self, roots: Vec<Root>) -> bool {
+    pub fn set(&self, roots: Vec<Root>) -> bool {
         let mut known = self.lock();
         let old = &known.roots;
         if old.len() == roots.len() && old.iter().zip(&roots).all(|(a, b)| a.is_same(b)) {

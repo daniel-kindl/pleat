@@ -631,7 +631,7 @@ fn an_unknown_command_is_rejected() {
 mod capabilities;
 pub mod events;
 mod file_types;
-mod folders;
+pub mod folders;
 mod highlighters;
 mod jobs;
 pub mod lifecycle;
