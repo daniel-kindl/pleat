@@ -13,7 +13,7 @@ use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 
 use crate::config::Config;
 use crate::editor::{self, Editor, Recovery, Shell, offer_edits};
-use crate::session::{Store, WindowState};
+use crate::session::{Store, WindowState, one_tab_each};
 use crate::startup::Startup;
 use crate::strings;
 use crate::{bench, smoke};
@@ -145,20 +145,30 @@ pub fn open_first_window(
 /// used last is in front, and shows `document` there. Gives the window that the
 /// user sees.
 async fn open_windows(
-    windows: Vec<WindowState>,
+    mut windows: Vec<WindowState>,
     document: editor::Document,
     path: Option<PathBuf>,
     bench: Option<bench::Bench>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<WindowHandle<Shell>> {
+    let launched = one_tab_each(&mut windows, path.as_deref());
+    let mut document = Some(document);
     let mut last = None;
-    for state in windows {
+    for (index, state) in windows.into_iter().enumerate() {
+        let active = if launched == Some(index) {
+            document.take().filter(editor::Document::is_file)
+        } else {
+            None
+        };
         let opening = cx.update(|cx| {
             let bounds = state.window_bounds(cx);
-            open_shell(bounds, cx, |window, cx| Shell::restore(state, window, cx))
+            open_shell(bounds, cx, |window, cx| {
+                Shell::restore(state, active, window, cx)
+            })
         });
         last = Some(opening.await?);
     }
+    let document = document.unwrap_or_default();
     let Some(last) = last else {
         let opening = cx.update(|cx| open_window(document, path, bench, cx));
         return opening.await;
@@ -167,7 +177,9 @@ async fn open_windows(
         return Ok(last);
     };
     cx.update(|cx| {
-        if !show_open(&path, cx) {
+        if launched.is_some() {
+            show_open(&path, cx);
+        } else {
             last.update(cx, |shell, window, cx| {
                 shell.open_document(document, path, window, cx);
             })?;

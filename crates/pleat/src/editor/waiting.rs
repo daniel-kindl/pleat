@@ -24,6 +24,8 @@ pub(super) struct Waiting {
     place: Place,
     /// Why the file could not be read, once the tab has tried.
     problem: Option<SharedString>,
+    /// What the file holds, if it was read before the tab.
+    read: Option<Document>,
 }
 
 impl Editor {
@@ -39,21 +41,29 @@ impl Editor {
         Self {
             waiting: Some(Waiting {
                 place,
-                problem: None,
+                ..Waiting::default()
             }),
             ..Self::new(Document::default(), Some(tab.path), recovery, tools, cx)
         }
     }
 
+    /// Gives the document what its file holds, so that nobody reads it again.
+    pub(super) fn wait_with(&mut self, read: Document) {
+        if let Some(waiting) = &mut self.waiting {
+            waiting.read = Some(read);
+        }
+    }
+
     /// Reads the file, if the document still waits for it.
     pub(super) fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(waiting), Some(path)) = (&self.waiting, self.path().map(Path::to_path_buf))
+        let (Some(waiting), Some(path)) = (&mut self.waiting, self.path().map(Path::to_path_buf))
         else {
             return;
         };
         let place = waiting.place;
+        let read = waiting.read.take();
         self.open_recovery(cx);
-        match read_file(&path) {
+        match read.map_or_else(|| read_file(&path), Ok) {
             Ok(document) => {
                 self.show_document(document, path, window, cx);
                 if self.read_only.is_none() {
@@ -74,6 +84,7 @@ impl Editor {
                 self.waiting = Some(Waiting {
                     place,
                     problem: Some(problem.into()),
+                    read: None,
                 });
             }
         }
