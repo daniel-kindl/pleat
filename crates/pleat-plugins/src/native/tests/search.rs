@@ -8,7 +8,7 @@ use pleat_kernel::Buffer;
 
 use super::{WASM_TARGET, cargo_plugin, host_with, library_path, written};
 use crate::tests::folders::Place;
-use crate::{Did, Grants, JobState, Limits, NodeKind, PluginHost, Showing, Tree};
+use crate::{Did, Grants, JobState, Limits, NodeKind, PluginHost, RenderReason, Showing, Tree};
 
 const PANEL: &str = "pleat.search.results";
 
@@ -46,6 +46,8 @@ impl Window {
         let mut buffer = Buffer::from_text(text);
         let roots = places.iter().map(|place| place.root()).collect();
         host.set_roots(roots, &mut buffer);
+        let drawn = host.render_surface(PANEL, RenderReason::Open, (320, 400), &mut buffer);
+        assert_eq!(drawn, Ok(()));
         let mut window = Self {
             host,
             buffer,
@@ -188,7 +190,8 @@ fn a_workspace_gives_each_result_in_its_order() {
             let folder = ["", "a/", "a/b/", "a.b/", "a-b/c/", "\u{e9}/"][index % 6];
             let mut text = hay(index, BYTES);
             if index % 7 == 0 {
-                text.insert_str(text.len() / 2, "\nna\u{ef}ve needle and needles\r\n");
+                let space = text.find(' ').unwrap_or_default();
+                text.insert_str(space, "\nna\u{ef}ve needle and needles\r\n");
             }
             files.push((format!("{folder}{index}.txt"), text));
         }
