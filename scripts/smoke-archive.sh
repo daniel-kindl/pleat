@@ -183,7 +183,7 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
     syntax-highlight)
       with='wait-for-color #e0a458 pub'
       # Colors come after the first frame, so a plugin that runs gets time for them.
-      without=$'wait 2000\nexpect-color #d9dce1 pub fn one() {}'
+      without=$'wait 2000\nwait-for-color #d9dce1 pub fn one() {}'
       ;;
     markdown)
       with=$'open two.md\nkey ctrl-shift-v\nwait-for-view preview Markdown | Two | words'
