@@ -1626,7 +1626,7 @@ mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.regi
 mkdir "$work/syntax"
 printf '[package]\nname = "a" # b\n' >"$work/syntax/two.toml"
 printf '{"key": "value", "is": true}\n' >"$work/syntax/three.json"
-printf '# Title\n\nA `code`.\n' >"$work/syntax/four.md"
+printf '# Title\n\nA \140code\140.\n' >"$work/syntax/four.md"
 printf 'pub fn a() -> u8 {\n    "b"\n}\n' >"$work/syntax/one.rs"
 printf 'x pub fn a() -> u8 {\n    "b"\n}\n' >"$work/syntax-expected.rs"
 cp "$work/syntax/one.rs" "$work/syntax.rs"
