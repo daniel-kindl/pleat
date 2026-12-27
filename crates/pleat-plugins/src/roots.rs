@@ -131,10 +131,13 @@ impl PluginHost {
         self.deliver_events(buffer);
     }
 
-    /// Tells a plugin, if it asked for that, that it can read other folders.
+    /// Tells a plugin, if it asked for that and may know, that it can read other
+    /// folders.
     pub(crate) fn tell_of_roots(&mut self, index: usize) {
-        let active = self.plugins[index].active();
-        if active.is_some_and(|active| active.subscriptions.iter().any(|e| e == CHANGED)) {
+        let plugin = &self.plugins[index];
+        let active = plugin.active();
+        let may_read = plugin.grants.contains("workspace.read");
+        if may_read && active.is_some_and(|active| active.subscriptions.iter().any(|e| e == CHANGED)) {
             self.jobs.notify(index, CHANGED, "{}");
         }
     }
