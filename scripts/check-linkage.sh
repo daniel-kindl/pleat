@@ -49,7 +49,7 @@ case "$host" in
       exit 1
     fi
     # Look a new name up in the documentation of Windows before it comes in here.
-    allowed='^(api-ms-win-[a-z0-9-]+|advapi32|bcryptprimitives|combase|comctl32|d3d11|dcomp|dwmapi|dwrite|dxgi|gdi32|icuuc|imm32|kernel32|ntdll|ole32|oleaut32|shell32|uiautomationcore|user32|userenv|winmm)\.dll$'
+    allowed='^(api-ms-win-(core|shcore)-[a-z0-9-]+|advapi32|bcryptprimitives|combase|comctl32|d3d11|dcomp|dwmapi|dwrite|dxgi|gdi32|icuuc|imm32|kernel32|ntdll|ole32|oleaut32|shell32|uiautomationcore|user32|userenv|winmm)\.dll$'
     if others="$(grep -ivE "$allowed" <<< "$dlls")"; then
       echo "error: binary imports a DLL that is not known as a part of Windows 11: $(echo "$others" | tr '\n' ' ')" >&2
       exit 1
