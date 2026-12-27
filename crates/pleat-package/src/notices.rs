@@ -4,11 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
 
+/// The one of Pleat. Its appendix names the owner of Pleat, so it is not for
+/// others: see [`apache_terms`].
 const APACHE: &str = include_str!("../../../LICENSE");
 /// The licenses of crates that have none in their package and are not under
 /// Apache-2.0 either, as their repositories have them.
@@ -19,6 +21,9 @@ const UPSTREAM: [(&str, &str); 5] = [
     ("zed-xim-ctext", include_str!("../licenses/zed-xim.txt")),
     ("zed-xim-parser", include_str!("../licenses/zed-xim.txt")),
 ];
+/// The crates in the standard library that the page of the toolchain leaves out.
+/// Each may be used under Apache-2.0.
+const NOT_ON_THE_PAGE: [&str; 4] = ["addr2line", "adler2", "miniz_oxide", "object"];
 const PLUGIN_TARGET: &str = "wasm32-unknown-unknown";
 
 /// The texts, each one once, with the names of what it is for.
@@ -75,8 +80,10 @@ impl Notices {
 /// which are names of packages of this workspace.
 pub fn of(target: &str, plugins: &[String]) -> Result<String, String> {
     let mut notices = Notices::default();
-    add_crates(&mut notices, &metadata(target)?, &["pleat".to_owned()])?;
-    add_crates(&mut notices, &metadata(PLUGIN_TARGET)?, plugins)?;
+    let metadata = metadata()?;
+    let program = tree(target, &["pleat".to_owned()])?;
+    add_crates(&mut notices, &metadata, &program)?;
+    add_crates(&mut notices, &metadata, &tree(PLUGIN_TARGET, plugins)?)?;
     add_standard_library(&mut notices)?;
     Ok(notices.finish())
 }
@@ -97,19 +104,25 @@ fn output(program: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn metadata(target: &str) -> Result<Value, String> {
-    let json = output(
-        "cargo",
-        &[
-            "metadata",
-            "--locked",
-            "--format-version",
-            "1",
-            "--filter-platform",
-            target,
-        ],
-    )?;
+/// Every crate of the lock file. Which of them a package is built from, only
+/// [`tree`] says: the graph in here has crates of features that are off.
+fn metadata() -> Result<Value, String> {
+    let json = output("cargo", &["metadata", "--locked", "--format-version", "1"])?;
     serde_json::from_slice(&json).map_err(|error| format!("cargo metadata: {error}"))
+}
+
+/// The crates that `packages` of the workspace are built from for `target`, one
+/// on a line, without the ones of build scripts and tests.
+fn tree(target: &str, packages: &[String]) -> Result<String, String> {
+    let mut args = vec![
+        "tree", "--locked", "--edges", "normal", "--prefix", "none", "--format", "{p}", "--target",
+        target,
+    ];
+    for package in packages {
+        args.extend(["--package", package]);
+    }
+    let lines = output("cargo", &args)?;
+    Ok(String::from_utf8_lossy(&lines).into_owned())
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -120,46 +133,28 @@ fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-/// Adds the crates that `roots` are built from, without the ones of build
-/// scripts and tests.
-fn add_crates(notices: &mut Notices, metadata: &Value, roots: &[String]) -> Result<(), String> {
-    let packages: BTreeMap<&str, &Value> = list(&metadata["packages"])
-        .iter()
-        .map(|package| (string(&package["id"]), package))
+/// Adds the crates of the lines of a [`tree`].
+fn add_crates(notices: &mut Notices, metadata: &Value, tree: &str) -> Result<(), String> {
+    // As `name v1.0.0 (source)`.
+    let wanted: BTreeSet<(&str, &str)> = tree
+        .lines()
+        .filter_map(|line| line.split_once(" v"))
+        .map(|(name, rest)| (name, rest.split(' ').next().unwrap_or_default()))
         .collect();
-    let nodes: BTreeMap<&str, &Value> = list(&metadata["resolve"]["nodes"])
-        .iter()
-        .map(|node| (string(&node["id"]), node))
-        .collect();
-    let mut waiting = Vec::new();
-    for root in roots {
-        let id = packages
-            .iter()
-            .find(|(_, package)| package["name"] == root.as_str() && package["source"].is_null())
-            .map(|(id, _)| *id)
-            .ok_or_else(|| format!("the workspace has no package {root}"))?;
-        waiting.push(id);
+    if wanted.is_empty() {
+        return Err("cargo tree names no crate".into());
     }
-    let mut seen = BTreeSet::new();
-    while let Some(id) = waiting.pop() {
-        if !seen.insert(id) {
-            continue;
+    for (name, version) in wanted {
+        let mut found = list(&metadata["packages"])
+            .iter()
+            .filter(|package| package["name"] == name && package["version"] == version)
+            .peekable();
+        if found.peek().is_none() {
+            return Err(format!("cargo metadata does not describe {name} {version}"));
         }
-        let (Some(package), Some(node)) = (packages.get(id), nodes.get(id)) else {
-            return Err(format!("cargo metadata does not describe {id}"));
-        };
         // Pleat's own code is under the LICENSE of the archive.
-        if !package["source"].is_null() {
+        for package in found.filter(|package| !package["source"].is_null()) {
             add_crate(notices, package)?;
-        }
-        for dependency in list(&node["deps"]) {
-            // The kind of a normal dependency is null.
-            if list(&dependency["dep_kinds"])
-                .iter()
-                .any(|kind| kind["kind"].is_null())
-            {
-                waiting.push(string(&dependency["pkg"]));
-            }
         }
     }
     Ok(())
@@ -170,26 +165,24 @@ fn add_crate(notices: &mut Notices, package: &Value) -> Result<(), String> {
     let license = package["license"].as_str().unwrap_or("see its text");
     let version = string(&package["version"]);
     let owner = format!("{name} {version}");
-    let address = package["repository"].as_str().map_or_else(
-        || format!("https://crates.io/crates/{name}/{version}"),
-        str::to_owned,
-    );
+    let address = address(string(&package["source"]))
+        .unwrap_or_else(|| format!("https://crates.io/crates/{name}/{version}"));
     notices
         .packages
         .insert(format!("{owner} ({license}): {address}"));
     let folder = Path::new(string(&package["manifest_path"]))
         .parent()
         .ok_or_else(|| format!("{owner} has no folder"))?;
-    let texts = license_files(folder, package["license_file"].as_str())
+    let found = license_files(folder, package["license_file"].as_str())
         .map_err(|error| format!("{}: {error}", folder.display()))?;
-    for text in &texts {
+    for text in &found.texts {
         notices.text(&owner, text);
     }
-    if texts.is_empty() {
+    if !found.has_own {
         if let Some((_, text)) = UPSTREAM.iter().find(|(crate_name, _)| *crate_name == name) {
             notices.text(&owner, text);
         } else if may_use_apache(license) {
-            notices.text(&owner, APACHE);
+            notices.text(&owner, apache_terms());
         } else {
             return Err(format!(
                 "{owner} ({license}) has no license file: add the one of its repository to \
@@ -198,6 +191,19 @@ fn add_crate(notices: &mut Notices, package: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The page of a commit in Git. `source` is as in
+/// `git+https://host/path?rev=commit#commit`.
+fn address(source: &str) -> Option<String> {
+    let (repository, commit) = source.strip_prefix("git+")?.split_once('#')?;
+    let repository = repository.split('?').next()?;
+    Some(format!("{repository} at {commit}"))
+}
+
+/// The terms of Apache-2.0 without the appendix, which each owner fills in.
+fn apache_terms() -> &'static str {
+    APACHE.split("   APPENDIX:").next().unwrap_or(APACHE)
 }
 
 /// Whether the text of Apache-2.0 alone is enough for the SPDX expression.
@@ -209,44 +215,92 @@ fn may_use_apache(license: &str) -> bool {
             .any(|part| part.trim() == "Apache-2.0")
 }
 
-/// The texts of the files whose names say that they are a license or a notice.
-fn license_files(folder: &Path, named: Option<&str>) -> std::io::Result<Vec<String>> {
+#[derive(Default)]
+struct Found {
+    texts: Vec<String>,
+    /// Whether one is a license of the crate, and not only a notice or the
+    /// license of something in it.
+    has_own: bool,
+}
+
+/// The texts of the files in a crate whose names say that they are a license or
+/// a notice. A folder can have the ones of code that the crate has from others.
+fn license_files(folder: &Path, named: Option<&str>) -> std::io::Result<Found> {
     let mut files = BTreeSet::new();
+    find_license_files(folder, false, &mut files)?;
+    let named = named.map(|name| folder.join(name));
+    files.extend(named.clone());
+    let mut found = Found::default();
+    for path in files {
+        let mut text = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
+        // Without the right to make links, Git for Windows writes the target of
+        // a link into a file.
+        if text.starts_with("../") && text.lines().count() == 1 {
+            let target = path.parent().unwrap_or(folder).join(text.trim());
+            text = String::from_utf8_lossy(&std::fs::read(target)?).into_owned();
+        }
+        if text.trim().is_empty() {
+            continue;
+        }
+        let place = path.parent();
+        let is_of_crate = place == Some(folder)
+            || place.is_some_and(|place| {
+                is_folder_of_licenses(place) && place.parent() == Some(folder)
+            });
+        let is_notice = ["copyright", "notice"]
+            .iter()
+            .any(|start| lower_name(&path).starts_with(start));
+        found.has_own |= is_of_crate && !is_notice || Some(&path) == named.as_ref();
+        found.texts.push(text);
+    }
+    Ok(found)
+}
+
+fn lower_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().to_lowercase()
+}
+
+/// As REUSE has it: the files in it have the names of the licenses.
+fn is_folder_of_licenses(path: &Path) -> bool {
+    lower_name(path) == "licenses"
+}
+
+fn find_license_files(
+    folder: &Path,
+    all: bool,
+    files: &mut BTreeSet<PathBuf>,
+) -> std::io::Result<()> {
     for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        let is_license = [
-            "license",
-            "licence",
-            "copying",
-            "copyright",
-            "notice",
-            "unlicense",
-        ]
-        .iter()
-        .any(|start| name.starts_with(start));
-        if is_license && path.is_file() {
+        let name = lower_name(&path);
+        // A link to a folder leads out of the crate.
+        if path.is_dir() && !path.is_symlink() {
+            // Not what is not compiled, and not another crate of the repository.
+            let is_left_out = ["tests", "examples", "benches", "target", ".git"]
+                .contains(&name.as_str())
+                || path.join("Cargo.toml").exists();
+            if !is_left_out {
+                find_license_files(&path, is_folder_of_licenses(&path), files)?;
+            }
+            continue;
+        }
+        let is_named = ["license", "licence"]
+            .iter()
+            .any(|word| name.contains(word))
+            || ["copying", "copyright", "notice"]
+                .iter()
+                .any(|start| name.starts_with(start));
+        let is_code = path.extension().is_some_and(|extension| {
+            ["rs", "c", "h", "py", "toml"]
+                .iter()
+                .any(|code| extension.eq_ignore_ascii_case(code))
+        });
+        if (is_named && !is_code || all) && path.is_file() {
             files.insert(path);
         }
     }
-    files.extend(named.map(|name| folder.join(name)));
-    files
-        .iter()
-        .map(|path| {
-            let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
-            // Without the right to make links, Git for Windows writes the
-            // target of a link into a file.
-            if text.starts_with("../") && text.lines().count() == 1 {
-                let target = std::fs::read(folder.join(text.trim()))?;
-                return Ok(String::from_utf8_lossy(&target).into_owned());
-            }
-            Ok(text)
-        })
-        .collect()
+    Ok(())
 }
 
 /// Adds the notices that come with the toolchain for its standard library.
@@ -262,6 +316,13 @@ fn add_standard_library(notices: &mut Notices) -> Result<(), String> {
     add_library_page(notices, &library)?;
     if notices.packages.len() < before + 10 {
         return Err("COPYRIGHT-library.html of the toolchain has another form".into());
+    }
+    for name in NOT_ON_THE_PAGE {
+        let owner = format!("{name} (in {LIBRARY})");
+        notices.packages.insert(format!(
+            "{owner} (Apache-2.0): https://crates.io/crates/{name}"
+        ));
+        notices.text(&owner, apache_terms());
     }
     // What the page names for the files of Rust itself.
     for license in [
@@ -360,33 +421,27 @@ mod tests {
 
     use super::*;
 
-    /// The workspace package `tool`, which needs the crate `one`, which needs
-    /// `two` to run and `three` to build, in `folder`.
+    /// Of [`metadata_in`]: `three` is not in it.
+    const TREE: &str =
+        "tool v1.0.0 (/pleat/tool)\none v1.0.0\ntwo v1.0.0 (proc-macro)\none v1.0.0 (*)\n";
+
+    /// The workspace package `tool` and the crates `one`, `two` and `three` in
+    /// `folder`.
     fn metadata_in(folder: &Path, license: &str) -> Value {
         let package = |name: &str, source: Option<&str>| {
             std::fs::create_dir_all(folder.join(name)).unwrap();
             json!({
-                "id": name, "name": name, "version": "1.0.0", "source": source,
-                "license": license, "license_file": null, "repository": null,
+                "name": name, "version": "1.0.0", "source": source,
+                "license": license, "license_file": null,
                 "manifest_path": folder.join(name).join("Cargo.toml"),
             })
         };
-        let needs =
-            |name: &str, kind: Option<&str>| json!({"pkg": name, "dep_kinds": [{"kind": kind}]});
-        json!({
-            "packages": [
-                package("tool", None),
-                package("one", Some("registry")),
-                package("two", Some("registry")),
-                package("three", Some("registry")),
-            ],
-            "resolve": {"nodes": [
-                {"id": "tool", "deps": [needs("one", None)]},
-                {"id": "one", "deps": [needs("two", None), needs("three", Some("build"))]},
-                {"id": "two", "deps": []},
-                {"id": "three", "deps": []},
-            ]},
-        })
+        json!({"packages": [
+            package("tool", None),
+            package("one", Some("registry+https://github.com/rust-lang/crates.io-index")),
+            package("two", Some("git+https://host/two?rev=abc#abcdef")),
+            package("three", Some("registry+https://github.com/rust-lang/crates.io-index")),
+        ]})
     }
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -409,13 +464,14 @@ mod tests {
         std::fs::write(folder.join("two/NOTICE.md"), "A notice").unwrap();
         std::fs::write(folder.join("two/readme.md"), "No license").unwrap();
         let mut notices = Notices::default();
-        add_crates(&mut notices, &metadata, &["tool".into()]).unwrap();
+        add_crates(&mut notices, &metadata, TREE).unwrap();
         let text = notices.finish();
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(text.matches("The terms").count(), 1, "{text}");
         assert!(text.contains("For: one 1.0.0, two 1.0.0\n\nCopyright A\nThe terms\n"));
         assert!(text.contains("For: two 1.0.0\n\nA notice\n"));
         assert!(text.contains("one 1.0.0 (MIT): https://crates.io/crates/one/1.0.0\n"));
+        assert!(text.contains("two 1.0.0 (MIT): https://host/two at abcdef\n"));
         for absent in ["tool", "three", "No license"] {
             assert!(!text.contains(absent), "{absent} in {text}");
         }
@@ -424,12 +480,8 @@ mod tests {
     #[test]
     fn a_crate_without_a_license_file_stops_the_archive_unless_apache_is_enough() {
         let folder = folder("missing");
-        let error = add_crates(
-            &mut Notices::default(),
-            &metadata_in(&folder, "MIT"),
-            &["tool".into()],
-        )
-        .unwrap_err();
+        let error =
+            add_crates(&mut Notices::default(), &metadata_in(&folder, "MIT"), TREE).unwrap_err();
         assert!(
             error.starts_with("one 1.0.0 (MIT) has no license file"),
             "{error}"
@@ -438,14 +490,58 @@ mod tests {
         add_crates(
             &mut notices,
             &metadata_in(&folder, "MIT OR Apache-2.0"),
-            &["tool".into()],
+            TREE,
         )
         .unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
-        assert!(notices.finish().contains("Apache License"));
+        let text = notices.finish();
+        assert!(text.contains("END OF TERMS AND CONDITIONS"), "{text}");
+        // The crates are not of the owner of Pleat.
+        assert!(!text.contains("Copyright 20"), "{text}");
         assert!(may_use_apache("MIT/Apache-2.0"));
         assert!(!may_use_apache("Apache-2.0 AND BSD-3-Clause"));
         assert!(!may_use_apache("Apache-2.0 WITH LLVM-exception"));
+    }
+
+    #[test]
+    fn licenses_in_folders_are_found_and_do_not_stand_for_the_one_of_the_crate() {
+        let folder = folder("folders");
+        let write = |file: &str, text: &str| {
+            let file = folder.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let found = || {
+            let mut found = license_files(&folder, None).unwrap();
+            found.texts.sort();
+            (found.texts.join(" "), found.has_own)
+        };
+        write("src/tables/LICENSE-UNICODE", "unicode");
+        write("protocols/COPYING.LIB", "protocols");
+        write("NOTICE", "notice");
+        write("LICENSE", "\n");
+        for left_out in ["src/license.rs", "tests/LICENSE", "other/LICENSE"] {
+            write(left_out, "left out");
+        }
+        write("other/Cargo.toml", "");
+        assert_eq!(found(), ("notice protocols unicode".to_owned(), false));
+        write("LICENSES/MIT.txt", "mit");
+        assert_eq!(found(), ("mit notice protocols unicode".to_owned(), true));
+        std::fs::remove_file(folder.join("LICENSES/MIT.txt")).unwrap();
+        write("legal/terms.txt", "terms");
+        let named = license_files(&folder, Some("legal/terms.txt")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(named.has_own && named.texts.contains(&"terms".to_owned()));
+    }
+
+    #[test]
+    fn a_crate_that_cargo_does_not_describe_stops_the_archive() {
+        let folder = folder("unknown");
+        let metadata = metadata_in(&folder, "Apache-2.0");
+        std::fs::remove_dir_all(&folder).unwrap();
+        for tree in ["", "four v1.0.0\n", "one v2.0.0\n"] {
+            assert!(add_crates(&mut Notices::default(), &metadata, tree).is_err());
+        }
     }
 
     #[test]
