@@ -28,6 +28,8 @@ fn keys(line: &str, numbers: impl Iterator<Item = u16>) -> Node {
 struct Spaces {
     /// The panel.
     keys: u64,
+    /// Its line of text and its last button.
+    shown: (String, u16),
     /// Provider, title and roots of each. The place is the identifier.
     saved: Vec<(String, String, Vec<String>)>,
 }
@@ -44,12 +46,13 @@ impl Plugin for Spaces {
         let keys = host.register_panel_at("example.spaces.keys", &view, Side::Left, Some("f2"))?;
         Ok(Self {
             keys,
+            shown: ("press one".to_owned(), KEYS),
             saved: Vec::new(),
         })
     }
 
     fn render(&mut self, _: &Host, _: &Render) -> Result<Node, Error> {
-        Ok(keys("press one", 1..=KEYS))
+        Ok(keys(&self.shown.0, 1..=self.shown.1))
     }
 
     /// Says which one it was. After the last one, only the first ones are left. With
@@ -67,7 +70,9 @@ impl Plugin for Spaces {
         let has_document = action.document.is_some();
         let line = format!("pressed {} {has_document}", action.action);
         let last = if action.action == KEYS { 2 } else { KEYS };
-        host.update_surface(self.keys, None, &keys(&line, 1..=last))
+        let tree = keys(&line, 1..=last);
+        self.shown = (line, last);
+        host.update_surface(self.keys, None, &tree)
     }
 
     fn workspace(&mut self, host: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {
