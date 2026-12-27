@@ -19,7 +19,7 @@ pub use status::{Refusal, Status};
 /// The ABI version.
 pub const ABI_VERSION: u16 = 1;
 /// The plugin API version, major and minor.
-pub const API_VERSION: (u64, u64) = (0, 2);
+pub const API_VERSION: (u64, u64) = (0, 3);
 
 /// The default limit of a message, in bytes (section 6).
 pub const MESSAGE_LIMIT: usize = 1_000_000;
@@ -47,6 +47,10 @@ pub const MAX_RENDERER_LANGUAGES: usize = 256;
 pub const MAX_WORKSPACES: usize = 4_096;
 /// The most roots of one workspace.
 pub const MAX_WORKSPACE_ROOTS: usize = 256;
+/// The most marks that one call of a highlighter keeps.
+pub const MAX_MARKS: usize = 1_024;
+/// The longest state of a mark, in bytes.
+pub const MAX_MARK_STATE: usize = 256;
 /// The most nodes in one render tree.
 pub const MAX_RENDER_NODES: usize = 65_536;
 
@@ -74,6 +78,10 @@ pub mod request {
     pub const JOB_SPAWN: u32 = 0x0207;
     /// Cancels a queued job.
     pub const JOB_CANCEL: u32 = 0x0208;
+    /// Asks where a highlighter can go on.
+    pub const HIGHLIGHT_RESUME: u32 = 0x0210;
+    /// Keeps marks from which a highlighter can go on.
+    pub const HIGHLIGHT_KEEP: u32 = 0x0211;
 }
 
 /// The kinds of invocations (section 8.6).
@@ -99,9 +107,9 @@ pub mod invoke {
 #[cfg(test)]
 mod tests {
     use super::{
-        ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS,
-        MAX_RENDERER_LANGUAGES, MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS, MAX_WORKSPACES,
-        invoke,
+        ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_MARK_STATE,
+        MAX_MARKS, MAX_RENDERER_LANGUAGES, MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS,
+        MAX_WORKSPACES, invoke, request,
     };
 
     /// The C header has the same versions and limits.
@@ -117,12 +125,21 @@ mod tests {
             ("MAX_RENDERER_LANGUAGES", MAX_RENDERER_LANGUAGES as u64),
             ("MAX_WORKSPACES", MAX_WORKSPACES as u64),
             ("MAX_WORKSPACE_ROOTS", MAX_WORKSPACE_ROOTS as u64),
+            ("MAX_MARKS", MAX_MARKS as u64),
+            ("MAX_MARK_STATE", MAX_MARK_STATE as u64),
             ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
         ] {
             let line = format!("#define PLEAT_{name} {value}u");
+            assert!(header.lines().any(|found| found == line), "{line}");
+        }
+        for (name, kind) in [
+            ("HIGHLIGHT_RESUME", request::HIGHLIGHT_RESUME),
+            ("HIGHLIGHT_KEEP", request::HIGHLIGHT_KEEP),
+        ] {
+            let line = format!("#define PLEAT_REQUEST_{name} {kind:#06x}u");
             assert!(header.lines().any(|found| found == line), "{line}");
         }
     }

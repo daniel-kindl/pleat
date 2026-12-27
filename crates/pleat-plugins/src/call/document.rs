@@ -252,7 +252,8 @@ impl Call {
     pub(super) fn highlight_output(&mut self, output: &[u8]) -> Answer<()> {
         let highlight = Highlight::read(output)?;
         self.charge(highlight.spans.len() as u64 * FUEL_PER_ITEM)?;
-        let styles = self.transaction.styles;
+        let asked = self.transaction.highlighting.as_ref();
+        let styles = asked.map_or(0, |asked| asked.styles);
         let mut known = Vec::new();
         for (index, &HighlightSpan { style, .. }) in highlight.spans.iter().enumerate() {
             let style = usize::try_from(style).unwrap_or(usize::MAX);
@@ -279,8 +280,8 @@ impl Call {
                 style,
             })
         });
-        self.transaction.spans = spans.collect::<Answer<_>>()?;
-        Ok(())
+        self.transaction.found.spans = spans.collect::<Answer<_>>()?;
+        self.transaction.check_steps()
     }
 }
 

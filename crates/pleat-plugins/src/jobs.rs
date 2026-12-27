@@ -18,7 +18,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 use pleat_strings::plugins as strings;
 
-use crate::call::{Call, CancelledJobs, Document, StagedJob, Transaction, check_wrapped};
+use crate::call::{Call, CancelledJobs, Document, Mark, StagedJob, Transaction, check_wrapped};
 use crate::metrics::{self, Used};
 use crate::running::refuse_edits;
 use crate::runtime::{Function, Program, Stop};
@@ -384,7 +384,9 @@ impl PluginHost {
     /// Asks a highlighter, as [`highlight`](Self::highlight), but on another
     /// thread: [`finish_jobs`](Self::finish_jobs) has the answer for
     /// [`take_highlighted`](Self::take_highlighted), with this `tag`. Unless
-    /// `buffer` `is_open`, it is another text than the open document.
+    /// `buffer` `is_open`, it is another text than the open document. The
+    /// highlighter can go on from `mark`. The answer can be about less than
+    /// `range`: it says how far it goes.
     ///
     /// # Errors
     ///
@@ -396,10 +398,11 @@ impl PluginHost {
         range: Range<usize>,
         tag: u64,
         is_open: bool,
+        mark: Option<Mark>,
         buffer: &Buffer,
     ) -> Result<JobCall, PluginError> {
         let (plugin, input, transaction) =
-            self.highlight_call(id, language, range, is_open, buffer)?;
+            self.highlight_call((id, language), range, is_open, mark, buffer)?;
         let active = self.plugins[plugin].active_mut();
         let Some(program) = active.and_then(|active| active.program.take()) else {
             return Err(PluginError::Busy);
@@ -753,15 +756,14 @@ impl PluginHost {
             transaction
                 .commit_later(is_open && asked.is_open, buffer)
                 .map_err(PluginError::Commit)?;
-            Ok(Some(std::mem::take(&mut transaction.spans)))
+            Ok(Some(std::mem::take(&mut transaction.found)))
         });
         self.count_refused(plugin, returned, &result);
         answer.result = match result {
             Ok(None) => None,
-            Ok(Some(spans)) => {
+            Ok(Some(found)) => {
                 self.commit(transaction);
-                let revision = asked.revision;
-                Some(Ok(Highlights { revision, spans }))
+                Some(Ok(found))
             }
             // It may say that it was cancelled.
             Err(error) if !is_wanted && !error.stopped_plugin() => None,

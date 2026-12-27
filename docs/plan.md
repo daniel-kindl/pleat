@@ -697,6 +697,50 @@ Not in 12i: the undo history; what an untitled document holds, unless recovery h
 Verification: smoke cases on X11, Wayland and Windows.
 Needs OK: none open.
 
+#### 12n. Folders and workspaces (R-016, R-028)
+Depends on: 12h, 12i2
+
+- **12n1: a window has folders.** The command "Open folder…" (`pleat.open-folder`) asks for a folder and adds it to the window, and "Close folder" takes one away. The document list shows the folders under the documents. They come back with the session. Pleat remembers each folder that the user opened this way.
+- **12n2: workspaces of a provider.** "Open workspace…" lists the workspaces of all providers in the palette, with the provider beside each. The chosen one takes the place of the folders of the window; the documents stay. "Save workspace…" takes a title in the palette and saves the folders of the window with a provider; if the window has a workspace, it is saved under its name again. Without a provider the two commands are not in the palette.
+
+Tests first: the round trip of the file, also with a path that is not UTF-8, one that is broken and one of another version. The provider of the smoke cases is a test plugin with a fixed list, one of whose folders is gone. As smoke cases: a folder comes back after a restart; a workspace with a known and an unknown folder asks once for the unknown one, not again after a restart, and again for the same path from another provider; "Leave out" opens the rest; a folder that is gone is shown as missing; before the answer, Pleat does not touch the unknown path (`strace` in the container).
+
+Decided here:
+
+- A provider only names a folder (decision 3 of plugin API 0.2). If the user opened exactly this path himself before, it opens at once and plugins with `workspace.read` can read it. Otherwise a dialog shows the path and the provider. After "Show" the folder is in the list, without access for plugins, until the user opens it with "Open folder…". So a workspace file from somebody else gives no plugin a file.
+- What a workspace may read is kept with the folder, also in the session: a folder that came back as "shown" is not readable after a restart either.
+- Pleat trusts the path that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does, and only a program that already writes to his files can do it for him. A plugin cannot.
+- The dialog has all unknown folders of the workspace at once, with "Show", "Leave out" and "Cancel". It starts on "Leave out". Each path is whole, on lines of its own with a number, and the list scrolls. A control character and a character that changes the direction of text stand as their code. The dialog names the plugin by its identifier, not only by the title that it gave itself.
+- Pleat compares a path byte by byte and follows no link before it is confirmed.
+
+The file `data/folders.toml`, next to `session.toml` and written the same way:
+
+```toml
+version = 1
+
+[[opened]] # by the user, the one used last at the end
+path = "/home/user/notes" # or path_bytes, as for a tab
+
+[[shown]] # what the user said "Show" to
+provider = "pleat.workspace.workspaces"
+path = "/srv/shared"
+```
+
+Each of the two lists has at most 1,000 folders; the oldest goes, and Pleat asks again. If the file is broken or has another version, nothing is known, and it is kept as `folders.toml.old`.
+
+In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1:
+
+```toml
+workspace = { provider = "pleat.workspace.workspaces", id = "home", title = "Home" }
+
+[[windows.folders]]
+path = "/home/user/notes"
+opened = true # by the user; else only shown
+```
+
+Not in 12n: a tree of the files, which is the plugin `file-explorer` (13); a workspace that also has its documents and panes, as the session of the window has them.
+Needs OK: none. The owner approved the two additions to stored files on 2026-12-27.
+
 #### 12j. The worker pool (AC-036, R-036, the rest of R-019)
 Depends on: 12c
 
@@ -748,7 +792,46 @@ Needs OK: none.
 
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
-Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.
+
+[Plugin API 0.3](abi/api-0.3.md) has what they need beyond 0.2. The owner asked the agent on 2026-12-27 to design and build it.
+
+| Slice | What someone can do after it | Depends on |
+| --- | --- | --- |
+| 13a1 | Write a highlighter that is exact in a text of any length; the steps of API 0.3 | 12k |
+| 13a2 | See Rust, Markdown, TOML and JSON in colors with the plugin `syntax-highlight` (AC-046) | 13a1 |
+| 13b | Read a Markdown document as a preview and in the split view (AC-033); text styles and paragraphs of API 0.3 | 12l, 13a1 |
+| 13c | Keep workspaces with the plugin `workspace`; private storage of API 0.3 | 12n, 13b |
+| 13d | Go through the folders of a workspace and open a file with `file-explorer` (AC-028); folders, buttons and opening of API 0.3 | 12m, 13c |
+| 13e | Search a document or a workspace, plain or with a regular expression, and go to a result (AC-032a, the rest of AC-039a); files, the input line and "Stop" of API 0.3 | 12j, 13d |
+
+13a1 raises the API version to 0.3 for all samples, templates and test plugins. The later slices add their parts to 0.3, which is open until 13e, since no Pleat is released.
+
+The plugins are crates in `plugins/`, members of the workspace, that use only the SDK. All five are WASM modules: the sandbox costs speed, and 13e measures whether `search` stays usable with it on the fixture of AC-032a.
+
+The spec has no such limits. The owner approved them on 2026-12-27:
+
+1. A search stops at 1,000,000 results and says so.
+2. A search names a line over 16 MB as not searched.
+3. A read that hangs in the system, as on a network drive, can outlive the 250 ms of R-032a.
+
+What 13e has to do within the limits: one job works on a part of the files and then spawns the next one. How large that part is comes from the measured fuel of the slowest pattern of the fixture, with half of the fuel to spare. The plugin keeps each result as numbers (file, line, column, length) and each file with the handle of its folder, never its place in the list. When the workspace changes, it stops the search and says that the results are old. It keeps 1,000,000 results at most, because of its 64 MB of memory, and says so when there are more. The panel shows a page of 200 in the order of R-032a, with buttons for the next and the previous page; the test goes through all pages. A line that several reads share is searched whole, up to 16 MB. A longer one and a file that is not UTF-8 are named as not searched.
+
+#### 13a1. A highlighter that goes on from marks (AC-035)
+Depends on: 12k
+Evidence first: in the kernel, the first place that changed since the last look, for each way to change a text. In the host, each rule of section 6 of `docs/abi/api-0.3.md`. In the editor, without a window: a highlighter that reads only a little in each call gives, after each of 2,000 random edits, jumps, undos and changes of several places, the colors of the whole text; it never begins at a mark that an edit made wrong; a line longer than 64 KiB gets all its colors.
+Work: the requests `highlight_resume` and `highlight_keep`, in the host and in the SDKs for Rust and C11; the marks in the editor, with the colors; parts of at most 64 KiB; the API version 0.3.
+Decided here: Pleat keeps the marks, not the plugin. So an instance that is lost costs nothing, a document in another pane has its own marks, and no plugin can forget to follow an edit.
+Not in 13a1: marks after a restart.
+Needs OK: none. The owner asked on 2026-12-27 for exact colors and an addition to the API for them.
+
+#### 13a2. Colors for four languages (AC-046, R-046)
+Depends on: 13a1
+Evidence first: pinned fixtures for each language: the tokens of a file, the same after each of a series of edits, and the same for each part of the file and for each way to cut it. As a smoke case: a Rust file has colors, an edit changes them, and with the plugin off the saved bytes are the same.
+Work: the plugin `pleat.syntax-highlight`: its file types for `rs`, `md`, `markdown`, `toml` and `json`, one highlighter for all four, written by hand and without a dependency. It goes through the text in steps. Before each one, a small state says what is open: a comment and its depth, a string and its kind, a block of code. A step looks only a fixed distance ahead, so the state after it depends on a known part of the text, and any place between two steps can have a mark.
+Decided here: what has no end within that distance is something simpler, always and not only at the edge of a part. An example is a key of JSON that is longer than the distance: it has the color of a string.
+A limit of this: the first jump to the end of a long file reads all of it before the colors come, in the background.
+Not in 13a2: a grammar that a user can add; colors inside the code blocks of Markdown.
+Needs OK: none.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13

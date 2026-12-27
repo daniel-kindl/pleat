@@ -154,7 +154,7 @@ pub mod reason {
         manifest_lacks(key) = "the manifest has no `{key}`";
         ABI_NO_INTEGER = "`abi` of the manifest is not an integer";
         needs_abi(abi, own) = "it needs plugin ABI {abi}, but this Pleat has {own}";
-        API_NO_VERSION = "`api` of the manifest is not a version such as \"0.2\"";
+        API_NO_VERSION = "`api` of the manifest is not a version such as \"0.3\"";
         needs_api(api, major, minor) = "it needs plugin API {api}, but this Pleat has {major}.{minor}";
         not_an_identifier(text) = "{text} is not an identifier";
         not_its_own(id, plugin) = "{id} does not start with \"{plugin}.\"";
@@ -226,6 +226,19 @@ pub mod reason {
         unknown_span_style(index, style, count) =
             "span {index} has style {style}, but the highlighter has {count}";
         HIGHLIGHTER_EDITED = "the highlighter changed the text";
+        NO_HIGHLIGHTER = "only a highlighter can ask this";
+        INPUT_OF_HIGHLIGHT_RESUME = "the input of `highlight_resume`";
+        INPUT_OF_HIGHLIGHT_KEEP = "the input of `highlight_keep`";
+        KEEPS_TWICE = "the highlighter has kept its marks already";
+        AGAIN_NO_BOOLEAN = "`again` is not true or false";
+        A_MARK = "a mark";
+        MARK_NO_OBJECT = "a mark is not an object";
+        no_integer(key) = "`{key}` is not an integer";
+        negative(key) = "`{key}` is negative";
+        too_many_marks(limit) = "a highlighter can keep {limit} marks in one call";
+        state_too_long(limit) = "the state of a mark is longer than {limit} bytes";
+        misplaced_mark(index) = "mark {index} is not after the one before it, not on a character of the text, or it saw less than its offset";
+        GOES_NOT_ON = "the highlighter wants to go on, but it gave colors or no mark nearer to its part";
         RENDER_EDITED = "a render cannot edit the document";
     }
 

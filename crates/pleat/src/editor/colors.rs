@@ -4,6 +4,9 @@
 //! After a frame that shows text without its colors, the view asks the
 //! highlighter for the visible lines, on the pool of the windows. Until the
 //! answer the old colors stay and move with the edits.
+//!
+//! A highlighter need not reach the lines in one call: it leaves marks in the
+//! text and is asked again. A long part is asked for in pieces.
 
 use std::ops::Range;
 use std::path::Path;
@@ -13,6 +16,7 @@ use gpui::{App, Context, Rgba, SharedString, Window};
 use pleat_plugins::{Highlighted, Highlighter, PluginError, StyledRange, Trigger};
 
 use super::Editor;
+use super::color_marks::{Marks, SPACING};
 use crate::theme;
 
 /// The document and the revision of a text, as [`Editor::content_key`].
@@ -40,6 +44,8 @@ struct Asked {
     of: Subject,
     text: TextKey,
     range: Range<usize>,
+    /// The part that is needed: the answer can end before it does.
+    whole: Range<usize>,
     /// The tokens of its styles.
     tokens: Rc<[SharedString]>,
 }
@@ -57,6 +63,9 @@ struct Known {
     name: Option<String>,
     /// What the plugins had then.
     offer: Offer,
+    /// The plugins for the language were started. Else the highlighter is one of
+    /// those that run, since the document was not shown.
+    is_learned: bool,
     language: Option<String>,
     /// The highlighter for the language, and the tokens of its styles.
     highlighter: Option<(String, Rc<[SharedString]>)>,
@@ -67,6 +76,8 @@ struct Known {
 pub(super) struct Offer {
     /// Counts the hosts of the window.
     pub host: u64,
+    /// Counts the changes of their configuration.
+    pub configuration: u64,
     pub file_types: usize,
     pub highlighters: usize,
 }
@@ -75,6 +86,8 @@ pub(super) struct Offer {
 #[derive(Default)]
 pub(super) struct Colors {
     known: Option<Known>,
+    /// The host that the marks and the question are of, and its configuration.
+    host: Option<(u64, u64)>,
     /// The text that `spans` fits, once there is one.
     text: Option<TextKey>,
     len: usize,
@@ -82,6 +95,10 @@ pub(super) struct Colors {
     spans: Vec<Span>,
     /// The part of the text whose colors are not a guess.
     covered: Option<Range<usize>>,
+    /// It ends before the part that is needed.
+    is_cut: bool,
+    /// Where the highlighter can go on in the text.
+    marks: Marks,
     /// The text changed since the last answer.
     is_edited: bool,
     asked: Option<Asked>,
@@ -115,6 +132,57 @@ impl Colors {
         })
     }
 
+    /// Whether the plugins are not those that the colors are of.
+    fn is_behind(&self, offer: Offer) -> bool {
+        let known = self.known.as_ref();
+        self.host != Some((offer.host, offer.configuration))
+            || known.is_some_and(|known| known.offer != offer)
+    }
+
+    /// Follows the host that runs now: the plugins of another one, or with other
+    /// settings, did not leave the marks and may give other colors. The old ones stay
+    /// until then. Returns the tag of a question that is of no use any more.
+    fn follow_host(&mut self, offer: Offer) -> Option<u64> {
+        let new = (offer.host, offer.configuration);
+        let old = self.host.replace(new);
+        if old == Some(new) {
+            return None;
+        }
+        self.marks = Marks::default();
+        self.covered = None;
+        self.is_cut = false;
+        self.refused = None;
+        self.waits = false;
+        if old.is_some_and(|(host, _)| host == offer.host) {
+            return self.cancel();
+        }
+        // Its answer never comes.
+        self.asked = None;
+        None
+    }
+
+    /// Follows the highlighters that run now, for a document that is not shown: only
+    /// the shown one may start a plugin. `choose` finds the one for a language.
+    /// Returns whether it is another one than before.
+    fn follow_offer(
+        &mut self,
+        offer: Offer,
+        choose: impl FnOnce(&str) -> Option<(String, Rc<[SharedString]>)>,
+    ) -> bool {
+        let Some(known) = self.known.as_mut().filter(|known| known.offer != offer) else {
+            return false;
+        };
+        let highlighter = known.language.as_deref().and_then(choose);
+        let is_same = known.highlighter == highlighter;
+        known.offer = offer;
+        known.highlighter = highlighter;
+        known.is_learned = false;
+        if !is_same {
+            self.clear();
+        }
+        !is_same
+    }
+
     /// Follows the text to `text` with `len` bytes, whose caret is at `caret`.
     fn follow(&mut self, text: TextKey, len: usize, caret: usize) {
         if self.text == Some(text) {
@@ -125,9 +193,11 @@ impl Colors {
             self.is_edited = true;
         } else {
             self.spans.clear();
+            self.marks = Marks::default();
             self.is_edited = false;
         }
         self.covered = None;
+        self.is_cut = false;
         self.text = Some(text);
         self.len = len;
     }
@@ -159,7 +229,8 @@ impl Colors {
     fn wanted(&self, visible: Range<usize>, around: Range<usize>) -> Option<Range<usize>> {
         let asked = self.asked.as_ref();
         let asked = asked.filter(|asked| self.text == Some(asked.text));
-        let mut known = self.covered.iter().chain(asked.map(|asked| &asked.range));
+        let asked = asked.map(|asked| self.joined(&asked.range));
+        let mut known = self.covered.iter().chain(&asked);
         let has_all = known.any(|known| contains(known, &visible));
         if has_all || self.waits || (self.refused.is_some() && self.refused == self.text) {
             None
@@ -170,15 +241,33 @@ impl Colors {
         }
     }
 
-    /// Takes the answer to what was `asked`, unless the text is another one.
-    /// Returns whether there are new colors.
-    fn show(&mut self, asked: &Asked, answer: &[StyledRange]) -> bool {
+    /// What is known with the colors of `range`: also what is before it, if
+    /// that was cut there.
+    fn joined(&self, range: &Range<usize>) -> Range<usize> {
+        let before = self.covered.as_ref().filter(|_| self.is_cut);
+        let before = before.filter(|before| before.end == range.start);
+        before.map_or(range.start, |before| before.start)..range.end
+    }
+
+    /// What to ask for next to get the colors of `whole`.
+    fn rest_of(&self, whole: &Range<usize>) -> Range<usize> {
+        let known = self.covered.as_ref().filter(|_| self.is_cut);
+        let known = known.filter(|known| (known.start..known.end).contains(&whole.start));
+        known.map_or(whole.start, |known| known.end)..whole.end
+    }
+
+    /// Takes the answer to what was `asked`, which is about `new`, unless the
+    /// text is another one. Returns whether there are new colors.
+    fn show(&mut self, asked: &Asked, new: Range<usize>, answer: &[StyledRange]) -> bool {
         if self.text != Some(asked.text) {
             return false;
         }
-        let new = asked.range.clone();
+        let mut covered = self.joined(&new);
+        // What was scrolled away.
+        covered.start = covered.start.max(asked.whole.start.min(new.start));
         // What a short scroll shows until the next answer.
-        let near = new.start.saturating_sub(new.len())..new.end.saturating_add(new.len());
+        let more = new.len();
+        let near = covered.start.saturating_sub(more)..new.end.saturating_add(more);
         let part = |span: &Span, of: Range<usize>| {
             let range = span.range.start.max(of.start)..span.range.end.min(of.end);
             let token = span.token.clone();
@@ -194,8 +283,9 @@ impl Colors {
             part(&Span { range, token }, new.clone())
         });
         self.spans = before.chain(answer).chain(after).collect();
-        self.covered = Some(new);
-        self.is_edited = false;
+        self.covered = Some(covered);
+        self.is_cut = new.end < asked.whole.end;
+        self.is_edited &= self.is_cut;
         true
     }
 
@@ -257,6 +347,7 @@ impl Colors {
         self.cancel();
         *self = Self {
             known: self.known.take(),
+            host: self.host,
             given_up: std::mem::take(&mut self.given_up),
             cancelled: std::mem::take(&mut self.cancelled),
             ..Self::default()
@@ -270,6 +361,13 @@ fn choose<'a>(all: &[&'a Highlighter], language: &str) -> Option<&'a Highlighter
     let all = all.iter().copied();
     let knows = |h: &&Highlighter| h.languages.iter().any(|known| known == language);
     all.filter(knows).min_by(|a, b| a.id.cmp(&b.id))
+}
+
+/// The identifier of the highlighter for `language`, and the tokens of its styles.
+fn chosen(all: &[&Highlighter], language: &str) -> Option<(String, Rc<[SharedString]>)> {
+    let chosen = choose(all, language)?;
+    let tokens = chosen.styles.iter().map(SharedString::from).collect();
+    Some((chosen.id.clone(), tokens))
 }
 
 impl Editor {
@@ -290,6 +388,9 @@ impl Editor {
     pub(super) fn move_colors(&mut self) {
         let caret = self.buffer.selection().head();
         let (text, len) = (self.content_key(), self.buffer.len());
+        if let Some(first) = self.buffer.take_first_change() {
+            self.colors.marks.follow_change(first);
+        }
         self.colors.follow(text, len, caret);
     }
 
@@ -298,7 +399,11 @@ impl Editor {
         let Some(offer) = self.tools.read(cx).offer() else {
             return;
         };
-        if self.must_learn(offer, cx) || self.wanted_colors().is_some() {
+        // A pane beside the shown one follows other plugins too.
+        if self.colors.is_behind(offer)
+            || self.must_learn(offer, cx)
+            || self.wanted_colors().is_some()
+        {
             cx.defer_in(window, Self::ask_for_colors);
         }
     }
@@ -308,7 +413,9 @@ impl Editor {
     fn must_learn(&self, offer: Offer, cx: &Context<Self>) -> bool {
         let known = self.colors.known.as_ref();
         self.tools.read(cx).shows(cx.entity_id())
-            && known.is_none_or(|known| known.offer != offer || known.name != self.file_name())
+            && known.is_none_or(|known| {
+                !known.is_learned || known.offer != offer || known.name != self.file_name()
+            })
     }
 
     fn file_name(&self) -> Option<String> {
@@ -359,10 +466,25 @@ impl Editor {
 
     fn ask_for_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.learn_if_needed(window, cx);
+        if let Some(offer) = self.tools.read(cx).offer() {
+            let old = self.colors.follow_host(offer);
+            let chosen = |language: &str| {
+                let host = self.tools.read(cx).plugins.as_ref()?;
+                chosen(&host.highlighters(), language)
+            };
+            if self.colors.follow_offer(offer, chosen) {
+                cx.notify();
+            }
+            if let Some(old) = old {
+                let tools = &self.tools;
+                tools.update(cx, |tools, _| tools.cancel_highlight(old));
+            }
+        }
         self.move_colors();
-        let Some(range) = self.wanted_colors() else {
+        let Some(whole) = self.wanted_colors() else {
             return;
         };
+        let range = self.colors.rest_of(&whole);
         let text = self.content_key();
         let Some(of) = self.colors.subject(text.0) else {
             return;
@@ -381,7 +503,11 @@ impl Editor {
         let started = self.tools.update(cx, |tools, cx| {
             let asked = (highlighter.as_str(), language.as_str());
             let is_open = tools.shows(id) && !is_read_only;
-            tools.start_highlight(asked, range.clone(), old, is_open, &self.buffer, cx)
+            if let Some(old) = old {
+                tools.cancel_highlight(old);
+            }
+            let mark = self.colors.marks.before(range.start).cloned();
+            tools.start_highlight(asked, range.clone(), is_open, mark, &self.buffer, cx)
         });
         match started {
             Ok(tag) => {
@@ -391,6 +517,7 @@ impl Editor {
                     of,
                     text,
                     range,
+                    whole,
                     tokens: Rc::clone(tokens),
                 });
             }
@@ -412,11 +539,7 @@ impl Editor {
                     language = host.language_of(name, buffer);
                     if let Some(language) = &language {
                         host.trigger(Trigger::Language(language), buffer);
-                        let chosen = choose(&host.highlighters(), language);
-                        highlighter = chosen.map(|chosen| {
-                            let tokens = chosen.styles.iter().map(SharedString::from).collect();
-                            (chosen.id.clone(), tokens)
-                        });
+                        highlighter = chosen(&host.highlighters(), language);
                     }
                 },
                 window,
@@ -430,6 +553,7 @@ impl Editor {
         let known = Known {
             name,
             offer,
+            is_learned: true,
             language,
             highlighter,
         };
@@ -470,8 +594,14 @@ impl Editor {
         };
         match &answer.result {
             None => {}
-            Some(Ok(highlights)) => {
-                if self.colors.show(&asked, &highlights.spans) {
+            Some(Ok(found)) => {
+                if self.colors.text == Some(asked.text) {
+                    let start = found.range.start;
+                    self.colors.marks.add(&found.marks, start, SPACING);
+                }
+                // Then it is asked again.
+                let has_colors = !found.again;
+                if has_colors && self.colors.show(&asked, found.range.clone(), &found.spans) {
                     cx.notify();
                 }
             }
@@ -514,7 +644,8 @@ mod tests {
     use std::ops::Range;
 
     use gpui::SharedString;
-    use pleat_plugins::{Highlighted, PluginError, StyledRange};
+    use pleat_kernel::Buffer;
+    use pleat_plugins::{Highlighted, Highlights, Mark, PluginError, StyledRange};
 
     use super::{Asked, Colors, Known, Offer, Subject, contains};
 
@@ -548,15 +679,21 @@ mod tests {
         }
     }
 
+    fn offer(host: u64, configuration: u64) -> Offer {
+        Offer {
+            host,
+            configuration,
+            file_types: 1,
+            highlighters: 2,
+        }
+    }
+
     /// What is known of a document with this highlighter.
     fn known(host: u64, highlighter: &str) -> Known {
         Known {
             name: None,
-            offer: Offer {
-                host,
-                file_types: 1,
-                highlighters: 2,
-            },
+            offer: offer(host, 0),
+            is_learned: true,
             language: Some("a language".to_owned()),
             highlighter: Some((highlighter.to_owned(), [].into())),
         }
@@ -567,6 +704,7 @@ mod tests {
             tag: 0,
             of: subject(5, "first"),
             text: colors.text.unwrap_or_default(),
+            whole: range.clone(),
             range,
             tokens: ["digit".into(), "string".into()].into(),
         }
@@ -587,11 +725,29 @@ mod tests {
         parts.map(|(part, token)| (part, token.clone())).collect()
     }
 
+    /// The same, however a color was cut.
+    fn merged(colors: &Colors, range: Range<usize>) -> Vec<(Range<usize>, SharedString)> {
+        let mut parts: Vec<(Range<usize>, SharedString)> = Vec::new();
+        for (part, token) in shown(colors, range) {
+            match parts.last_mut() {
+                Some((last, same)) if last.end == part.start && *same == token => {
+                    last.end = part.end;
+                }
+                _ => parts.push((part, token)),
+            }
+        }
+        parts
+    }
+
     fn colors_of(text: &str) -> Colors {
         let mut colors = Colors::default();
         colors.follow((1, 0), text.len(), 0);
         let all = 0..text.len();
-        assert!(colors.show(&asked(&colors, all.clone()), &answer(text, &all)));
+        assert!(colors.show(
+            &asked(&colors, all.clone()),
+            all.clone(),
+            &answer(text, &all)
+        ));
         colors
     }
 
@@ -641,12 +797,213 @@ mod tests {
                 let around = start.saturating_sub(40)..(start + 80).min(text.len());
                 if let Some(range) = colors.wanted(visible.clone(), around) {
                     let answer = answer(&text, &range);
-                    assert!(colors.show(&asked(&colors, range), &answer));
+                    let asked = asked(&colors, range.clone());
+                    assert!(colors.show(&asked, range, &answer));
                 }
                 let whole = colors_of(&text);
                 assert_eq!(shown(&colors, visible.clone()), shown(&whole, visible));
             }
         }
+    }
+
+    /// What the highlighter answers that goes on from `mark`: it reads at most 64
+    /// bytes in a call, leaves a mark after each 8, and its state says whether a
+    /// string is open.
+    fn step(text: &str, mark: Option<&Mark>, part: &Range<usize>) -> Highlights {
+        let begin = mark.map_or(0, |mark| mark.offset);
+        let mut is_open = mark.is_some_and(|mark| mark.state == "open");
+        let mut found = Highlights {
+            range: part.start..part.end.min(part.start + 24),
+            ..Highlights::default()
+        };
+        let mut string = begin;
+        let bytes = text.bytes().enumerate();
+        for (at, byte) in bytes.take(found.range.end).skip(begin) {
+            if at == begin + 64 && at <= part.start {
+                found.again = true;
+                found.spans.clear();
+                return found;
+            }
+            let style = |range| StyledRange {
+                range,
+                style: usize::from(is_open || byte == b'"'),
+            };
+            match byte {
+                b'"' if is_open => {
+                    found.spans.push(style(string..at + 1));
+                    is_open = false;
+                }
+                b'"' => (string, is_open) = (at, true),
+                b'0'..=b'9' if !is_open => found.spans.push(style(at..at + 1)),
+                _ => {}
+            }
+            let offset = at + 1;
+            if offset % 8 == 0 && offset > begin {
+                found.marks.push(Mark {
+                    offset,
+                    seen: offset,
+                    state: if is_open { "open" } else { "" }.to_owned(),
+                });
+            }
+        }
+        if is_open && string < found.range.end {
+            let range = string..found.range.end;
+            found.spans.push(StyledRange { range, style: 1 });
+        }
+        found.spans.retain(|span| span.range.end > part.start);
+        found
+    }
+
+    /// AC-035, of a highlighter that goes on from marks: after any edit, the
+    /// colors are those of the whole text, although it never reads all of it.
+    #[test]
+    fn marks_that_an_edit_left_give_the_colors_of_the_whole_text() {
+        let mut state = 7_usize;
+        let mut random = |below: usize| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345) % 2_147_483_648;
+            (state / 65_536) % below
+        };
+        let mut buffer = Buffer::from_text(&"a 1\n\"b 2\n3\" c\n".repeat(60));
+        let mut colors = Colors::default();
+        let (mut resumed, mut compared) = (0, 0);
+        while compared < 2_000 {
+            let before = buffer.revision();
+            let len = buffer.len();
+            let place = |random: &mut dyn FnMut(usize) -> usize| {
+                let start = random(len + 1);
+                // Less than what comes in: the text must not run out.
+                start..(start + random(3)).min(len)
+            };
+            let new = ["\"", "4", "x\n", "5\"6", ""][random(5)].to_owned();
+            match random(6) {
+                0 => drop(buffer.undo()),
+                1 => drop(buffer.redo()),
+                2 => {
+                    let mut two = [place(&mut random), place(&mut random)];
+                    two.sort_by_key(|range| std::cmp::Reverse(range.start));
+                    two[1].end = two[1].end.min(two[0].start);
+                    let changed = buffer.replace_all(two.map(|range| (range, new.clone())));
+                    assert_eq!(changed, Ok(()));
+                }
+                _ => assert_eq!(buffer.replace(place(&mut random), &new), Ok(())),
+            }
+            if let Some(first) = buffer.take_first_change() {
+                colors.marks.follow_change(first);
+            }
+            let caret = buffer.selection().head();
+            colors.follow((1, buffer.revision()), buffer.len(), caret);
+            // Some edits have no answer.
+            if random(3) == 0 {
+                continue;
+            }
+            let text = buffer.text();
+            let whole = colors_of(&text);
+            for _ in 0..2 {
+                let start = random(text.len() + 1);
+                let visible = start..(start + 40).min(text.len());
+                let around = start.saturating_sub(40)..(start + 80).min(text.len());
+                let mut calls = 0;
+                while let Some(whole) = colors.wanted(visible.clone(), around.clone()) {
+                    let range = colors.rest_of(&whole);
+                    let mark = colors.marks.before(range.start);
+                    resumed += usize::from(mark.is_some());
+                    let found = step(&text, mark, &range);
+                    colors.marks.add(&found.marks, range.start, 32);
+                    let asked = Asked {
+                        whole,
+                        ..asked(&colors, range)
+                    };
+                    if !found.again {
+                        assert!(colors.show(&asked, found.range.clone(), &found.spans));
+                    }
+                    calls += 1;
+                    assert!(calls < 60, "it does not end");
+                }
+                assert_eq!(merged(&colors, visible.clone()), merged(&whole, visible));
+            }
+            // An undo may have had nothing to do.
+            compared += usize::from(buffer.revision() != before);
+        }
+        assert!(resumed > 2_000, "{resumed}");
+    }
+
+    /// The marks are in the state of the plugin that left them, with the settings that
+    /// it had, and only the shown pane learns its language again.
+    #[test]
+    fn another_host_or_configuration_begins_without_marks() {
+        for (new, cancelled) in [(offer(6, 0), None), (offer(5, 1), Some(0))] {
+            let mut colors = colors_of("a 1");
+            assert_eq!(colors.follow_host(offer(5, 0)), None);
+            let mark = Mark {
+                offset: 1,
+                seen: 1,
+                state: "open".to_owned(),
+            };
+            colors.marks.add(&[mark], 2, 1);
+            colors.covered = Some(0..3);
+            colors.asked = Some(asked(&colors, 0..3));
+            colors.waits = true;
+            colors.refused = colors.text;
+            assert_eq!(colors.follow_host(offer(5, 0)), None);
+            assert!(colors.marks.before(2).is_some());
+            assert_eq!(colors.wanted(0..3, 0..3), None);
+            // The answer never comes, or is not taken.
+            assert_eq!(colors.follow_host(new), cancelled);
+            assert!(colors.marks.before(3).is_none());
+            assert_eq!(colors.wanted(0..3, 0..3), Some(0..3));
+            // Until the next answer, the old colors are a good guess.
+            assert_eq!(shown(&colors, 0..3).len(), 1);
+        }
+    }
+
+    /// A pane beside the shown one loses the colors of a highlighter that is gone, and
+    /// gets those of another one.
+    #[test]
+    fn a_pane_that_is_not_shown_follows_the_highlighters() {
+        let mut colors = colors_of("a 1");
+        colors.known = Some(known(5, "first"));
+        assert!(!colors.follow_offer(offer(5, 0), |_| panic!("the same offer")));
+        let first = |_: &str| Some(("first".to_owned(), [].into()));
+        assert!(colors.is_behind(offer(6, 0)));
+        assert!(!colors.follow_offer(offer(6, 0), first));
+        assert_eq!(shown(&colors, 0..3).len(), 1);
+        assert_eq!(colors.subject(1), Some(subject(6, "first")));
+        assert!(colors.follow_offer(offer(7, 0), |_| None));
+        assert_eq!(shown(&colors, 0..3), []);
+        assert_eq!(colors.subject(1), None);
+        assert!(colors.follow_offer(offer(7, 1), first));
+        assert_eq!(colors.subject(1), Some(subject(7, "first")));
+        // Shown again, it starts the plugins for its language.
+        assert!(colors.known.is_some_and(|known| !known.is_learned));
+    }
+
+    #[test]
+    fn a_part_that_is_cut_goes_on_where_it_ended() {
+        let mut colors = Colors::default();
+        colors.follow((1, 0), 99, 0);
+        colors.follow((1, 1), 100, 0);
+        let whole = 10..90;
+        let ask = |colors: &Colors, whole: &Range<usize>| Asked {
+            whole: whole.clone(),
+            ..asked(colors, colors.rest_of(whole))
+        };
+        let styled = |range| [StyledRange { range, style: 0 }];
+        for (range, end) in [(10..90, 40), (40..90, 70), (70..90, 90)] {
+            assert_eq!(colors.wanted(whole.clone(), 0..100), Some(whole.clone()));
+            let asked = ask(&colors, &whole);
+            assert_eq!(asked.range, range);
+            colors.asked = Some(asked);
+            assert_eq!(colors.wanted(whole.clone(), 0..100), None);
+            let asked = colors.asked.take().unwrap_or_else(|| panic!("asked"));
+            let part = range.start..end;
+            assert!(colors.show(&asked, part.clone(), &styled(part)));
+        }
+        assert_eq!(colors.wanted(whole.clone(), 0..100), None);
+        let spans = colors.spans.iter().map(|span| span.range.clone());
+        assert_eq!(spans.collect::<Vec<_>>(), [10..40, 40..70, 70..90]);
+        // Another part begins anew.
+        assert_eq!(colors.wanted(0..20, 0..100), Some(0..100));
+        assert_eq!(colors.rest_of(&(0..100)), 0..100);
     }
 
     #[test]
@@ -659,7 +1016,7 @@ mod tests {
         assert_eq!(colors.wanted(4..6, 2..8), None);
         let asked = colors.asked.take().map(|asked| asked.range);
         assert_eq!(asked, Some(2..8));
-        colors.show(&self::asked(&colors, 2..8), &[]);
+        colors.show(&self::asked(&colors, 2..8), 2..8, &[]);
         assert_eq!(colors.wanted(2..4, 0..6), None);
         assert_eq!(colors.wanted(1..4, 0..6), Some(0..6));
         colors.follow((1, 1), text.len() + 1, 5);
@@ -667,7 +1024,7 @@ mod tests {
         // An answer for the older text.
         let mut old = self::asked(&colors, 2..8);
         old.text = (1, 0);
-        assert!(!colors.show(&old, &[]));
+        assert!(!colors.show(&old, 2..8, &[]));
         colors.asked = Some(old);
         assert_eq!(colors.wanted(4..6, 2..8), Some(4..6));
         // Another text may do.
@@ -775,7 +1132,7 @@ mod tests {
             let mut colors = Colors::default();
             colors.follow(text, 9, 0);
             assert_eq!(colors.wanted(2..4, 0..9), Some(0..9));
-            assert!(colors.show(&asked(&colors, 0..9), &answer("1 2", &(0..3))));
+            assert!(colors.show(&asked(&colors, 0..9), 0..9, &answer("1 2", &(0..3))));
             // One letter before the second digit.
             colors.follow((0, 4), 10, 2);
             let second = colors.spans.last().map(|span| span.range.clone());

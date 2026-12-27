@@ -9,23 +9,46 @@ use pleat_plugin_api::{
     Command as CommandInput, HighlightRequest, Transform as TransformInput, invoke,
 };
 
-use crate::call::{Document, Transaction};
+use crate::call::{Document, Highlighting, Mark, Transaction};
 use crate::{
     Command, DependencyProblem, Diagnostic, Highlighter, Mode, Plugin, PluginError, PluginHost,
     Problem, RenderReason, State, Transform, Trigger,
 };
 
 /// What a highlighter says about the document.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Highlights {
     /// The revision of the buffer that the ranges are for. The buffer has a
     /// newer one if an event that followed made a plugin edit it: the ranges
     /// are of no use then (R-036).
     pub revision: u64,
+    /// What the highlighter was asked about.
+    pub range: Range<usize>,
     /// The styled ranges, sorted. None is empty and no two overlap, and each
     /// begins and ends on a character boundary. The text between them has no
     /// style.
     pub spans: Vec<StyledRange>,
+    /// Places before the part from which the highlighter can go on, sorted. One
+    /// holds until the text changes before the end of what it has seen.
+    pub marks: Vec<Mark>,
+    /// The highlighter came nearer to the part, but it needs another call. There
+    /// are no spans then, and the last of `marks` before the part is where it
+    /// goes on.
+    pub again: bool,
+}
+
+/// The size of an answer without spans, and of a span (section 7.7).
+const HIGHLIGHT_SIZE: usize = 40;
+const SPAN_SIZE: usize = 24;
+/// The most bytes that a highlighter is asked about at once.
+const MOST_HIGHLIGHTED: usize = 65_536;
+
+/// How many bytes a highlighter is asked about at once: its answer must have
+/// room for a span for each of them, and its fuel is limited.
+fn most_highlighted(message_limit: usize) -> usize {
+    let room = message_limit.saturating_sub(HIGHLIGHT_SIZE) / SPAN_SIZE;
+    // At least one character, or a text would never end.
+    room.clamp(4, MOST_HIGHLIGHTED)
 }
 
 /// A range of the document with a style.
@@ -264,12 +287,11 @@ impl PluginHost {
             active.highlighters.iter().any(|h| h.id == id)
         })?;
         self.begin();
-        let (index, input, transaction) = self.highlight_call(id, language, range, true, buffer)?;
-        let revision = buffer.revision();
+        let (index, input, transaction) =
+            self.highlight_call((id, language), range, true, None, buffer)?;
         let result = self.invoke(index, invoke::HIGHLIGHT, input, transaction, buffer);
-        let result = result.map(|reply| reply.spans);
         self.stop_quarantined();
-        result.map(|spans| Highlights { revision, spans })
+        result.map(|reply| reply.found)
     }
 
     /// The plugin of a highlighter, with the input and the transaction of a
@@ -278,22 +300,23 @@ impl PluginHost {
     /// that did not start anew does not try again.
     pub(crate) fn highlight_call(
         &mut self,
-        id: &str,
-        language: &str,
+        (id, language): (&str, &str),
         range: Range<usize>,
         is_open: bool,
+        mark: Option<Mark>,
         buffer: &Buffer,
     ) -> Result<(usize, Vec<u8>, Transaction), PluginError> {
         self.settle();
         let handles = &self.handles;
         let mut plugins = self.plugins.iter_mut().enumerate();
-        let Some((index, styles, active)) = plugins.find_map(|(index, plugin)| {
+        let Some((plugin, styles, message, active)) = plugins.find_map(|(index, plugin)| {
+            let message = plugin.limits.message;
             let active = plugin.active_mut()?;
             let mut highlighters = active.highlighters.iter();
             let highlighter = highlighters.find(|h| h.id == id)?;
             let knows = highlighter.languages.iter().any(|known| known == language);
             let styles = highlighter.styles.len();
-            knows.then_some((index, styles, active))
+            knows.then_some((index, styles, message, active))
         }) else {
             return Err(PluginError::UnknownHighlighter {
                 id: id.to_owned(),
@@ -309,6 +332,10 @@ impl PluginHost {
             offset
         };
         let start = place(range.start);
+        let end = range
+            .end
+            .min(start.saturating_add(most_highlighted(message)));
+        let end = place(end).max(start);
         let handle = if is_open {
             *active.document.get_or_insert_with(|| handles.next())
         } else {
@@ -319,11 +346,19 @@ impl PluginHost {
             document: handle,
             revision: document.revision(),
             start: start as u64,
-            end: place(range.end).max(start) as u64,
+            end: end as u64,
             highlighter: id,
             language,
         };
-        let transaction = Transaction::on(document).with_styles(styles);
-        Ok((index, input.write(), transaction))
+        let asked = Highlighting {
+            plugin,
+            styles,
+            start,
+            resumed: mark.filter(|mark| mark.offset <= start),
+            has_kept: false,
+        };
+        let transaction = Transaction::on(document);
+        let transaction = transaction.highlighting(asked, buffer.revision(), start..end);
+        Ok((plugin, input.write(), transaction))
     }
 }

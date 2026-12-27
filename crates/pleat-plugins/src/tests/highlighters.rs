@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use pleat_kernel::Buffer;
+use pleat_kernel::{Buffer, TextStorage as _};
 
 use super::events::{Code, TEXTS, grants_but, host_with, patient, problems, started};
 use super::{RUN, abc, named_files, trusted};
@@ -124,7 +124,9 @@ fn a_highlighter_answers_with_the_spans_of_a_revision() {
     for revision in 0..2 {
         let highlights = Highlights {
             revision,
+            range: 0..buffer.len(),
             spans: expected.clone(),
+            ..Highlights::default()
         };
         assert_eq!(all(&mut host, &mut buffer), Ok(highlights));
         assert_eq!(buffer.revision(), revision);
@@ -138,7 +140,8 @@ fn a_highlighter_answers_with_the_spans_of_a_revision() {
     let mut host = started(&[highlights(&answer(&[])).build(UPPER)]);
     let none = Highlights {
         revision: 2,
-        spans: Vec::new(),
+        range: 0..buffer.len(),
+        ..Highlights::default()
     };
     assert_eq!(all(&mut host, &mut buffer), Ok(none));
     assert_eq!(host.diagnostics(), []);
@@ -192,6 +195,31 @@ fn a_highlighter_receives_the_place_and_reads_the_text() {
         message: String::new(),
     };
     assert_eq!(toml, Err(failed));
+}
+
+/// A line can be longer than what a highlighter is asked about at once: the parts
+/// that follow each other have all of it, and none cuts a character.
+#[test]
+fn a_long_line_comes_in_parts() {
+    let code = fill(&[(0, 0, 0)])
+        + "(drop (call $input_read (local.get $call) (i32.const 32)
+             (i32.const 14040) (i32.const 16) (i32.const 1000)))"
+        + &write(size(1));
+    let mut host = started(&[highlights(&code).build(UPPER)]);
+    // Two bytes for each character after the first one, so a cut falls into one.
+    let mut buffer = Buffer::from_text(&format!("a{}", "\u{e9}".repeat(100_000)));
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while start < buffer.len() {
+        let result = host.highlight(SYNTAX, "rust", start..buffer.len(), &mut buffer);
+        let found = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(found.spans, [styled(found.range.clone(), 0)]);
+        assert_eq!(found.range.start, start);
+        assert!(buffer.storage().is_char_boundary(found.range.end));
+        start = found.range.end;
+        parts.push(found.range.len());
+    }
+    assert_eq!(parts, [41_665, 41_664, 41_664, 41_664, 33_344]);
 }
 
 #[test]
@@ -558,7 +586,9 @@ fn an_edit_that_follows_a_highlight_makes_it_old() {
     assert_eq!(host.run_command("example.aaaaa.run", &mut buffer), Ok(()));
     let old = Highlights {
         revision: 0,
+        range: 0..3,
         spans: vec![styled(0..3, 0)],
+        ..Highlights::default()
     };
     assert_eq!(all(&mut host, &mut buffer), Ok(old));
     assert_eq!((buffer.text().as_str(), buffer.revision()), ("xbc", 1));
@@ -583,7 +613,14 @@ fn beside(
     is_open: bool,
     buffer: &Buffer,
 ) -> Result<JobCall, PluginError> {
-    host.start_highlight((SYNTAX, "rust"), 0..buffer.len(), tag, is_open, buffer)
+    host.start_highlight(
+        (SYNTAX, "rust"),
+        0..buffer.len(),
+        tag,
+        is_open,
+        None,
+        buffer,
+    )
 }
 
 fn begin(

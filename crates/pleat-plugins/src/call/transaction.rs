@@ -6,11 +6,11 @@ use pleat_kernel::{Buffer, RopeStorage};
 use pleat_plugin_api::{Refusal, Status};
 use pleat_strings::plugins as strings;
 
-use super::Document;
+use super::{Document, Highlighting};
 use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
 use crate::surfaces::{Rendering, StagedTree, Surface};
 use crate::workspaces::{Answer, Question};
-use crate::{Service, StyledRange, Theme, WorkspaceProvider};
+use crate::{Highlights, Service, Theme, WorkspaceProvider};
 
 /// What a call may change, and nothing else changed yet. The effects of the
 /// services that it called are here too, so each names its plugin by index.
@@ -47,10 +47,10 @@ pub struct Transaction {
     pub jobs: Vec<(usize, StagedJob)>,
     /// The bytes of those events.
     pub(super) events_size: usize,
-    /// How many styles the highlighter that runs has.
-    pub(super) styles: usize,
-    /// The spans it answered with.
-    pub spans: Vec<StyledRange>,
+    /// What the highlighter that runs was asked.
+    pub(super) highlighting: Option<Highlighting>,
+    /// What it answered.
+    pub found: Highlights,
     /// The surface that is rendered, if one is.
     pub(super) rendering: Option<Rendering>,
     /// What a workspace provider is asked, if one is.
@@ -92,9 +92,19 @@ impl Transaction {
         }
     }
 
-    /// The same for a highlighter with this many styles.
-    pub const fn with_styles(mut self, styles: usize) -> Self {
-        self.styles = styles;
+    /// The same for a highlighter, whose answer is about `range` of `revision`.
+    pub fn highlighting(
+        mut self,
+        asked: Highlighting,
+        revision: u64,
+        range: std::ops::Range<usize>,
+    ) -> Self {
+        self.highlighting = Some(asked);
+        self.found = Highlights {
+            revision,
+            range,
+            ..Highlights::default()
+        };
         self
     }
 

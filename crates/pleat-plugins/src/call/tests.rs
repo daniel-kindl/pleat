@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use crate::limits::Limit;
 use pleat_kernel::{Buffer, Selection};
-use pleat_plugin_api::{MESSAGE_LIMIT, Status, request, write_batch};
+use pleat_plugin_api::{Highlight, HighlightSpan, MESSAGE_LIMIT, Status, request, write_batch};
 
-use super::{Call, Document};
+use super::{Call, Document, Highlighting, Mark, Transaction};
 use crate::grants::Grants;
 use crate::manifest::{CAPABILITIES, Command, Manifest};
 use crate::manifest_section::{blob, with_section};
@@ -536,4 +536,139 @@ fn a_message_of_the_host_is_short() {
     assert_eq!(refused, Err(Status::Unsupported));
     let length = call.error_get(CALL).map(|message| message.len());
     assert_eq!(length, Ok(4_096));
+}
+
+/// A call of a highlighter for the part at `start`, which can go on from
+/// `resumed`.
+fn highlighter(buffer: &Buffer, start: usize, resumed: Option<Mark>) -> Call {
+    let asked = Highlighting {
+        plugin: 0,
+        styles: 1,
+        start,
+        resumed,
+        has_kept: false,
+    };
+    let transaction = Transaction::on(Document::new(DOCUMENT, buffer));
+    let transaction = transaction.highlighting(asked, 0, start..buffer.len());
+    call_with(MANIFEST, buffer).continuing(0, transaction)
+}
+
+fn mark(offset: usize, seen: usize, state: &str) -> Mark {
+    Mark {
+        offset,
+        seen,
+        state: state.to_owned(),
+    }
+}
+
+fn keep(marks: &str, again: bool) -> Vec<u8> {
+    format!(r#"{{"marks":[{marks}],"again":{again}}}"#).into_bytes()
+}
+
+#[test]
+fn a_highlighter_learns_where_it_can_go_on() {
+    let buffer = Buffer::from_text("abc");
+    for (resumed, expected) in [
+        (None, r#"{"offset":0,"state":null}"#),
+        (
+            Some(mark(2, 9, "a \"b\"")),
+            r#"{"offset":2,"state":"a \"b\""}"#,
+        ),
+    ] {
+        let mut call = highlighter(&buffer, 3, resumed);
+        let answer = ask(&mut call, request::HIGHLIGHT_RESUME, b"{}");
+        assert_eq!(answer, Ok(expected.as_bytes().to_vec()));
+        let typo = ask(&mut call, request::HIGHLIGHT_RESUME, br#"{"at":1}"#);
+        assert_eq!(typo, Err(Status::BadJson));
+    }
+    // A command, and the plugin of a service that the highlighter calls.
+    let transaction = highlighter(&buffer, 3, None).finish().0;
+    let service = call_with(MANIFEST, &buffer).continuing(1, transaction);
+    for mut other in [call("abc"), service] {
+        for (kind, input) in [
+            (request::HIGHLIGHT_RESUME, b"{}".to_vec()),
+            (request::HIGHLIGHT_KEEP, keep("", false)),
+        ] {
+            assert_eq!(ask(&mut other, kind, &input), Err(Status::Unsupported));
+        }
+    }
+}
+
+#[test]
+fn a_highlighter_keeps_marks_in_the_text() {
+    let buffer = Buffer::from_text("a\u{e9}bc");
+    let state = |length: usize| "s".repeat(length);
+    let one =
+        |offset: &str, seen: &str| format!(r#"{{"offset":{offset},"seen":{seen},"state":""}}"#);
+    let many = |count: usize| vec![one("0", "0"); count].join(",");
+    for (marks, expected) in [
+        (one("6", "6"), Status::InvalidArgument),
+        (one("2", "2"), Status::InvalidArgument),
+        (one("3", "2"), Status::InvalidArgument),
+        (one("-1", "2"), Status::InvalidArgument),
+        (one("1.5", "2"), Status::BadJson),
+        (many(2), Status::InvalidArgument),
+        (
+            [one("3", "3"), one("1", "3")].join(","),
+            Status::InvalidArgument,
+        ),
+        (many(1_025), Status::LimitExceeded),
+        (
+            format!(r#"{{"offset":1,"seen":1,"state":"{}"}}"#, state(257)),
+            Status::LimitExceeded,
+        ),
+        (r#"{"offset":1,"seen":1}"#.to_owned(), Status::BadJson),
+        ("1".to_owned(), Status::BadJson),
+    ] {
+        let mut call = highlighter(&buffer, 5, None);
+        let input = keep(&marks, false);
+        let answer = ask(&mut call, request::HIGHLIGHT_KEEP, &input);
+        assert_eq!(answer, Err(expected), "{marks:.80}");
+        assert_eq!(call.finish().0.found.marks, []);
+    }
+    let mut call = highlighter(&buffer, 5, None);
+    let input = format!(
+        r#"{},{{"offset":5,"seen":99,"state":"{}"}}"#,
+        one("0", "0"),
+        state(256)
+    );
+    let input = keep(&input, false);
+    let answer = ask(&mut call, request::HIGHLIGHT_KEEP, &input);
+    assert_eq!(answer, Ok(b"{}".to_vec()));
+    let twice = ask(&mut call, request::HIGHLIGHT_KEEP, &input);
+    assert_eq!(twice, Err(Status::InvalidArgument));
+    let found = call.finish().0.found;
+    let kept = [mark(0, 0, ""), mark(5, 99, &state(256))];
+    assert_eq!((&found.marks[..], found.again), (&kept[..], false));
+}
+
+/// Otherwise Pleat would ask without an end.
+#[test]
+fn a_highlighter_that_goes_on_comes_nearer_to_its_part() {
+    let buffer = Buffer::from_text("abcdefgh");
+    let one = |offset: usize| format!(r#"{{"offset":{offset},"seen":{offset},"state":""}}"#);
+    let span = HighlightSpan {
+        start: 0,
+        end: 1,
+        style: 0,
+    };
+    let answer = |marks: &str, count: usize| {
+        let mut call = highlighter(&buffer, 6, Some(mark(2, 2, "")));
+        let input = keep(marks, true);
+        let kept = ask(&mut call, request::HIGHLIGHT_KEEP, &input);
+        assert_eq!(kept, Ok(b"{}".to_vec()));
+        let highlight = Highlight {
+            document: DOCUMENT,
+            revision: 1,
+            spans: vec![span; count],
+        };
+        let output = call.highlight_output(&highlight.write());
+        output.map_err(|refusal| refusal.status())
+    };
+    assert_eq!(answer(&one(3), 0), Ok(()));
+    assert_eq!(answer(&[one(6), one(8)].join(","), 0), Ok(()));
+    for marks in [String::new(), one(2), one(1), one(7)] {
+        assert_eq!(answer(&marks, 0), Err(Status::InvalidArgument), "{marks}");
+    }
+    assert_eq!(answer(&one(3), 1), Err(Status::InvalidArgument));
 }

@@ -42,6 +42,30 @@ impl Text {
     }
 }
 
+/// Where a highlighter can go on, as if it had read everything before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resumed {
+    /// The first byte that it has not read.
+    pub offset: u64,
+    /// The state of the [`Mark`] there; none at the beginning of the document.
+    pub state: Option<String>,
+}
+
+/// A place from which a highlighter can go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark<'a> {
+    /// The place, as an offset in the document.
+    pub offset: u64,
+    /// How much of the document, from its beginning, says that this is the
+    /// state there: all that the highlighter has looked at. It is more than the
+    /// document's length if the highlighter looked for more text and found the
+    /// end.
+    pub seen: u64,
+    /// What the highlighter has to know there, in its own words: at most 256
+    /// bytes.
+    pub state: &'a str,
+}
+
 /// What a panel or a surface is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View<'a> {
@@ -500,6 +524,50 @@ impl Host {
     pub fn cancel_job(&self, job: u64) -> Result<(), Error> {
         let input = format!(r#"{{"job":"{job:016x}"}}"#);
         self.request(request::JOB_CANCEL, input.as_bytes())
+            .map(drop)
+    }
+
+    /// Where a highlighter can go on: the last of its marks before the part
+    /// that Pleat still has. Only for [`Plugin::highlight`]. Needs the
+    /// capability `document.read`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::Unsupported`] in another call.
+    ///
+    /// [`Plugin::highlight`]: crate::Plugin::highlight
+    pub fn resume_highlight(&self) -> Result<Resumed, Error> {
+        let output = self.request(request::HIGHLIGHT_RESUME, b"{}")?;
+        let fields = Fields::read(&output)?;
+        let has_state = fields.raw("state")? != "null";
+        Ok(Resumed {
+            offset: fields.integer("offset")?,
+            state: has_state.then(|| fields.string("state")).transpose()?,
+        })
+    }
+
+    /// Keeps places from which a highlighter can go on, sorted, at most 1,024
+    /// and once in a call. Pleat drops the ones that an edit makes wrong. With
+    /// `again`, the call has not reached the part: it returns no spans, one of
+    /// the marks is nearer to the part than where it began, and Pleat asks
+    /// again. Needs the capability `document.read`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::InvalidArgument`] if a mark is not in the text or not after the
+    /// one before it.
+    pub fn keep_marks(&self, marks: &[Mark], again: bool) -> Result<(), Error> {
+        let marks = marks.iter().map(|mark| {
+            format!(
+                r#"{{"offset":{},"seen":{},"state":{}}}"#,
+                mark.offset,
+                mark.seen,
+                string(mark.state)
+            )
+        });
+        let marks = marks.collect::<Vec<_>>().join(",");
+        let input = format!(r#"{{"marks":[{marks}],"again":{again}}}"#);
+        self.request(request::HIGHLIGHT_KEEP, input.as_bytes())
             .map(drop)
     }
 
