@@ -312,7 +312,7 @@ fn perform_plugin_step(
         Step::ClickPanel(text) => {
             let panels = run.editor(cx).read(cx).painted_panels(cx);
             let mut painted = panels.iter().flat_map(|panel| &panel.1);
-            let shown = painted.find(|shown| shown.text == text);
+            let shown = painted.find(|shown| shown.text == text.as_str());
             let place = shown.ok_or("the panel does not show it")?.bounds.center();
             click_at(place, window, cx);
         }
@@ -991,7 +991,7 @@ fn perform_window_step(
             let (expected, text) = expected.split_once(' ').ok_or("no text")?;
             let panels = run.editor(cx).read(cx).painted_panels(cx);
             let mut painted = panels.iter().flat_map(|panel| &panel.1);
-            let shown = painted.find(|shown| shown.text == text);
+            let shown = painted.find(|shown| shown.text == text.as_str());
             is_color(shown.ok_or("the panel does not show it")?.color, expected)?;
         }
         Step::WaitForColor(expected) => {
