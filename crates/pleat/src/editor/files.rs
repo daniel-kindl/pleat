@@ -279,6 +279,8 @@ impl Editor {
             Ok(()) => {
                 let message = format!("Saved {shown} as {}", format_name(format));
                 self.saved(message, window, cx);
+                // The document can be in another folder now, with other images.
+                self.sync_view(window, cx);
                 return true;
             }
             Err(SaveError::Conflict) => {

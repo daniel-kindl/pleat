@@ -155,6 +155,15 @@ impl Panel {
         }
     }
 
+    /// The view of it, which lets its images go when it closes.
+    pub(super) fn open(self, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            cx.on_release(|panel: &mut Self, cx| panel.pictures.release(cx))
+                .detach();
+            self
+        })
+    }
+
     /// Shows this tree, whose images are in `folders`, on a display with
     /// `scale` pixels for a logical one, in a panel of this width.
     fn show(
@@ -554,11 +563,11 @@ impl Editor {
         let Some(surface) = surfaces.find(|surface| surface.id == id) else {
             return false;
         };
-        let (mut panel, tree) = (Panel::of(surface), surface.tree.clone());
+        let (panel, tree) = (Panel::of(surface), surface.tree.clone());
         let (folders, scale) = (self.folders(id, cx), window.scale_factor());
-        let panel = cx.new(|cx| {
+        let panel = panel.open(cx);
+        panel.update(cx, |panel, cx| {
             panel.show(tree, &folders, (f32::from(WIDTH), scale), cx);
-            panel
         });
         self.set_panel(Some(panel), cx);
         // Only its own message.
