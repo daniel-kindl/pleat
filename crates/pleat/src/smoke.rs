@@ -302,11 +302,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             *run.compositor.borrow_mut() = Some(actual.to_owned());
         }
         Step::Type(text) => type_text(text, window, cx)?,
-        Step::Key(source) => {
-            if !press(source, window, cx)? {
-                return Err("no key binding handled it".to_owned());
-            }
-        }
+        Step::Key(source) => press(source, window, cx)?
+            .then_some(())
+            .ok_or("no key binding handled it")?,
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
         Step::Caret(_)
