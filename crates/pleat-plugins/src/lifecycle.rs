@@ -1,6 +1,5 @@
 //! When a plugin starts, stops and starts anew (R-015, R-019, R-022).
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use pleat_kernel::Buffer;
@@ -198,7 +197,7 @@ impl PluginHost {
             }
             Source::File(file) => {
                 let code = self.wasm.compile(file)?;
-                *source = Source::Code(Rc::clone(&code));
+                *source = Source::Code(Arc::clone(&code));
                 code.load(plugin.limits)?
             }
             Source::Code(code) => code.load(plugin.limits)?,
@@ -279,7 +278,8 @@ impl PluginHost {
     /// Follows what configuration says now (R-027). `settings` gives it for the
     /// plugin with an identifier, and nothing for one that it does not change.
     /// The grants hold from the next call; what a plugin registered with older
-    /// ones stays. A disabled plugin stops, as in [`disable`](Self::disable).
+    /// ones stays. A job that runs with other ones is cancelled, and without
+    /// `jobs.spawn` so is one that waits. A disabled plugin stops, as in [`disable`](Self::disable).
     /// The rest holds only in a new host.
     pub fn configure<'a>(
         &mut self,
@@ -287,16 +287,26 @@ impl PluginHost {
         buffer: &mut Buffer,
     ) {
         let mut disabled = Vec::new();
+        let mut changed = Vec::new();
         // First all the grants: a plugin that stops may call another one.
         for (index, plugin) in self.plugins.iter_mut().enumerate() {
             if let Some(settings) = settings(&plugin.manifest.id) {
-                plugin.grants = Arc::new(settings.grants.clone());
+                if *plugin.grants != settings.grants {
+                    plugin.grants = Arc::new(settings.grants.clone());
+                    changed.push(index);
+                }
                 if settings.mode == Mode::Disabled {
                     disabled.push(index);
                 }
             }
         }
+        for &index in &changed {
+            self.follow_grants(index);
+        }
         self.disable_all(&disabled, buffer);
+        if !changed.is_empty() {
+            self.deliver_events(buffer);
+        }
     }
 
     /// Stops the plugin `id`, if it is there, after the plugins that require
@@ -375,7 +385,8 @@ impl PluginHost {
 
     /// Deactivates a plugin if it has started, and drops it with everything
     /// it registered, also if that fails.
-    fn stop_one(&mut self, index: usize) {
+    pub(crate) fn stop_one(&mut self, index: usize) {
+        self.cancel_jobs(index);
         let state = std::mem::replace(&mut self.plugins[index].state, State::Stopping);
         let program = if let State::Active(active) = state {
             active.program

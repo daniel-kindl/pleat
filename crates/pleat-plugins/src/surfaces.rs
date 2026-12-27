@@ -7,7 +7,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{NodeKind, invoke};
 
 use crate::call::{Document, Transaction};
-use crate::{Plugin, PluginError, PluginHost, View, next};
+use crate::{Plugin, PluginError, PluginHost, View};
 
 /// How many times its message limit the trees of one plugin may take in
 /// memory: each surface keeps one, and a plugin can have many surfaces.
@@ -217,9 +217,10 @@ impl PluginHost {
         (width, height): (u32, u32),
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
+        self.free_for(reason, |active| active.surfaces.iter().any(|s| s.id == id))?;
         self.begin();
         self.settle();
-        let handles = &mut self.next_handle;
+        let handles = &self.handles;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, rendering, active)) = plugins.find_map(|(index, plugin)| {
             let active = plugin.active_mut()?;
@@ -233,7 +234,7 @@ impl PluginHost {
             return Err(PluginError::UnknownSurface(id.to_owned()));
         };
         let handle = if rendering.document_bound {
-            Some(*active.document.get_or_insert_with(|| next(handles)))
+            Some(*active.document.get_or_insert_with(|| handles.next()))
         } else {
             active.document
         };

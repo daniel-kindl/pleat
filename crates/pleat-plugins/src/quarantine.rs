@@ -2,10 +2,9 @@
 //! again (R-022). The hosts of all windows share one record, and the
 //! application keeps it in a file.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use toml::{Table, Value};
@@ -20,19 +19,19 @@ const KEY: &str = "plugins";
 /// Which plugins are disabled because they failed too often, and the latest
 /// failures of the others. A clone is the same record.
 #[derive(Clone)]
-pub struct Quarantine(Rc<RefCell<Record>>);
+pub struct Quarantine(Arc<Mutex<Record>>);
 
 struct Record {
     plugins: BTreeSet<String>,
     /// Up to [`FAILURES`] times for each plugin, the oldest first.
     failures: BTreeMap<String, Vec<Instant>>,
     unsaved: bool,
-    now: Box<dyn Fn() -> Instant>,
+    now: Box<dyn Fn() -> Instant + Send>,
 }
 
 impl fmt::Debug for Quarantine {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let record = self.0.borrow();
+        let record = self.lock();
         formatter
             .debug_struct("Quarantine")
             .field("plugins", &record.plugins)
@@ -50,13 +49,18 @@ impl Default for Quarantine {
 }
 
 impl Quarantine {
-    pub(crate) fn new(plugins: BTreeSet<String>, now: Box<dyn Fn() -> Instant>) -> Self {
-        Self(Rc::new(RefCell::new(Record {
+    pub(crate) fn new(plugins: BTreeSet<String>, now: Box<dyn Fn() -> Instant + Send>) -> Self {
+        Self(Arc::new(Mutex::new(Record {
             plugins,
             failures: BTreeMap::new(),
             unsaved: false,
             now,
         })))
+    }
+
+    /// No code of a plugin runs under the lock.
+    fn lock(&self) -> MutexGuard<'_, Record> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Reads the text of the file.
@@ -93,7 +97,7 @@ impl Quarantine {
     /// [`saved`](Self::saved) last.
     #[must_use]
     pub fn unsaved(&self) -> Option<String> {
-        let record = self.0.borrow();
+        let record = self.lock();
         record.unsaved.then(|| {
             let plugins = record.plugins.iter().cloned().map(Value::String).collect();
             let table = Table::from_iter([(KEY.to_owned(), Value::Array(plugins))]);
@@ -103,13 +107,13 @@ impl Quarantine {
 
     /// Notes that the file has the text of [`unsaved`](Self::unsaved).
     pub fn saved(&self) {
-        self.0.borrow_mut().unsaved = false;
+        self.lock().unsaved = false;
     }
 
     /// Lets the plugin `id` run again, with no failures counted. A host that has
     /// stopped it does not start it: that takes a new one.
     pub fn enable(&self, id: &str) {
-        let mut record = self.0.borrow_mut();
+        let mut record = self.lock();
         record.failures.remove(id);
         if record.plugins.remove(id) {
             record.unsaved = true;
@@ -118,13 +122,13 @@ impl Quarantine {
 
     /// Whether the plugin `id` is disabled.
     pub(crate) fn contains(&self, id: &str) -> bool {
-        self.0.borrow().plugins.contains(id)
+        self.lock().plugins.contains(id)
     }
 
     /// Counts a failure of the plugin `id`. Returns whether that one
     /// disables it.
     pub(crate) fn failed(&self, id: &str) -> bool {
-        let mut record = self.0.borrow_mut();
+        let mut record = self.lock();
         if record.plugins.contains(id) {
             return false;
         }

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use pleat_kernel::RopeStorage;
+use pleat_kernel::{Buffer, RopeStorage};
 use pleat_plugin_api::{Refusal, Status};
 
 use super::Document;
@@ -42,6 +42,8 @@ pub struct Transaction {
     pub subscriptions: Vec<(usize, String)>,
     /// The events it published, in order.
     pub events: Vec<(usize, Event)>,
+    /// The jobs it spawned, in order.
+    pub jobs: Vec<(usize, StagedJob)>,
     /// The bytes of those events.
     pub(super) events_size: usize,
     /// How many styles the highlighter that runs has.
@@ -77,6 +79,7 @@ pub struct Savepoint {
     subscriptions: usize,
     events: usize,
     events_size: usize,
+    jobs: usize,
 }
 
 impl Transaction {
@@ -124,6 +127,37 @@ impl Transaction {
         Ok(())
     }
 
+    /// Commits the edits of a call that ran beside the user, who may have
+    /// changed `buffer` or, unless it `is_open`, closed the document.
+    pub fn commit_later(&mut self, is_open: bool, buffer: &mut Buffer) -> Result<(), Refusal> {
+        let mut edited = false;
+        if let Some(document) = self.document.take() {
+            if is_open && document.is_current(buffer) {
+                self.document = Some(document);
+                self.check_trees()?;
+                let document = self.document.take();
+                return document.map_or(Ok(()), |document| document.commit(buffer));
+            }
+            edited = document.is_edited();
+        }
+        let mut trees = self.trees.iter().filter(|(owner, _)| *owner != NOBODY);
+        if edited || trees.any(|(_, tree)| tree.revision != 0) {
+            return Err(Refusal::new(
+                Status::StaleRevision,
+                "the document changed while the job ran".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Takes back a job that the plugin spawned in this transaction. The number
+    /// of effects stays, for the savepoints. Returns whether there was one.
+    pub fn cancel_job(&mut self, plugin: usize, handle: u64) -> bool {
+        let mut jobs = self.jobs.iter_mut();
+        let found = jobs.find(|(owner, job)| *owner == plugin && job.handle == handle);
+        found.map(|(owner, _)| *owner = NOBODY).is_some()
+    }
+
     pub fn save(&self) -> Savepoint {
         let document = self.document.as_ref();
         Savepoint {
@@ -142,6 +176,7 @@ impl Transaction {
             subscriptions: self.subscriptions.len(),
             events: self.events.len(),
             events_size: self.events_size,
+            jobs: self.jobs.len(),
         }
     }
 
@@ -165,6 +200,7 @@ impl Transaction {
         self.subscriptions.truncate(savepoint.subscriptions);
         self.events.truncate(savepoint.events);
         self.events_size = savepoint.events_size;
+        self.jobs.truncate(savepoint.jobs);
     }
 
     /// Takes what the plugin `index` registered, subscribed to and showed
@@ -227,6 +263,15 @@ impl ServiceCall {
         )
         .into_bytes()
     }
+}
+
+/// A background job that a plugin spawned.
+#[derive(Debug)]
+pub struct StagedJob {
+    pub handle: u64,
+    pub name: String,
+    /// A JSON object, as the plugin wrote it.
+    pub params: String,
 }
 
 /// An event that a plugin published.

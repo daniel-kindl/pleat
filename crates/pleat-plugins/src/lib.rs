@@ -38,7 +38,8 @@
 //! a renderer shows a document in a view. A theme has colors. A plugin describes panels and custom surfaces as trees that the host
 //! draws (R-017).
 //!
-//! Not here yet: cancellation, jobs and settings (plan increment 12).
+//! A job runs on another thread, which the caller of the host has. Until it ends
+//! the plugin has no other call, and an interactive one cancels it (R-036).
 
 mod call;
 mod contributions;
@@ -46,6 +47,7 @@ mod diagnostics;
 mod file_types;
 mod grants;
 mod graph;
+mod jobs;
 mod json;
 mod lifecycle;
 mod limits;
@@ -67,11 +69,13 @@ mod workspaces;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use call::Event;
 use graph::Graph;
+use jobs::Jobs;
+use running::MAX_EVENT_CALLS;
 use runtime::{Code, Program, Runtime};
 use section::Target;
 use services::ServiceHandle;
@@ -84,6 +88,7 @@ pub use diagnostics::{Diagnostic, PluginError, Problem};
 pub use file_types::FilePattern;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
+pub use jobs::JobCall;
 pub use limits::{Limit, Limits};
 pub use manifest::{
     Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,
@@ -230,7 +235,7 @@ enum Source {
     File(Vec<u8>),
     /// Compiled, once a WASM plugin was to start. The runtime keeps all that
     /// it compiles, so it compiles a file only once.
-    Code(Rc<dyn Code>),
+    Code(Arc<dyn Code>),
 }
 
 /// A plugin that has started.
@@ -238,7 +243,7 @@ struct Active {
     /// `None` while it runs.
     program: Option<Box<dyn Program>>,
     /// To start it anew; none for a native plugin.
-    code: Option<Rc<dyn Code>>,
+    code: Option<Arc<dyn Code>>,
     commands: Vec<Command>,
     /// The text transforms it registered.
     transforms: Vec<Transform>,
@@ -327,9 +332,8 @@ pub struct PluginHost {
     service_calls: usize,
     /// The fuel that calls inside other ones used since the last action.
     provider_fuel: u64,
-    /// The next handle. Each is used once, so a stale one never comes back
-    /// and no plugin gets another one's.
-    next_handle: u64,
+    handles: Handles,
+    jobs: Jobs,
 }
 
 impl fmt::Debug for PluginHost {
@@ -455,19 +459,12 @@ impl PluginHost {
         }));
         Self {
             api,
-            wasm: Box::new(WasmiRuntime::default()),
             plugins,
             order,
             requires,
             diagnostics,
             quarantine: quarantine.clone(),
-            events: VecDeque::new(),
-            service_handles: Vec::new(),
-            views: Vec::new(),
-            running: 0,
-            service_calls: 0,
-            provider_fuel: 0,
-            next_handle: 1,
+            ..Self::vacant()
         }
     }
 
@@ -488,7 +485,8 @@ impl PluginHost {
             running: 0,
             service_calls: 0,
             provider_fuel: 0,
-            next_handle: 1,
+            handles: Handles::default(),
+            jobs: Jobs::default(),
         }
     }
 
@@ -553,6 +551,7 @@ impl PluginHost {
     /// close, and no surface shows it any more.
     pub fn close_document(&mut self) {
         self.views.clear();
+        self.jobs.close_document();
         for active in self.plugins.iter_mut().filter_map(Plugin::active_mut) {
             active.document = None;
             for surface in &mut active.surfaces {
@@ -562,11 +561,16 @@ impl PluginHost {
     }
 }
 
-/// Takes the next handle.
-const fn next(handle: &mut u64) -> u64 {
-    let taken = *handle;
-    *handle += 1;
-    taken
+/// Gives out the handles of one host, also to a call on another thread. Each
+/// is used once, so a stale one never comes back and no plugin gets another
+/// one's. The first is 1.
+#[derive(Clone, Debug, Default)]
+struct Handles(Arc<AtomicU64>);
+
+impl Handles {
+    fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed) + 1
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 //! The inputs of the invocations that the host writes as JSON
-//! (`docs/abi/v1.md`, sections 11.5, 11.6, 11.8 and
-//! 11.9), and the outputs that the plugin writes so.
+//! (`docs/abi/v1.md`, sections 11.5 to 11.9), and the outputs that the plugin writes so.
 
 use pleat_plugin_api::{Refusal as Error, Status};
 
@@ -25,6 +24,65 @@ impl Event {
             payload: fields.raw("payload")?.to_owned(),
             source: fields.string("source")?,
         })
+    }
+}
+
+/// A job that the plugin spawned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    /// Its handle, which [`Host::spawn_job`](crate::Host::spawn_job) returned.
+    pub job: u64,
+    /// Its name.
+    pub name: String,
+    /// The JSON object that it was spawned with, as it was written.
+    pub params: String,
+}
+
+impl Job {
+    pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        let fields = Fields::read(json)?;
+        Ok(Self {
+            job: fields.handle("job")?,
+            name: fields.string("name")?,
+            params: fields.raw("params")?.to_owned(),
+        })
+    }
+}
+
+/// How a job of the plugin ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedJob {
+    /// The job's handle.
+    pub job: u64,
+    /// The JSON object that it answered with, or why there is none:
+    /// [`Status::Cancelled`], [`Status::StaleRevision`] if it changed a text
+    /// that has another revision now, or another status.
+    pub result: Result<String, Status>,
+}
+
+impl FinishedJob {
+    /// The event that says so.
+    const EVENT: &str = "pleat.job.finished";
+
+    /// What the event says, if it is that one.
+    pub(crate) fn of(event: &Event) -> Result<Option<Self>, Error> {
+        if event.name != Self::EVENT {
+            return Ok(None);
+        }
+        let fields = Fields::read(event.payload.as_bytes())?;
+        let status = fields.raw("status")?;
+        let status = status
+            .parse()
+            .map_err(|_| Error::new(Status::BadJson, "the status is no integer".to_owned()))?;
+        let result = if status == 0 {
+            Ok(fields.raw("output")?.to_owned())
+        } else {
+            Err(Status::from_code(status).unwrap_or(Status::PluginFailed))
+        };
+        Ok(Some(Self {
+            job: fields.handle("job")?,
+            result,
+        }))
     }
 }
 
@@ -291,6 +349,33 @@ mod tests {
         assert_eq!(read("list"), Ok(list));
         let error = read("remove").err().map(|error| error.status());
         assert_eq!(error, Some(Status::Unsupported));
+    }
+
+    #[test]
+    fn the_end_of_a_job_is_its_output_or_a_status() {
+        let read = |name: &str, status: &str| {
+            let payload =
+                format!(r#"{{"job":"00000000000000ff","status":{status},"output":{{"n":1}}}}"#);
+            FinishedJob::of(&Event {
+                name: name.to_owned(),
+                payload,
+                source: "pleat".to_owned(),
+            })
+        };
+        let name = "pleat.job.finished";
+        for (status, result) in [
+            ("0", Ok(r#"{"n":1}"#.to_owned())),
+            ("-12", Err(Status::Cancelled)),
+            ("-9999", Err(Status::PluginFailed)),
+        ] {
+            assert_eq!(
+                read(name, status),
+                Ok(Some(FinishedJob { job: 255, result }))
+            );
+        }
+        assert_eq!(read("example.other.event", "0"), Ok(None));
+        let error = read(name, "\"\"").err().map(|error| error.status());
+        assert_eq!(error, Some(Status::BadJson));
     }
 
     #[test]

@@ -9,7 +9,9 @@ use pleat_plugin_api::{
     write_batch,
 };
 
-use crate::{Error, Event, Host, Plugin, Render, ServiceCall, Status, WorkspaceCall};
+use crate::{
+    Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status, WorkspaceCall,
+};
 
 /// Exports a plugin: its type, which implements [`Plugin`], and the JSON of
 /// its manifest as a constant string. The manifest names the kind that the
@@ -97,7 +99,17 @@ impl<P: Plugin> Slot<P> {
             let input = host.input(length)?;
             match kind {
                 invoke::COMMAND => plugin.command(host, &Command::read(&input)?),
-                invoke::EVENT => plugin.event(host, &Event::read(&input)?),
+                invoke::EVENT => {
+                    let event = Event::read(&input)?;
+                    match FinishedJob::of(&event)? {
+                        Some(job) => plugin.job_finished(host, &job),
+                        None => plugin.event(host, &event),
+                    }
+                }
+                invoke::JOB => {
+                    let answer = plugin.job(host, &Job::read(&input)?)?;
+                    host.output(answer.as_bytes())
+                }
                 invoke::SERVICE => {
                     let answer = plugin.service(host, &ServiceCall::read(&input)?)?;
                     host.output(answer.as_bytes())
@@ -404,6 +416,11 @@ mod tests {
             payload: some(),
             source: some(),
         };
+        let job = Job {
+            job: 1,
+            name: some(),
+            params: some(),
+        };
         let workspaces = WorkspaceCall {
             provider: some(),
             action: WorkspaceAction::List,
@@ -415,6 +432,7 @@ mod tests {
             ("panels", Bare.render(host, &render).map(drop)),
             ("services", Bare.service(host, &call).map(drop)),
             ("events", Bare.event(host, &event)),
+            ("jobs", Bare.job(host, &job).map(drop)),
             ("workspaces", Bare.workspace(host, &workspaces).map(drop)),
         ];
         for (what, answer) in answers {

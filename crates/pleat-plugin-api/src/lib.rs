@@ -90,6 +90,8 @@ pub mod invoke {
     pub const TRANSFORM: u32 = 5;
     /// Renders a panel or a surface.
     pub const RENDER: u32 = 6;
+    /// Runs a background job.
+    pub const JOB: u32 = 7;
     /// Asks a provider for its workspaces.
     pub const WORKSPACE: u32 = 8;
 }
@@ -115,6 +117,7 @@ mod tests {
             ("MAX_RENDERER_LANGUAGES", MAX_RENDERER_LANGUAGES as u64),
             ("MAX_WORKSPACES", MAX_WORKSPACES as u64),
             ("MAX_WORKSPACE_ROOTS", MAX_WORKSPACE_ROOTS as u64),
+            ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),

@@ -1,9 +1,8 @@
 //! R-022: a plugin that fails three times within ten minutes is disabled,
 //! also after a restart, until the user enables it again.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use pleat_kernel::Selection;
@@ -20,15 +19,16 @@ const LOWER: &str = "example.lower.run";
 const MINUTE: Duration = Duration::from_mins(1);
 
 /// A record whose clock the test moves.
-fn with_clock() -> (Quarantine, Rc<Cell<Instant>>) {
-    let clock = Rc::new(Cell::new(Instant::now()));
-    let now = Rc::clone(&clock);
-    let quarantine = Quarantine::new(BTreeSet::new(), Box::new(move || now.get()));
+fn with_clock() -> (Quarantine, Arc<Mutex<Instant>>) {
+    let clock = Arc::new(Mutex::new(Instant::now()));
+    let now = Arc::clone(&clock);
+    let now = move || *now.lock().unwrap_or_else(PoisonError::into_inner);
+    let quarantine = Quarantine::new(BTreeSet::new(), Box::new(now));
     (quarantine, clock)
 }
 
-fn pass(clock: &Cell<Instant>, time: Duration) {
-    clock.set(clock.get() + time);
+fn pass(clock: &Mutex<Instant>, time: Duration) {
+    *clock.lock().unwrap_or_else(PoisonError::into_inner) += time;
 }
 
 fn host(files: &[Vec<u8>], quarantine: &Quarantine) -> PluginHost {

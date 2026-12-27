@@ -3,10 +3,10 @@
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Appearance, Change, Command, Edit, Error, Event, FileType, HighlightRequest, HighlightSpan,
-    Host, ImageFolder, Level, Mode, Node, Plugin, Range, Render, Renderer, Replacement,
-    ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction, WorkspaceAnswer,
-    WorkspaceCall, plugin,
+    Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
+    HighlightSpan, Host, ImageFolder, Job, Level, Mode, Node, Plugin, Range, Render, Renderer,
+    Replacement, ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction,
+    WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -70,8 +70,15 @@ impl Plugin for Points {
     }
 
     /// Calls the other plugin's service and puts what it answers in front of
-    /// the document. Then it publishes an event.
+    /// the document. Then it publishes an event. The other command spawns two
+    /// jobs, and cancels one of them.
     fn command(&mut self, host: &Host, command: &Command) -> Result<(), Error> {
+        if command.command == "example.points.short" {
+            let gone = host.spawn_job("example.points.gone", "{}")?;
+            host.cancel_job(gone)?;
+            let params = format!(r#"{{"document":"{:016x}"}}"#, command.document);
+            return host.spawn_job("example.points.job", &params).map(drop);
+        }
         for level in [Level::Error, Level::Warn, Level::Info, Level::Debug] {
             host.log(level, "The command runs")?;
         }
@@ -198,6 +205,20 @@ impl Plugin for Points {
             }
             _ => Err(missing()),
         }
+    }
+
+    fn job(&mut self, host: &Host, job: &Job) -> Result<String, Error> {
+        if host.is_cancelled() {
+            return Err(Error::new(Status::Cancelled, String::new()));
+        }
+        Ok(format!(
+            r#"{{"name":"{}","params":{}}}"#,
+            job.name, job.params
+        ))
+    }
+
+    fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
+        host.update_surface(self.log, None, &Node::text(format!("{:?}", job.result)))
     }
 
     fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {

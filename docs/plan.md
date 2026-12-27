@@ -556,6 +556,7 @@ Keys:
 | `plugins."<id>".limits.memory` | integer, MB, 1 to 4,096 | `64` |
 | `plugins."<id>".limits.table_elements` | integer, 1 to 1,000,000 | `4096` |
 | `plugins."<id>".limits.fuel` | integer, 1 to 1,000,000,000 | `10000000` |
+| `plugins."<id>".limits.background_fuel` | integer, 1 to 4,000,000,000 | `1000000000` |
 | `plugins."<id>".limits.message` | integer, MB, 1 to 64 | `1` |
 
 Not in 12b: a change while Pleat runs, and the settings of a plugin (12c); a window that lists the plugins.
@@ -648,9 +649,9 @@ Needs OK: none.
 Depends on: 12c
 
 - **12j1: the pool.** Tests first, without a window: no more work runs at once than there are threads, by default min(4, logical cores - 1) and at least 1; a thread starts only for work that would wait; work runs in its order; to drop a job cancels it, and one that still waits never runs; a panic ends only its job. As smoke cases: 100 characters while a renderer that takes 500 ms begins again with each, and then its result for the last text; 20 characters while no job is cancelled, and no result for an older text is shown. The benchmark gets the group `render`: the keystrokes of AC-036, within the ceiling of R-041. Work: the crate `pleat-workers`; `Editor::compute`, which gives work the text and drops a result for another revision; the images of a panel move to a pool of one thread, since a decoder takes a lot of memory. The first renderer that uses the pool of the windows is the highlighting of 12k.
-- **12j2: jobs of plugins.** The requests `job_spawn` and `job_cancel` and the event `pleat.job.finished` (`docs/abi/v1.md`, section 11.7), on the pool.
+- **12j2: jobs of plugins.** The requests `job_spawn` and `job_cancel` and the event `pleat.job.finished` (`docs/abi/v1.md`, section 11.7), on the pool. Tests first, without a window: a job runs on another thread and commits its edits only to the revision that it saw; each way in which it ends gives the status of section 11.7; a command of the plugin cancels its running job, and a WASM job that does not stop within 100 ms loses its instance, which is not counted as a failure; events wait for the job; a job has the limit `limits.background_fuel`. As conformance tests: a plugin of the SDK runs a job, as WASM and as native. As the smoke case `plugin-job`: typing goes on while a job runs, its edit appears by itself, the next command cancels it, and so does closing the window.
 
-Not in 12j: search, which comes with 13; recovery and the watch on files stay on the threads of GPUI, as they wait for a disk.
+Not in 12j: services in a job, whose provider may be in use on the thread of the windows (`PLEAT_ERR_UNSUPPORTED` until a plugin needs it); search, which comes with 13; recovery and the watch on files stay on the threads of GPUI, as they wait for a disk.
 Verification: tests of the pool; smoke cases on X11, Wayland and Windows; the benchmark on the reference machine by the owner, in 15.
 Needs OK: none.
 

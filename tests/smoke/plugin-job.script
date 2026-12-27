@@ -1,0 +1,25 @@
+# A plugin works in the background (plan increment 12j2, R-019, R-036): typing
+# goes on meanwhile, what the job did appears by itself, and a command of the
+# same plugin cancels a job that runs. scripts/smoke.sh opens the lines `a` and
+# `b`.
+
+run example.pictures.count
+wait-for-start 2 lines
+expect-modified
+# It is one undo step.
+key ctrl-z
+expect-start a
+# With a selection, the job does not end by itself.
+key ctrl-a
+run example.pictures.count
+key left
+type x
+expect-start xa
+run example.pictures.count
+wait-for-start 2 lines
+expect-status-not failed
+key ctrl-s
+# To close the window ends this one.
+key ctrl-a
+run example.pictures.count
+close

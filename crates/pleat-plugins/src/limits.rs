@@ -16,6 +16,8 @@ pub struct Limits {
     /// The fuel of one interactive call: about one unit for each WASM
     /// instruction, and some for the work that the host does for it.
     pub fuel: u64,
+    /// The fuel of one background job.
+    pub background_fuel: u64,
     /// The bytes of one message to or from the host.
     pub message: usize,
 }
@@ -26,6 +28,7 @@ impl Default for Limits {
             memory: 64_000_000,
             table_elements: 4_096,
             fuel: 10_000_000,
+            background_fuel: 1_000_000_000,
             message: MESSAGE_LIMIT,
         }
     }

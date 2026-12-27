@@ -45,6 +45,15 @@ impl Document {
         self.base + 1 + u64::from(!self.staged.is_empty())
     }
 
+    /// Whether the buffer still has the text that the call began with.
+    pub fn is_current(&self, buffer: &Buffer) -> bool {
+        buffer.revision() == self.base
+    }
+
+    pub const fn is_edited(&self) -> bool {
+        !self.staged.is_empty()
+    }
+
     /// Applies the staged edits to the buffer as one undo step, unless the
     /// buffer changed since the call began.
     pub fn commit(self, buffer: &mut Buffer) -> Result<(), Refusal> {

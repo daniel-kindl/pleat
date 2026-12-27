@@ -53,13 +53,16 @@
 //!
 //! Plugin API 0.2 has commands with an optional shortcut, highlighters, text
 //! transforms, file types, renderers for previews, themes, workspace providers,
-//! panels, surfaces, services and events. Each has a method of [`Host`], and
+//! panels, surfaces, services, events and background jobs. Each has a method of [`Host`], and
 //! what the plugin has to answer is a method of [`Plugin`].
 //!
 //! A plugin reads its settings with [`Host::setting`].
 //!
-//! Not available yet: jobs and storage, so a WASM plugin forgets what
-//! it has when Pleat closes. Not planned for the first release: rendered editing
+//! A call that takes long keeps the user waiting. Do such work in a job: see
+//! [`Host::spawn_job`].
+//!
+//! Not available yet: storage, so a WASM plugin forgets what it has when Pleat
+//! closes. Not planned for the first release: rendered editing
 //! inside the text.
 //!
 //! # Panics
@@ -80,8 +83,8 @@ mod tree;
 
 pub use host::{Appearance, FileType, Host, Level, Renderer, Service, Setting, Text, Theme, View};
 pub use message::{
-    Event, Mode, Reason, Render, RenderView, ServiceCall, Workspace, WorkspaceAction,
-    WorkspaceAnswer, WorkspaceCall,
+    Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall, Workspace,
+    WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
 };
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,
@@ -182,6 +185,32 @@ pub trait Plugin: Send + Sized + 'static {
     fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {
         let _ = (host, event);
         Err(missing("events"))
+    }
+
+    /// Runs a job that the plugin spawned, on another thread than the windows',
+    /// and answers with a JSON object. Pleat cancels it when it needs the
+    /// plugin for the user, so ask [`Host::is_cancelled`] at least every few
+    /// milliseconds. Its edits count only if the document has not changed
+    /// since. It cannot use the services of other plugins yet.
+    ///
+    /// # Errors
+    ///
+    /// The job fails, and none of its effects happen. Pleat's diagnostic has
+    /// the message.
+    fn job(&mut self, host: &Host, job: &Job) -> Result<String, Error> {
+        let _ = (host, job);
+        Err(missing("jobs"))
+    }
+
+    /// Hears that a job of the plugin has ended or was cancelled. It needs no
+    /// subscription.
+    ///
+    /// # Errors
+    ///
+    /// Pleat reports it, and none of the call's effects happen.
+    fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
+        let _ = (host, job);
+        Ok(())
     }
 
     /// Answers for a workspace provider that the plugin registered. For a

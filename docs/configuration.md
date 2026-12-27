@@ -166,4 +166,5 @@ These wait for the next start, and the window names them:
 | `plugins."<id>".limits.memory` | whole number of MB, 1 to 4096 | `64` | The memory of a WASM plugin. |
 | `plugins."<id>".limits.table_elements` | whole number of elements, 1 to 1000000 | `4096` | The elements of all tables of a WASM plugin. |
 | `plugins."<id>".limits.fuel` | whole number of units, 1 to 1000000000 | `10000000` | The work of one call of a WASM plugin: about one unit for each instruction. |
+| `plugins."<id>".limits.background_fuel` | whole number of units, 1 to 4000000000 | `1000000000` | The same for one background job. |
 | `plugins."<id>".limits.message` | whole number of MB, 1 to 64 | `1` | One message between Pleat and the plugin. |

@@ -20,15 +20,11 @@ pub fn load(file: &Path, checked: &[u8]) -> Result<Box<dyn Program>, PluginError
         LoadError::Table(refusal) => PluginError::Refused(refusal),
         LoadError::Load(_) | LoadError::Entry(_) => PluginError::Load(error.to_string()),
     })?;
-    Ok(Box::new(Loaded {
-        plugin,
-        running: Rc::new(Running(RefCell::new(None))),
-    }))
+    Ok(Box::new(Loaded { plugin }))
 }
 
 struct Loaded {
     plugin: Plugin,
-    running: Rc<Running>,
 }
 
 impl Program for Loaded {
@@ -36,14 +32,14 @@ impl Program for Loaded {
         let handle = call.handle();
         // The host keeps an input within the message limit.
         let length = u32::try_from(call.input_length()).unwrap_or(u32::MAX);
-        self.running.0.replace(Some(call));
-        let host: Rc<dyn Host> = Rc::<Running>::clone(&self.running);
+        let running = Rc::new(Running(RefCell::new(Some(call))));
+        let host: Rc<dyn Host> = Rc::<Running>::clone(&running);
         let status = match function {
             Function::Activate => self.plugin.activate(host, handle),
             Function::Deactivate => self.plugin.deactivate(host, handle),
             Function::Invoke(kind) => self.plugin.invoke(host, handle, kind, length),
         };
-        let Some(call) = self.running.0.take() else {
+        let Some(call) = running.0.take() else {
             unreachable!("only this function takes the call");
         };
         // Native code is not metered.

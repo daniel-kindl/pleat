@@ -15,7 +15,8 @@
     "services.provide",
     "services.call",
     "events.subscribe",
-    "events.publish"
+    "events.publish",
+    "jobs.spawn"
   ],
   "activation": [
     "on_command:example.points.run",

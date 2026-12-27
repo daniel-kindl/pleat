@@ -190,6 +190,7 @@ pub enum Step {
     DeleteFile,
     WaitForStatus(String),
     WaitForStatusNot(String),
+    WaitForStart(String),
     ExpectWindows(u64),
     WaitForWindows(u64),
     ExpectWindow(String),
@@ -266,6 +267,7 @@ impl fmt::Display for Step {
             Self::DeleteFile => write!(formatter, "delete-file"),
             Self::WaitForStatus(text) => write!(formatter, "wait-for-status {text}"),
             Self::WaitForStatusNot(text) => write!(formatter, "wait-for-status-not {text}"),
+            Self::WaitForStart(text) => write!(formatter, "wait-for-start {text}"),
             Self::ExpectWindows(count) => write!(formatter, "expect-windows {count}"),
             Self::WaitForWindows(count) => write!(formatter, "wait-for-windows {count}"),
             Self::ExpectWindow(title) => write!(formatter, "expect-window {title}"),
@@ -439,6 +441,7 @@ fn text_step(command: &str, argument: &str) -> Option<Step> {
         "write-file" => Step::WriteFile,
         "wait-for-status" => Step::WaitForStatus,
         "wait-for-status-not" => Step::WaitForStatusNot,
+        "wait-for-start" => Step::WaitForStart,
         "expect-window" => Step::ExpectWindow,
         "expect-panel" => Step::ExpectPanel,
         "wait-for-panel" => Step::WaitForPanel,
@@ -517,7 +520,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nwait-for-panel a.png 2x1\nexpect-no-panel\nwait-for-other-frame\nexpect-other-start on disk\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -567,6 +570,7 @@ mod tests {
                 Step::DeleteFile,
                 Step::WaitForStatus("changed on disk".to_owned()),
                 Step::WaitForStatusNot("not protected".to_owned()),
+                Step::WaitForStart("2 lines".to_owned()),
                 Step::ExpectWindows(2),
                 Step::WaitForWindows(3),
                 Step::ExpectWindow("a.txt - pleat".to_owned()),

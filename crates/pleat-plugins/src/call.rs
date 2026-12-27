@@ -12,25 +12,26 @@ mod settings;
 mod transaction;
 mod trees;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pleat_plugin_api::{
     MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Refusal, Status, invoke, request,
 };
 
 use crate::grants::Grants;
-use crate::limits::Limit;
+use crate::limits::{Limit, Limits};
 use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{Active, PluginHost, Service, Theme, Values, View, WorkspaceProvider};
+use crate::{Active, Handles, PluginHost, Service, Theme, Values, View, WorkspaceProvider};
 
 use transaction::own;
 
 pub use document::Document;
-pub use messages::wrapped_room;
+pub use messages::{check_wrapped, wrapped_room};
 pub use settings::MAX_VALUE_DEPTH;
-pub use transaction::{Event, ServiceCall, Transaction};
+pub use transaction::{Event, ServiceCall, StagedJob, Transaction};
 
 /// How many bytes that the host reads or writes cost one unit of fuel: as
 /// many as one WASM instruction moves.
@@ -96,6 +97,14 @@ pub struct Call {
     out_of_fuel: bool,
     /// Whether this is the plugin's last call.
     deactivating: bool,
+    /// Gives handles to what it creates.
+    handles: Handles,
+    /// The job that it runs, if it does, and whether that is cancelled.
+    job: Option<(u64, Arc<AtomicBool>)>,
+    /// The jobs of the plugin that wait, each with its bytes.
+    jobs: Vec<(u64, usize)>,
+    /// Those of them that it cancelled.
+    cancelled_jobs: CancelledJobs,
     api: &'static Api,
     /// The deprecated requests it made.
     deprecated: Vec<&'static Deprecation>,
@@ -103,6 +112,32 @@ pub struct Call {
 
 /// How a host function ends: a number for the plugin, or a refusal.
 pub type Answer<T> = Result<T, Refusal>;
+
+/// The jobs that a call has cancelled, until the host takes them.
+#[derive(Clone, Debug)]
+pub struct CancelledJobs(Arc<Mutex<Option<Vec<u64>>>>);
+
+impl Default for CancelledJobs {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Some(Vec::new()))))
+    }
+}
+
+impl CancelledJobs {
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<u64>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns whether the host still takes it.
+    fn push(&self, handle: u64) -> bool {
+        let mut jobs = self.lock();
+        jobs.as_mut().map(|jobs| jobs.push(handle)).is_some()
+    }
+
+    pub fn take(&self) -> Vec<u64> {
+        self.lock().take().unwrap_or_default()
+    }
+}
 
 impl Call {
     pub fn new(
@@ -136,6 +171,7 @@ impl Call {
                 services: Vec::new(),
                 subscriptions: Vec::new(),
                 events: Vec::new(),
+                jobs: Vec::new(),
                 events_size: 0,
                 styles: 0,
                 spans: Vec::new(),
@@ -156,6 +192,10 @@ impl Call {
             fuel: None,
             out_of_fuel: false,
             deactivating: false,
+            handles: Handles::default(),
+            job: None,
+            jobs: Vec::new(),
+            cancelled_jobs: CancelledJobs::default(),
             api: &API,
             deprecated: Vec::new(),
         }
@@ -263,6 +303,39 @@ impl Call {
     pub fn with_values(mut self, values: Arc<Values>) -> Self {
         self.values = values;
         self
+    }
+
+    /// The same call, which gives out handles of `handles`.
+    pub fn with_handles(mut self, handles: Handles) -> Self {
+        self.handles = handles;
+        self
+    }
+
+    /// The same call of a plugin whose jobs `queued` wait.
+    pub fn with_jobs(mut self, queued: Vec<(u64, usize)>) -> Self {
+        self.jobs = queued;
+        self
+    }
+
+    /// The same call for the job `handle`, until `cancelled`.
+    pub fn for_job(mut self, handle: u64, cancelled: Arc<AtomicBool>) -> Self {
+        self.job = Some((handle, cancelled));
+        self
+    }
+
+    /// The jobs that waited and that the plugin cancelled. That holds also if
+    /// this call never returns.
+    pub fn cancelled_jobs(&self) -> CancelledJobs {
+        self.cancelled_jobs.clone()
+    }
+
+    /// The fuel that it may use of `limits`.
+    pub const fn fuel_limit(&self, limits: &Limits) -> u64 {
+        if self.job.is_some() {
+            limits.background_fuel
+        } else {
+            limits.fuel
+        }
     }
 
     /// The same call with the host that makes it.
@@ -391,6 +464,7 @@ impl Call {
     /// `output_write`: appends to the output.
     pub fn output_write(&mut self, call: u64, data: &[u8]) -> Answer<()> {
         self.check(call)?;
+        self.cancelled()?;
         let limit = self.message_limit;
         let output = self.output.as_mut().ok_or_else(|| {
             Refusal::new(
@@ -433,7 +507,17 @@ impl Call {
     /// `is_cancelled`. Nothing cancels a command while it runs: the host
     /// waits for it.
     pub fn is_cancelled(&self, call: u64) -> Answer<bool> {
-        self.check(call).map(|()| false)
+        self.check(call).map(|()| self.cancelled().is_err())
+    }
+
+    fn cancelled(&self) -> Answer<()> {
+        match &self.job {
+            Some((_, cancelled)) if cancelled.load(Ordering::Relaxed) => Err(Refusal::new(
+                Status::Cancelled,
+                "the job was cancelled".to_owned(),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// `log`. The message is checked and dropped: Pleat has no local log
@@ -464,6 +548,7 @@ impl Call {
         self.check(call)?;
         self.result = None;
         self.failure = None;
+        let input = self.cancelled().and(input);
         match input.and_then(|input| self.answer(kind, input)) {
             Ok(result) => Ok(self.result.insert(result).len()),
             Err(refusal) => Err(self.failure.insert(refusal).clone()),
@@ -531,16 +616,18 @@ impl Call {
                 self.grant("services.call")?;
                 self.service_call(input)
             }
-            // The other kinds of API 0.2 come with plan increment 12.
-            _ => {
-                if let Some(capability) = capability(kind) {
-                    self.grant(capability)?;
-                }
-                Err(Refusal::new(
-                    Status::Unsupported,
-                    format!("this Pleat has no request {kind:#06x}"),
-                ))
+            request::JOB_SPAWN => {
+                self.grant("jobs.spawn")?;
+                self.job_spawn(input)
             }
+            request::JOB_CANCEL => {
+                self.grant("jobs.spawn")?;
+                self.job_cancel(input)
+            }
+            _ => Err(Refusal::new(
+                Status::Unsupported,
+                format!("this Pleat has no request {kind:#06x}"),
+            )),
         }
     }
 
@@ -579,14 +666,6 @@ pub fn stale_call() -> Refusal {
         Status::StaleHandle,
         "the call handle is not valid".to_owned(),
     )
-}
-
-/// The capability of a request kind that the host does not answer yet.
-const fn capability(kind: u32) -> Option<&'static str> {
-    match kind {
-        request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
-        _ => None,
-    }
 }
 
 /// `refusal`, with the index of its item if the input is a batch.
