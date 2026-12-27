@@ -274,7 +274,7 @@ impl LaidOutLine {
                     .text_system()
                     .bounding_box(run.font_id, line.font_size)
                     .size;
-                for glyph in run.glyphs.iter() {
+                for glyph in &run.glyphs {
                     let origin = self.origin + point(glyph.position.x, px(0.));
                     if !(Bounds { origin, size }).intersects(&seen) {
                         continue;
