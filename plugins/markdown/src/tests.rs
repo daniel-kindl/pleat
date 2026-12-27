@@ -299,7 +299,7 @@ fn a_view_says_that_it_has_no_place_for_more_addresses() {
 #[test]
 fn a_long_text_of_almost_addresses_takes_a_short_time() {
     let ends = "https://a.b/".to_owned() + &"&zz;".repeat(1_000_000);
-    assert_eq!(links::find(&ends), [0..12]);
+    assert_eq!(links::find(&ends), std::slice::from_ref(&(0..12)));
     assert_eq!(links::find(&"_www.".repeat(1_000_000)), []);
     let dots = "_www.".repeat(500_000) + &".".repeat(1_000_000);
     assert_eq!(links::find(&dots), []);
