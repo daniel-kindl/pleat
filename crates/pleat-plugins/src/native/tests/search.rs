@@ -337,7 +337,6 @@ fn the_search_has_enough_fuel() {
         ] {
             window.most = (0, 0);
             window.search(query);
-            eprintln!("zz {query} {:?}", window.most);
             let (job, call) = window.most;
             if job > limits.background_fuel / 2 || call > limits.fuel / 5 * 4 {
                 over.push((query, window.most));
@@ -373,7 +372,6 @@ fn a_slow_expression_has_enough_fuel() {
             r"(\w{1,8} ?){1,3}Q",
         ] {
             window.act(Did::Submit(QUERY), query);
-            let mut zz = 0;
             for _ in 0..8 {
                 let before = window.fuel();
                 let Some(call) = window.host.start_job(&window.buffer) else {
@@ -383,12 +381,10 @@ fn a_slow_expression_has_enough_fuel() {
                 window.host.finish_jobs(&mut window.buffer);
                 assert_eq!(window.host.diagnostics(), [], "{query}");
                 let used = window.fuel() - before;
-                zz = zz.max(used);
                 if used > most {
                     over.push((query, used));
                 }
             }
-            eprintln!("zz slow {query} {zz}");
         }
     }
     assert!(over.is_empty(), "{over:#?}");
@@ -406,7 +402,6 @@ fn the_longest_line_has_enough_fuel() {
     for query in ["b", "a*b", "[^x]*b$", "a+", "a{1000}", "a.*?b", "c"] {
         window.most = (0, 0);
         window.search(query);
-        eprintln!("zz {query} {:?}", window.most);
         if window.most.0 > most {
             over.push((query, window.most));
         }
