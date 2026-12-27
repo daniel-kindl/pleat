@@ -32,15 +32,29 @@ fn message(notices: impl IntoIterator<Item = String>, last: &str) -> String {
 
 /// How the first line of the text ends, which the others mostly do too. To look
 /// at all of them would take long in a large file.
-fn line_ending(buffer: &Buffer) -> Option<&'static str> {
+fn line_break(buffer: &Buffer) -> Option<&'static str> {
     let start = buffer.line_range(0)?.end;
     let end = buffer.line_range(1)?.start;
     match buffer.slice(start..end).ok()?.as_str() {
-        "\n" => Some("LF"),
-        "\r\n" => Some("CRLF"),
-        "\r" => Some("CR"),
+        "\n" => Some("\n"),
+        "\r\n" => Some("\r\n"),
+        "\r" => Some("\r"),
         _ => None,
     }
+}
+
+/// What Enter inserts: a new line ends as the first one does (R-008).
+pub(super) fn new_line(buffer: &Buffer) -> &'static str {
+    line_break(buffer).unwrap_or("\n")
+}
+
+/// The name of the line ending, which the status line shows.
+fn line_ending(buffer: &Buffer) -> Option<&'static str> {
+    line_break(buffer).map(|text| match text {
+        "\r\n" => "CRLF",
+        "\r" => "CR",
+        _ => "LF",
+    })
 }
 
 /// The line and the column of the caret, counted from 1. A column is a unit of
@@ -144,7 +158,7 @@ impl Editor {
 mod tests {
     use pleat_kernel::{Buffer, Selection};
 
-    use super::{line_ending, message, position};
+    use super::{line_ending, message, new_line, position};
 
     fn buffer(text: &str) -> Buffer {
         let mut buffer = Buffer::new();
@@ -172,6 +186,16 @@ mod tests {
         assert_eq!(ending("\rb"), Some("CR"));
         assert_eq!(ending("a"), None);
         assert_eq!(ending(""), None);
+    }
+
+    #[test]
+    fn a_new_line_ends_as_the_first_one() {
+        let new = |text| new_line(&buffer(text));
+        assert_eq!(new("a\nb\r\nc"), "\n");
+        assert_eq!(new("a\r\nb\nc"), "\r\n");
+        assert_eq!(new("a\rb"), "\r");
+        assert_eq!(new("a"), "\n");
+        assert_eq!(new(""), "\n");
     }
 
     #[test]

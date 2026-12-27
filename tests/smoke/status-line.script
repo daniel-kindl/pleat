@@ -18,6 +18,9 @@ open status-line-one.txt
 expect-status UTF-8  ·  Opened
 key ctrl-tab
 expect-status Line 2, column 5  ·  UTF-8  ·  CRLF
+# Enter keeps the line ending of the file.
+key enter
+expect-status Line 3, column 1
 key ctrl-s
 expect-path status-line.txt
 # A message in a narrow window leaves room for the text.
