@@ -524,6 +524,7 @@ fn expect_button(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<()
         _ => None,
     };
     let chosen = run.editor(cx).read(cx).chosen_button(window, cx);
+    let chosen = chosen.map(|chosen| chosen.to_string());
     if chosen.as_ref() == expected {
         Ok(())
     } else {
