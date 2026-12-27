@@ -138,6 +138,10 @@ jobs:
           cargo run --locked -p pleat-plugins --example sample-c -- target/release/c.wasm
           cargo run --locked -p pleat-plugins --example sample-c -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
 
+      # AC-045: the documented command, which uses the build above again.
+      - name: Build the portable archive
+        run: scripts/package.sh target/release/dist
+
       # AC-047: another user gets nothing through the single-instance
       # endpoint. The runner is thrown away, and its second user with it.
       - name: Check the endpoint against another user
@@ -154,7 +158,9 @@ jobs:
       # with WARP. Extra coverage, not Windows 11 evidence.
       - name: Run the smoke suite
         if: ${{ runner.os == 'Windows' }}
-        run: scripts/smoke.sh target/release/pleat.exe
+        run: |
+          scripts/smoke.sh target/release/pleat.exe
+          scripts/smoke-archive.sh target/release/dist/pleat-*.zip
 
       # The Linux smoke jobs run this binary, built once on the glibc 2.35
       # base (plan increment 4a), with the sample plugin next to it (4c) and
@@ -181,6 +187,7 @@ jobs:
             target/release/uppercase.so
             target/release/pleat-bench
             target/release/pleat-fixtures
+            target/release/dist
           if-no-files-found: error
           retention-days: 7
 
@@ -365,6 +372,7 @@ jobs:
         run: |
           chmod +x bin/pleat
           scripts/display-check.sh "$DISPLAY_MODE" scripts/smoke.sh bin/pleat
+          scripts/display-check.sh "$DISPLAY_MODE" scripts/smoke-archive.sh bin/dist/pleat-*.tar.gz
 
       # Plan increment 4d: every benchmark hook writes its events (Weston),
       # or pleat refuses the benchmark without presentation feedback (X11).
@@ -448,6 +456,7 @@ jobs:
             done
             cd /repo
             scripts/display-check.sh weston scripts/smoke.sh bin/pleat
+            scripts/display-check.sh weston scripts/smoke-archive.sh bin/dist/pleat-*.tar.gz
             # The benchmark hooks (4d). The repository is read-only here, so
             # the fixtures go to a scratch folder.
             mkdir /work

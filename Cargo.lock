@@ -3983,6 +3983,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-package"
+version = "0.0.0"
+dependencies = [
+ "pleat-config",
+ "pleat-plugins",
+]
+
+[[package]]
 name = "pleat-plugin-api"
 version = "0.0.0"
 

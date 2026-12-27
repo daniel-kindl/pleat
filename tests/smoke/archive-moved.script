@@ -1,0 +1,16 @@
+# The same installation in another folder: the settings, the session and the
+# workspace are still there (plan increment 15a, R-001).
+
+expect-status-not Warning
+expect-tabs one.rs | [two.md]
+wait-for-start x# Two
+wait-for-folders notes
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Mine
+key escape
+# The theme that scripts/smoke-archive.sh has set in between.
+expect-color #1f2328 words
+close-window
+expect-closed
