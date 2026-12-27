@@ -56,10 +56,10 @@ key down
 key down
 expect-button Work
 key enter
-wait-for-panel Ask | Stop | Press 3
+wait-for-panel Ask | Stop | Press 3: 1start2atext
 key up
 key enter
-wait-for-panel Ask | Stop | Press 2
+wait-for-panel Ask | Stop | Press 2: 1start2atext
 key escape
 wait-for-panel Ask | stopped
 expect-button Go
