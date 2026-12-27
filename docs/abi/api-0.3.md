@@ -99,11 +99,16 @@ and never one that only a provider named (11.9), also not after a restart.
   runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
   the cancellation before each request, between the entries of a folder and after
   each 64 KiB of a file, and the plugin polls `is_cancelled` at least once for each
-  64 KiB that it works on. If the job has not ended after 250 ms, Pleat drops the
-  instance of the plugin, as after a trap, but does not count a failure. The next call
-  gets a new one. So a plugin that does not poll, and a read that hangs on a network
-  drive, block nothing. No program can end such a read: its thread ends with it, and
-  no other request follows.
+  64 KiB that it works on.
+  - A job of a WASM plugin that has not ended after 250 ms loses its instance, as
+    after a trap, but no failure is counted. The next call gets a new instance, so
+    calls into one instance never overlap (8.7).
+  - A native plugin cannot be interrupted. Its next call waits for the job, and the
+    panel says so.
+  - No program can end a read that hangs in the system, as on a network drive. Its
+    thread ends with it, and no other request follows. At most 2 such threads exist in
+    the process. While there are 2, `folder_read`, `file_read` and `document_open` fail
+    with `PLEAT_ERR_INTERNAL`, so they take no thread of the pool for other work.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
@@ -164,7 +169,10 @@ view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
   never moves the keyboard into a panel.
 - The text of an input line belongs to the user. It is one line of at most 4,096
   bytes, and the input of an `action` with all texts of the panel fits one message of
-  the plugin: typing and pasting take no more than that, and the line shows it. A new tree with the same input line keeps it, unless the
+  the plugin: typing and pasting take no more than that, and the line shows it. A new
+  tree whose texts, with the ones that the user keeps, would not fit fails with
+  `PLEAT_ERR_LIMIT_EXCEEDED`. The room is counted with the longest numbers and
+  handles that the input can have. A new tree with the same input line keeps it, unless the
   node has another `text` than in the tree before: then it has that one. An input
   line that a tree does not have is forgotten.
 - Input methods, selection and clipboard work in it as in the palette.

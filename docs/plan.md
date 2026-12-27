@@ -807,7 +807,14 @@ Depends on: 11, 12
 
 The plugins are crates in `plugins/`, members of the workspace, that use only the SDK. All five are WASM modules: the sandbox costs speed, and 13e measures whether `search` stays usable with it on the fixture of AC-032a.
 
-What 13e has to do within the limits: one job works on a part of the files and then spawns the next one. How large that part is comes from the measured fuel of the slowest pattern of the fixture, with half of the fuel to spare. The plugin keeps each result as numbers (file, line, column, length) and each file with the handle of its folder, never its place in the list. When the workspace changes, it stops the search and says that the results are old. It keeps 1,000,000 results at most, because of its 64 MB of memory, and says so when there are more: the owner has to approve this limit, which R-032a does not have. The panel shows a page of 200 in the order of R-032a, with buttons for the next and the previous page; the test goes through all pages. A line that several reads share is searched whole, up to 16 MB. A longer one and a file that is not UTF-8 are named as not searched.
+Needs OK, because the spec has no such limits:
+
+1. A search stops at 1,000,000 results and says so.
+2. A search names a line over 16 MB as not searched.
+3. A read that hangs in the system, as on a network drive, can outlive the 250 ms of R-032a.
+4. The colors of 13a are exact only for what the first 256 KiB of a file show. Further on, two overlapping parts can have different colors if a longer comment or string is open there, which AC-035 does not allow.
+
+What 13e has to do within the limits: one job works on a part of the files and then spawns the next one. How large that part is comes from the measured fuel of the slowest pattern of the fixture, with half of the fuel to spare. The plugin keeps each result as numbers (file, line, column, length) and each file with the handle of its folder, never its place in the list. When the workspace changes, it stops the search and says that the results are old. It keeps 1,000,000 results at most, because of its 64 MB of memory, and says so when there are more. The panel shows a page of 200 in the order of R-032a, with buttons for the next and the previous page; the test goes through all pages. A line that several reads share is searched whole, up to 16 MB. A longer one and a file that is not UTF-8 are named as not searched.
 
 #### 13a. Colors for four languages (AC-046, R-046)
 Depends on: 12k
