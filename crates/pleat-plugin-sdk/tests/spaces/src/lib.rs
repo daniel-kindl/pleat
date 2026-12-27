@@ -57,7 +57,7 @@ impl Plugin for Spaces {
                 title: "Ask",
                 ..view
             };
-            host.register_panel_at("example.spaces.ask", &view, Side::Left, Some("f9"))
+            host.register_panel_at("example.spaces.ask", &view, Side::Left, Some("f5"))
         });
         Ok(Self {
             keys,

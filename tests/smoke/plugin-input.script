@@ -1,9 +1,9 @@
 # The input line of a panel (plan increment 13e).
-# The panel of the plugin `spaces` stands on the left, and F9 is the shortcut that it
+# The panel of the plugin `spaces` stands on the left, and F5 is the shortcut that it
 # proposes. The line starts with `start`.
 
 resize 900 500
-key f9
+key f5
 wait-for-button start
 expect-panel Ask | ask | start | Go
 # What the user types goes to the line and not to the document.
@@ -49,7 +49,7 @@ expect-no-button
 type a
 key ctrl-a
 key ctrl-c
-key f9
+key f5
 key ctrl-v
 expect-button 1start2atext
 key ctrl-s
