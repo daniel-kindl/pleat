@@ -13,8 +13,8 @@ yanked = "deny"
 # so another program of the same user could cut Pleat off from the portal, the
 # notifications and the accessibility bus. zbus 6 is at the patched 6.9.0; zbus
 # 5.19.0 has no patched release, and ashpd 0.13, atspi and accesskit_unix need
-# it. Owner OK 2026-12-27. The bans below keep
-# every other affected version out. Remove both when zbus 5 leaves Cargo.lock.
+# it. Owner OK 2026-12-27. The bans below keep every other affected version out.
+# Remove both when zbus 5 leaves Cargo.lock.
 ignore = [
   { id = "RUSTSEC-2026-0724", reason = "zbus 5 has no patched release; zbus 6 is patched" },
 ]
@@ -53,8 +53,8 @@ multiple-versions = "warn"
 wildcards = "deny"
 # The advisory is ignored for zbus 5.19.0 alone, see [advisories].
 deny = [
-  { crate = "zbus@<5.19.0", reason = "RUSTSEC-2026-0724" },
-  { crate = "zbus@>5.19.0, <6.9.0", reason = "RUSTSEC-2026-0724" },
+  { crate = "zbus:<5.19.0", reason = "RUSTSEC-2026-0724" },
+  { crate = "zbus:>5.19.0, <6.9.0", reason = "RUSTSEC-2026-0724" },
 ]
 
 [sources]
