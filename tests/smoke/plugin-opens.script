@@ -26,7 +26,8 @@ expect-start one
 expect-selection 8 11
 expect-unmodified
 # Without a place, the caret stays.
-key ctrl-home
+key up
+key home
 key right
 key ctrl-tab
 click-panel 5
