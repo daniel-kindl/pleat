@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use pleat_kernel::Buffer;
 
 use super::events::{Code, host_with};
-use super::services::{SAY, ignore, provider, providing};
+use super::services::{KNOW, SAY, edit, ignore, provider, providing};
 use super::{RUN, abc};
 use crate::{Limits, PluginError, PluginHost, Problem, Quarantine, Status, StoredValues};
 use crate::{Storages, Stored};
@@ -140,8 +140,9 @@ fn a_storage_has_a_limit() {
 #[test]
 fn two_windows_cannot_fill_a_storage_together() {
     let mut code = Code::default();
-    code.command = code.request(0x0207, r#"{"name":"fill","params":{}}"#);
-    code.job = "(drop (call $edit (local.get $call)))".to_owned()
+    let spawn = r#"{"name":"example.upper.fill","params":{}}"#;
+    code.command = KNOW.to_owned() + &code.request(0x0207, spawn);
+    code.job = edit(1, 'x')
         + &code.request(SET, &long("a", 3_500))
         + "(i32.store16 (i32.const 7100) (i32.const 0x7d7b))
            (drop (call $output_write (local.get $call) (i32.const 7100) (i32.const 2)))";
@@ -265,7 +266,7 @@ fn wrong_requests_stage_nothing() {
 
 #[test]
 fn a_text_with_values_reads_as_it_was_written() {
-    for text in ["{}", r#"{"\n\"é":"\\","a":{"b":[]},"c":1e400}"#] {
+    for text in ["{}", r#"{"\n\"é":"\\","a":{"b":[]},"c":1.50e4}"#] {
         let values = StoredValues::parse(text).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(values.to_string(), text);
         assert_eq!(values.size(), text.len());
