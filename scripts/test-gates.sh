@@ -139,16 +139,24 @@ locked() {
 }
 resvg() { locked resvg 0.49.0 log "$@"; }
 swash() { locked swash 0.2.10 "skrifa $1" yazi; }
+oo7() { locked oo7 0.7.3 "$@" zeroize; }
+other() { locked other 1.0.0 "$@" zeroize; }
+# The approved update moves oo7 alone.
+moved() { oo7 "zbus 6.9.0"; other "zbus 6.6.0"; }
 lock="$tmp/lock"
 git init -q "$lock"
-{ resvg usvg; swash 0.40.0; } > "$lock/Cargo.lock"
+{ resvg usvg; swash 0.40.0; oo7 "zbus 6.6.0"; other "zbus 6.6.0"; } > "$lock/Cargo.lock"
 git -C "$lock" add Cargo.lock
 git -C "$lock" -c user.name=test -c user.email=test@example.org -c commit.gpgsign=false commit -qm base
 check_lock() { cat > "$lock/Cargo.lock"; (cd "$lock" && "$here/check-lock.sh" HEAD); }
-expect 0 "lock: unchanged" check_lock < <(resvg usvg; swash 0.40.0)
-expect 0 "lock: a new dependency" check_lock < <(resvg rgb usvg; swash 0.40.0)
-expect 1 "lock: another version" check_lock < <(resvg usvg; swash 0.44.0)
-expect 1 "lock: a lost dependency" check_lock < <(resvg; swash 0.40.0)
+expect 0 "lock: unchanged" check_lock < <(resvg usvg; swash 0.40.0; moved)
+expect 0 "lock: a new dependency" check_lock < <(resvg rgb usvg; swash 0.40.0; moved)
+expect 1 "lock: another version" check_lock < <(resvg usvg; swash 0.44.0; moved)
+expect 1 "lock: a lost dependency" check_lock < <(resvg; swash 0.40.0; moved)
+expect 1 "lock: the approved update is not made" check_lock < <(resvg usvg; swash 0.40.0; oo7 "zbus 6.6.0"; other "zbus 6.6.0")
+expect 1 "lock: the update to another version" check_lock < <(resvg usvg; swash 0.40.0; oo7 "zbus 6.10.0"; other "zbus 6.6.0")
+expect 1 "lock: the updated dependency is lost" check_lock < <(resvg usvg; swash 0.40.0; oo7; other "zbus 6.6.0")
+expect 1 "lock: the update in another crate" check_lock < <(resvg usvg; swash 0.40.0; oo7 "zbus 6.9.0"; other "zbus 6.9.0")
 
 if (( failures > 0 )); then
   echo "$failures test(s) failed"
