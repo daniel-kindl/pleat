@@ -432,7 +432,10 @@ impl Drawing {
                 }
                 return;
             }
-            Kind::Quote => Node::left_border(3, vec![column(blocks, true)]),
+            Kind::Quote => {
+                self.nodes += 1;
+                Node::left_border(3, vec![column(blocks, true)])
+            }
             Kind::List(_) => column(blocks, false),
             Kind::Item(mark) => {
                 self.nodes += 2;
