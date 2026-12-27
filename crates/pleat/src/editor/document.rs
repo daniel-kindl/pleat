@@ -33,6 +33,11 @@ impl Document {
         }
     }
 
+    /// Whether it is a file, and no new document.
+    pub fn is_file(&self) -> bool {
+        self.known != Known::Absent
+    }
+
     /// An untitled document with a text of Pleat.
     pub(super) fn with_text(text: &str) -> Self {
         Self {
