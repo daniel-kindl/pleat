@@ -178,7 +178,17 @@ impl<'a> Cursor<'a> {
 
     /// The first byte after the ones in `set`; 0 after the end.
     pub fn after(&self, set: &Set) -> u8 {
-        self.peek(self.count(set))
+        let next = self.peek(0);
+        if set.has(next) {
+            self.peek(self.count(set))
+        } else {
+            next
+        }
+    }
+
+    /// The text from `start` to this place.
+    pub fn since(&self, start: usize) -> &'a str {
+        &self.text[start..self.at]
     }
 
     /// Whether `byte` is before this place.

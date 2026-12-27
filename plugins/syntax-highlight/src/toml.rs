@@ -89,15 +89,17 @@ fn mark(state: &mut State, cursor: &mut Cursor, byte: u8) {
 #[inline(never)]
 fn string(state: &mut State, cursor: &mut Cursor, quote: u8) {
     let start = cursor.at();
-    state.quote = quote;
     if cursor.peek(1) == quote && cursor.peek(2) == quote {
         cursor.pass(3);
+        state.quote = quote;
         state.open = Open::LongText;
         long_text(state, cursor);
     } else {
         cursor.pass(1);
-        state.open = Open::Text;
-        text(state, cursor);
+        if !cursor.skip_string(quote, quote == b'"', true) {
+            state.quote = quote;
+            state.open = Open::Text;
+        }
     }
     let is_key = state.open == Open::Nothing && ends_key(cursor);
     cursor.note(start, if is_key { Style::Type } else { Style::Literal });
@@ -184,12 +186,17 @@ fn word(cursor: &mut Cursor) {
         number(cursor);
         return;
     }
-    let word = cursor.take(&BARE);
+    cursor.pass_all(&BARE);
     if ends_key(cursor) {
         cursor.note(start, Style::Type);
-    } else if word.len() <= 5 && matches!(word, "true" | "false" | "inf" | "nan") {
+    } else if matches!(cursor.at() - start, 3..=5) && is_value(cursor.since(start)) {
         cursor.note(start, Style::Keyword);
     }
+}
+
+#[inline(never)]
+fn is_value(word: &str) -> bool {
+    matches!(word, "true" | "false" | "inf" | "nan")
 }
 
 /// A number or a date, or the key `1.2`: only what follows tells them apart.
@@ -197,20 +204,23 @@ fn word(cursor: &mut Cursor) {
 fn number(cursor: &mut Cursor) {
     const ALL: Set = NUMBER.and(b".");
     let start = cursor.at();
-    let parts = cursor.take(&ALL);
+    cursor.pass_all(&ALL);
     if cursor.after(&BLANK) == b'=' {
-        note_keys(cursor, start, parts);
+        note_keys(cursor, start);
     } else {
         cursor.note(start, Style::Literal);
     }
 }
 
-/// The parts of a key such as `1.2`, which begins at `start`.
+/// The parts of a key such as `1.2`, from `start` to this place.
 #[inline(never)]
-fn note_keys(cursor: &mut Cursor, start: usize, parts: &str) {
-    let mut at = start;
-    for part in parts.split('.') {
-        cursor.note_range(at..at + part.len(), Style::Type);
-        at += part.len() + 1;
+fn note_keys(cursor: &mut Cursor, start: usize) {
+    let mut key = start;
+    for (at, byte) in (start..).zip(cursor.since(start).bytes()) {
+        if byte == b'.' {
+            cursor.note_range(key..at, Style::Type);
+            key = at + 1;
+        }
     }
+    cursor.note(key, Style::Type);
 }
