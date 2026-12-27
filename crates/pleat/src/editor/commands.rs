@@ -4,13 +4,13 @@
 use gpui::{Action, App, KeyBinding};
 
 use super::{
-    Backspace, Close, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss, Down, End,
-    Home, KeepPluginsOff, Left, Newline, NextPane, NextTab, Open, Overwrite, PageDown, PageUp,
-    Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right,
-    Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft,
-    SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
-    ShowDocumentList, ShowPalette, ShowPanel, ShowPluginMetrics, ShowPreview, ShowSplitView,
-    SplitPane, ToggleProfile, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
+    Backspace, Close, CloseBanner, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss,
+    Down, End, Home, KeepPluginsOff, Left, Newline, NextPane, NextTab, Open, Overwrite, PageDown,
+    PageUp, Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk,
+    ReopenWithNextEncoding, Right, Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd,
+    SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft,
+    SelectWordRight, ShowDocumentList, ShowPalette, ShowPanel, ShowPluginMetrics, ShowPreview,
+    ShowSplitView, SplitPane, ToggleProfile, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
 };
 
 /// A command that the palette lists.
@@ -162,6 +162,12 @@ pub const COMMANDS: &[Command] = &[
         title: "Turn plugins on",
         keys: &["shift+f7"],
         action: || Box::new(TurnPluginsOn),
+    },
+    Command {
+        id: "pleat.close-banner",
+        title: "Close the first banner of a plugin",
+        keys: &[],
+        action: || Box::new(CloseBanner),
     },
     Command {
         id: CLOSE,

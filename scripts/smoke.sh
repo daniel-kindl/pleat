@@ -1355,6 +1355,74 @@ if grep -r 's3cr3t' "$work/crash-logs"; then
   exit 1
 fi
 
+# Every common workflow with the keyboard alone (plan increment 14e, R-039a, a
+# part of AC-039a). The search comes with the bundled plugins (13). The case
+# `clipboard` has the clipboard, which on Weston needs keys from outside.
+printf 'one two\nthree\n' >"$work/keyboard.txt"
+printf 'Xone two\nthree\n' >"$work/keyboard-expected.txt"
+printf 'other\n' >"$work/keyboard-other.txt"
+printf 'plugins = ["example.upper"]\n' >"$work/keyboard-disabled.toml"
+cat >"$work/keyboard.steps" <<EOF
+expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
+key ctrl-shift-p
+type close the first
+expect-palette Close the first banner of a plugin
+key enter
+expect-no-window-banner
+key ctrl-shift-p
+type close the first
+key enter
+expect-status There is no banner of a plugin to close
+key ctrl-o
+cancel-file
+key ctrl-o
+choose-file $(native_path "$work/keyboard-other.txt")
+wait-for-start other
+expect-tabs keyboard.txt | [keyboard-other.txt]
+key ctrl-tab
+expect-tabs [keyboard.txt] | keyboard-other.txt
+key shift-end
+expect-selection 0 7
+type 4
+expect-start 4
+key ctrl-z
+expect-start one two
+key home
+type X
+expect-start Xone two
+key ctrl-s
+expect-status Saved
+expect-unmodified
+key ctrl-\\
+expect-tabs (keyboard-other.txt) || [keyboard.txt]
+key alt-left
+expect-tabs [keyboard-other.txt] || (keyboard.txt)
+type 1
+key ctrl-shift-s
+choose-file $(native_path "$work/keyboard-copy.txt")
+wait-for-status Saved
+expect-path keyboard-copy.txt
+type 2
+key ctrl-w
+expect-dialog Save the edits of keyboard-copy.txt? | [Save] | Don't save | Cancel
+key tab
+key enter
+expect-tabs [keyboard.txt]
+key ctrl-b
+expect-list >[keyboard.txt]
+key ctrl-w
+expect-closed
+EOF
+if grep -vE '^((key|type|choose-file|expect-[a-z-]*|wait-for-[a-z-]*) .*|cancel-file|expect-[a-z-]*)$' "$work/keyboard.steps"; then
+  echo "smoke: FAIL (keyboard): a step needs more than the keyboard" >&2
+  exit 1
+fi
+quarantine=$work/keyboard-disabled.toml run_case keyboard "$work/keyboard.txt" "$work/keyboard-expected.txt" "$work/keyboard.steps"
+if [[ $(<"$work/keyboard-copy.txt") != 1other || $(<"$work/keyboard-other.txt") != other ]]; then
+  echo "smoke: FAIL (keyboard): Save As or Don't save did something else" >&2
+  exit 1
+fi
+
 # The metrics of the plugins and a profile (plan increment 14c, R-040): they have
 # what the plugins used, and not the text of the document.
 printf 's3cr3t-text\nb\n' >"$work/metrics.txt"

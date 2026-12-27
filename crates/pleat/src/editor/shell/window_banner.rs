@@ -111,6 +111,15 @@ impl Shell {
             .collect()
     }
 
+    /// Does what the first button Close does.
+    pub(super) fn close_banner(&self, cx: &mut Context<Self>) {
+        let mut choices = self.banners(cx).into_iter().flat_map(|b| b.choices);
+        match choices.find(|choice| matches!(choice.act, Act::Close(_) | Act::Read)) {
+            Some(choice) => choice.act.run(cx),
+            None => self.report("There is no banner of a plugin to close".to_owned(), cx),
+        }
+    }
+
     fn keys_of(&self, choice: &Choice, cx: &App) -> String {
         let shortcuts = &self.tools.read(cx).shortcuts;
         let shortcut = choice.command.and_then(|command| shortcuts.of(command));

@@ -104,6 +104,7 @@ These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands
 | Show or hide the split view | `pleat.show-split-view` | `alt+v` |
 | Keep plugins off | `pleat.keep-plugins-off` | `f7` |
 | Turn plugins on | `pleat.turn-plugins-on` | `shift+f7` |
+| Close the first banner of a plugin | `pleat.close-banner` |  |
 | Close tab | `pleat.close` | `ctrl+w` |
 | Next tab | `pleat.next-tab` | `ctrl+tab` |
 | Previous tab | `pleat.previous-tab` | `ctrl+shift+tab` |

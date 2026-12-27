@@ -125,6 +125,7 @@ actions!(
         PreviousPane,
         ShowPluginMetrics,
         ToggleProfile,
+        CloseBanner,
     ]
 );
 

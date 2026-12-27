@@ -751,6 +751,18 @@ Not in 14c: the memory and the fuel of a native plugin, which the host cannot kn
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
 Needs OK: none.
 
+#### 14e. Keyboard-only workflows (R-039a, a part of AC-039a)
+Depends on: 12h
+Evidence first: a smoke case that runs each common workflow with keys alone: open, select, edit, undo, save, save as, close, switch tab and pane, palette, dialog, document list and a banner of a plugin. The suite refuses the case if a step is anything else than a key, typed text, a check or the answer of a dialog of the system.
+Work:
+
+1. The answer of a script also takes the place of the Open dialog, as it does for Save As.
+2. Command `pleat.close-banner`, without a shortcut: until now only the mouse could close the banner of a disabled plugin. The palette had Enable already.
+
+Not in 14e: the search, which comes with 13; the keys of the dialogs of the system.
+Verification: the smoke case on X11, Wayland and Windows.
+Needs OK: none.
+
 ## Phase E: release readiness
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
