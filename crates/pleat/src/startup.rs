@@ -38,7 +38,10 @@ impl Startup {
     /// Counts this start. Pleat starts without the count if that fails, as in
     /// a read-only installation.
     pub fn begin() -> Self {
-        let file = crate::data::path(FILE_ENV, "startup");
+        Self::begin_at(crate::data::path(FILE_ENV, "startup"))
+    }
+
+    fn begin_at(file: io::Result<PathBuf>) -> Self {
         let folder = file.as_ref().ok().and_then(|file| file.parent());
         let folder = folder.map(Path::to_owned);
         file.and_then(Self::begin_in).unwrap_or_else(|error| {
@@ -47,7 +50,8 @@ impl Startup {
             Self {
                 file: None,
                 failed_before: 0,
-                is_read_only: folder.is_some_and(|folder| refuses_files(&folder)),
+                is_read_only: folder
+                    .is_some_and(|data| data.ancestors().take(2).all(refuses_files)),
             }
         })
     }
@@ -72,8 +76,8 @@ impl Startup {
         self.failed_before >= FAILURES
     }
 
-    /// Whether the folder of Pleat refuses files, and not only the one of this
-    /// count.
+    /// Whether the folder of Pleat and its `data/` refuse files, and not only the
+    /// one of this count.
     pub const fn read_only(&self) -> ReadOnly {
         ReadOnly(self.is_read_only)
     }
@@ -137,7 +141,7 @@ fn report(file: &Path, result: io::Result<()>) {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Startup, refuses_files};
+    use super::Startup;
 
     /// A file in a new folder that does not exist yet.
     fn file(name: &str) -> PathBuf {
@@ -200,7 +204,9 @@ mod tests {
         std::fs::create_dir_all(&file).unwrap_or_else(|error| panic!("{error}"));
         assert!(Startup::begin_in(file.clone()).is_err());
         let folder = file.parent().unwrap_or(&file);
-        assert!(!refuses_files(folder));
+        let start = Startup::begin_at(Ok(file.clone()));
+        assert!(start.file.is_none() && !start.read_only().0);
+        start.failed();
         // The try left nothing.
         assert_eq!(std::fs::read_dir(folder).map(Iterator::count).ok(), Some(1));
         std::fs::remove_dir(&file).ok();
