@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Task, Window, px};
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::Buffer;
+use pleat_plugins::TextPlace;
 
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
 use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, file_picker};
 use crate::config::Config;
 use crate::log::{self, Field};
 use crate::save_target::SaveError;
+use crate::session::Place;
 use crate::strings;
 
 /// Whether the text is in its file after a save.
