@@ -1,0 +1,16 @@
+{
+  "id": "pleat.syntax-highlight",
+  "name": "Syntax highlighting",
+  "version": "0.0.0",
+  "api": "0.2",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["document.read"],
+  "activation": [
+    "on_extension:rs",
+    "on_extension:md",
+    "on_extension:markdown",
+    "on_extension:toml",
+    "on_extension:json"
+  ]
+}
