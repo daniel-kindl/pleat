@@ -81,6 +81,8 @@ pub(super) struct Offer {
 #[derive(Default)]
 pub(super) struct Colors {
     known: Option<Known>,
+    /// The host that the marks and the question are of.
+    host: Option<u64>,
     /// The text that `spans` fits, once there is one.
     text: Option<TextKey>,
     len: usize,
@@ -123,6 +125,16 @@ impl Colors {
             highlighter: highlighter.clone(),
             document,
         })
+    }
+
+    /// Follows the host that runs now: the plugins of another one did not leave the
+    /// marks, and an answer of the old one never comes.
+    fn follow_host(&mut self, host: u64) {
+        if self.host.replace(host) != Some(host) {
+            self.marks = Marks::default();
+            self.asked = None;
+            self.waits = false;
+        }
     }
 
     /// Follows the text to `text` with `len` bytes, whose caret is at `caret`.
@@ -289,6 +301,7 @@ impl Colors {
         self.cancel();
         *self = Self {
             known: self.known.take(),
+            host: self.host,
             given_up: std::mem::take(&mut self.given_up),
             cancelled: std::mem::take(&mut self.cancelled),
             ..Self::default()
@@ -333,7 +346,9 @@ impl Editor {
         let Some(offer) = self.tools.read(cx).offer() else {
             return;
         };
-        if self.must_learn(offer, cx) || self.wanted_colors().is_some() {
+        // A pane beside the shown one follows another host too.
+        let has_other = self.colors.host != Some(offer.host);
+        if has_other || self.must_learn(offer, cx) || self.wanted_colors().is_some() {
             cx.defer_in(window, Self::ask_for_colors);
         }
     }
@@ -394,6 +409,9 @@ impl Editor {
 
     fn ask_for_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.learn_if_needed(window, cx);
+        if let Some(offer) = self.tools.read(cx).offer() {
+            self.colors.follow_host(offer.host);
+        }
         self.move_colors();
         let Some(whole) = self.wanted_colors() else {
             return;
@@ -776,8 +794,9 @@ mod tests {
         };
         let mut buffer = Buffer::from_text(&"a 1\n\"b 2\n3\" c\n".repeat(60));
         let mut colors = Colors::default();
-        let mut resumed = 0;
-        for _ in 0..2_000 {
+        let (mut resumed, mut compared) = (0, 0);
+        while compared < 2_000 {
+            let before = buffer.revision();
             let len = buffer.len();
             let place = |random: &mut dyn FnMut(usize) -> usize| {
                 let start = random(len + 1);
@@ -831,8 +850,34 @@ mod tests {
                 }
                 assert_eq!(merged(&colors, visible.clone()), merged(&whole, visible));
             }
+            // An undo may have had nothing to do.
+            compared += usize::from(buffer.revision() != before);
         }
         assert!(resumed > 2_000, "{resumed}");
+    }
+
+    /// The marks are in the state of the plugin that left them, and only the shown
+    /// pane learns its language again.
+    #[test]
+    fn another_host_begins_without_marks() {
+        let mut colors = Colors::default();
+        colors.follow_host(5);
+        colors.follow((1, 0), 99, 0);
+        let mark = Mark {
+            offset: 32,
+            seen: 32,
+            state: "open".to_owned(),
+        };
+        colors.marks.add(&[mark], 40, 32);
+        colors.asked = Some(asked(&colors, 0..99));
+        colors.waits = true;
+        colors.follow_host(5);
+        assert!(colors.marks.before(40).is_some());
+        assert_eq!(colors.wanted(0..9, 0..99), None);
+        colors.follow_host(6);
+        assert!(colors.marks.before(99).is_none());
+        // Its answer never comes.
+        assert_eq!(colors.wanted(0..9, 0..99), Some(0..99));
     }
 
     #[test]

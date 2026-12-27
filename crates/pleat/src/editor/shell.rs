@@ -536,6 +536,8 @@ impl Shell {
         };
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
+        // The pane shows another tab now.
+        self.load_shown(window, cx);
         self.show(to, window, cx);
     }
 
@@ -572,6 +574,8 @@ impl Shell {
             // The next line takes its place, in view.
             self.select(index, cx);
         }
+        // A pane without the focus may show another one.
+        self.load_shown(window, cx);
         cx.notify();
     }
 
