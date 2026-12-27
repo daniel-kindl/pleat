@@ -7,6 +7,9 @@ wait-for-color #a3c08a "b"
 expect-status rust
 type /* 
 wait-for-color #9ba1ab "b"
+# Each character is a step of its own.
+key ctrl-z
+key ctrl-z
 key ctrl-z
 wait-for-color #a3c08a "b"
 open two.toml
@@ -22,7 +25,7 @@ open four.md
 wait-for-color #e0a458 # Title
 wait-for-color #a3c08a `code`
 key ctrl-tab
-expect-status one.rs
+expect-path one.rs
 type x 
 key ctrl-s
 expect-status Saved

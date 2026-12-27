@@ -4,6 +4,8 @@
 wait-for-color #d9dce1 pub fn a() -> u8 {
 type /* 
 key ctrl-z
+key ctrl-z
+key ctrl-z
 type x 
 key ctrl-s
 expect-status Saved
