@@ -1,7 +1,6 @@
 //! A plugin for the smoke suite (plan increment 11c3): its panel shows the
 //! images that the lines of the document name, from the folder of the plugin
-//! or of the document. F4 opens the panel of the sample plugin `lines`, so
-//! this one answers the same command. Its text transform (plan increment 12d1)
+//! or of the document. Its text transform (plan increment 12d1)
 //! reverses the selected text. Its command (12d2) does nothing, and wants the
 //! shortcut of the sample plugin `uppercase`. Its theme (12e2) has the color of
 //! the token that it adds, for the last line of the panel. Its other command
@@ -9,8 +8,9 @@
 //! selection, the job goes on until it is cancelled. Its highlighter (12k)
 //! knows the files `*.pic`: a word that begins an image, and strings, which may
 //! have several lines. Its renderer (12l) shows these files as the panel does,
-//! under a line with the mode and the language; it fails for a text that begins
-//! with `fail`, and stops for one that begins with `trap`.
+//! under a line with the mode and the language. Its custom surface (12m) shows
+//! why it was drawn and how often. The panel and the renderer fail for a text
+//! that begins with `fail`, and stop for one that begins with `trap`.
 
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, FileType, HighlightRequest, HighlightSpan, Host,
@@ -31,6 +31,8 @@ const BEFORE: u64 = 8192;
 struct Pictures {
     /// The document of the last command, with its revision.
     document: (u64, u64),
+    /// How often the custom surface was drawn.
+    drawings: u32,
 }
 
 impl Plugin for Pictures {
@@ -41,6 +43,12 @@ impl Plugin for Pictures {
             document_bound: true,
         };
         host.register_panel("example.pictures.panel", &view)?;
+        let view = View {
+            title: "Drawings",
+            document_bound: false,
+            ..view
+        };
+        host.register_surface("example.pictures.drawings", &view)?;
         let dusk = Theme {
             title: "Dusk",
             appearance: Appearance::Dark,
@@ -71,7 +79,10 @@ impl Plugin for Pictures {
             styles: &["text", "example.pictures.end"],
         };
         host.register_renderer("example.pictures.view", &renderer)?;
-        Ok(Self { document: (0, 0) })
+        Ok(Self {
+            document: (0, 0),
+            drawings: 0,
+        })
     }
 
     fn command(&mut self, host: &Host, command: &Command) -> Result<(), Error> {
@@ -154,9 +165,17 @@ impl Plugin for Pictures {
 
     fn render(&mut self, host: &Host, render: &Render) -> Result<Node, Error> {
         let Some((document, revision)) = render.document else {
-            return Ok(Node::text("no document"));
+            self.drawings += 1;
+            let reason = format!("{:?}", render.reason).to_lowercase();
+            let count = Node::text(self.drawings.to_string());
+            return Ok(Node::column(vec![Node::text(reason).style(1), count]));
         };
         let lines = text(host, document, revision)?;
+        if lines.starts_with("fail") {
+            let message = "the text begins with fail".to_owned();
+            return Err(Error::new(Status::InvalidArgument, message));
+        }
+        assert!(!lines.starts_with("trap"), "the text begins with trap");
         let node = |line: &str| match line.split_once(' ') {
             Some(("plugin", path)) => Node::image(ImageFolder::Plugin, path),
             Some(("document", path)) => Node::image(ImageFolder::Document, path),
@@ -171,11 +190,6 @@ impl Plugin for Pictures {
         let Some(view) = &render.view else {
             return Ok(Node::column(nodes.collect()));
         };
-        if lines.starts_with("fail") {
-            let message = "the text begins with fail".to_owned();
-            return Err(Error::new(Status::InvalidArgument, message));
-        }
-        assert!(!lines.starts_with("trap"), "the text begins with trap");
         let mode = match view.mode {
             Mode::Preview => "preview",
             Mode::Split => "split",

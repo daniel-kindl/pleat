@@ -4,7 +4,7 @@ key shift-end
 run example.upper.run
 expect-start ABC
 key f4
-expect-panel Lines
+wait-for-panel Lines | Line breaks
 expect-status-not Warning
 key ctrl-s
 close

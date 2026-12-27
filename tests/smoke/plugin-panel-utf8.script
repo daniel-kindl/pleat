@@ -6,7 +6,7 @@ type é
 key ctrl-s
 expect-banner Save as UTF-8 F8
 key f4
-expect-panel Lines
+wait-for-panel Lines | Line breaks
 expect-banner Save as UTF-8 F8
 key f8
 expect-status UTF-8

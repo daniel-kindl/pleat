@@ -64,5 +64,6 @@ Text has at least 4.5:1 on its background, in both themes. A focused control has
 - 2026-12-26, proposed: a banner of a document stands between its tabs and its text, with an edge in the warning color, and each choice names its shortcut. "Discard and reload" asks in a dialog with Cancel selected.
 - 2026-12-26, proposed: the banner of a disabled plugin has Enable and Close. Close hides it until the next start, and the plugin stays off.
 - 2026-12-27, proposed: the preview of a renderer stands in the place of the text (`Ctrl+Shift+V`), the split view beside it with equal widths (`Alt+V`). Both have a line with the name of the renderer on top, as a panel has, and the size of the text. A failure is the first line in the view.
+- 2026-12-27, proposed: the panels and custom surfaces of plugins stand in one column on the right, with equal heights and a line between them. `F4` hides all of them and shows them again, and the palette opens and closes each one.
 - 2026-12-26, rejected: B alone, a document list without tabs, in teal.
 - 2026-12-26, rejected: C, one line for each pane and no tabs, in coral.

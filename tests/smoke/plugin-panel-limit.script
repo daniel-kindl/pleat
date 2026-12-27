@@ -1,11 +1,14 @@
-# A panel that its plugin cannot fill does not open (plan increment 11c2):
-# counting in this text takes too much fuel.
+# A panel that its plugin cannot fill says why (plan increments 11c2 and 12m):
+# counting in this text takes too much fuel. An edit does not start the plugin
+# again, which would disable it.
 
 key f4
-expect-status The panel did not open
-expect-status fuel
-expect-no-panel
-type X
+wait-for-status fuel
+expect-panels Lines
+type XYZ
+wait 1000
+expect-status-not disabled
+expect-panels Lines
 key ctrl-s
 expect-status Saved
 close

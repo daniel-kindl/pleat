@@ -174,6 +174,7 @@ impl Editor {
         };
         self.in_host_or_say(finish, window, cx);
         self.take_rendered(&rendered, cx);
+        self.take_rendered_panels(&rendered, cx);
         answers
     }
 
@@ -229,7 +230,7 @@ impl Editor {
     }
 
     /// Follows a call of the host, which had `known` diagnostics before it,
-    /// when the text had `revision`: the text and the panel are up to date,
+    /// when the text had `revision`: the text and the panels are up to date,
     /// a newly disabled plugin is kept so, and the jobs that wait begin.
     /// Returns what a message about
     /// a failure adds to what it has `said`.
@@ -256,7 +257,7 @@ impl Editor {
         if self.buffer.revision() != revision {
             self.text_changed(window, cx);
         }
-        self.sync_panel(window, cx);
+        self.sync_panels(window, cx);
         self.sync_view(window, cx);
         self.sync_proposals(cx);
         self.offer_themes(cx);

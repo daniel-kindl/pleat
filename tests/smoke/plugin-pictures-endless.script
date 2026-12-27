@@ -2,11 +2,12 @@
 # one is there, and typing goes on meanwhile (plan increment 11c3).
 
 key f4
-expect-panel Loading endless.svg | Loading drawn.svg
+wait-for-panel Loading endless.svg | Loading drawn.svg
+key down
+key down
 type X
-expect-start Xdocument
+expect-status Line 3, column 2
 key ctrl-s
-expect-panel Loading endless.svg
-wait-for-panel endless.svg: takes too long to draw | drawn.svg 200x50
-expect-panel Pictures | (out of date)
+expect-status Saved
+wait-for-panel endless.svg: takes too long to draw | drawn.svg 200x50 | X
 close

@@ -4,7 +4,7 @@
 open panes-reload-other.txt
 key ctrl-\
 key f4
-expect-panel Lines | Line breaks | 3
+wait-for-panel Lines | Line breaks | 3
 signal shown
 wait 1000
 expect-window panes-reload-other.txt - pleat

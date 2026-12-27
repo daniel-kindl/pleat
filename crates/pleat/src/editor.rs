@@ -17,11 +17,13 @@ mod files;
 mod input;
 mod palette;
 mod panel;
+mod panels;
 mod plugin_folder;
 mod plugin_host;
 mod probe;
 mod quarantine;
 mod recovery;
+mod rendering;
 mod safe_mode;
 mod shell;
 mod shortcuts;
@@ -167,7 +169,7 @@ pub struct Editor {
     /// driver.
     mouse_downs: u64,
     mouse_ups: u64,
-    /// The plugins, the panel and the shortcuts of the window.
+    /// The plugins, the panels and the shortcuts of the window.
     tools: Entity<WindowTools>,
     /// The list of all commands, while it is open.
     palette: Option<Entity<Palette>>,
@@ -700,7 +702,7 @@ impl Editor {
             .on_action(cx.listener(Self::overwrite))
             .on_action(cx.listener(Self::compare_with_disk))
             .on_action(cx.listener(Self::show_palette))
-            .on_action(cx.listener(Self::show_panel))
+            .on_action(cx.listener(Self::show_panels))
             .on_action(cx.listener(Self::show_preview))
             .on_action(cx.listener(Self::show_split_view))
             .on_action(|_: &KeepPluginsOff, _, cx| safe_mode::choose(Plugins::Off, cx))

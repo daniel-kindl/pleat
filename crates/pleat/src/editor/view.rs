@@ -11,9 +11,12 @@ use gpui::{
     StyleRefinement, Window, canvas, div, point, prelude::*, px, size,
 };
 use pleat_config::Token;
-use pleat_plugins::{PluginError, PluginHost, RenderReason, Rendered, ViewId, ViewMode};
+use pleat_plugins::{
+    PluginError, PluginHost, RenderReason, RenderTarget, Rendered, ViewId, ViewMode,
+};
 
 use super::panel::{PaintedText, Panel, whole};
+use super::rendering::{Asked, Rendering, TextKey};
 use super::{Down, Editor, End, Home, PageDown, PageUp, ShowPreview, ShowSplitView, Up};
 use crate::theme::color;
 
@@ -22,17 +25,6 @@ pub(super) const TEXT_MARGIN: f32 = 8.;
 
 /// How far an arrow key scrolls a preview, in logical pixels.
 const STEP: f32 = 42.;
-
-/// The document and the revision of a text, as [`Editor::content_key`].
-type TextKey = (u64, u64);
-
-/// What a renderer was asked for last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Asked {
-    text: TextKey,
-    size: (u32, u32),
-    mode: ViewMode,
-}
 
 /// The view as the host has it.
 struct Open {
@@ -50,17 +42,9 @@ pub(super) struct DocumentView {
     panel: Entity<Panel>,
     /// None until the host has one: it closes them with the document.
     open: Option<Open>,
-    asked: Option<Asked>,
-    /// It was cancelled, or its plugin stopped later, so it is asked again.
-    is_lost: bool,
-    /// The renderer has not answered yet.
-    is_running: bool,
-    /// The plugin of the renderer runs something else.
-    waits: bool,
+    rendering: Rendering,
     /// The text of the tree that the panel shows.
     shown: Option<TextKey>,
-    /// Why the last render failed.
-    problem: Option<SharedString>,
     /// The renderer failed so that its plugin stopped: it is not tried again
     /// for this document, in this host.
     given_up: Option<(u64, u64)>,
@@ -75,26 +59,14 @@ const fn name(mode: ViewMode) -> &'static str {
     }
 }
 
-/// Why the renderer is asked again, if it is. The host gives an instance that
-/// does not know the view the reason `open`, whatever this says.
-fn reason(asked: Option<Asked>, is_lost: bool, now: Asked) -> Option<RenderReason> {
-    match asked {
-        None => Some(RenderReason::Open),
-        Some(asked) if is_lost && asked == now => Some(RenderReason::Update),
-        Some(asked) if asked.text != now.text => Some(RenderReason::Document),
-        Some(asked) if asked != now => Some(RenderReason::Resize),
-        Some(_) => None,
-    }
-}
-
 impl DocumentView {
     /// What to ask for now. None before the first frame.
     fn wanted(&self, text: TextKey) -> Option<Asked> {
         let size = self.bounds?.size;
         Some(Asked {
-            text,
+            text: Some(text),
             size: (whole(size.width), whole(size.height)),
-            mode: self.mode,
+            mode: Some(self.mode),
         })
     }
 }
@@ -137,7 +109,7 @@ impl Editor {
         // The user asks, so a renderer that failed gets another try.
         if let Some(view) = &mut self.view {
             view.given_up = None;
-            view.problem = None;
+            view.rendering.problem = None;
         }
         if let Err(error) = self.open_view(mode, window, cx) {
             self.report(format!("{failure}: {error}"), cx);
@@ -205,22 +177,23 @@ impl Editor {
                 (panel, None, old.as_ref().and_then(|old| old.bounds))
             }
         };
-        let same = old.as_ref().filter(|_| is_same);
         let is_new_mode = old.as_ref().is_some_and(|old| old.mode != mode);
-        let asked = same.and_then(|old| old.asked);
-        let (is_lost, is_running) =
-            same.map_or((false, false), |old| (old.is_lost, old.is_running));
+        let given_up = old.as_ref().and_then(|old| old.given_up);
+        let mut rendering = old.map(|old| old.rendering).unwrap_or_default();
+        rendering.go_on();
+        if !is_same {
+            rendering = Rendering {
+                problem: rendering.problem,
+                ..Rendering::default()
+            };
+        }
         self.view = Some(DocumentView {
             mode,
             panel,
             open: Some(open),
-            asked,
-            is_lost,
-            is_running,
-            waits: false,
+            rendering,
             shown,
-            given_up: old.as_ref().and_then(|old| old.given_up),
-            problem: old.and_then(|old| old.problem),
+            given_up,
             // The other mode has another place.
             bounds: bounds.filter(|_| !is_new_mode),
         });
@@ -292,11 +265,12 @@ impl Editor {
         let view = self.view.as_ref()?;
         let open = view.open.as_ref()?;
         let text = self.content_key();
-        if !self.is_shown(cx) || view.waits || view.given_up == Some((open.host, text.0)) {
+        if !self.is_shown(cx) || view.given_up == Some((open.host, text.0)) {
             return None;
         }
         let wanted = view.wanted(text)?;
-        reason(view.asked, view.is_lost, wanted).map(|reason| (wanted, reason))
+        let reason = view.rendering.reason(wanted)?;
+        Some((wanted, reason))
     }
 
     fn ask_for_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -327,26 +301,16 @@ impl Editor {
             return;
         };
         let (id, host) = (open.id, open.host);
-        let is_running = view.is_running;
+        let is_running = view.rendering.is_running();
         let buffer = &self.buffer;
         let started = self.tools.update(cx, |tools, cx| {
             tools.start_view(id, reason, wanted.size, is_running, buffer, cx)
         });
-        match started {
-            Ok(()) => {
-                view.asked = Some(wanted);
-                view.is_lost = false;
-                view.is_running = true;
-            }
-            // What runs ends with a `JobEnded`.
-            Err(PluginError::Busy) => view.waits = true,
+        match view.rendering.begin(wanted, started) {
+            None => {}
             // The plugin is off now.
-            Err(error @ PluginError::NoRenderer { .. }) => self.lose_view(&error.to_string(), cx),
-            Err(error) => {
-                view.asked = Some(wanted);
-                view.is_lost = false;
-                self.fail_view(&error, host, cx);
-            }
+            Some(error @ PluginError::NoRenderer { .. }) => self.lose_view(&error.to_string(), cx),
+            Some(error) => self.fail_view(&error, host, cx),
         }
     }
 
@@ -361,7 +325,7 @@ impl Editor {
     fn fail_view(&mut self, error: &PluginError, host: u64, cx: &mut Context<Self>) {
         let document = self.content_key().0;
         if let Some(view) = &mut self.view {
-            view.problem = Some(format!("The renderer failed: {error}").into());
+            view.rendering.problem = Some(format!("The renderer failed: {error}").into());
             if error.stopped_plugin() {
                 // Each try would start the plugin anew, until it is disabled.
                 view.given_up = Some((host, document));
@@ -375,20 +339,18 @@ impl Editor {
         let Some(view) = &mut self.view else {
             return;
         };
-        view.waits = false;
+        view.rendering.go_on();
         let Some(open) = &view.open else {
             return;
         };
         let (id, host) = (open.id, open.host);
-        for end in rendered.iter().filter(|end| end.view == id) {
+        let is_own = |end: &&Rendered| end.target == RenderTarget::View(id);
+        for end in rendered.iter().filter(is_own) {
             let Some(view) = &mut self.view else {
                 return;
             };
-            view.is_running = false;
-            match &end.result {
-                None => view.is_lost = true,
-                Some(Ok(())) => view.problem = None,
-                Some(Err(error)) => self.fail_view(error, host, cx),
+            if let Some(error) = view.rendering.end(end.result.as_ref()) {
+                self.fail_view(error, host, cx);
             }
         }
         self.mark_view(cx);
@@ -411,9 +373,9 @@ impl Editor {
             return;
         };
         let Some(tree) = known.tree.clone() else {
-            if std::mem::take(&mut open.has_tree) && !view.is_running {
+            if std::mem::take(&mut open.has_tree) && !view.rendering.is_running() {
                 // The plugin stopped. A new instance does not know the view.
-                view.is_lost = true;
+                view.rendering.lose();
                 cx.notify();
             }
             return;
@@ -425,7 +387,7 @@ impl Editor {
         let space = (f32::from(bounds.size.width), window.scale_factor());
         let folders = self.folders(&renderer, cx);
         panel.update(cx, |panel, cx| {
-            panel.show_view(&tree, &styles, &folders, space, cx);
+            panel.follow(Some(&tree), &styles, &folders, space, cx);
         });
         self.mark_view(cx);
     }
@@ -436,7 +398,7 @@ impl Editor {
             return;
         };
         let outdated = view.shown.is_some_and(|shown| shown != self.content_key());
-        let problem = view.problem.clone();
+        let problem = view.rendering.problem.clone();
         view.panel
             .update(cx, |panel, cx| panel.mark(outdated, problem, cx));
     }
@@ -517,51 +479,5 @@ impl Editor {
     pub fn painted_view(&self, cx: &App) -> Option<(Bounds<Pixels>, Vec<PaintedText>)> {
         let view = self.view.as_ref()?;
         Some((view.bounds?, view.panel.read(cx).painted()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use pleat_plugins::{RenderReason, ViewMode};
-
-    use super::{Asked, reason};
-
-    #[test]
-    fn a_renderer_is_asked_for_each_text_size_and_mode_once() {
-        let asked = Asked {
-            text: (1, 0),
-            size: (300, 200),
-            mode: ViewMode::Split,
-        };
-        assert_eq!(reason(None, false, asked), Some(RenderReason::Open));
-        assert_eq!(reason(Some(asked), false, asked), None);
-        let lost = reason(Some(asked), true, asked);
-        assert_eq!(lost, Some(RenderReason::Update));
-        let edited = Asked {
-            text: (1, 1),
-            size: (400, 200),
-            ..asked
-        };
-        assert_eq!(
-            reason(Some(asked), true, edited),
-            Some(RenderReason::Document)
-        );
-        let wider = Asked {
-            size: (400, 200),
-            ..asked
-        };
-        assert_eq!(
-            reason(Some(asked), false, wider),
-            Some(RenderReason::Resize)
-        );
-        // The same renderer in the other mode hears of it.
-        let preview = Asked {
-            mode: ViewMode::Preview,
-            ..asked
-        };
-        assert_eq!(
-            reason(Some(asked), false, preview),
-            Some(RenderReason::Resize)
-        );
     }
 }

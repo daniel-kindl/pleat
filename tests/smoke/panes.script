@@ -9,18 +9,13 @@ key ctrl-\
 expect-tabs (panes.txt) || [panes-other.txt]
 expect-window panes-other.txt - pleat
 key f4
-expect-panel Lines | Line breaks | 3
+wait-for-panel Lines | Line breaks | 3
 # A click into the text of a pane gives it the focus.
 click-pane 0
 expect-tabs [panes.txt] || (panes-other.txt)
 expect-window panes.txt - pleat
 expect-path panes.txt
-expect-panel Nothing to show
-key f4
-expect-no-panel
-# The command of the plugin reads the document of this pane now.
-key f4
-expect-panel Lines | Line breaks | 1
+wait-for-panel Lines | Line breaks | 1
 key f4
 expect-no-panel
 type 1

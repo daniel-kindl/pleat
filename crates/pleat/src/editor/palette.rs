@@ -31,6 +31,8 @@ pub enum Run {
     Command(String),
     /// The text transform of a plugin.
     Transform(String),
+    /// Opens or closes the panel or the custom surface of a plugin.
+    Panel(String),
     /// Lets a disabled plugin run again.
     Enable {
         id: String,
@@ -44,6 +46,7 @@ impl Clone for Run {
             Self::Action(action) => Self::Action(action.boxed_clone()),
             Self::Command(id) => Self::Command(id.clone()),
             Self::Transform(id) => Self::Transform(id.clone()),
+            Self::Panel(id) => Self::Panel(id.clone()),
             Self::Enable { id, name } => Self::Enable {
                 id: id.clone(),
                 name: name.clone(),
@@ -85,6 +88,11 @@ fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
     let commands = commands.map(|c| plugin(&c.id, &c.title, Run::Command(c.id.clone())));
     let transforms = host.map_or_default(PluginHost::transforms).into_iter();
     let transforms = transforms.map(|t| plugin(&t.id, &t.title, Run::Transform(t.id.clone())));
+    let surfaces = host.map_or_default(PluginHost::surfaces).into_iter();
+    let surfaces = surfaces.map(|surface| {
+        let title = format!("Show or hide {}", surface.title);
+        plugin(&surface.id, &title, Run::Panel(surface.id.clone()))
+    });
     let disabled = host.map_or_default(PluginHost::quarantined).into_iter();
     let disabled = disabled.map(|(id, name)| {
         let (id, name) = (id.to_owned(), name.to_owned());
@@ -96,6 +104,7 @@ fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
     });
     own.chain(commands)
         .chain(transforms)
+        .chain(surfaces)
         .chain(disabled)
         .collect()
 }
@@ -206,6 +215,7 @@ impl Palette {
             Run::Action(action) => window.dispatch_action(action, cx),
             Run::Command(id) => editor.run_command(&id, window, cx),
             Run::Transform(id) => editor.run_transform(&id, window, cx),
+            Run::Panel(id) => editor.toggle_panel(&id, window, cx),
             Run::Enable { id, name } => quarantine::enable(&id, &name, cx),
         });
     }

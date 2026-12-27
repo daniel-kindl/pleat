@@ -155,7 +155,7 @@ impl Editor {
                 tools.close_document();
             }
         });
-        self.sync_panel(window, cx);
+        self.sync_panels(window, cx);
         self.read_only = read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);

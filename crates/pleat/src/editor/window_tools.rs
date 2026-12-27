@@ -1,18 +1,19 @@
 //! What the documents of a window share (plan increment 12f1): its plugins and
-//! their panel, and its shortcuts.
+//! their panels, and its shortcuts.
 //!
 //! An editor borrows them for a call, and they never read an editor: GPUI
 //! refuses to read an entity while it is updated.
 
 use std::ops::Range;
 
-use gpui::{App, Context, Entity, EntityId, EventEmitter};
+use gpui::{App, Context, EntityId, EventEmitter};
 use pleat_kernel::Buffer;
 use pleat_plugins::{JobCall, PluginError, PluginHost, RenderReason, ViewId};
 
 use super::colors::Offer;
-use super::panel::Panel;
+use super::panels::Panels;
 use super::quarantine;
+use super::rendering::Asked;
 use super::shortcuts::Shortcuts;
 use super::work;
 
@@ -24,10 +25,10 @@ pub struct WindowTools {
     pub(super) plugins: Option<PluginHost>,
     /// What was wrong when the host was made.
     pub(super) plugin_notice: Option<String>,
-    /// The panel of a plugin beside the text, while it is open.
-    pub(super) panel: Option<Entity<Panel>>,
+    /// The panels and custom surfaces of the plugins beside the text.
+    pub(super) panels: Panels,
     pub(super) shortcuts: Shortcuts,
-    /// Whether the window shows the document list, which leaves a panel less
+    /// Whether the window shows the document list, which leaves panels less
     /// room.
     pub(super) has_list: bool,
     /// The document that the window shows, the only one that the plugins see.
@@ -149,6 +150,45 @@ impl WindowTools {
         Ok(())
     }
 
+    /// Asks the plugin of the open panel or surface `id` for the tree `wanted`,
+    /// on the pool, and cancels its last answer. `buffer` is the shown document.
+    /// Returns why the plugin does not render, unless it is only busy. The
+    /// window follows the [`JobEnded`].
+    pub(super) fn start_surface(
+        &mut self,
+        id: &str,
+        reason: RenderReason,
+        wanted: Asked,
+        buffer: &Buffer,
+        cx: &mut Context<Self>,
+    ) -> Option<PluginError> {
+        let host = self.plugins.as_mut()?;
+        let rendering = self.panels.rendering(id)?;
+        if rendering.is_running() {
+            host.cancel_surface(id);
+        }
+        let started = host.start_surface(id, reason, wanted.size, buffer);
+        rendering.begin(wanted, started.map(|call| Self::run(call, cx)))
+    }
+
+    /// Closes all panels, until the user shows them again.
+    pub(super) fn hide_panels(&mut self) {
+        for id in self.panels.hide() {
+            if let Some(host) = &self.plugins {
+                host.cancel_surface(id);
+            }
+        }
+    }
+
+    /// Closes the panel or surface `id`. Says whether it was open.
+    pub(super) fn close_panel(&mut self, id: &str) -> bool {
+        let was_open = self.panels.close(id);
+        if let Some(host) = self.plugins.as_ref().filter(|_| was_open) {
+            host.cancel_surface(id);
+        }
+        was_open
+    }
+
     /// Closes the view `id` of the host number `host`, if that is still there.
     pub(super) fn close_view(&mut self, host: u64, id: ViewId) {
         if let Some(plugins) = self.plugins.as_mut().filter(|_| host == self.dropped_hosts) {
@@ -166,9 +206,9 @@ impl WindowTools {
         })
     }
 
-    /// Stops the plugins of the window and their panel, for a new host.
+    /// Stops the plugins of the window and their panels, for a new host.
     pub(super) fn drop_plugins(&mut self, cx: &App) {
-        self.panel = None;
+        self.hide_panels();
         self.dropped_hosts += 1;
         self.stop_plugins(cx);
     }
