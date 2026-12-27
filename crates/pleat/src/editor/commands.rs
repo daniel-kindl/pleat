@@ -224,6 +224,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, None),
         // The query of the palette is no document.
         KeyBinding::new("ctrl-v", Paste, Some("Palette")),
+        KeyBinding::new("tab", Right, Some("Dialog")),
+        KeyBinding::new("shift-tab", Left, Some("Dialog")),
+        KeyBinding::new("space", Newline, Some("Dialog")),
     ]);
 }
 

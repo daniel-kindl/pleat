@@ -869,6 +869,100 @@ printf 'compositor %s\nexpect-tabs [untitled]\nopen %s\nexpect-tabs [tabs-other.
   "$compositor" "$(native_path "$work/tabs-other.txt")" >"$work/tabs-untitled.script"
 quit_run "$work/tabs-untitled.script" "$work/recovery-tabs-untitled"
 check_closed "$work/recovery-tabs-untitled" tabs-untitled
+# The dialog for unsaved edits (12h1, R-011).
+printf 'text\n' >"$work/dialog.txt"
+printf '14text\n' >"$work/dialog-expected.txt"
+printf 'two\n' >"$work/dialog-two.txt"
+printf 'three\n' >"$work/dialog-three.txt"
+run_case dialog "$work/dialog.txt" "$work/dialog-expected.txt" "$here/../tests/smoke/dialog.script"
+if [[ $(<"$work/dialog-two.txt") != 23two || $(<"$work/dialog-three.txt") != three ]]; then
+  echo "smoke: FAIL (dialog): an answer did not do what it says" >&2
+  exit 1
+fi
+check_closed "$work/recovery-dialog" dialog
+# A document without a name asks for one: a cancel closes nothing, and a file
+# that is chosen after another document showed closes nothing either.
+printf 'other\n' >"$work/dialog-other.txt"
+asks="expect-dialog Save the edits of untitled? | [Save] | Don't save | Cancel"
+cat >"$work/dialog-untitled.script" <<EOF
+compositor $compositor
+type x
+key ctrl-w
+$asks
+key enter
+cancel-file
+wait-for-status Not closed: untitled is not saved
+expect-tabs [untitled *]
+open $(native_path "$work/dialog-other.txt")
+type y
+close-window
+$asks
+key enter
+key ctrl-tab
+choose-file $(native_path "$work/dialog-late.txt")
+wait 500
+expect-no-dialog
+expect-tabs dialog-late.txt | [dialog-other.txt *]
+key ctrl-w
+click-answer 1
+expect-tabs [dialog-late.txt]
+close-window
+expect-closed
+EOF
+quit_run "$work/dialog-untitled.script" "$work/recovery-dialog-untitled"
+cat >"$work/dialog-save-as.script" <<EOF
+compositor $compositor
+type x
+close-window
+$asks
+key enter
+choose-file $(native_path "$work/dialog-named.txt")
+expect-closed
+EOF
+quit_run "$work/dialog-save-as.script" "$work/recovery-dialog-save-as"
+# A second close while the first one waits for the file asks for itself.
+cat >"$work/dialog-again.script" <<EOF
+compositor $compositor
+type x
+close-window
+key enter
+close-window
+$asks
+choose-file $(native_path "$work/dialog-again.txt")
+wait 500
+$asks
+key enter
+expect-closed
+EOF
+quit_run "$work/dialog-again.script" "$work/recovery-dialog-again"
+if [[ $(<"$work/dialog-late.txt") != x || $(<"$work/dialog-named.txt") != x || $(<"$work/dialog-other.txt") != other ]]; then
+  echo "smoke: FAIL (dialog-untitled): a Save As from the dialog did not save" >&2
+  exit 1
+fi
+check_closed "$work/recovery-dialog-untitled" dialog-untitled
+check_closed "$work/recovery-dialog-save-as" dialog-save-as
+# The close button. Weston has none that a program could press.
+if [[ $compositor != Wayland ]]; then
+  printf 'text\n' >"$work/dialog-close.txt"
+  printf '1text\n' >"$work/dialog-close-expected.txt"
+  press_close() {
+    if [[ $compositor == Windows ]]; then
+      powershell.exe -NoProfile -Command \
+        "if (-not (Get-Process pleat | Where-Object MainWindowTitle -eq 'dialog-close.txt - pleat').CloseMainWindow()) { exit 1 }"
+    else
+      python3 "$here/close-window.py" 'dialog-close.txt - pleat'
+    fi
+  }
+  close_twice() {
+    wait_for_signal "$1" ready
+    press_close || return 1
+    # The script goes on when it sees this.
+    printf 'theirs\n' >"$work/dialog-close.txt"
+    wait_for_signal "$1" saved
+    press_close
+  }
+  launches=close_twice run_case dialog-close "$work/dialog-close.txt" "$work/dialog-close-expected.txt" "$here/../tests/smoke/dialog-close.script"
+fi
 for name in one two three; do printf '%s\n' "$name" >"$work/tabs-crash-$name.txt"; done
 crash_run tabs-crash "$work/recovery-tabs" "$work/tabs-crash-one.txt" 'type edited \nopen tabs-crash-two.txt\ntype edited \nopen tabs-crash-three.txt\nkey ctrl-\\\ntype edited \nexpect-tabs tabs-crash-one.txt * | (tabs-crash-two.txt *) || [tabs-crash-three.txt *]\nwait 6000\ncrash\n'
 printf 'text\n' >"$work/tabs-recover.txt"

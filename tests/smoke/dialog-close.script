@@ -1,0 +1,13 @@
+# The close button of the window, which scripts/smoke.sh presses as the system
+# does, asks for unsaved edits too (plan increment 12h1).
+
+type 1
+signal ready
+wait-for-status changed on disk
+expect-dialog Save the edits of dialog-close.txt? | [Save] | Don't save | Cancel
+key escape
+expect-tabs [dialog-close.txt *]
+expect-start 1text
+key alt-o
+signal saved
+expect-closed

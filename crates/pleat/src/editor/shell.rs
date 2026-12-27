@@ -4,6 +4,7 @@
 //! Calls go down from here, to an editor and from it to the tools. An editor
 //! that needs something from its window says so with an action.
 
+mod dialog;
 mod document_list;
 mod label;
 mod layout;
@@ -13,6 +14,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use dialog::Question;
 pub use document_list::width as list_width;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
@@ -60,6 +62,11 @@ pub struct Shell {
     /// The line of the list that the keyboard is on.
     selected: EntityId,
     list_scroll: ScrollHandle,
+    /// What the window asks before it goes on.
+    question: Option<Question>,
+    question_focus: FocusHandle,
+    /// Counts the questions, and what ends a question or the close after it.
+    asked: usize,
     /// What the window's title says now.
     title: String,
     /// Hooks on the configuration and the plugins, once a document needs them.
@@ -86,6 +93,8 @@ struct Drawn {
     /// that the frame left out.
     tab_parts: Vec<Vec<Bounds<Pixels>>>,
     line_parts: Vec<Vec<Bounds<Pixels>>>,
+    /// The buttons of the dialog.
+    answers: Vec<Bounds<Pixels>>,
 }
 
 /// The tabs that a bar of this width shows, of `count`: `active` is one of
@@ -121,6 +130,9 @@ impl Shell {
             // The first document takes its place.
             selected: cx.entity_id(),
             list_scroll: ScrollHandle::new(),
+            question: None,
+            question_focus: cx.focus_handle(),
+            asked: 0,
             title: String::new(),
             hooks: Vec::new(),
             drawn: Rc::default(),
@@ -144,6 +156,11 @@ impl Shell {
             editor.update(cx, |editor, cx| editor.start_plugins(window, cx));
         };
         start(self, window, cx);
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let close = shell.update(cx, |shell, cx| shell.may_close_window(window, cx));
+            close.unwrap_or(true)
+        });
         self.hooks = vec![
             // The user may turn them on later.
             cx.observe_global_in::<Plugins>(window, start),
@@ -181,13 +198,10 @@ impl Shell {
     /// Shows the tab at `index`, with the focus. The plugins of the window see its document from
     /// now on.
     fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let leaves = index != self.layout.active();
-        self.editor().clone().update(cx, |editor, cx| {
-            editor.close_palette(window, cx);
-            if leaves {
-                editor.ask_again_to_close();
-            }
-        });
+        // A question about another document has lost its place: that is no answer.
+        self.question = None;
+        self.asked += 1;
+        self.close_palette(window, cx);
         self.layout.show(index);
         let editor = self.editor().clone();
         let shown = editor.entity_id();
@@ -350,17 +364,19 @@ impl Shell {
     }
 
     /// Closes the tab of `document`, and the window with the last one. A
-    /// document with unsaved edits first says so.
+    /// document with unsaved edits asks first.
     fn close(&mut self, document: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.index_of(document) else {
             return;
         };
-        let editor = self.tabs[index].editor.clone();
-        if !editor.update(cx, Editor::may_close) {
-            // The user sees what the edits are of.
-            self.show(index, window, cx);
-            return;
+        if self.may_close_tab(index, window, cx) {
+            self.remove(index, window, cx);
         }
+    }
+
+    /// Closes the tab at `index` with what is in it.
+    fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let document = self.tabs[index].editor.entity_id();
         // The last frame holds the document until the next one.
         unregister(document, cx);
         if self.tabs.len() == 1 {
@@ -651,7 +667,7 @@ impl Render for Shell {
         let panel = self.panel(room, cx);
         let taken = panel.as_ref().map_or(px(0.), |_| panel_width(room));
         let texts = self.panes(room - taken, &folders, cx);
-        div()
+        let window = div()
             .size_full()
             .flex()
             .flex_row()
@@ -688,7 +704,12 @@ impl Render for Shell {
                             .children(panel),
                     )
                     .child(self.editor().read(cx).status_line(cx)),
-            )
+            );
+        // Beside it: a key in the dialog never gets to a command of the window.
+        div()
+            .size_full()
+            .child(window)
+            .children(self.dialog_element(cx))
     }
 }
 

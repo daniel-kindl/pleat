@@ -39,19 +39,10 @@ expect-palette Next tab
 click-tab 1
 expect-no-palette
 expect-tabs tabs.txt * | [tabs-other.txt *]
-# Edits that no file has: the first time it only says so.
+# Edits that no file has are lost only by a choice: tests/smoke/dialog.script.
 key ctrl-w
-expect-status tabs-other.txt has unsaved edits. Ctrl+W again: close without saving
-key left
-key escape
-key ctrl-w
-expect-status has unsaved edits
-# It asks again after another tab showed.
-key ctrl-tab
-click-close 1
-expect-tabs tabs.txt * | [tabs-other.txt *]
-expect-status has unsaved edits
-key ctrl-w
+key right
+key enter
 expect-tabs [tabs.txt *]
 expect-window tabs.txt - pleat
 open tabs-other.txt
@@ -59,7 +50,8 @@ expect-start other
 expect-unmodified
 click-close 0
 expect-tabs [tabs.txt *] | tabs-other.txt
-expect-status has unsaved edits
+key escape
+expect-no-dialog
 key ctrl-s
 expect-tabs [tabs.txt] | tabs-other.txt
 # The second click comes before a frame without the tab: it closes nothing.

@@ -24,6 +24,15 @@
 //!   tabs, with `>` before the line that the keyboard is on. That one is in
 //!   view. Both steps check that the last frame drew each part.
 //! - `expect-no-list`: the window shows no document list.
+//! - `expect-dialog <question> | [<answer>] | <answer>`: the window asks this, with
+//!   brackets around the answer that the keyboard is on.
+//! - `expect-no-dialog`: the window asks nothing.
+//! - `click-answer <index>`: clicks an answer of the dialog.
+//! - `click-answer-twice <index>`: clicks it twice before the window draws a
+//!   frame again.
+//! - `choose-file <path>`, `cancel-file`: answers the Save As that waits. The
+//!   dialog of the platform does not open in a script.
+//! - `close-window`: does what the close button of the window does.
 //! - `expect-hidden-tabs <count>`: the last frame had no place for this many.
 //! - `click-line <index>`: clicks a line of the document list.
 //! - `click-pane <index>`: clicks the middle of the text of a pane.
@@ -100,6 +109,8 @@
 //!   as with a second launch.
 //! - `close`: closes the window, and any other window the run opened. It
 //!   must be the last step.
+//! - `expect-closed`: the steps before it have closed the window. It may be the
+//!   last step in place of `close`.
 //! - `quit`: quits the app with its windows open, as the system does when
 //!   the user signs out. It may be the last step in place of `close`.
 //! - `crash`: ends the process at once, as a crash or a kill does, and before
@@ -172,6 +183,8 @@ pub enum Step {
     SaveAs(String),
     Signal(String),
     Close,
+    /// The steps before have closed the window.
+    ExpectClosed,
     Quit,
     Crash,
 }
@@ -240,6 +253,7 @@ impl fmt::Display for Step {
             Self::SaveAs(path) => write!(formatter, "save-as {path}"),
             Self::Signal(text) => write!(formatter, "signal {text}"),
             Self::Close => write!(formatter, "close"),
+            Self::ExpectClosed => write!(formatter, "expect-closed"),
             Self::Quit => write!(formatter, "quit"),
             Self::Crash => write!(formatter, "crash"),
         }
@@ -261,7 +275,7 @@ impl fmt::Display for ParseError {
     }
 }
 
-/// Parses a smoke script. The script must end with `close`, `quit` or `crash`,
+/// Parses a smoke script. The script must end with `close`, `expect-closed`, `quit` or `crash`,
 /// and none of them may appear before the end.
 pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     let mut steps = Vec::new();
@@ -274,7 +288,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
             continue;
         }
         let error = |message: String| ParseError { line, message };
-        if let Some(last @ (Step::Close | Step::Quit | Step::Crash)) = steps.last() {
+        if let Some(last) = steps.last().filter(|step| is_end(step)) {
             return Err(error(format!("a step after {last}")));
         }
         let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
@@ -355,13 +369,21 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
         };
         steps.push(step);
     }
-    if !matches!(steps.last(), Some(Step::Close | Step::Quit | Step::Crash)) {
+    if !steps.last().is_some_and(is_end) {
         return Err(ParseError {
             line: last_line,
-            message: "the script must end with close, quit or crash".to_owned(),
+            message: "the script must end with close, expect-closed, quit or crash".to_owned(),
         });
     }
     Ok(steps)
+}
+
+/// Whether a script ends with this step.
+const fn is_end(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::Close | Step::ExpectClosed | Step::Quit | Step::Crash
+    )
 }
 
 /// A step whose argument is any text, if `command` names one and the text is
@@ -434,6 +456,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "blur" => Step::Blur,
         "delete-file" => Step::DeleteFile,
         "close" => Step::Close,
+        "expect-closed" => Step::ExpectClosed,
         "quit" => Step::Quit,
         "crash" => Step::Crash,
         _ => return None,
@@ -563,9 +586,13 @@ mod tests {
             (
                 "key a\n",
                 1,
-                "the script must end with close, quit or crash",
+                "the script must end with close, expect-closed, quit or crash",
             ),
-            ("", 0, "the script must end with close, quit or crash"),
+            (
+                "",
+                0,
+                "the script must end with close, expect-closed, quit or crash",
+            ),
             ("crash\nclose", 2, "a step after crash"),
             ("quit\nclose", 2, "a step after quit"),
             (

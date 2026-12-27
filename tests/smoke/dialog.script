@@ -1,0 +1,78 @@
+# The dialog for unsaved edits (plan increment 12h1, R-011): what closes them
+# asks first, and only an answer loses them.
+
+type 1
+open dialog-two.txt
+type 2
+key ctrl-w
+expect-dialog Save the edits of dialog-two.txt? | [Save] | Don't save | Cancel
+# No key and no click gets behind it.
+expect-unbound ctrl-tab
+expect-unbound ctrl-s
+expect-unbound ctrl-w
+expect-unbound x
+click-tab 0
+click-list-button
+expect-tabs dialog.txt * | [dialog-two.txt *]
+expect-dialog Save the edits of dialog-two.txt? | [Save] | Don't save | Cancel
+key tab
+expect-dialog Save the edits of dialog-two.txt? | Save | [Don't save] | Cancel
+key right
+expect-dialog Save the edits of dialog-two.txt? | Save | Don't save | [Cancel]
+key tab
+expect-dialog Save the edits of dialog-two.txt? | [Save] | Don't save | Cancel
+key shift-tab
+expect-dialog Save the edits of dialog-two.txt? | Save | Don't save | [Cancel]
+key enter
+expect-no-dialog
+expect-tabs dialog.txt * | [dialog-two.txt *]
+# The keyboard is in the text again.
+type 3
+expect-start 23two
+# The window asks for each document. A cancel keeps also the edits that an
+# answer before gave up.
+close-window
+expect-dialog Save the edits of dialog.txt? | [Save] | Don't save | Cancel
+expect-tabs [dialog.txt *] | dialog-two.txt *
+# The second click was made before the next question showed: it answers none.
+click-answer-twice 1
+expect-dialog Save the edits of dialog-two.txt? | [Save] | Don't save | Cancel
+key escape
+expect-no-dialog
+expect-tabs dialog.txt * | [dialog-two.txt *]
+close-window
+expect-dialog Save the edits of dialog.txt? | [Save] | Don't save | Cancel
+click-answer 2
+expect-tabs [dialog.txt *] | dialog-two.txt *
+# A save that does not go through closes nothing.
+write-file theirs
+wait-for-status changed on disk
+key ctrl-w
+key enter
+expect-no-dialog
+expect-status Not saved
+expect-tabs [dialog.txt *] | dialog-two.txt *
+expect-start 1text
+key alt-o
+expect-status Saved
+# One that does closes the tab.
+click-close 1
+expect-dialog Save the edits of dialog-two.txt? | [Save] | Don't save | Cancel
+key space
+expect-tabs [dialog.txt]
+# Another document that shows takes the question away and is no answer.
+type 4
+key ctrl-w
+expect-dialog Save the edits of dialog.txt? | [Save] | Don't save | Cancel
+open dialog-three.txt
+expect-no-dialog
+expect-tabs dialog.txt * | [dialog-three.txt]
+type 5
+close-window
+expect-dialog Save the edits of dialog.txt? | [Save] | Don't save | Cancel
+key enter
+expect-dialog Save the edits of dialog-three.txt? | [Save] | Don't save | Cancel
+key left
+key left
+key enter
+expect-closed

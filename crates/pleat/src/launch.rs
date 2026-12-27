@@ -92,6 +92,9 @@ pub fn open_first_window(
     cx: &mut App,
 ) {
     crate::theme::start(cx);
+    if start.steps.is_some() {
+        editor::file_picker::script(cx);
+    }
     let Start {
         steps,
         bench,

@@ -60,5 +60,6 @@ Text has at least 4.5:1 on its background, in both themes. A focused control has
 - 2026-12-26, approved: the document list of direction B as a collapsible panel on the left, next to the tabs of A.
 - 2026-12-26, proposed: the document list is collapsed at the first start, `Ctrl+B` toggles it, and Pleat remembers its state (from plan increment 12i on). It takes the keyboard when it opens, and `Esc` gives it back to the text.
 - 2026-12-26, proposed: panes are side by side with equal widths, `Ctrl+\` moves the shown tab into a new one, and `Alt+Right` and `Alt+Left` go to the next and the previous one.
+- 2026-12-26, proposed: Pleat draws its dialogs itself, in the middle of the window over a dimmed one, with the safe answer selected. The offer of safe mode and a disabled plugin have a banner over all panes, because they belong to no document.
 - 2026-12-26, rejected: B alone, a document list without tabs, in teal.
 - 2026-12-26, rejected: C, one line for each pane and no tabs, in coral.
