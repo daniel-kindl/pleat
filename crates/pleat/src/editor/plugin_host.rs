@@ -117,6 +117,8 @@ impl Editor {
         } = plugin_folder::installed(cx.global(), &Config::settings(cx), &quarantine);
         host.set_values(|id| Config::plugin_values(id, cx));
         host.set_storages(plugin_data::storages(cx));
+        // None runs yet that could hear of them.
+        host.set_roots(self.tools.read(cx).roots.clone(), &mut Buffer::new());
         let absent = i64::try_from(problems.len() + missing.len()).unwrap_or(i64::MAX);
         if absent > 0 {
             let count = ("files", log::Field::Number(absent));

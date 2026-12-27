@@ -210,7 +210,7 @@ impl Shell {
                     note_use(window.window_handle(), cx);
                     // A file that was not there may have come back.
                     shell.load_shown(window, cx);
-                    shell.look_for_folders(cx);
+                    shell.look_for_folders(window, cx);
                 }
             }),
             cx.subscribe_in(&self.tools, window, |shell, _, _: &JobEnded, window, cx| {

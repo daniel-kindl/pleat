@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use gpui::{App, Context, EntityId, EventEmitter};
 use pleat_kernel::Buffer;
-use pleat_plugins::{JobCall, Mark, PluginError, PluginHost, RenderReason, ViewId};
+use pleat_plugins::{JobCall, Mark, PluginError, PluginHost, RenderReason, Root, ViewId};
 
 use super::colors::Offer;
 use super::panels::Panels;
@@ -26,6 +26,8 @@ pub struct WindowTools {
     /// The host with the installed plugins, once the window has read them. The
     /// Wasmi engine is created only when a plugin starts (R-013).
     pub(super) plugins: Option<PluginHost>,
+    /// The folders of the window that plugins may read.
+    pub(super) roots: Vec<Root>,
     /// What was wrong when the host was made.
     pub(super) plugin_notice: Option<String>,
     /// The panels and custom surfaces of the plugins beside the text.

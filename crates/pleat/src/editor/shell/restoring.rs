@@ -20,7 +20,7 @@ impl Shell {
         let folders = state.folders.into_iter();
         shell.folders = folders.map(Folder::new).collect();
         shell.workspace = state.workspace;
-        shell.look_for_folders(cx);
+        shell.look_for_folders(window, cx);
         let mut panes = Vec::new();
         // The pane with the focus, counted in the ones that come back.
         let mut focus = 0;

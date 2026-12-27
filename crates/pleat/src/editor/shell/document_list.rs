@@ -115,7 +115,7 @@ impl Shell {
             None => cx.propagate(),
             Some("") => {}
             Some(CLOSE) => match self.selected().checked_sub(self.tabs.len()) {
-                Some(folder) => self.remove_folder(folder, cx),
+                Some(folder) => self.remove_folder(folder, window, cx),
                 None => self.close(self.tabs[self.selected()].editor.entity_id(), window, cx),
             },
             Some(DOCUMENT_LIST) => self.toggle_list(&ShowDocumentList, window, cx),
