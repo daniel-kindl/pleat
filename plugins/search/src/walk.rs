@@ -40,27 +40,37 @@ pub struct Walk {
     root: u64,
     /// The folder that is read now, after those above it.
     open: Vec<Open>,
+    /// The path of that folder.
+    path: String,
+    /// See [`MOST_WAITING`].
+    most: usize,
 }
 
 /// A folder whose files are searched. Its entries come in parts in the order of their
 /// names, and the next part only when the search needs it.
 #[derive(Debug)]
 struct Open {
-    path: String,
+    /// Its name in the one above. Its path would need much memory for each of thousands
+    /// of folders in each other.
+    name: String,
     /// What comes, the last one first.
     waiting: Vec<Waiting>,
     /// The last name so far, also of an entry that does not count.
     last: Option<String>,
     has_more: bool,
+    /// The folder in it that was read last before names were forgotten: what comes
+    /// before it was searched.
+    searched: Option<Waiting>,
 }
 
 impl Open {
-    fn new(path: String) -> Self {
+    fn new(name: String) -> Self {
         Self {
-            path,
+            name,
             waiting: Vec::new(),
             last: None,
             has_more: true,
+            searched: None,
         }
     }
 
@@ -72,12 +82,15 @@ impl Open {
 
     /// Forgets the names after that of the folder in it which is read now. They come
     /// again after it. A few before it can wait: `a` with its separator comes after `a-`.
-    fn forget(&mut self, path: &str) {
-        let name = path.rsplit('/').next().unwrap_or_default();
+    fn forget(&mut self, name: &str) {
         self.waiting.retain(|entry| *entry.name < *name);
         self.waiting.shrink_to_fit();
         self.last = Some(name.to_owned());
         self.has_more = true;
+        self.searched = Some(Waiting {
+            name: name.to_owned(),
+            size: None,
+        });
     }
 
     /// Whether the next part can have something that comes before what waits. After the
@@ -121,6 +134,7 @@ impl Walk {
         let roots = roots.into_iter().collect();
         Self {
             roots,
+            most: MOST_WAITING,
             ..Self::default()
         }
     }
@@ -136,17 +150,20 @@ impl Walk {
             if open.needs_more() {
                 return Some(Next::Folder {
                     root: self.root,
-                    path: open.path.clone(),
+                    path: self.path.clone(),
                     after: open.last.clone(),
                 });
             }
             let Some(entry) = open.waiting.pop() else {
+                let above = self.path.len() - open.name.len();
+                self.path.truncate(above.saturating_sub(1));
                 self.open.pop();
                 continue;
             };
-            let path = join(&open.path, &entry.name);
+            let path = join(&self.path, &entry.name);
             let Some(size) = entry.size else {
-                self.open.push(Open::new(path));
+                self.path = path;
+                self.open.push(Open::new(entry.name));
                 continue;
             };
             return Some(Next::File {
@@ -166,18 +183,20 @@ impl Walk {
         if let Some(last) = entries.last() {
             open.last = Some(last.name.clone());
         }
-        open.waiting.extend(entries.into_iter().filter_map(|entry| {
+        let searched = open.searched.as_ref();
+        let new = entries.into_iter().filter_map(|entry| {
             let size = match entry.kind {
                 EntryKind::File => Some(entry.size),
                 EntryKind::Folder if OWN.contains(&&*entry.name) => return None,
                 EntryKind::Folder => None,
                 EntryKind::Link | EntryKind::Other => return None,
             };
-            Some(Waiting {
-                name: entry.name,
-                size,
-            })
-        }));
+            let name = entry.name;
+            Some(Waiting { name, size })
+        });
+        // `a.txt` comes again after `a`, but it was searched before that folder.
+        let new = new.filter(|entry| searched.is_none_or(|last| entry.order(last).is_gt()));
+        open.waiting.extend(new);
         open.waiting.sort_by(|one, other| other.order(one));
         self.make_room();
     }
@@ -186,13 +205,13 @@ impl Walk {
     fn make_room(&mut self) {
         let mut size: usize = self.open.iter().map(Open::size).sum();
         for index in 1..self.open.len() {
-            if size <= MOST_WAITING {
+            if size <= self.most {
                 return;
             }
             let (above, below) = self.open.split_at_mut(index);
             if let Some(open) = above.last_mut() {
                 size -= open.size();
-                open.forget(&below[0].path);
+                open.forget(&below[0].name);
                 size += open.size();
             }
         }
@@ -223,7 +242,16 @@ mod tests {
     /// The files of a folder with these paths, two entries at a time. A path that
     /// ends with `@` is a link.
     fn walked(roots: &[u64], files: &[&str]) -> Vec<String> {
+        let found = walked_with(super::MOST_WAITING, roots, files);
+        for most in [0, 60, 200] {
+            assert_eq!(walked_with(most, roots, files), found, "{most}");
+        }
+        found
+    }
+
+    fn walked_with(most: usize, roots: &[u64], files: &[&str]) -> Vec<String> {
         let mut walk = Walk::new(roots.iter().copied());
+        walk.most = most;
         let mut found = Vec::new();
         while let Some(next) = walk.step() {
             let (path, after) = match next {
@@ -296,6 +324,37 @@ mod tests {
         assert_eq!(walked(&[1], &files), expected);
     }
 
+    /// Any folders, whose names have bytes before and after the separator.
+    #[test]
+    fn each_file_comes_once_and_in_order() {
+        let mut state = 3_u32;
+        let mut random = |count: usize| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) as usize % count
+        };
+        let names = ["a", "a-", "a.", "a!", "a0", "a-b", "b", "-", "0", "\u{e9}"];
+        for _ in 0..1_000 {
+            let mut files: Vec<String> = Vec::new();
+            for _ in 0..=random(40) {
+                let depth = 1 + random(5);
+                let path: Vec<_> = (0..depth).map(|_| names[random(10)]).collect();
+                let path = path.join("/");
+                // One name is a file or a folder.
+                let is_there = |file: &String| {
+                    let (one, other) = (format!("{file}/"), format!("{path}/"));
+                    one.starts_with(&other) || other.starts_with(&one)
+                };
+                if !files.iter().any(is_there) {
+                    files.push(path);
+                }
+            }
+            let files: Vec<&str> = files.iter().map(String::as_str).collect();
+            let mut expected: Vec<_> = files.iter().map(|file| format!("1 {file}")).collect();
+            expected.sort_unstable();
+            assert_eq!(walked(&[1], &files), expected);
+        }
+    }
+
     fn many(kind: EntryKind, count: usize, from: usize) -> Vec<Entry> {
         let entries = (from..from + count).map(|index| Entry {
             name: format!("{index:08}"),
@@ -329,7 +388,8 @@ mod tests {
     }
 
     /// A folder with a hundred others in each other, each of them with many files after
-    /// it, some before it, and one folder that comes later than its name.
+    /// it, some before it, also with a later name, and one folder that comes later than
+    /// its name.
     #[test]
     fn large_folders_in_each_other_are_read_to_their_end() {
         const DEPTH: usize = 100;
@@ -342,6 +402,9 @@ mod tests {
             ("m-".to_owned(), EntryKind::Folder),
             ("m".to_owned(), EntryKind::Folder),
             ("a".to_owned(), EntryKind::File),
+            ("m-,".to_owned(), EntryKind::File),
+            ("m-0".to_owned(), EntryKind::File),
+            ("m.txt".to_owned(), EntryKind::File),
         ]);
         inside.sort_unstable_by(|one, other| one.0.cmp(&other.0));
         let mut walk = Walk::new([1]);
@@ -374,8 +437,40 @@ mod tests {
             }
         }
         // Those of each folder, that of its `m`, and that of the last one.
-        assert_eq!(files, DEPTH * (FILES + 2) + 1);
+        assert_eq!(files, DEPTH * (FILES + 5) + 1);
         assert!(parts < DEPTH * 4, "{parts}");
+    }
+
+    #[test]
+    fn a_path_of_many_folders_needs_little_memory() {
+        const DEPTH: usize = 16_000;
+        let mut walk = Walk::new([1, 2]);
+        for root in [1, 2] {
+            for depth in 0..DEPTH {
+                let Some(Next::Folder {
+                    root: found, path, ..
+                }) = walk.step()
+                else {
+                    panic!("no folder {depth}");
+                };
+                assert_eq!((found, path.len()), (root, (depth * 2).saturating_sub(1)));
+                walk.entries(many(EntryKind::Folder, 1, 0), false);
+                // Names of one byte, as many as the longest path has.
+                if let Some(entry) = walk
+                    .open
+                    .last_mut()
+                    .and_then(|open| open.waiting.last_mut())
+                {
+                    entry.name = "a".to_owned();
+                }
+            }
+            let names: usize = walk.open.iter().map(|open| open.name.len()).sum();
+            assert_eq!((names, walk.open.len()), (DEPTH - 1, DEPTH));
+            assert!(walk.step().is_some());
+            walk.read();
+        }
+        assert_eq!(walk.step(), None);
+        assert_eq!(walk.path, "");
     }
 
     #[test]
