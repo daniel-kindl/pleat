@@ -891,7 +891,7 @@ Decided here:
 9. A lazy automaton of `regex-automata` finds the lines that have a match, and an own simulation of the same expression finds the places in them. Both count what they do and can stop at each byte, so each expression can search each line, and "Stop" keeps the results. A test compares the simulation with the one of the library.
 
 Not in 13e: replacing, a history of searches, and results that follow edits: another text needs another search.
-Limits: an expression that is larger than 1 MB when it is compiled is refused.
+Limits: an expression that is larger than 1 MB when it is compiled is refused. The time for a line with a match grows with the length of the line and with the size of the expression, so one like `a{1000}` takes hours in a line of 16 MB. The user can stop it at any time.
 
 Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
 

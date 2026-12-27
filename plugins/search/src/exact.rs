@@ -16,7 +16,7 @@ use crate::matcher::{Found, Later, take};
 /// What each state of the expression costs at a place, what a look at the characters
 /// beside the place costs more, and how many bytes cost one that can begin no match.
 const COST_OF_STATE: usize = 2;
-const COST_OF_LOOK: usize = 4;
+const COST_OF_LOOK: usize = 8;
 const BYTES_FOR_ONE: usize = 8;
 /// So many ranges of bytes, of the many in a class like `\w`, cost one.
 const RANGES_FOR_ONE: usize = 8;

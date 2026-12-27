@@ -30,7 +30,7 @@ const CHANGED: &str = "pleat.workspace.changed";
 
 /// What one job does, as [`Matcher::left`](matcher::Matcher::left) counts it. The slowest
 /// expression of the tests takes less than three quarters of the fuel with it.
-const WORK: usize = 4_000_000;
+const WORK: usize = 3_000_000;
 
 /// The bytes of a line that a result shows before the match, and all of them.
 const BEFORE: u32 = 30;

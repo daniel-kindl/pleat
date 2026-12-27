@@ -23,7 +23,7 @@ const NEXT: u16 = 6;
 
 /// The most fuel between two questions of a job whether it is cancelled. It is far less
 /// than what a job can use in the 100 ms that Pleat waits for it.
-const MOST_SILENT: u64 = 60_000_000;
+const MOST_SILENT: u64 = 45_000_000;
 
 struct Window {
     host: PluginHost,
@@ -430,7 +430,7 @@ fn a_document_gives_its_results_and_selects_one() {
     );
 }
 
-/// The slowest searches stay within half of the fuel of a job, and drawing within
+/// The slowest searches stay within three quarters of the fuel of a job, and drawing within
 /// that of a call which the user waits for.
 #[test]
 fn the_search_has_enough_fuel() {
@@ -464,12 +464,11 @@ fn the_search_has_enough_fuel() {
             window.search(query);
             let (job, call) = window.most;
             let silent = polls::take_most();
-            eprintln!("{query}: {job} {call} {silent}");
             if silent > MOST_SILENT
                 || job > limits.background_fuel / 4 * 3
                 || call > limits.fuel / 5 * 4
             {
-                over.push((query, window.most));
+                over.push((query, window.most, silent));
             }
         }
     }
@@ -509,8 +508,6 @@ fn a_slow_expression_has_enough_fuel() {
             window.most = (0, 0);
             window.next_job();
             polls::take_most();
-            let begin = Instant::now();
-            let before = window.fuel();
             for _ in 0..7 {
                 window.next_job();
             }
@@ -518,8 +515,6 @@ fn a_slow_expression_has_enough_fuel() {
             if window.most.0 > most || silent > MOST_SILENT {
                 over.push((query, window.most.0, silent));
             }
-            let speed = u128::from(window.fuel() - before) / begin.elapsed().as_millis().max(1);
-            eprintln!("{query}: {} {silent}, {speed} fuel in 1 ms", window.most.0);
         }
     }
     assert!(over.is_empty(), "{over:#?}");
@@ -541,10 +536,8 @@ fn a_long_line_has_enough_fuel() {
         for query in queries {
             window.most = (0, 0);
             polls::take_most();
-            let begin = Instant::now();
             window.search(query);
             let silent = polls::take_most();
-            eprintln!("{query}: {:?} {silent}, {:?}", window.most, begin.elapsed());
             if window.most.0 > most || silent > MOST_SILENT {
                 over.push((query, window.most, silent));
             }
