@@ -280,31 +280,29 @@ fn after_another_process_deleted_the_file_in_use_there_is_a_new_one() {
     assert_eq!(folder.entries().len(), 1);
 }
 
-/// What someone else put in the place of the file gets no entry, and neither is
-/// the entry lost, also if the other file is as long.
+/// What someone else put in the place of the file gets no entry, and the entry is
+/// not lost either, also if that is a copy with the same time.
 #[test]
 fn a_file_that_took_the_name_of_the_one_in_use_stays_as_it_is() {
-    for other in ["notes\n", "as long as the log"] {
+    for is_copy in [false, true] {
         let folder = Folder::new("replaced");
         let log = folder.log(WIDE);
         write(&log, at(0), &[]);
         let path = folder.0.join(&folder.names()[0]);
-        let length = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
-        let length = usize::try_from(length).unwrap_or(0);
-        let other = match other {
-            "notes\n" => other.to_owned(),
-            _ => format!("{other:length$}"),
+        let replace = || {
+            let (time, own) = (std::fs::metadata(&path)?.modified()?, std::fs::read(&path)?);
+            let other = if is_copy { own } else { b"notes\n".to_vec() };
+            let new = folder.0.join("new");
+            std::fs::write(&new, &other)?;
+            let file = std::fs::File::options().write(true).open(&new)?;
+            file.set_modified(time)?;
+            drop(file);
+            std::fs::rename(new, &path)?;
+            io::Result::Ok(other)
         };
-        let replaced = std::fs::remove_file(&path)
-            .and_then(|()| std::fs::write(&path, &other))
-            .and_then(|()| {
-                let file = std::fs::File::options().write(true).open(&path)?;
-                // The clock of the file system can be slower than the test.
-                file.set_modified(SystemTime::now() - DAY)
-            });
-        assert!(replaced.is_ok());
+        let other = replace().unwrap_or_else(|error| panic!("{error}"));
         write(&log, at(60), &[]);
-        assert!(std::fs::read(&path).is_ok_and(|bytes| bytes == other.as_bytes()));
+        assert!(std::fs::read(&path).is_ok_and(|bytes| bytes == other));
         let next = std::fs::read_to_string(folder.0.join("pleat-20261227T014303Z-7-2.jsonl"));
         assert!(next.is_ok_and(|next| next.contains("it failed")));
     }
