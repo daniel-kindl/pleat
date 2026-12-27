@@ -1,0 +1,11 @@
+# The file of the launch has a tab in the session, which did not show (plan
+# increment 12i2, AC-029).
+
+expect-tabs [one.txt] | four.txt
+expect-files-read 1
+expect-start one 001
+key ctrl-tab
+expect-files-read 2
+expect-start four 001
+close-window
+expect-closed

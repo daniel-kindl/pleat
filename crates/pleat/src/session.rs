@@ -4,6 +4,7 @@
 //! The windows say when something changed, and the file is written a moment
 //! later and when Pleat ends. It never has the text of a document.
 
+mod files;
 mod format;
 mod kept;
 mod known_folders;
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use gpui::{App, Bounds, Global, Pixels, WindowBounds, point, px, size};
 
+pub use files::one_tab_each;
 use format::{FARTHEST, LEAST};
 pub use format::{
     FolderState, Mode, PaneState, Place, Session, TabState, WindowState, WorkspaceState, can_name,
@@ -66,8 +68,20 @@ impl Store {
         Self { session, file }
     }
 
-    /// Keeps the session of this process in the file from now on.
-    pub fn keep(self, cx: &mut App) -> Session {
+    /// The session of the last start, and what keeps the one of this process.
+    pub fn split(self) -> (Session, Keeping) {
+        (self.session, Keeping { file: self.file })
+    }
+}
+
+/// Keeps the session of this process, once it has the windows of the last one.
+pub struct Keeping {
+    file: Arc<File>,
+}
+
+impl Keeping {
+    /// Keeps the session in the file from now on.
+    pub fn start(self, cx: &mut App) {
         cx.set_global(Keeper {
             file: self.file,
             is_due: false,
@@ -82,7 +96,8 @@ impl Store {
             std::future::ready(())
         })
         .detach();
-        self.session
+        // The windows may have changed before.
+        changed(cx);
     }
 }
 
