@@ -106,7 +106,7 @@ fn place(stored: &BTreeMap<String, String>, id: Option<&str>) -> Result<String, 
     }
     // After the last one, or where one is free if that has the highest number.
     let next = numbers.last().map_or(Some(1), |last| last.checked_add(1));
-    let next = next.or_else(|| (1..).find(|number| !numbers.contains(number)));
+    let next = next.or_else(|| (1..=u64::MAX).find(|number| !numbers.contains(number)));
     next.map(|next| next.to_string()).ok_or_else(no_workspace)
 }
 
