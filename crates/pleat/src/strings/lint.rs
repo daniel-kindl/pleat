@@ -287,7 +287,7 @@ mod tests {
                 r#"fn a() { vec![format!("{}", "Try again")] }"#,
                 "Try again",
             ),
-            (r##"const A: &str = r#"Keep "it""#;"##, "Keep \"it\""),
+            ("const A: &str = r#\"Keep \"it\"\"#;", "Keep \"it\""),
             (r#"fn a() { other::error("Not saved") }"#, "Not saved"),
             (
                 r#"#[derive(Debug)] struct A; const B: &str = "Close";"#,
