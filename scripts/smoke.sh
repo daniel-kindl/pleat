@@ -1195,6 +1195,7 @@ if [[ -e $work/session/two.txt ]]; then
   exit 1
 fi
 # Two windows, when the user signs out.
+printf 'two\n' >"$work/session/two.txt"
 open_second() {
   wait_for_signal "$1" ready
   launch_again 0 "$work/session/three.txt"

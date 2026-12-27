@@ -3,4 +3,5 @@
 expect-no-list
 expect-tabs one.txt | [two.txt] || (three.txt)
 expect-files-read 2
-close
+close-window
+expect-closed
