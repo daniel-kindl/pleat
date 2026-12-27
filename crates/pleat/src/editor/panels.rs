@@ -223,6 +223,12 @@ impl Editor {
         Some(found.id.clone())
     }
 
+    /// Whether the command `id` changes or reads the text of the document at its
+    /// selection.
+    fn is_edit(&self, id: &str, cx: &App) -> bool {
+        EDITS.contains(&id) || self.has_transform(id, cx)
+    }
+
     /// Whether the keyboard is on an input line of a panel.
     fn is_on_line(&self, window: &Window, cx: &App) -> bool {
         let id = self.panel_with_keyboard(window, cx);
@@ -304,7 +310,7 @@ impl Editor {
             None => cx.propagate(),
             Some("") => {}
             // They are not for the text while the user types in the panel.
-            Some(id) if EDITS.contains(&id) && self.is_on_line(window, cx) => {}
+            Some(id) if self.is_edit(id, cx) && self.is_on_line(window, cx) => {}
             Some(PASTE) if self.is_on_line(window, cx) => {
                 let id = self.panel_with_keyboard(window, cx);
                 let open = id.and_then(|id| self.tools.read(cx).panels.get(&id));

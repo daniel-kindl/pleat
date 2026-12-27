@@ -257,14 +257,19 @@ impl Editor {
         }
     }
 
+    /// Whether a plugin has the text transform `id`.
+    pub(super) fn has_transform(&self, id: &str, cx: &App) -> bool {
+        let host = self.tools.read(cx).plugins.as_ref();
+        let transforms = host.map_or_default(PluginHost::transforms);
+        transforms.iter().any(|transform| transform.id == id)
+    }
+
     fn run_by_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(command) = COMMANDS.iter().find(|command| command.id == id) {
             window.dispatch_action((command.action)(), cx);
             return;
         }
-        let host = self.tools.read(cx).plugins.as_ref();
-        let transforms = host.map_or_default(PluginHost::transforms);
-        if transforms.iter().any(|transform| transform.id == id) {
+        if self.has_transform(id, cx) {
             self.run_transform(id, window, cx);
         } else if self.has_surface(id, cx) {
             self.toggle_panel(id, window, cx);

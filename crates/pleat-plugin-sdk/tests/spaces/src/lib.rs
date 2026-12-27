@@ -2,11 +2,11 @@
 //! workspaces. Each has a workspace whose folders stand in the setting `roots`,
 //! one on each line, and the ones that the user saved since the plugin started. And
 //! a panel on the left with more buttons than fit (13d). With the setting `ask`,
-//! another one has an input line (13e).
+//! another one has an input line, and a text transform adds a word (13e).
 
 use pleat_plugin_sdk::{
-    Action, Error, Host, Node, Plugin, Render, Setting, Side, Status, TextPlace, View, Workspace,
-    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
+    Action, Change, Error, Host, Node, Plugin, Render, Setting, Side, Status, TextPlace, Transform,
+    View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
 plugin!(Spaces, include_str!("../wasm.json"));
@@ -61,6 +61,9 @@ impl Plugin for Spaces {
             };
             host.register_panel_at("example.spaces.ask", &view, Side::Left, Some("f5"))
         });
+        if has_line {
+            host.register_transform("example.spaces.add", "Add a word")?;
+        }
         Ok(Self {
             keys,
             shown: ("press one".to_owned(), KEYS),
@@ -74,6 +77,14 @@ impl Plugin for Spaces {
             return Ok(ask("ask"));
         }
         Ok(keys(&self.shown.0, 1..=self.shown.1))
+    }
+
+    fn transform(&mut self, _: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {
+        Ok(vec![Change {
+            start: transform.start,
+            end: transform.start,
+            text: "word".to_owned(),
+        }])
     }
 
     /// Says which one it was. After the last one, only the first ones are left. With
