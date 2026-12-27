@@ -74,8 +74,10 @@ fn started(code: &Code, background_fuel: u64) -> PluginHost {
     host
 }
 
+/// With fuel for a job that runs until the test cancels it, also if a slow
+/// computer does that late.
 fn host(code: &Code) -> PluginHost {
-    started(code, 100_000_000)
+    started(code, 10_000_000_000)
 }
 
 fn run(host: &mut PluginHost, buffer: &mut Buffer) {
