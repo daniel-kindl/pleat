@@ -19,8 +19,8 @@ use dialog::Question;
 pub use document_list::width as list_width;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    MouseDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, Stateful, Subscription,
-    Window, div, prelude::*, px, relative,
+    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
+    prelude::*, px, relative,
 };
 pub use label::{Label, folders};
 pub use layout::Layout;
@@ -34,8 +34,9 @@ use super::quarantine::Enabled;
 use super::window_tools::{JobEnded, WindowTools};
 use super::windows::{document_showing, register, show_in, unregister};
 use super::{
-    Close, Document, Editor, NextPane, NextTab, Open, Plugins, PreviousPane, PreviousTab, Recovery,
-    ShowPluginMetrics, SplitPane, ToggleProfile, plugin_folder, read_file,
+    Close, CloseBanner, Document, Editor, NextPane, NextTab, Open, Plugins, PreviousPane,
+    PreviousTab, Recovery, ShowPluginMetrics, SplitPane, ToggleProfile, file_picker, plugin_folder,
+    read_file,
 };
 use crate::config::Config;
 use crate::log::{self, Field};
@@ -302,28 +303,18 @@ impl Shell {
         tabs.position(|tab| tab.editor.entity_id() == document)
     }
 
-    /// Asks for a file in the platform's open dialog, then opens it.
+    /// Asks for a file, then opens it.
     fn open(window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+        let chosen = file_picker::ask_to_open(cx);
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
             this.update_in(cx, |shell, window, cx| match chosen {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        shell.open_path(path, window, cx);
-                    }
-                }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
+                Ok(Some(path)) => shell.open_path(path, window, cx),
+                Ok(None) => {}
+                Err(problem) => {
                     log::error("cannot show the open dialog", &[]);
-                    shell.report(format!("Cannot show the open dialog: {error:#}"), cx);
+                    shell.report(problem, cx);
                 }
-                Err(_) => shell.report("The open dialog closed without an answer".to_owned(), cx),
             })
         })
         .detach();
@@ -766,6 +757,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::previous_pane))
             .on_action(cx.listener(Self::toggle_list))
             .on_action(cx.listener(Self::show_plugin_metrics))
+            .on_action(cx.listener(|shell, _: &CloseBanner, _, cx| shell.close_banner(cx)))
             .on_action(cx.listener(Self::toggle_profile))
             .on_action(cx.listener(|shell, _: &Close, window, cx| {
                 shell.close(shell.editor().entity_id(), window, cx);

@@ -29,7 +29,7 @@ pub enum TabStep {
     ExpectWindowBanner(String),
     ExpectNoWindowBanner,
     ClickWindowBanner(String),
-    /// Answers a Save As with this file, or cancels it.
+    /// Answers an Open or a Save As with this file, or cancels it.
     ChooseFile(PathBuf),
     CancelFile,
 }
