@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use gpui::{App, Context, EntityId, EventEmitter};
 use pleat_kernel::Buffer;
-use pleat_plugins::{JobCall, PluginError, PluginHost, RenderReason, ViewId};
+use pleat_plugins::{JobCall, Mark, PluginError, PluginHost, RenderReason, ViewId};
 
 use super::colors::Offer;
 use super::panels::Panels;
@@ -127,26 +127,30 @@ impl WindowTools {
         .detach();
     }
 
-    /// Asks a highlighter for the part `range` of `buffer`, on the pool, and
-    /// cancels its answer to the question `old`. Returns the tag of the answer,
-    /// which comes with a [`JobEnded`].
+    /// Tells a highlighter that nobody waits for its answer with this `tag`.
+    pub(super) fn cancel_highlight(&mut self, tag: u64) {
+        if let Some(host) = &mut self.plugins {
+            host.cancel_highlight(tag);
+        }
+    }
+
+    /// Asks a highlighter for the part `range` of `buffer`, on the pool. It can go
+    /// on from `mark`. Returns the tag of the answer, which comes with a
+    /// [`JobEnded`].
     pub(super) fn start_highlight(
         &mut self,
         highlighter: (&str, &str),
         range: Range<usize>,
-        old: Option<u64>,
         is_open: bool,
+        mark: Option<Mark>,
         buffer: &Buffer,
         cx: &mut Context<Self>,
     ) -> Result<u64, PluginError> {
         // Without a host nobody asks.
         let host = self.plugins.as_mut().ok_or(PluginError::Busy)?;
-        if let Some(old) = old {
-            host.cancel_highlight(old);
-        }
         self.questions += 1;
         let tag = self.questions;
-        let call = host.start_highlight(highlighter, range, tag, is_open, buffer)?;
+        let call = host.start_highlight(highlighter, range, tag, is_open, mark, buffer)?;
         Self::run(call, cx);
         Ok(tag)
     }

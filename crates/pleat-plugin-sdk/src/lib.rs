@@ -35,7 +35,7 @@
 //!   "id": "example.hello",
 //!   "name": "Hello",
 //!   "version": "0.1.0",
-//!   "api": "0.2",
+//!   "api": "0.3",
 //!   "abi": 1,
 //!   "kind": "wasm",
 //!   "capabilities": ["document.edit", "commands.register"],
@@ -51,7 +51,7 @@
 //!
 //! # Extension points
 //!
-//! Plugin API 0.2 has commands with an optional shortcut, highlighters, text
+//! Plugin API 0.3 has commands with an optional shortcut, highlighters, text
 //! transforms, file types, renderers for previews, themes, workspace providers,
 //! panels, surfaces, services, events and background jobs. Each has a method of [`Host`], and
 //! what the plugin has to answer is a method of [`Plugin`].
@@ -81,7 +81,9 @@ mod json;
 mod message;
 mod tree;
 
-pub use host::{Appearance, FileType, Host, Level, Renderer, Service, Setting, Text, Theme, View};
+pub use host::{
+    Appearance, FileType, Host, Level, Mark, Renderer, Resumed, Service, Setting, Text, Theme, View,
+};
 pub use message::{
     Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall, Workspace,
     WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
@@ -128,7 +130,13 @@ pub trait Plugin: Send + Sized + 'static {
 
     /// Finds the styles of a part of a document for a highlighter that the
     /// plugin registered. The spans are sorted, not empty and do not
-    /// overlap; one may reach outside the part that was asked for.
+    /// overlap; one may reach outside the part that was asked for. A
+    /// character must get the same style in whichever part it is.
+    ///
+    /// The part can be anywhere in a long document. A highlighter that has to
+    /// know the text before it goes on from
+    /// [`resume_highlight`](Host::resume_highlight) and leaves marks with
+    /// [`keep_marks`](Host::keep_marks).
     ///
     /// # Errors
     ///

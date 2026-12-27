@@ -1,5 +1,5 @@
 //! AC-016: a plugin of the SDK registers a contribution at each extension
-//! point of plugin API 0.2, and what the host sends and receives there is
+//! point of plugin API 0.3, and what the host sends and receives there is
 //! what the plugin and the host meant. Its peers are plugins in WAT.
 
 use std::sync::Arc;
@@ -11,9 +11,10 @@ use crate::tests::events::{self, Code, grants, problems};
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    Appearance, Color, FileType, Highlighter, ImageFolder, Mode, NodeKind, PluginError, PluginFile,
-    PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Status, SurfaceKind,
-    Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
+    Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
+    PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
+    Settings, Status, SurfaceKind, Theme, Transform, Trigger, Values, ViewMode, Workspace,
+    WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -58,6 +59,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
     for (kind, file) in both_kinds() {
         registers(&mut host(file.clone(), &[]), kind);
         highlights(&mut host(file.clone(), &[]), kind);
+        goes_on_from_marks(&mut host(file.clone(), &[]), kind);
         transforms(&mut host(file.clone(), &[]), kind);
         renders(&mut host(file.clone(), &[]), kind);
         shows_a_view(&mut host(file.clone(), &[]), kind);
@@ -179,6 +181,44 @@ fn highlights(host: &mut PluginHost, kind: &str) {
     // The error of the plugin, with the language that it received.
     let error = failed(Status::NotFound, "c");
     assert_eq!(spans("c", 0..8), Err(error), "{kind}");
+}
+
+fn goes_on_from_marks(host: &mut PluginHost, kind: &str) {
+    let mut buffer = Buffer::from_text("0123456 0123456 0123456 x");
+    let mut kept: Vec<Mark> = Vec::new();
+    for state in ["\"", "\"\"", "\"\"\""] {
+        let found = beside(host, 24..25, kept.last(), &mut buffer, kind);
+        assert!(found.again && found.spans.is_empty(), "{kind}");
+        let offset = state.len() * 8;
+        let mark = Mark {
+            offset,
+            seen: offset + 1,
+            state: state.to_owned(),
+        };
+        assert_eq!(found.marks, [mark], "{kind}");
+        kept.extend(found.marks);
+    }
+    let found = beside(host, 24..25, kept.last(), &mut buffer, kind);
+    assert!(!found.again && found.marks.is_empty(), "{kind}");
+    assert_eq!((found.range, found.spans.len()), (24..25, 1), "{kind}");
+}
+
+/// Asks the highlighter beside the user, to go on from `mark`.
+fn beside(
+    host: &mut PluginHost,
+    range: std::ops::Range<usize>,
+    mark: Option<&Mark>,
+    buffer: &mut Buffer,
+    kind: &str,
+) -> Highlights {
+    let id = ("example.points.syntax", "rust");
+    let call = host.start_highlight(id, range, 1, true, mark.cloned(), buffer);
+    call.unwrap_or_else(|error| panic!("{kind}: {error}")).run();
+    host.finish_jobs(buffer);
+    let answer = host.take_highlighted().pop();
+    let result = answer.and_then(|answer| answer.result);
+    let result = result.unwrap_or_else(|| panic!("{kind}: no answer"));
+    result.unwrap_or_else(|error| panic!("{kind}: {error}"))
 }
 
 fn transforms(host: &mut PluginHost, kind: &str) {

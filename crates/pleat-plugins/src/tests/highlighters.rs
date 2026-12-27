@@ -124,7 +124,9 @@ fn a_highlighter_answers_with_the_spans_of_a_revision() {
     for revision in 0..2 {
         let highlights = Highlights {
             revision,
+            range: 0..buffer.len(),
             spans: expected.clone(),
+            ..Highlights::default()
         };
         assert_eq!(all(&mut host, &mut buffer), Ok(highlights));
         assert_eq!(buffer.revision(), revision);
@@ -138,7 +140,8 @@ fn a_highlighter_answers_with_the_spans_of_a_revision() {
     let mut host = started(&[highlights(&answer(&[])).build(UPPER)]);
     let none = Highlights {
         revision: 2,
-        spans: Vec::new(),
+        range: 0..buffer.len(),
+        ..Highlights::default()
     };
     assert_eq!(all(&mut host, &mut buffer), Ok(none));
     assert_eq!(host.diagnostics(), []);
@@ -558,7 +561,9 @@ fn an_edit_that_follows_a_highlight_makes_it_old() {
     assert_eq!(host.run_command("example.aaaaa.run", &mut buffer), Ok(()));
     let old = Highlights {
         revision: 0,
+        range: 0..3,
         spans: vec![styled(0..3, 0)],
+        ..Highlights::default()
     };
     assert_eq!(all(&mut host, &mut buffer), Ok(old));
     assert_eq!((buffer.text().as_str(), buffer.revision()), ("xbc", 1));
@@ -583,7 +588,14 @@ fn beside(
     is_open: bool,
     buffer: &Buffer,
 ) -> Result<JobCall, PluginError> {
-    host.start_highlight((SYNTAX, "rust"), 0..buffer.len(), tag, is_open, buffer)
+    host.start_highlight(
+        (SYNTAX, "rust"),
+        0..buffer.len(),
+        tag,
+        is_open,
+        None,
+        buffer,
+    )
 }
 
 fn begin(

@@ -85,7 +85,7 @@ use services::ServiceHandle;
 use versions::{API, Api, Deprecation};
 use wasm::WasmiRuntime;
 
-pub use call::MAX_VALUE_DEPTH;
+pub use call::{MAX_VALUE_DEPTH, Mark};
 pub use contributions::{Highlights, StyledRange};
 pub use diagnostics::{Diagnostic, PluginError, Problem};
 pub use file_types::FilePattern;

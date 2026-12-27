@@ -1,8 +1,8 @@
 # Plugin API 0.3 (proposal)
 
 Status: proposal of 2026-12-27. The owner asked the agent to design and build
-the additions that the bundled plugins of plan increment 13 need. An independent
-review comes before any code. Each part moves into [v1.md](v1.md) with its code,
+the additions that the bundled plugins of plan increment 13 need. The independent
+review approved it on 2026-12-27. Each part moves into [v1.md](v1.md) with its code,
 as the parts of [0.2](api-0.2.md) did.
 
 Every addition is a new request kind, a new invocation kind, a new node kind, a
@@ -16,7 +16,7 @@ samples, the templates and the test plugins.
 
 | Plugin | Needs |
 | --- | --- |
-| `syntax-highlight` | Nothing new |
+| `syntax-highlight` | Highlighting a long text in steps |
 | `markdown` | Text styles, paragraphs |
 | `workspace` | Private storage |
 | `file-explorer` | Folders of the workspace, buttons, opening a file |
@@ -99,11 +99,16 @@ and never one that only a provider named (11.9), also not after a restart.
   runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
   the cancellation before each request, between the entries of a folder and after
   each 64 KiB of a file, and the plugin polls `is_cancelled` at least once for each
-  64 KiB that it works on. If the job has not ended after 250 ms, Pleat drops the
-  instance of the plugin, as after a trap, but does not count a failure. The next call
-  gets a new one. So a plugin that does not poll, and a read that hangs on a network
-  drive, block nothing. No program can end such a read: its thread ends with it, and
-  no other request follows.
+  64 KiB that it works on.
+  - A job of a WASM plugin that has not ended after 250 ms loses its instance, as
+    after a trap, but no failure is counted. The next call gets a new instance, so
+    calls into one instance never overlap (8.7).
+  - A native plugin cannot be interrupted. Its next call waits for the job, and the
+    panel says so.
+  - No program can end a read that hangs in the system, as on a network drive. Its
+    thread ends with it, and no other request follows. At most 2 such threads exist in
+    the process. While there are 2, `folder_read`, `file_read` and `document_open` fail
+    with `PLEAT_ERR_INTERNAL`, so they take no thread of the pool for other work.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
@@ -164,7 +169,10 @@ view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
   never moves the keyboard into a panel.
 - The text of an input line belongs to the user. It is one line of at most 4,096
   bytes, and the input of an `action` with all texts of the panel fits one message of
-  the plugin: typing and pasting take no more than that, and the line shows it. A new tree with the same input line keeps it, unless the
+  the plugin: typing and pasting take no more than that, and the line shows it. A new
+  tree whose texts, with the ones that the user keeps, would not fit fails with
+  `PLEAT_ERR_LIMIT_EXCEEDED`. The room is counted with the longest numbers and
+  handles that the input can have. A new tree with the same input line keeps it, unless the
   node has another `text` than in the tree before: then it has that one. An input
   line that a tree does not have is forgotten.
 - Input methods, selection and clipboard work in it as in the palette.
@@ -226,7 +234,11 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
   begins another one after it, so an image in a line of Markdown is a block.
 - Outside a paragraph, each text node is a block of its own, as before.
 
-## 6. Changes of rules in v1.md
+## 6. Highlighting a long text in steps
+
+In [v1.md](v1.md), section 11.10.
+
+## 7. Changes of rules in v1.md
 
 - Validation (3.4): step 9 allows the bits of `flags` that this document gives a node
   kind. The `flags` of the header stay 0. Pleat checks the API version of a plugin
@@ -261,6 +273,11 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
   native form (AC-012, AC-016), and the fixture of AC-014 tries each one without
   its grant.
 - The fuzz targets of render trees and of JSON input get the new forms.
+- Highlighting: random texts with random edits, undo, redo and changes of several
+  places. After each one, the colors that come from the kept marks are those of a
+  highlighter that reads the text from its beginning. Also a comment that opens far
+  before the part, a highlighter that asks to go on without a new mark, and a part that
+  begins in the middle of a word.
 - Storage: two windows that fill it together, a value exactly at the limit, a failed
   service call, a link and a broken file in its place.
 - Input: a tree that puts an input line where a button had the keyboard, an action

@@ -6,6 +6,7 @@
 //! them only after the call succeeded (section 8.8).
 
 mod document;
+mod marks;
 mod messages;
 mod register;
 mod settings;
@@ -25,11 +26,14 @@ use crate::limits::{Limit, Limits};
 use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
-use crate::{Active, Handles, PluginHost, Service, Theme, Values, View, WorkspaceProvider};
+use crate::{
+    Active, Handles, Highlights, PluginHost, Service, Theme, Values, View, WorkspaceProvider,
+};
 
 use transaction::own;
 
 pub use document::Document;
+pub use marks::{Highlighting, Mark};
 pub use messages::{check_wrapped, wrapped_room};
 pub use settings::MAX_VALUE_DEPTH;
 pub use transaction::{Event, ServiceCall, StagedJob, Transaction};
@@ -176,8 +180,8 @@ impl Call {
                 events: Vec::new(),
                 jobs: Vec::new(),
                 events_size: 0,
-                styles: 0,
-                spans: Vec::new(),
+                highlighting: None,
+                found: Highlights::default(),
                 rendering: None,
                 question: None,
                 workspaces: None,
@@ -631,6 +635,14 @@ impl Call {
             request::JOB_CANCEL => {
                 self.grant("jobs.spawn")?;
                 self.job_cancel(input)
+            }
+            request::HIGHLIGHT_RESUME => {
+                self.grant("document.read")?;
+                self.highlight_resume(input)
+            }
+            request::HIGHLIGHT_KEEP => {
+                self.grant("document.read")?;
+                self.highlight_keep(input)
             }
             _ => Err(Refusal::new(
                 Status::Unsupported,

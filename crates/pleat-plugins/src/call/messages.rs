@@ -82,7 +82,7 @@ impl Call {
         let mut fields = Fields::new(strings::reason::INPUT_OF_EVENT_SUBSCRIBE, object);
         let name = identifier(fields.string("event")?)?;
         fields.end()?;
-        // The only one of API 0.2, `pleat.job.finished`, goes to the plugin whose
+        // The only one of API 0.3, `pleat.job.finished`, goes to the plugin whose
         // job ended, without a subscription (section 11.7).
         if name.starts_with(HOST_EVENTS) {
             return Err(Refusal::new(

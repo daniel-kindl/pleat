@@ -1,10 +1,10 @@
 //! A plugin for the conformance tests of the SDK (AC-016): it registers one
-//! contribution at each extension point of plugin API 0.2 and shows what it
+//! contribution at each extension point of plugin API 0.3 and shows what it
 //! receives there.
 
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
-    HighlightSpan, Host, ImageFolder, Job, Level, Mode, Node, Plugin, Range, Render, Renderer,
+    HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render, Renderer,
     Replacement, ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction,
     WorkspaceAnswer, WorkspaceCall, plugin,
 };
@@ -105,7 +105,8 @@ impl Plugin for Points {
         host.publish("example.points.ran", r#"{"n":1.50}"#)
     }
 
-    /// Styles each `x`.
+    /// Styles each `x`. It comes 8 bytes nearer to the part in each call, and its
+    /// state counts the calls.
     fn highlight(
         &mut self,
         host: &Host,
@@ -113,6 +114,18 @@ impl Plugin for Points {
     ) -> Result<Vec<HighlightSpan>, Error> {
         if (request.highlighter, request.language) != ("example.points.syntax", "rust") {
             return Err(Error::new(Status::NotFound, request.language.to_owned()));
+        }
+        let begin = host.resume_highlight()?;
+        let state = format!("{}\"", begin.state.unwrap_or_default());
+        let offset = begin.offset + 8;
+        if offset <= request.start {
+            let mark = Mark {
+                offset,
+                seen: offset + 1,
+                state: &state,
+            };
+            host.keep_marks(&[mark], true)?;
+            return Ok(Vec::new());
         }
         let part = host.read_text(Range {
             document: request.document,
