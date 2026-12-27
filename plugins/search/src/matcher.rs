@@ -132,7 +132,11 @@ mod tests {
                 let matcher = Matcher::new(&query).unwrap_or_else(|error| panic!("{error}"));
                 let text = format!("ab aab {}", query.text);
                 let found = matcher.next(text.as_bytes(), 0);
-                let start = text.find(&query.text);
+                let start = if ignores_case {
+                    text.to_lowercase().find(&query.text.to_lowercase())
+                } else {
+                    text.find(&query.text)
+                };
                 assert_eq!(
                     found,
                     start.map(|start| (start, start + 3)),
