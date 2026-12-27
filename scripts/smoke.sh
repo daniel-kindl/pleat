@@ -1446,6 +1446,15 @@ if [[ $compositor != Wayland || -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
     run_case plugin-input-paste "$work/input-paste.txt" "$work/input-paste-expected.txt" "$here/../tests/smoke/plugin-input-paste.script"
 fi
 
+# The bundled plugin search finds a word in a folder and in a document (plan
+# increment 13e, R-032a, AC-039a).
+mkdir -p "$work/search/folder/b"
+printf 'start\n' >"$work/search/start.txt"
+printf 'hay needle\nneedles\n' >"$work/search/folder/a.txt"
+printf '\303\251 needle\n' >"$work/search/folder/b/c.txt"
+mode=eager plugin=search.wasm grants=document.read,workspace.read,ui.render,jobs.spawn,events.subscribe \
+  run_case search "$work/search/start.txt" "$work/search/start.txt" "$here/../tests/smoke/search.script"
+
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
 # AC-017).
 printf 'plain\nthe end\n' >"$work/panels.txt"
