@@ -11,6 +11,8 @@ pub mod command {
         CUT = "Cut";
         PASTE = "Paste";
         OPEN = "Open file…";
+        OPEN_FOLDER = "Open folder…";
+        CLOSE_FOLDER = "Close folder";
         NEW_WINDOW = "New window";
         SAVE = "Save";
         SAVE_AS = "Save as…";
@@ -128,6 +130,10 @@ texts! {
     SAVE_DIALOG_CLOSED = "The save dialog closed without an answer";
     cannot_show_save_dialog(error) = "Cannot show the save dialog: {error:#}";
     ONLY_ONE_TAB = "This pane has only one tab";
+    FOLDERS = "Folders";
+    FOLDER_MISSING = "missing";
+    NO_FOLDER = "This window has no folder";
+    cannot_open_folder(path) = "Cannot open the folder {path}: Pleat cannot write down this path";
 }
 
 // To save, and the questions before edits are lost.

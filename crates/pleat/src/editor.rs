@@ -111,6 +111,8 @@ actions!(
         Overwrite,
         CompareWithDisk,
         Open,
+        OpenFolder,
+        CloseFolder,
         NewWindow,
         Copy,
         Cut,

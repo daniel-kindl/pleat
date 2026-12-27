@@ -3,7 +3,7 @@
 
 use gpui::{App, Context, Window, WindowBounds, prelude::*};
 
-use super::{Layout, Shell};
+use super::{Folder, Layout, Shell};
 use crate::config::Config;
 use crate::editor::{Document, Editor, Recovery};
 use crate::session::{self, PaneState, WindowState};
@@ -21,6 +21,9 @@ impl Shell {
         shell
             .tools
             .update(cx, |tools, _| tools.has_list = state.list);
+        let folders = state.folders.into_iter();
+        shell.folders = folders.map(|state| Folder::new(state, 0)).collect();
+        shell.look_for_folders(cx);
         let mut panes = Vec::new();
         for pane in state.panes {
             panes.push((pane.tabs.len(), pane.shown));
@@ -94,6 +97,7 @@ impl Shell {
             list: self.has_list(cx),
             focus,
             panes,
+            folders: self.folder_states(),
         }
     }
 

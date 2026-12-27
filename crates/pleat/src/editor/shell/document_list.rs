@@ -2,12 +2,11 @@
 //! documents of the window, which collapses.
 
 use gpui::{
-    App, ClickEvent, Context, Div, EntityId, Focusable, Hsla, Pixels, Stateful, Window, div,
-    prelude::*, px,
+    App, ClickEvent, Context, Div, Focusable, Hsla, Pixels, Stateful, Window, div, prelude::*, px,
 };
 use pleat_config::Token;
 
-use super::{Shell, Tab};
+use super::{Line, Shell, Tab};
 use crate::editor::commands::{CLOSE, DOCUMENT_LIST};
 use crate::editor::shortcuts::Press;
 use crate::editor::{Dismiss, Down, End, Home, Newline, ShowDocumentList, Up};
@@ -47,8 +46,26 @@ impl Shell {
 
     /// The place of the line that the keyboard was on last.
     pub fn selected(&self) -> usize {
-        self.index_of(self.selected)
-            .unwrap_or_else(|| self.layout.active())
+        let index = match &self.selected {
+            Line::Document(document) => self.index_of(*document),
+            Line::Folder(path) => {
+                let mut folders = self.folders.iter();
+                let index = folders.position(|folder| folder.state.path == *path);
+                index.map(|index| self.tabs.len() + index)
+            }
+        };
+        index.unwrap_or_else(|| self.layout.active())
+    }
+
+    /// How many lines the list has: the documents and then the folders.
+    pub(super) const fn lines(&self) -> usize {
+        self.tabs.len() + self.folders.len()
+    }
+
+    /// The place of a line among the parts of the list: the folders have a
+    /// heading.
+    pub(super) fn part_of(&self, line: usize) -> usize {
+        line + usize::from(line >= self.tabs.len())
     }
 
     /// Shows the list, with the keyboard in it, or hides it.
@@ -69,7 +86,7 @@ impl Shell {
     }
 
     /// Shows the list, with the keyboard in it.
-    fn open_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(window, cx);
         self.tools.update(cx, |tools, _| tools.has_list = true);
         session::changed(cx);
@@ -82,9 +99,12 @@ impl Shell {
     }
 
     pub(super) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        let index = index.min(self.tabs.len() - 1);
-        self.selected = self.tabs[index].editor.entity_id();
-        self.list_scroll.scroll_to_item(index);
+        let index = index.min(self.lines() - 1);
+        self.selected = match self.tabs.get(index) {
+            Some(tab) => Line::Document(tab.editor.entity_id()),
+            None => Line::Folder(self.folders[index - self.tabs.len()].state.path.clone()),
+        };
+        self.list_scroll.scroll_to_item(self.part_of(index));
         cx.notify();
     }
 
@@ -94,7 +114,10 @@ impl Shell {
             // Another binding of the key, such as one that moves in the list.
             None => cx.propagate(),
             Some("") => {}
-            Some(CLOSE) => self.close(self.selected_document(), window, cx),
+            Some(CLOSE) => match self.selected().checked_sub(self.tabs.len()) {
+                Some(folder) => self.remove_folder(folder, cx),
+                None => self.close(self.tabs[self.selected()].editor.entity_id(), window, cx),
+            },
             Some(DOCUMENT_LIST) => self.toggle_list(&ShowDocumentList, window, cx),
             // The others are for the text.
             Some(_) => {
@@ -103,10 +126,6 @@ impl Shell {
                 editor.update(cx, |editor, cx| editor.press(press, window, cx));
             }
         }
-    }
-
-    fn selected_document(&self) -> EntityId {
-        self.tabs[self.selected()].editor.entity_id()
     }
 
     /// The button that shows and hides the list.
@@ -158,7 +177,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let focused = self.focused_line(window);
-        let last = self.tabs.len() - 1;
+        let last = self.lines() - 1;
         self.drawn.borrow_mut().line_parts = vec![Vec::new(); self.tabs.len()];
         let lines = self.tabs.iter().zip(folders).enumerate();
         let lines = lines.map(|(index, (tab, folder))| {
@@ -186,7 +205,10 @@ impl Shell {
             .on_action(cx.listener(|shell, _: &Home, _, cx| shell.select(0, cx)))
             .on_action(cx.listener(move |shell, _: &End, _, cx| shell.select(last, cx)))
             .on_action(cx.listener(|shell, _: &Newline, window, cx| {
-                shell.show(shell.selected(), window, cx);
+                // A folder has nothing to show.
+                if shell.selected() < shell.tabs.len() {
+                    shell.show(shell.selected(), window, cx);
+                }
             }))
             .on_action(cx.listener(|shell, _: &Dismiss, window, cx| {
                 shell.focus_text(window, cx);
@@ -202,8 +224,23 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.list_scroll)
-                    .children(lines),
+                    .children(lines)
+                    .children(self.folder_lines(focused, cx)),
             )
+    }
+
+    /// A line without its content.
+    pub(super) fn list_line() -> Div {
+        div()
+            .flex_none()
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .border_2()
+            .border_color(Hsla::transparent_black())
     }
 
     /// The line of a document.
@@ -218,20 +255,11 @@ impl Shell {
         let document = tab.editor.entity_id();
         let accent = color(Token::Accent, cx);
         let drawn = self.drawn.clone();
-        div()
+        Self::list_line()
             .on_children_prepainted(move |bounds, _, _| {
                 drawn.borrow_mut().line_parts[index] = bounds;
             })
             .id(("document", index))
-            .flex_none()
-            .h(px(28.))
-            .px(px(10.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.))
-            .border_2()
-            .border_color(Hsla::transparent_black())
             .when(index == self.layout.active(), |line| {
                 line.bg(color(Token::Selection, cx))
                     .text_color(color(Token::Text, cx))

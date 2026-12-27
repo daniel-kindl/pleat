@@ -1,4 +1,4 @@
-//! The questions for a file, of Open and of Save As: the dialogs of the platform,
+//! The questions for a file or a folder, of Open, Open folder and Save As: the dialogs of the platform,
 //! or the answers of a smoke script, which cannot press the buttons of those.
 
 use std::path::{Path, PathBuf};
@@ -40,13 +40,22 @@ fn scripted(closed: &'static str, cx: &mut App) -> Option<Task<Chosen>> {
 
 /// Asks for a file to open.
 pub(super) fn ask_to_open(cx: &mut App) -> Task<Chosen> {
+    ask_for_one(false, cx)
+}
+
+/// Asks for a folder.
+pub(super) fn ask_for_folder(cx: &mut App) -> Task<Chosen> {
+    ask_for_one(true, cx)
+}
+
+fn ask_for_one(is_folder: bool, cx: &mut App) -> Task<Chosen> {
     let closed = strings::OPEN_DIALOG_CLOSED;
     if let Some(answer) = scripted(closed, cx) {
         return answer;
     }
     let chosen = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
+        files: !is_folder,
+        directories: is_folder,
         multiple: false,
         prompt: None,
     });

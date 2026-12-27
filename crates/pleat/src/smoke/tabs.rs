@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, Pixels, Point, Window, point, px};
 
@@ -22,6 +22,8 @@ pub enum TabStep {
     ExpectSize(usize, usize),
     ExpectList(String),
     ExpectNoList,
+    /// Pleat looks for a folder in the background.
+    WaitForFolders(String),
     ExpectDialog(String),
     ExpectNoDialog,
     /// As the close button of the window does.
@@ -37,6 +39,8 @@ pub enum TabStep {
     ClickWindowBanner(String),
     /// Answers an Open or a Save As with this file, or cancels it.
     ChooseFile(PathBuf),
+    /// Answers an Open folder with the one of this name beside the document.
+    ChooseFolder(String),
     CancelFile,
 }
 
@@ -85,6 +89,8 @@ impl fmt::Display for TabStep {
             }
             Self::ClickAnswerTwice(index) => write!(formatter, "click-answer-twice {index}"),
             Self::ChooseFile(path) => write!(formatter, "choose-file {}", path.display()),
+            Self::ChooseFolder(name) => write!(formatter, "choose-folder {name}"),
+            Self::WaitForFolders(folders) => write!(formatter, "wait-for-folders {folders}"),
             Self::CancelFile => write!(formatter, "cancel-file"),
             Self::ClickCloseTwice(index) => write!(formatter, "click-close-twice {index}"),
         }
@@ -126,6 +132,8 @@ impl TabStep {
             "expect-tabs" => Some(Self::ExpectTabs),
             "expect-list" => Some(Self::ExpectList),
             "expect-placeholder" => Some(Self::ExpectPlaceholder),
+            "wait-for-folders" => Some(Self::WaitForFolders),
+            "choose-folder" => Some(Self::ChooseFolder),
             "expect-window-banner" => Some(Self::ExpectWindowBanner),
             "click-window-banner" => Some(Self::ClickWindowBanner),
             "expect-dialog" => Some(Self::ExpectDialog),
@@ -244,6 +252,15 @@ impl TabStep {
             Self::ClickAnswerTwice(index) => (Target::Answer(*index), 2),
             Self::ChooseFile(path) => return choose_file(Some(path.clone()), cx),
             Self::CancelFile => return choose_file(None, cx),
+            Self::ChooseFolder(name) => {
+                let editor = shown.editor().read(cx);
+                let around = editor.path().and_then(Path::parent);
+                let folder = around.ok_or("the document has no file")?.join(name);
+                return choose_file(Some(folder), cx);
+            }
+            Self::WaitForFolders(expected) => {
+                return same("the folders are", &folders(shown, window)?, expected);
+            }
         };
         let position = target
             .drawn(shown, cx)
@@ -345,6 +362,30 @@ fn is_drawn(shell: &Shell, in_list: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The folders in the list as `wait-for-folders` writes them.
+fn folders(shell: &Shell, window: &Window) -> Result<String, String> {
+    let (documents, _) = shell.labels();
+    let focused = shell.focused_line(window);
+    let folders = shell.folder_labels().into_iter().enumerate();
+    let folders = folders.map(|(index, folder)| {
+        let line = documents.len() + index;
+        if shell.drawn_line(line).is_none() {
+            return Err(format!("the list does not show {}", folder.name));
+        }
+        let mark = if focused == Some(line) { ">" } else { "" };
+        let around = folder.around.map(|around| format!(" in {around}"));
+        let around = around.unwrap_or_default();
+        let missing = if folder.is_missing { " (missing)" } else { "" };
+        Ok(format!("{mark}{}{around}{missing}", folder.name))
+    });
+    let folders = folders.collect::<Result<Vec<_>, _>>()?;
+    Ok(if folders.is_empty() {
+        "none".to_owned()
+    } else {
+        folders.join(" | ")
+    })
+}
+
 fn same(what: &str, actual: &str, expected: &str) -> Result<(), String> {
     let wrong = || format!("{what} {actual}");
     (actual == expected).then_some(()).ok_or_else(wrong)
@@ -422,6 +463,8 @@ mod tests {
             "click-banner-twice 0 Reload",
             "choose-file a b.txt",
             "cancel-file",
+            "choose-folder a b",
+            "wait-for-folders >a | b in c (missing)",
         ] {
             let (command, argument) = text.split_once(' ').unwrap_or((text, ""));
             let step = TabStep::parse(command, argument).map(|step| step.map(|s| s.to_string()));

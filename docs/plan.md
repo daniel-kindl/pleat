@@ -700,8 +700,8 @@ Needs OK: none open.
 #### 12n. Folders and workspaces (R-016, R-028)
 Depends on: 12h, 12i2
 
-- **12n1: a window has folders.** The command "Open folder…" (`pleat.open-folder`) asks for a folder and adds it to the window, and "Close folder" takes one away. The document list shows the folders under the documents. They come back with the session. Pleat remembers each folder that the user opened this way.
-- **12n2: workspaces of a provider.** "Open workspace…" lists the workspaces of all providers in the palette, with the provider beside each. The chosen one takes the place of the folders of the window; the documents stay. "Save workspace…" takes a title in the palette and saves the folders of the window with a provider; if the window has a workspace, it is saved under its name again. Without a provider the two commands are not in the palette.
+- **12n1: a window has folders.** The command "Open folder…" (`pleat.open-folder`) asks for a folder and adds it to the window, and "Close folder" takes one away. The document list shows the folders under the documents. They come back with the session.
+- **12n2: workspaces of a provider.** Pleat remembers each folder that the user opened with "Open folder…", in `data/folders.toml`. "Open workspace…" lists the workspaces of all providers in the palette, with the provider beside each. The chosen one takes the place of the folders of the window; the documents stay. "Save workspace…" takes a title in the palette and saves the folders of the window with a provider; if the window has a workspace, it is saved under its name again. Without a provider the two commands are not in the palette.
 
 Tests first: the round trip of the file, also with a path that is not UTF-8, one that is broken and one of another version. The provider of the smoke cases is a test plugin with a fixed list, one of whose folders is gone. As smoke cases: a folder comes back after a restart; a workspace with a known and an unknown folder asks once for the unknown one, not again after a restart, and again for the same path from another provider; "Leave out" opens the rest; a folder that is gone is shown as missing; before the answer, Pleat does not touch the unknown path (`strace` in the container).
 
@@ -711,7 +711,7 @@ Decided here:
 - What a workspace may read is kept with the folder, also in the session: a folder that came back as "shown" is not readable after a restart either.
 - Pleat trusts the path that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does, and only a program that already writes to his files can do it for him. A plugin cannot.
 - The dialog has all unknown folders of the workspace at once, with "Show", "Leave out" and "Cancel". It starts on "Leave out". Each path is whole, on lines of its own with a number, and the list scrolls. A control character and a character that changes the direction of text stand as their code. The dialog names the plugin by its identifier, not only by the title that it gave itself.
-- Pleat compares a path byte by byte and follows no link before it is confirmed.
+- To find out whether the user opened or confirmed a path, Pleat compares it byte by byte, and follows no link before that. In the list of a window, `a/b`, `a/./b` and `a//b` are one folder, since they name one place on every system.
 
 The file `data/folders.toml`, next to `session.toml` and written the same way:
 

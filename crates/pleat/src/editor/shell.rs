@@ -10,8 +10,9 @@ mod label;
 mod layout;
 mod restoring;
 mod window_banner;
+mod window_folders;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -27,6 +28,7 @@ pub use label::{Label, folders};
 pub use layout::Layout;
 use pleat_config::Token;
 use pleat_plugins::Highlighted;
+use window_folders::Folder;
 
 use super::banner::SharedDrawn;
 use super::external::AskToReload;
@@ -35,7 +37,7 @@ use super::quarantine::Enabled;
 use super::window_tools::{JobEnded, WindowTools};
 use super::windows::{document_showing, note_use, register, show_in, unregister};
 use super::{
-    Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, Plugins,
+    Close, CloseBanner, Document, Editor, NewWindow, NextPane, NextTab, Open, OpenFolder, Plugins,
     PreviousPane, PreviousTab, Recovery, ShowPluginMetrics, SplitPane, ToggleProfile, file_picker,
     plugin_folder, read_file,
 };
@@ -67,11 +69,15 @@ pub struct Shell {
     tabs: Vec<Tab>,
     /// Which pane has which of them.
     layout: Layout,
+    /// Below the documents in the list.
+    folders: Vec<Folder>,
+    /// How often it looked whether they are there.
+    looks: Cell<u64>,
     tools: Entity<WindowTools>,
     /// The keyboard is in the document list.
     list_focus: FocusHandle,
     /// The line of the list that the keyboard is on.
-    selected: EntityId,
+    selected: Line,
     list_scroll: ScrollHandle,
     /// What the window asks before it goes on.
     question: Option<Question>,
@@ -88,6 +94,13 @@ pub struct Shell {
     bounds: WindowBounds,
     /// Whether its last tab closed, which closes the window.
     is_emptied: bool,
+}
+
+/// A line of the document list, whichever place it has.
+#[derive(Clone, PartialEq, Eq)]
+enum Line {
+    Document(EntityId),
+    Folder(PathBuf),
 }
 
 struct Tab {
@@ -149,10 +162,12 @@ impl Shell {
         Self {
             tabs: Vec::new(),
             layout: Layout::default(),
+            folders: Vec::new(),
+            looks: Cell::new(0),
             tools: cx.new(|cx| WindowTools::new(cx)),
             list_focus: cx.focus_handle(),
             // The first document takes its place.
-            selected: cx.entity_id(),
+            selected: Line::Document(cx.entity_id()),
             list_scroll: ScrollHandle::new(),
             question: None,
             question_focus: cx.focus_handle(),
@@ -193,6 +208,7 @@ impl Shell {
                     note_use(window.window_handle(), cx);
                     // A file that was not there may have come back.
                     shell.load_shown(window, cx);
+                    shell.look_for_folders(cx);
                 }
             }),
             cx.subscribe_in(&self.tools, window, |shell, _, _: &JobEnded, window, cx| {
@@ -275,7 +291,7 @@ impl Shell {
         self.layout.show(index);
         let editor = self.editor().clone();
         let shown = editor.entity_id();
-        self.selected = shown;
+        self.selected = Line::Document(shown);
         self.list_scroll.scroll_to_item(index);
         editor.update(cx, |editor, cx| editor.load(window, cx));
         session::changed(cx);
@@ -511,14 +527,14 @@ impl Shell {
         });
     }
 
-    fn folders(&self) -> Vec<Option<SharedString>> {
+    fn folder_names(&self) -> Vec<Option<SharedString>> {
         folders(&self.tabs.iter().map(|tab| &tab.label).collect::<Vec<_>>())
     }
 
     /// What the tabs show, and in which panes they are, for the smoke driver.
     pub fn labels(&self) -> (Vec<(Label, Option<SharedString>)>, &Layout) {
         let labels = self.tabs.iter().map(|tab| tab.label.clone());
-        (labels.zip(self.folders()).collect(), &self.layout)
+        (labels.zip(self.folder_names()).collect(), &self.layout)
     }
 
     /// Where the last frame drew the tab at `index`, for the smoke driver.
@@ -528,7 +544,7 @@ impl Shell {
 
     /// Where it drew the line of the document list at `index`.
     pub fn drawn_line(&self, index: usize) -> Option<Bounds<Pixels>> {
-        let bounds = self.list_scroll.bounds_for_item(index)?;
+        let bounds = self.list_scroll.bounds_for_item(self.part_of(index))?;
         Some(bounds + self.list_scroll.offset())
     }
 
@@ -772,7 +788,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let folders = self.folders();
+        let folders = self.folder_names();
         let list = self.has_list(cx);
         let list = list.then(|| self.document_list(&folders, window, cx));
         let mut room = window.viewport_size().width;
@@ -788,6 +804,8 @@ impl Render for Shell {
             .flex()
             .flex_row()
             .on_action(cx.listener(|_, _: &Open, window, cx| Self::open(window, cx)))
+            .on_action(cx.listener(|_, _: &OpenFolder, window, cx| Self::open_folder(window, cx)))
+            .on_action(cx.listener(Self::close_folder))
             .on_action(|_: &NewWindow, _, cx| launch::open_new_window(cx))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))

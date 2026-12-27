@@ -16,7 +16,7 @@ use gpui::{App, Bounds, Global, Pixels, WindowBounds, point, px, size};
 
 pub use files::one_tab_each;
 use format::{FARTHEST, LEAST};
-pub use format::{Mode, PaneState, Place, Session, TabState, WindowState, can_name};
+pub use format::{FolderState, Mode, PaneState, Place, Session, TabState, WindowState, can_name};
 
 use crate::editor;
 use crate::log::{self, Field};
@@ -237,15 +237,15 @@ fn next(cx: &mut App) -> Option<(Arc<File>, u64, String)> {
     Some((Arc::clone(&keeper.file), keeper.number, text))
 }
 
-/// The session with these open windows. A window without a file comes back only
-/// if there is no other one, and the one that `closed` last if none is open. None
-/// if nobody told of any: the file keeps what it has.
+/// The session with these open windows. A window without a file or a folder
+/// comes back only if there is no other one, and the one that `closed` last if none
+/// is open. None if nobody told of any: the file keeps what it has.
 fn session_of(mut windows: Vec<WindowState>, closed: Option<&WindowState>) -> Option<Session> {
     if windows.is_empty() {
         windows.extend(closed.cloned());
     }
     let last = windows.last()?.clone();
-    windows.retain(|window| !window.panes.is_empty());
+    windows.retain(|window| !(window.panes.is_empty() && window.folders.is_empty()));
     if windows.is_empty() {
         windows.push(last);
     }
@@ -318,7 +318,7 @@ mod tests {
 
     use gpui::{Bounds, Pixels, point, px, size};
 
-    use super::{Mode, PaneState, Place, Session, Store, TabState, WindowState};
+    use super::{FolderState, Mode, PaneState, Place, Session, Store, TabState, WindowState};
     use super::{is_on_one, session_of};
 
     /// A file in a new folder that does not exist yet.
@@ -346,6 +346,7 @@ mod tests {
             list: false,
             focus: 0,
             panes: if tabs == 0 { Vec::new() } else { vec![pane] },
+            folders: Vec::new(),
         }
     }
 
@@ -362,6 +363,15 @@ mod tests {
         assert_eq!(
             windows(vec![window(3, 0), empty.clone()], None),
             from_ref(&empty)
+        );
+        let mut folder = window(5, 0);
+        folder.folders.push(FolderState {
+            path: std::env::temp_dir(),
+            opened: true,
+        });
+        assert_eq!(
+            windows(vec![folder.clone(), empty.clone()], None),
+            from_ref(&folder)
         );
         // The last one that closed, only if none is open.
         let closed = window(4, 1);

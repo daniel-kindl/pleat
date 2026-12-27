@@ -34,6 +34,9 @@
 //! - `expect-list <documents>`: the document list shows them, written as the
 //!   tabs, with `>` before the line that the keyboard is on. That one is in
 //!   view. Both steps check that the last frame drew each part.
+//! - `wait-for-folders <folders>`: waits until the document list shows these folders
+//!   of the window, written as the documents, with ` (missing)` after one that is
+//!   not there; `none` is no folder.
 //! - `expect-no-list`: the window shows no document list.
 //! - `expect-banner <text>`, `expect-banner-not <text>`, `wait-for-banner <text>`:
 //!   the banners of the document contain this or not: the text of each one and its
@@ -53,6 +56,7 @@
 //!   frame again.
 //! - `choose-file <path>`, `cancel-file`: answers the Open or Save As that waits.
 //!   The dialog of the platform does not open in a script.
+//! - `choose-folder <name>`: answers Open folder with the one beside the document.
 //! - `close-window`: does what the close button of the window does.
 //! - `expect-hidden-tabs <count>`: the last frame had no place for this many.
 //! - `click-line <index>`: clicks a line of the document list.

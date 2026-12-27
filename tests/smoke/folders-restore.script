@@ -1,0 +1,15 @@
+# The folders of the window come back, in their order. One that is gone stays,
+# and says so (plan increment 12n1).
+
+expect-list [one.txt]
+wait-for-folders src (missing) | notes
+# Without a choice, there is one to make.
+key ctrl-shift-p
+type close folder
+key enter
+wait-for-folders >src (missing) | notes
+key ctrl-w
+wait-for-folders >notes
+key escape
+close-window
+expect-closed

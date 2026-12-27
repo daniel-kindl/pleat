@@ -28,6 +28,7 @@ use pleat_plugins::Color;
 use crate::editor::{Editor, PaintedText, Shell};
 use crate::synthetic::{Older, Rendering};
 pub use script::Step;
+use tabs::TabStep;
 
 /// How long a smoke run may take before the watchdog ends the process.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -341,7 +342,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Commit => run
             .editor(cx)
             .update(cx, |editor, cx| editor.unmark_text(window, cx)),
-        Step::Tab(step) => step.perform(&run.shell, window, cx)?,
+        Step::Tab(step) => return perform_tab_step(run, step, window, cx),
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
         | Step::ExpectStatusNot(_)
@@ -410,6 +411,19 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+fn perform_tab_step(
+    run: &Run,
+    step: &TabStep,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Flow, String> {
+    let result = step.perform(&run.shell, window, cx);
+    match step {
+        TabStep::WaitForFolders(_) => wait_for(run, result),
+        _ => result.map(|()| Flow::Next),
+    }
 }
 
 /// Starts the slow renderer on the shown document, or waits for it.

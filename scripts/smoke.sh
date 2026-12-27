@@ -1203,6 +1203,15 @@ open_second() {
 }
 launches=open_second session_case windows session-windows
 alone=yes session_case windows session-windows-restore
+# The folders of a window come back with it (plan increment 12n1, R-028).
+mkdir -p "$work/session/notes" "$work/session/src"
+session_case folders folders
+rm -r "$work/session/src"
+alone=yes session_case folders folders-restore
+if ! grep -q 'opened = true' "$work/session/folders.toml"; then
+  echo "smoke: FAIL (folders-restore): the session has no folder" >&2
+  exit 1
+fi
 # A session that names a file twice, once with another spelling, has one tab for it.
 {
   printf 'version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n'
