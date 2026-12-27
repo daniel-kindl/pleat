@@ -62,10 +62,11 @@ impl Panels {
         self.open.iter_mut().find(|open| open.id == id)
     }
 
-    /// Closes all, for the next time. Returns which.
+    /// Closes all, for the next time. Those that are hidden already stay so.
+    /// Returns all of them.
     pub(super) fn hide(&mut self) -> &[String] {
         let open = std::mem::take(&mut self.open);
-        self.hidden = open.into_iter().map(|open| open.id).collect();
+        self.hidden.extend(open.into_iter().map(|open| open.id));
         &self.hidden
     }
 
@@ -388,7 +389,18 @@ impl Editor {
 mod tests {
     use pleat_plugins::SurfaceKind;
 
-    use super::to_show;
+    use super::{Panels, to_show};
+
+    /// As when the plugins of the window start anew.
+    #[test]
+    fn the_hidden_ones_stay_when_nothing_is_open() {
+        let mut panels = Panels {
+            hidden: vec!["a.one".to_owned()],
+            ..Panels::default()
+        };
+        assert_eq!(panels.hide(), ["a.one"]);
+        assert_eq!(panels.hidden, ["a.one"]);
+    }
 
     #[test]
     fn the_hidden_ones_show_again_or_else_every_panel() {
