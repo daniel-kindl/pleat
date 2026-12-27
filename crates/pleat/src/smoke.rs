@@ -80,7 +80,7 @@ pub fn start(steps: Vec<Step>, shell: Entity<Shell>, outcome: Outcome, window: &
         steps,
         shell,
         outcome,
-        compositor: RefCell::new(None),
+        compositor: Rc::default(),
         carets: RefCell::new(HashMap::new()),
         resizing: RefCell::new(None),
         clicks_before: RefCell::new(None),
@@ -94,7 +94,7 @@ struct Run {
     steps: Vec<Step>,
     shell: Entity<Shell>,
     outcome: Outcome,
-    compositor: RefCell<Option<String>>,
+    compositor: Rc<RefCell<Option<String>>>,
     /// Where the `caret` steps saw the caret drawn, by name.
     carets: RefCell<HashMap<String, Bounds<Pixels>>>,
     /// The size a `resize` step waits for, and the editor's paint count
@@ -146,7 +146,9 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
             pass_at_the_end(&run, cx);
         }
         match perform(&run, step, window, cx) {
-            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => pass(&run),
+            Ok(Flow::Next) if matches!(step, Step::Close | Step::Quit) => {
+                pass(&run.outcome, &run.compositor);
+            }
             Ok(Flow::Next) => schedule(Rc::clone(&run), index + 1, window),
             Ok(Flow::Again) => {
                 window.refresh();
@@ -161,18 +163,20 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
     });
 }
 
-fn pass(run: &Run) {
-    let compositor = run.compositor.borrow().clone();
+fn pass(outcome: &Outcome, compositor: &RefCell<Option<String>>) {
+    let compositor = compositor.borrow().clone();
     let compositor = compositor.unwrap_or_else(|| "compositor not checked".to_owned());
-    *run.outcome.borrow_mut() = Some(Ok(compositor));
+    *outcome.borrow_mut() = Some(Ok(compositor));
 }
 
 /// The run passes when the last window closes, which then has no frame for a step.
-fn pass_at_the_end(run: &Rc<Run>, cx: &App) {
-    let run = Rc::clone(run);
+fn pass_at_the_end(run: &Run, cx: &App) {
+    // Not the run itself: it would keep the window's view alive, whose end the
+    // session follows.
+    let (outcome, compositor) = (Rc::clone(&run.outcome), Rc::clone(&run.compositor));
     cx.on_window_closed(move |cx, _| {
-        if cx.windows().is_empty() && run.outcome.borrow().is_none() {
-            pass(&run);
+        if cx.windows().is_empty() && outcome.borrow().is_none() {
+            pass(&outcome, &compositor);
         }
     })
     .detach();
