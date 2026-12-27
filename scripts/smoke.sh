@@ -1284,13 +1284,13 @@ config=$(printf '[ui]\ntheme = "example.pictures.dusk"\n' && plugin_table lines.
 # has. An old log goes, and another file of that age stays.
 printf 's3cr3t-text\n' >"$work/local-logs.txt"
 cp "$work/local-logs.txt" "$work/local-logs-expected.txt"
-mkdir -p "$work/plugins" "$work/own-logs"
-printf 's3cr3t_setting = inf\n' >"$work/plugins/example.pictures.toml"
+mkdir -p "$work/config/plugins" "$work/own-logs"
+printf 's3cr3t_setting = inf\n' >"$work/config/plugins/example.pictures.toml"
 old_log=$work/own-logs/pleat-20200101T000000Z-1-1.jsonl
 touch -d '10 days ago' "$old_log" "$work/own-logs/notes.jsonl"
 PLEAT_LOG_DIR=$(native_path "$work/own-logs") mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render \
   run_case local-logs "$work/local-logs.txt" "$work/local-logs-expected.txt" "$here/../tests/smoke/local-logs.script"
-rm -r "$work/plugins"
+rm -r "$work/config"
 for text in s3cr3t-text s3cr3t_setting; do
   if ! grep -q "$text" "$work/local-logs.log"; then
     echo "smoke: FAIL (local-logs): standard error does not have $text, so the case proves nothing" >&2

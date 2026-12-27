@@ -177,7 +177,8 @@ impl Plugin for Pictures {
             return Err(Error::new(Status::InvalidArgument, message));
         }
         if lines.starts_with("quote") {
-            return Err(Error::new(Status::InvalidArgument, lines));
+            let message = lines.lines().next().unwrap_or_default().to_owned();
+            return Err(Error::new(Status::InvalidArgument, message));
         }
         assert!(!lines.starts_with("trap"), "the text begins with trap");
         let node = |line: &str| match line.split_once(' ') {
