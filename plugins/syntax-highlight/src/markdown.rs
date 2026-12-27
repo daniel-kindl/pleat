@@ -15,6 +15,9 @@ const NEAR: usize = 64;
 const BREAKS: Set = Set::of(LINE_BREAK);
 /// What is around a line in quotes.
 const QUOTED: Set = Set::of(b" >");
+const BLANKS: Set = Set::of(b" ");
+/// How many lists can begin in one line: each looks at the line again.
+const LISTS: usize = 4;
 
 pub fn step(state: &mut State, cursor: &mut Cursor) {
     let start = cursor.at();
@@ -60,13 +63,42 @@ fn line_of_code(state: &mut State, cursor: &mut Cursor) {
         return;
     }
     let start = cursor.at();
-    if !std::mem::replace(&mut state.in_line, true) {
-        cursor.pass_all(&QUOTED);
+    if !state.in_line {
+        if !pass_quotes(state.depth, cursor) {
+            // The quote has ended, and the code with it. The line is another one.
+            close(state);
+            return;
+        }
+        state.in_line = true;
         if cursor.peek(0) == state.quote && ends_fence(*state, cursor) {
-            *state = state.closed();
+            close(state);
         }
     }
     rest_of_line(cursor, start, Style::Literal);
+}
+
+/// Goes on over the marks of so many quotes, or stays where it is without them.
+#[inline(never)]
+fn pass_quotes(quotes: u32, cursor: &mut Cursor) -> bool {
+    let mut length = cursor.count(&BLANKS);
+    for _ in 0..quotes {
+        if cursor.peek(length) != b'>' {
+            return false;
+        }
+        length += 1;
+        while cursor.peek(length) == b' ' {
+            length += 1;
+        }
+    }
+    cursor.pass(length);
+    true
+}
+
+fn close(state: &mut State) {
+    *state = State {
+        depth: 0,
+        ..state.closed()
+    };
 }
 
 #[inline(never)]
@@ -120,25 +152,30 @@ fn fence(line: &str) -> Option<(u8, u32, &str)> {
     Some((mark, u32::try_from(count).ok()?, line[count..].trim()))
 }
 
-/// The beginning of a line that is no code.
+/// The beginning of a line that is no code. An item of a list begins like a line.
 #[inline(never)]
 fn block(state: &mut State, cursor: &mut Cursor) {
-    let start = cursor.at();
-    let quoted = cursor.take(&QUOTED);
-    let first = cursor.peek(0);
-    if matches!(first, b'`' | b'~') && begins_fence(state, cursor) {
-        rest_of_line(cursor, start, Style::Literal);
-        return;
-    }
-    if !quoted.is_empty() {
-        note_quotes(cursor, start, quoted);
-    }
-    if first == b'#' {
-        if is_title(cursor) {
+    let mut depth = 0;
+    for _ in 0..LISTS {
+        let start = cursor.at();
+        let quoted = cursor.take(&QUOTED);
+        depth += quoted.bytes().filter(|byte| *byte == b'>').count();
+        let first = cursor.peek(0);
+        if matches!(first, b'`' | b'~') && begins_fence(state, cursor) {
+            state.depth = u32::try_from(depth).unwrap_or(u32::MAX);
+            rest_of_line(cursor, start, Style::Literal);
+            return;
+        }
+        if !quoted.is_empty() {
+            note_quotes(cursor, start, quoted);
+        }
+        if first == b'#' && is_title(cursor) {
             title(state, cursor);
         }
-    } else if first.is_ascii_digit() || matches!(first, b'-' | b'*' | b'+' | b'_') {
-        rule_or_item(cursor);
+        let can_begin = first.is_ascii_digit() || matches!(first, b'-' | b'*' | b'+' | b'_');
+        if !can_begin || !rule_or_item(cursor) {
+            return;
+        }
     }
 }
 
@@ -180,9 +217,9 @@ fn is_title(cursor: &Cursor) -> bool {
     level <= 6 && is_end(cursor.peek(level))
 }
 
-/// A line between two parts, or the mark of an item in a list.
+/// A line between two parts, or the mark of an item in a list: whether it was one.
 #[inline(never)]
-fn rule_or_item(cursor: &mut Cursor) {
+fn rule_or_item(cursor: &mut Cursor) -> bool {
     let start = cursor.at();
     let (line, is_whole) = beginning(cursor);
     if is_whole && is_rule(line) {
@@ -190,7 +227,9 @@ fn rule_or_item(cursor: &mut Cursor) {
     } else if let Some(length) = list_mark(line) {
         cursor.pass(length);
         cursor.note(start, Style::Keyword);
+        return true;
     }
+    false
 }
 
 /// A line between two parts: `---`, `***` or `___`, also with spaces.
