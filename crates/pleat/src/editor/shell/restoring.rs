@@ -1,21 +1,22 @@
 //! A window as the session keeps it, and one that comes back from it (plan
 //! increment 12i, R-029).
 
-use std::collections::HashSet;
-
 use gpui::{App, Context, Window, WindowBounds, prelude::*};
-use pleat_files::external::canonical;
 
 use super::{Folder, Layout, Shell};
 use crate::config::Config;
-use crate::editor::windows::document_showing;
 use crate::editor::{Document, Editor, Recovery};
 use crate::session::{self, PaneState, WindowState};
 
 impl Shell {
     /// The view of a window of the last session. Only the documents that it
-    /// shows are read.
-    pub fn restore(state: WindowState, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// shows are read, and not the active one if it is `active` already.
+    pub fn restore(
+        state: WindowState,
+        active: Option<Document>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut shell = Self::without_tabs(window, cx);
         shell
             .tools
@@ -24,34 +25,14 @@ impl Shell {
         shell.folders = folders.map(Folder::new).collect();
         shell.workspace = state.workspace;
         shell.look_for_folders(window, cx);
-        // The window is not known yet, so nobody else finds its tabs.
-        let mut files = HashSet::new();
         let mut panes = Vec::new();
-        // The pane with the focus, counted in the ones that come back.
-        let mut focus = 0;
-        for (index, pane) in state.panes.into_iter().enumerate() {
-            let before = shell.tabs.len();
-            let mut shown = 0;
-            for (place, tab) in pane.tabs.into_iter().enumerate() {
-                // A file has one tab, whatever its spelling.
-                let is_first = files.insert(canonical(&tab.path));
-                if !is_first || document_showing(&tab.path, None, cx).is_some() {
-                    continue;
-                }
-                if place == pane.shown {
-                    shown = shell.tabs.len() - before;
-                }
+        for pane in state.panes {
+            panes.push((pane.tabs.len(), pane.shown));
+            for tab in pane.tabs {
                 let tools = shell.tools.clone();
                 let editor = cx.new(|cx| Editor::waiting(tab, tools, cx));
                 let tab = Self::tab_of(editor, window, cx);
                 shell.tabs.push(tab);
-            }
-            let tabs = shell.tabs.len() - before;
-            if tabs > 0 {
-                if index == state.focus {
-                    focus = panes.len();
-                }
-                panes.push((tabs, shown));
             }
         }
         if panes.is_empty() {
@@ -60,7 +41,11 @@ impl Shell {
             let editor = cx.new(|cx| Editor::new(Document::default(), None, recovery, tools, cx));
             shell.add(editor, window, cx);
         } else {
-            shell.layout = Layout::of(panes, focus);
+            shell.layout = Layout::of(panes, state.focus);
+            if let Some(document) = active {
+                let editor = &shell.tabs[shell.layout.active()].editor;
+                editor.update(cx, |editor, _| editor.wait_with(document));
+            }
             shell.load_shown(window, cx);
             shell.show(shell.layout.active(), window, cx);
         }
