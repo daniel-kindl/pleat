@@ -299,12 +299,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         }
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
-        Step::ExpectCaretVisible => {
-            if !run.editor(cx).read(cx).caret_drawn_inside() {
-                return Err("the caret was not drawn inside the text".to_owned());
-            }
-        }
         Step::Caret(_)
+        | Step::ExpectCaretVisible
         | Step::ExpectLeft(..)
         | Step::ExpectSame(..)
         | Step::ExpectCaretAtRightEdge
@@ -995,6 +991,11 @@ fn perform_caret_step(
     cx: &mut App,
 ) -> Result<(), String> {
     match step {
+        Step::ExpectCaretVisible => {
+            if !run.editor(cx).read(cx).caret_drawn_inside() {
+                return Err("the caret was not drawn inside the text".to_owned());
+            }
+        }
         Step::Caret(name) => {
             let caret = painted_caret(run, cx)?;
             run.carets.borrow_mut().insert(name.clone(), caret);
