@@ -179,7 +179,6 @@ pub fn opened(path: &Path, cx: &mut App) {
 }
 
 /// The user lets Pleat show these folders that `provider` names.
-#[expect(dead_code, reason = "the dialog of the next commit")]
 pub fn shown(provider: &str, paths: &[PathBuf], cx: &mut App) {
     change(cx, |known| {
         for path in paths {

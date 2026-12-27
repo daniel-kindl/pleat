@@ -92,6 +92,8 @@ These are the commands of Pleat. The palette, `ctrl+shift+p`, lists the commands
 | Open file… | `pleat.open` | `ctrl+o` |
 | Open folder… | `pleat.open-folder` | `ctrl+shift+o` |
 | Close folder | `pleat.close-folder` |  |
+| Open workspace… | `pleat.open-workspace` |  |
+| Save workspace… | `pleat.save-workspace` |  |
 | New window | `pleat.new-window` | `ctrl+shift+n` |
 | Save | `pleat.save` | `ctrl+s` |
 | Save as… | `pleat.save-as` | `ctrl+shift+s` |

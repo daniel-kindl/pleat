@@ -6,12 +6,12 @@ use gpui::{Action, App, KeyBinding};
 use super::{
     Backspace, Close, CloseBanner, CloseFolder, CompareWithDisk, Copy, Cut, Delete,
     DiscardRecovery, Dismiss, Down, End, Home, KeepPluginsOff, Left, NewWindow, Newline, NextPane,
-    NextTab, Open, OpenFolder, Overwrite, PageDown, PageUp, Paste, PreviousPane, PreviousTab,
-    Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs, SaveAsUtf8,
-    SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp,
-    SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShowDocumentList, ShowPalette,
-    ShowPanel, ShowPluginMetrics, ShowPreview, ShowSplitView, SplitPane, ToggleProfile,
-    TurnPluginsOn, Undo, Up, WordLeft, WordRight,
+    NextTab, Open, OpenFolder, OpenWorkspace, Overwrite, PageDown, PageUp, Paste, PreviousPane,
+    PreviousTab, Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs,
+    SaveAsUtf8, SaveWorkspace, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft,
+    SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
+    ShowDocumentList, ShowPalette, ShowPanel, ShowPluginMetrics, ShowPreview, ShowSplitView,
+    SplitPane, ToggleProfile, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
 };
 use crate::strings::command;
 
@@ -31,6 +31,10 @@ pub const PALETTE: &str = "pleat.palette";
 /// Those of the commands that the document list has a meaning of its own for.
 pub const CLOSE: &str = "pleat.close";
 pub const DOCUMENT_LIST: &str = "pleat.show-document-list";
+
+/// Those that need a plugin with a provider of workspaces.
+pub const OPEN_WORKSPACE: &str = "pleat.open-workspace";
+pub const SAVE_WORKSPACE: &str = "pleat.save-workspace";
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -92,6 +96,18 @@ pub const COMMANDS: &[Command] = &[
         title: command::CLOSE_FOLDER,
         keys: &[],
         action: || Box::new(CloseFolder),
+    },
+    Command {
+        id: OPEN_WORKSPACE,
+        title: command::OPEN_WORKSPACE,
+        keys: &[],
+        action: || Box::new(OpenWorkspace),
+    },
+    Command {
+        id: SAVE_WORKSPACE,
+        title: command::SAVE_WORKSPACE,
+        keys: &[],
+        action: || Box::new(SaveWorkspace),
     },
     Command {
         id: "pleat.new-window",

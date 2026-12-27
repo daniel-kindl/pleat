@@ -32,6 +32,19 @@ pub struct WindowState {
     /// None for a window with an untitled document alone.
     pub panes: Vec<PaneState>,
     pub folders: Vec<FolderState>,
+    /// The workspace that the folders are of.
+    pub workspace: Option<WorkspaceState>,
+}
+
+/// A workspace of a provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceState {
+    /// By its identifier.
+    pub provider: String,
+    /// The name that the provider gave it.
+    pub id: String,
+    /// What the user sees.
+    pub title: String,
 }
 
 /// A folder of a window.
@@ -173,6 +186,19 @@ fn read_window(table: &Table) -> Option<WindowState> {
         focus: focus.min(panes.len().saturating_sub(1)),
         panes,
         folders: read_each(table, "folders", read_folder)?,
+        workspace: match table.get("workspace") {
+            None => None,
+            Some(workspace) => Some(read_workspace(workspace.as_table()?)?),
+        },
+    })
+}
+
+fn read_workspace(table: &Table) -> Option<WorkspaceState> {
+    let text = |key| table.get(key)?.as_str().map(str::to_owned);
+    Some(WorkspaceState {
+        provider: text("provider")?,
+        id: text("id")?,
+        title: text("title")?,
     })
 }
 
@@ -247,6 +273,16 @@ fn write_window(window: &WindowState) -> Value {
     if !window.folders.is_empty() {
         let folders = window.folders.iter().filter_map(write_folder).collect();
         table.insert("folders".to_owned(), Value::Array(folders));
+    }
+    if let Some(workspace) = &window.workspace {
+        let WorkspaceState {
+            provider,
+            id,
+            title,
+        } = workspace;
+        let texts = [("provider", provider), ("id", id), ("title", title)];
+        let texts = texts.map(|(key, text)| (key, Value::String(text.clone())));
+        table.insert("workspace".to_owned(), Value::Table(to_table(texts)));
     }
     Value::Table(table)
 }
@@ -331,7 +367,10 @@ const fn path_of_bytes(_: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{FolderState, Mode, PaneState, Place, Session, TabState, Unusable, WindowState};
+    use super::{
+        FolderState, Mode, PaneState, Place, Session, TabState, Unusable, WindowState,
+        WorkspaceState,
+    };
 
     /// An absolute path on each system.
     fn path(name: &str) -> PathBuf {
@@ -359,6 +398,7 @@ mod tests {
             focus: 1,
             panes,
             folders: Vec::new(),
+            workspace: None,
         };
         let pane = |shown, tabs| PaneState { shown, tabs };
         let panes = vec![
@@ -372,6 +412,11 @@ mod tests {
         let empty = WindowState {
             focus: 0,
             folders: vec![folder("notes", true), folder("shared", false)],
+            workspace: Some(WorkspaceState {
+                provider: "a.b.c".to_owned(),
+                id: "home \"1\"".to_owned(),
+                title: "Home".to_owned(),
+            }),
             ..window(Mode::Normal, Vec::new())
         };
         Session {
@@ -429,6 +474,7 @@ line = 14
             focus: 0,
             panes: vec![PaneState { shown: 0, tabs }],
             folders: Vec::new(),
+            workspace: None,
         };
         let expected = Session {
             windows: vec![window],
@@ -460,6 +506,8 @@ line = 14
             ("caret = 7", "caret = -7"),
             ("caret = 7", "caret = \"7\""),
             ("opened = true", "opened = 1"),
+            ("title = \"Home\"", "title = 1"),
+            ("title = \"Home\"", ""),
         ] {
             assert!(text.contains(part), "{part} in {text}");
             let text = text.replacen(part, wrong, 1);

@@ -14,7 +14,9 @@ use std::time::Duration;
 use gpui::{App, Bounds, Global, Pixels, WindowBounds, point, px, size};
 
 use format::{FARTHEST, LEAST};
-pub use format::{FolderState, Mode, PaneState, Place, Session, TabState, WindowState, can_name};
+pub use format::{
+    FolderState, Mode, PaneState, Place, Session, TabState, WindowState, WorkspaceState, can_name,
+};
 use kept::Kept;
 pub use known_folders::{Folders, Trust, opened, shown, trust};
 
@@ -242,6 +244,7 @@ mod tests {
             focus: 0,
             panes: if tabs == 0 { Vec::new() } else { vec![pane] },
             folders: Vec::new(),
+            workspace: None,
         }
     }
 

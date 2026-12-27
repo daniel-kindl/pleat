@@ -12,8 +12,9 @@ use pleat_config::{Shortcut, Token};
 use pleat_kernel::{Buffer, Selection};
 use pleat_plugins::PluginHost;
 
-use super::commands::{COMMANDS, PALETTE};
+use super::commands::{COMMANDS, OPEN_WORKSPACE, PALETTE, SAVE_WORKSPACE};
 use super::shortcuts::Shortcuts;
+use super::workspaces::Chosen;
 use super::{
     AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
     ShowPalette, Up, quarantine,
@@ -40,6 +41,22 @@ pub enum Run {
         id: String,
         name: String,
     },
+    /// Open the workspace `id`.
+    OpenWorkspace {
+        provider: String,
+        id: String,
+    },
+    /// Save a new workspace with this provider. The query is its title.
+    SaveWorkspace(String),
+}
+
+/// What the palette lists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Commands,
+    Workspaces,
+    /// The user types a title, which narrows nothing.
+    Title,
 }
 
 impl Clone for Run {
@@ -53,18 +70,35 @@ impl Clone for Run {
                 id: id.clone(),
                 name: name.clone(),
             },
+            Self::OpenWorkspace { provider, id } => Self::OpenWorkspace {
+                provider: provider.clone(),
+                id: id.clone(),
+            },
+            Self::SaveWorkspace(provider) => Self::SaveWorkspace(provider.clone()),
         }
     }
 }
 
 /// A line of the list.
 #[derive(Clone)]
-struct Entry {
+pub struct Entry {
     title: SharedString,
     /// The plugin that has it.
     from: SharedString,
     keys: SharedString,
     run: Run,
+}
+
+impl Entry {
+    /// One without a shortcut.
+    pub fn new(title: String, from: SharedString, run: Run) -> Self {
+        Self {
+            title: title.into(),
+            from,
+            keys: SharedString::default(),
+            run,
+        }
+    }
 }
 
 /// All commands: first those of Pleat.
@@ -73,7 +107,12 @@ fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
         let shortcut = shortcuts.of(id);
         shortcut.map_or_default(Shortcut::label).into()
     };
-    let own = COMMANDS.iter().filter(|command| command.id != PALETTE);
+    let has_workspaces = host.is_some_and(|host| !host.workspace_providers().is_empty());
+    let own = COMMANDS.iter().filter(|command| match command.id {
+        PALETTE => false,
+        OPEN_WORKSPACE | SAVE_WORKSPACE => has_workspaces,
+        _ => true,
+    });
     let own = own.map(|command| Entry {
         title: command.title.into(),
         from: SharedString::default(),
@@ -120,6 +159,7 @@ fn matches(title: &str, from: &str, query: &str) -> bool {
 
 pub struct Palette {
     editor: WeakEntity<Editor>,
+    kind: Kind,
     entries: Vec<Entry>,
     /// What the user typed.
     query: Buffer,
@@ -132,9 +172,10 @@ pub struct Palette {
 }
 
 impl Palette {
-    fn new(editor: WeakEntity<Editor>, entries: Vec<Entry>, cx: &App) -> Self {
+    fn new(editor: WeakEntity<Editor>, kind: Kind, entries: Vec<Entry>, cx: &App) -> Self {
         Self {
             editor,
+            kind,
             entries,
             query: Buffer::new(),
             marked: None,
@@ -145,7 +186,10 @@ impl Palette {
     }
 
     fn matching(&self) -> Vec<&Entry> {
-        let query = self.query.text();
+        let query = match self.kind {
+            Kind::Title => String::new(),
+            Kind::Commands | Kind::Workspaces => self.query.text(),
+        };
         let entries = self.entries.iter();
         let entries = entries.filter(|entry| matches(&entry.title, &entry.from, &query));
         entries.collect()
@@ -213,12 +257,18 @@ impl Palette {
         let Some(run) = self.matching().get(index).map(|entry| entry.run.clone()) else {
             return;
         };
+        let title = self.query.text().trim().to_owned();
+        if self.kind == Kind::Title && title.is_empty() {
+            return;
+        }
         self.close(window, cx, |editor, window, cx| match run {
             Run::Action(action) => window.dispatch_action(action, cx),
             Run::Command(id) => editor.run_command(&id, window, cx),
             Run::Transform(id) => editor.run_transform(&id, window, cx),
             Run::Panel(id) => editor.toggle_panel(&id, window, cx),
             Run::Enable { id, name } => quarantine::enable(&id, &name, cx),
+            Run::OpenWorkspace { provider, id } => cx.emit(Chosen::Open { provider, id }),
+            Run::SaveWorkspace(provider) => cx.emit(Chosen::Save { provider, title }),
         });
     }
 
@@ -344,6 +394,10 @@ impl Palette {
         };
         let lines: Vec<_> = self.matching().into_iter().enumerate().map(line).collect();
         let none = lines.is_empty();
+        let nothing = match self.kind {
+            Kind::Workspaces => strings::NO_WORKSPACE_MATCHES,
+            Kind::Commands | Kind::Title => strings::NO_COMMAND_MATCHES,
+        };
         div()
             .id("commands")
             .max_h(LIST_HEIGHT)
@@ -352,12 +406,7 @@ impl Palette {
             .track_scroll(&self.scroll)
             .children(lines)
             .when(none, |list| {
-                list.child(
-                    div()
-                        .px(px(16.))
-                        .py(px(4.))
-                        .child(strings::NO_COMMAND_MATCHES),
-                )
+                list.child(div().px(px(16.)).py(px(4.)).child(nothing))
             })
     }
 }
@@ -540,9 +589,20 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_list(Kind::Commands, self.palette_entries(cx), window, cx);
+    }
+
+    /// Opens the palette with other entries than the commands, too.
+    pub(super) fn show_list(
+        &mut self,
+        kind: Kind,
+        entries: Vec<Entry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.marked_range = None;
-        let (editor, entries) = (cx.weak_entity(), self.palette_entries(cx));
-        let palette: Entity<Palette> = cx.new(|cx| Palette::new(editor, entries, cx));
+        let editor = cx.weak_entity();
+        let palette: Entity<Palette> = cx.new(|cx| Palette::new(editor, kind, entries, cx));
         window.focus(&palette.read(cx).focus.clone(), cx);
         self.palette = Some(palette);
         cx.notify();
@@ -560,7 +620,8 @@ impl Editor {
 
     /// Lists what the plugins have now: call it after each call of the host.
     pub(super) fn sync_palette(&self, cx: &mut Context<Self>) {
-        if let Some(palette) = &self.palette {
+        let palette = self.palette.as_ref();
+        if let Some(palette) = palette.filter(|palette| palette.read(cx).kind == Kind::Commands) {
             let entries = self.palette_entries(cx);
             palette.update(cx, |palette, cx| {
                 palette.refresh(entries, cx);
