@@ -469,7 +469,13 @@ fn keeps_values(file: &PluginFile, kind: &str) {
 fn reads_a_folder(file: PluginFile, kind: &str) {
     let place = Place::new(&format!("points-{kind}"));
     place.add("a", "");
-    place.add("b \"\u{e9}\"", "four");
+    // A name on Windows has no quotes.
+    let name = if cfg!(windows) {
+        "b \u{e9}"
+    } else {
+        "b \"\u{e9}\""
+    };
+    place.add(name, "four");
     let mut caller = Code::default();
     caller.command = caller.find(SERVICE, "^1.1") + &caller.call("folders", "{}") + SAY;
     let mut host = host(file, &[caller.build(UPPER)]);
@@ -478,7 +484,7 @@ fn reads_a_folder(file: PluginFile, kind: &str) {
     let Err(PluginError::Failed { message, .. }) = result else {
         panic!("{kind}: {result:?}");
     };
-    let entry = r#"Entry { name: "b \"é\"", kind: File, size: 4 }"#;
+    let entry = format!("Entry {{ name: {name:?}, kind: File, size: 4 }}");
     let found = [
         format!(
             "{} false Listing {{ entries: [{entry}], skipped: 0, more: false }}",
