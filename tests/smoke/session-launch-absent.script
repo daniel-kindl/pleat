@@ -5,5 +5,9 @@ expect-tabs one.txt | four.txt | [five.txt]
 expect-files-read 1
 type new
 expect-text new
+key ctrl-s
+wait-for-status Saved
 key ctrl-shift-tab
 expect-start four 001
+close-window
+expect-closed
