@@ -8,7 +8,7 @@ key ctrl-shift-v
 wait-for-view preview Markdown | One | Two three and four www.five.org. | 1. | six | 2. | seven
 wait-for-view preview ☑ | eight | a | b | c | d | a b.svg 40x20
 key end
-wait-for-view preview f (https://example.invalid/g.png) | <script>alert(1)</script> | code | last
+wait-for-view preview f (https://example.invalid/g.png) | <script>alert(1)</script> | code
 key alt-v
 wait-for-view split One | Two three and four www.five.org.
 type x

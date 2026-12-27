@@ -1,5 +1,6 @@
 //! The requests that read the folders of the window (section 11.12).
 
+use std::fmt::Write;
 use std::io::ErrorKind;
 use std::sync::Arc;
 
@@ -51,18 +52,16 @@ impl Call {
         fields.end()?;
         let folder = self.folder(root)?;
         let path = relative(&path)?;
-        let mut refused = None;
+        let mut stop = None;
         let listing = folder.list(&path, after.as_deref(), MAX_FOLDER_ENTRIES, || {
-            let refusal = self
+            stop = self
                 .cancelled()
                 .and_then(|()| self.charge(FUEL_PER_ITEM))
                 .err();
-            let is_stopped = refusal.is_some();
-            refused = refusal;
-            is_stopped
+            stop.is_some()
         });
-        if let Some(refusal) = refused {
-            return Err(refusal);
+        if let Some(stop) = stop {
+            return Err(stop);
         }
         let listing = listing.map_err(refusal)?;
         let mut more = listing.more;
@@ -77,9 +76,8 @@ impl Call {
                 EntryKind::Other => "other",
             };
             let (name, size) = (json::string(&entry.name), entry.size);
-            let comma = if index == 0 { "" } else { "," };
-            let entry = format!(r#"{comma}{{"name":{name},"kind":"{kind}","size":{size}}}"#);
-            if result.len() + entry.len() > room {
+            let entry = format!(r#"{{"name":{name},"kind":"{kind}","size":{size}}}"#);
+            if result.len() + 1 + entry.len() > room {
                 if index == 0 {
                     // A plugin that asks on would get nowhere.
                     return Err(Refusal::new(
@@ -90,9 +88,13 @@ impl Call {
                 more = true;
                 break;
             }
+            if index > 0 {
+                result.push(',');
+            }
             result += &entry;
         }
-        result += &format!(r#"],"skipped":{},"more":{more}}}"#, listing.skipped);
+        let skipped = listing.skipped;
+        let _ = write!(result, r#"],"skipped":{skipped},"more":{more}}}"#);
         self.charge(fuel_for(result.len() as u64))?;
         Ok(result.into_bytes())
     }
