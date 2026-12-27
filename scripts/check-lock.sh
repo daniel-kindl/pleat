@@ -15,14 +15,6 @@ if (($# != 1)); then
 fi
 base=$1
 
-# Lost dependencies that no re-resolution caused, each with its reason.
-known=(
-  # zbus 6.6.0 left Cargo.lock for the patched 6.9.0 (RUSTSEC-2026-0724).
-  "ashpd 0.14.3: no longer depends on zbus 6.6.0"
-  "notify-rust 4.19.0: no longer depends on zbus 6.6.0"
-  "oo7 0.7.3: no longer depends on zbus 6.6.0"
-)
-
 # One line for each registry package: "name version<TAB>dep,dep,...".
 edges() {
   awk '
@@ -41,7 +33,14 @@ edges() {
   ' | sort
 }
 
-base_lock=$(git show "$base:Cargo.lock" | edges)
+# The dependencies that an approved update moves from one version to another. The
+# old version has left Cargo.lock, so it cannot be put back.
+moved() {
+  # RUSTSEC-2026-0724: zbus 6.6.0 to the patched 6.9.0.
+  sed -E '/^(ashpd 0\.14\.3|notify-rust 4\.19\.0|oo7 0\.7\.3)\t/ s/([\t,])zbus 6\.6\.0,/\1zbus 6.9.0,/'
+}
+
+base_lock=$(git show "$base:Cargo.lock" | edges | moved)
 head_lock=$(edges <Cargo.lock)
 
 # Packages in both trees that lost a dependency.
@@ -53,8 +52,6 @@ changed=$(join -t $'\t' <(cut -f1,2 <<<"$base_lock") <(cut -f1,2 <<<"$head_lock"
     for (i = 1; i <= m; i++) if (was[i] != "" && !(was[i] in has)) lost = lost " " was[i]
     if (lost != "") print $1 ": no longer depends on" lost
   }')
-
-changed=$(grep -vxF "$(printf '%s\n' "${known[@]}")" <<<"$changed" || true)
 
 if [[ -n "$changed" ]]; then
   echo "error: Cargo.lock re-resolves unchanged registry crates:" >&2
