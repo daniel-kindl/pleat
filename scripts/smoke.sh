@@ -1360,7 +1360,7 @@ fi
 printf 'one two\nthree\n' >"$work/keyboard.txt"
 printf 'Xone two\none two\nthree\n' >"$work/keyboard-expected.txt"
 printf 'other\n' >"$work/keyboard-other.txt"
-printf 'plugins = ["example.upper"]\n' >"$work/keyboard.toml"
+printf 'plugins = ["example.upper"]\n' >"$work/keyboard-disabled.toml"
 cat >"$work/keyboard.steps" <<EOF
 expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
 key ctrl-shift-p
@@ -1420,7 +1420,7 @@ if grep -vE '^((key|type|choose-file|expect-[a-z-]*|wait-for-[a-z-]*) .*|cancel-
   echo "smoke: FAIL (keyboard): a step needs more than the keyboard" >&2
   exit 1
 fi
-quarantine=$work/keyboard.toml run_case keyboard "$work/keyboard.txt" "$work/keyboard-expected.txt" "$work/keyboard.steps"
+quarantine=$work/keyboard-disabled.toml run_case keyboard "$work/keyboard.txt" "$work/keyboard-expected.txt" "$work/keyboard.steps"
 if [[ $(<"$work/keyboard-copy.txt") != 1other || $(<"$work/keyboard-other.txt") != other ]]; then
   echo "smoke: FAIL (keyboard): Save As or Don't save did something else" >&2
   exit 1
