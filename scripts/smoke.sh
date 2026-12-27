@@ -1250,7 +1250,8 @@ workspace_case() {
     session=$work/session/workspace.toml run_case "$1" "$work/session/one.txt" "$work/session-expected.txt" "$work/$1.steps"
 }
 # Before the answer, Pleat does not touch a folder that the user does not know.
-if command -v strace >/dev/null; then
+# Git for Windows has another program of this name.
+if [[ $compositor != Windows ]] && command -v strace >/dev/null; then
   trace=$work/session/trace workspace_case workspace-untouched
   rm -f "$work/session/known.toml" "$work/session/workspace.toml"
   # The start of Pleat names the file too.
@@ -1263,7 +1264,7 @@ if command -v strace >/dev/null; then
     exit 1
   fi
 else
-  echo "smoke: skipped (workspace-untouched): no strace"
+  echo "smoke: skipped (workspace-untouched): no strace for this system"
 fi
 workspace_case workspace-open
 alone=yes workspace_case workspace-again
