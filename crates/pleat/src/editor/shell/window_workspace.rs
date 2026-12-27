@@ -159,13 +159,7 @@ impl Shell {
         let Some(content) = content else {
             return;
         };
-        let mut folders: Vec<PathBuf> = Vec::new();
-        for root in content.roots {
-            let known = folders.iter().any(|path| path.as_os_str() == root.as_str());
-            if !known {
-                folders.push(root.into());
-            }
-        }
+        let folders = distinct(content.roots);
         let state = WorkspaceState {
             provider: provider.to_owned(),
             id: id.to_owned(),
@@ -226,11 +220,31 @@ impl Shell {
     }
 }
 
+/// The folders of a workspace, each once: a window has one line for the spellings of
+/// one place.
+fn distinct(roots: Vec<String>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for root in roots.into_iter().map(PathBuf::from) {
+        if !folders.contains(&root) {
+            folders.push(root);
+        }
+    }
+    folders
+}
+
 #[cfg(test)]
 mod tests {
     use pleat_plugins::PluginError;
 
-    use super::{is_gone, listed};
+    use super::{distinct, is_gone, listed};
+
+    #[test]
+    fn a_workspace_has_a_folder_once() {
+        let roots = ["/w/a", "/w/a/", "/w/b", "/w//a", "/w/a"].map(str::to_owned);
+        let folders = distinct(roots.into());
+        let folders: Vec<_> = folders.iter().map(|path| path.to_str()).collect();
+        assert_eq!(folders, [Some("/w/a"), Some("/w/b")]);
+    }
 
     #[test]
     fn a_workspace_is_gone_with_its_provider() {

@@ -1235,6 +1235,7 @@ workspace_case() {
   local script
   script=$(<"$here/../tests/smoke/$1.script")
   script=${script//@PLUGIN@/The plugin example.spaces names folders that you have not opened before. Show them?}
+  script=${script//@NOTES@/"$(native_path "$work/session/notes")"}
   script=${script//@SHARED@/"$(native_path "$work/session/shared")"}
   script=${script//@GONE@/"$(native_path "$work/session/gone")"}
   printf '%s\n' "$script" >"$work/$1.steps"
@@ -1245,7 +1246,8 @@ workspace_case() {
 if command -v strace >/dev/null; then
   trace=$work/session/trace workspace_case workspace-untouched
   rm -f "$work/session/known.toml" "$work/session/workspace.toml"
-  if ! grep -q -F "$work/session/one.txt\"" "$work/session/trace"; then
+  # The start of Pleat names the file too.
+  if ! grep -v execve "$work/session/trace" | grep -F "$work/session/one.txt\"" >/dev/null; then
     echo "smoke: FAIL (workspace-untouched): the trace has no files" >&2
     exit 1
   fi

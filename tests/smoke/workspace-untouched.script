@@ -7,6 +7,7 @@ key enter
 expect-palette Team | Team
 key enter
 wait 1000
+expect-dialog @PLUGIN@ 1. @NOTES@ 2. @SHARED@ 3. @GONE@ | Show | [Leave out] | Cancel
 key escape
 expect-no-dialog
 close-window
