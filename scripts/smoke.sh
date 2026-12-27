@@ -1200,13 +1200,24 @@ open_second() {
 }
 launches=open_second session_case windows session-windows
 alone=yes session_case windows session-windows-restore
+# A session that names a file twice, once with another spelling, has one tab for it.
+{
+  printf 'version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n'
+  printf '[[windows.panes]]\nshown = 0\n'
+  printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/one.txt")" \
+    "$(native_path "$work/session/four.txt")"
+  printf '[[windows.panes]]\nshown = 1\n'
+  printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session")/../session/one.txt" \
+    "$(native_path "$work/session/three.txt")" "$(native_path "$work/session/three.txt")"
+} >"$work/session/twice.toml"
+alone=yes session_case twice session-twice
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
-head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/many/1.txt"
+head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/x.txt"
 {
   printf 'version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n[[windows.panes]]\nshown = 49\n'
   for i in $(seq 1 100); do
-    [[ $i == 1 ]] || cp "$work/session/many/1.txt" "$work/session/many/$i.txt"
+    { printf 'file %s ' "$i" && cat "$work/session/x.txt"; } >"$work/session/many/$i.txt"
     printf "[[windows.panes.tabs]]\npath = '%s'\n" "$(native_path "$work/session/many/$i.txt")"
   done
 } >"$work/session/many.toml"
