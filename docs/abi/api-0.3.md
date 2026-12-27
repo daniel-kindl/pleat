@@ -1,8 +1,8 @@
 # Plugin API 0.3 (proposal)
 
 Status: proposal of 2026-12-27. The owner asked the agent to design and build
-the additions that the bundled plugins of plan increment 13 need. An independent
-review comes before any code. Each part moves into [v1.md](v1.md) with its code,
+the additions that the bundled plugins of plan increment 13 need. The independent
+review approved it on 2026-12-27. Each part moves into [v1.md](v1.md) with its code,
 as the parts of [0.2](api-0.2.md) did.
 
 Every addition is a new request kind, a new invocation kind, a new node kind, a
@@ -236,52 +236,7 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
 
 ## 6. Highlighting a long text in steps
 
-What a line looks like can depend on a comment or a string that opened anywhere
-before it, and one call has too little fuel to read a long text up to there. So a
-highlighter can leave marks in the text and go on from them. Pleat keeps the marks,
-because it knows each edit, and the plugin keeps nothing between two calls.
-
-| Kind | Value | Input | Result | Capability | Effects |
-| --- | --- | --- | --- | --- | --- |
-| `highlight_resume` | 0x0210 | `{}` | `{"offset": <integer>, "state": <string or null>}` | `document.read` | None |
-| `highlight_keep` | 0x0211 | `{"marks": [{"offset": <integer>, "seen": <integer>, "state": <string>}, ...], "again": <boolean>}` | `{}` | `document.read` | Stages the marks |
-
-- Both work only in a `highlight` invocation with one request, not with a batch, and
-  fail elsewhere with `PLEAT_ERR_UNSUPPORTED`. Pleat sends one request in each.
-  A second `highlight_keep` in one invocation fails with `PLEAT_ERR_INVALID_ARGUMENT`.
-- A mark says: the highlighter can go on at `offset` with `state`, a text of its own
-  of at most 256 bytes, as if it had read everything before. Offsets count bytes from
-  the beginning of the document. `offset` is not after the end of the text and is on a
-  character boundary, and `offset <= seen`.
-- `offset` and `state` depend on nothing but the first `seen` bytes of the text. That
-  counts everything the highlighter looked at, also what the mark that it began from
-  depends on. If it looked for more text and found the end, `seen` is greater than the
-  length of the text.
-- An edit drops each mark whose `seen` lies after the first byte that changed. Undo,
-  redo and a change of several places count from their first place. A text that Pleat
-  reads anew from its file, another language, another highlighter and plugins that
-  start anew, as after an update, begin without marks. An answer for an older revision
-  leaves none.
-- `highlight_resume` gives the last mark at or before the `start` of the request that
-  Pleat still has. Without one it gives offset 0 and the state null, so a highlighter
-  can always begin there.
-- One request has at most 1,024 marks, and their offsets rise strictly. A wrong value
-  fails with `PLEAT_ERR_INVALID_ARGUMENT`, and too many or a longer state with
-  `PLEAT_ERR_LIMIT_EXCEEDED`. Pleat may drop marks that lie close together.
-- `again` says that the highlighter did not get as far as the part. Then its answer has
-  no spans, and one of its marks lies after the offset that `highlight_resume` gives
-  and not after `start`, or the answer is not valid (`PLEAT_ERR_INVALID_ARGUMENT`), as
-  after another error. Pleat keeps the old colors and asks again for what is visible
-  then. It keeps the last mark of the answer that is not after `start` at least until
-  that question is answered, unless an edit drops it. So each question about the same
-  part begins further on, and the last one reaches it.
-- An answer that was cancelled or failed leaves no marks.
-
-Pleat asks for at most 64 KiB of text at once, and for no more bytes than the message
-of the plugin has room for spans: `(message limit - 40) / 24`. A longer part comes in
-several requests. The place between two of them is on a character boundary, but it can
-be anywhere in a line, a word or a string. The colors of a character must not depend on
-how the text was cut (11.3).
+In [v1.md](v1.md), section 11.10.
 
 ## 7. Changes of rules in v1.md
 
@@ -294,8 +249,7 @@ how the text was cut (11.3).
   Markdown files, and each works without the other.
 - Transactions (8.8): `storage_set`, `document_open` and `document_select` are
   staged, and a nested step that fails takes its own with it.
-- Limits (6): 1,024 marks in one `highlight_keep`, each with a state of 256 bytes;
-  private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
+- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
   input lines in one tree; 4,096 bytes in one input line.
 
 ## Not in 0.3
