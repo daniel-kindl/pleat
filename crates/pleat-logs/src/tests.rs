@@ -308,8 +308,8 @@ fn an_old_report_goes_as_a_log_does() {
     let folder = Folder::new("old-crash");
     let now = SystemTime::now();
     let (old, new) = (
-        "crash-20200101T000000Z-1.txt",
-        "crash-20200102T000000Z-1.txt",
+        "crash-20200101T000000Z-1-1.txt",
+        "crash-20200102T000000Z-1-1.txt",
     );
     folder.add(old, now, DAY * 2);
     folder.add(new, now, DAY / 2);
@@ -317,4 +317,36 @@ fn an_old_report_goes_as_a_log_does() {
     let pruned = folder.log(LIMITS).prune(now);
     assert!(pruned.is_ok());
     assert_eq!(folder.names(), [new, "crash-notes.txt"]);
+}
+
+/// Two threads can panic in the same second, and a link leads elsewhere.
+#[test]
+fn a_report_takes_the_place_of_no_other_file() {
+    let folder = Folder::new("two-crashes");
+    let log = folder.log(WIDE);
+    let now = SystemTime::now();
+    let report = |calls| {
+        let path = log.crash(now, &Crash::constant("1.2.3"), calls);
+        path.unwrap_or_else(|error| panic!("{error}"))
+    };
+    let (first, second) = (report("first"), report("second"));
+    assert_ne!(first, second);
+    for (path, calls) in [(first, "first\n"), (second, "second\n")] {
+        let text = std::fs::read_to_string(path);
+        assert!(text.is_ok_and(|text| text.ends_with(calls)));
+    }
+}
+
+/// The report is there, whatever happens to the log.
+#[test]
+fn a_report_needs_no_entry() {
+    let folder = Folder::new("crash-without-log");
+    let log = folder.log(WIDE);
+    let now = SystemTime::now();
+    let name = format!("pleat-{}-7-1.jsonl", super::time::stamp(now));
+    // A folder has the name of the log.
+    let made = std::fs::create_dir_all(folder.0.join(name));
+    assert!(made.is_ok());
+    let path = log.crash(now, &Crash::constant("1.2.3"), "a call");
+    assert!(path.is_ok_and(|path| path.is_file()));
 }

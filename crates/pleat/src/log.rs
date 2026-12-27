@@ -3,6 +3,7 @@
 //! plugin, a document or a setting can put in such a text.
 
 use std::backtrace::Backtrace;
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,10 +54,13 @@ fn report_panics() {
         // put the program differs in each process, and where `main` is tells.
         let main: fn() -> ExitCode = crate::main;
         let calls = format!("main: {main:p}\n{:#}", Backtrace::force_capture());
-        match log.crash(SystemTime::now(), &crash, &calls) {
-            Ok(report) => eprintln!("pleat: a report of the crash is in {}", report.display()),
-            Err(error) => eprintln!("pleat: cannot write a report of the crash: {error}"),
-        }
+        let said = match log.crash(SystemTime::now(), &crash, &calls) {
+            Ok(report) => format!("a report of the crash is in {}", report.display()),
+            Err(error) => format!("cannot write a report of the crash: {error}"),
+        };
+        // `eprintln` panics when nobody reads it any more, and a panic in here
+        // hides the first one.
+        let _ = writeln!(std::io::stderr(), "pleat: {said}");
     }));
 }
 

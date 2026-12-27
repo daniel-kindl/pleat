@@ -2,13 +2,16 @@
 //! which has their limits.
 
 use std::fmt::Write as _;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
 use std::panic::{Location, PanicHookInfo};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::{Field, Level, Log, is_number, time};
+
+/// The most reports of a process in a second.
+const MOST: u32 = 100;
 
 /// What a report says of a panic. Its message is there only if it is a constant
 /// of the source: one that is put together can quote a document, as the value of
@@ -72,23 +75,43 @@ impl Log {
     /// Writes the report of a panic, and an entry that names it. `calls` are the
     /// calls that led there. Returns the file of the report.
     ///
-    /// The thread that panicked may hold the log. Then there is no entry.
+    /// The thread that panicked may hold the log. Then there is no entry, and
+    /// neither is there one if the log cannot be written.
     ///
     /// # Errors
     /// The folder or the report cannot be written.
     pub fn crash(&self, now: SystemTime, crash: &Crash<'_>, calls: &str) -> io::Result<PathBuf> {
-        let name = format!("crash-{}-{}.txt", time::stamp(now), self.process);
-        let path = self.folder.join(&name);
         std::fs::create_dir_all(&self.folder)?;
-        // A second thread can panic before the process ends.
-        let mut file = OpenOptions::new().append(true).create(true).open(&path)?;
+        let (mut file, name) = self.new_report(now)?;
         file.write_all(crash.text(now, self.process, calls).as_bytes())?;
         file.sync_all()?;
         if let Ok(mut state) = self.state.try_lock() {
             let fields = [("report", Field::Name(&name))];
-            self.write_to(&mut state, now, Level::Error, "Pleat crashed", &fields)?;
+            let _ = self.write_to(&mut state, now, Level::Error, "Pleat crashed", &fields);
         }
-        Ok(path)
+        Ok(self.folder.join(name))
+    }
+
+    /// A file that was not there, nor a link. A second thread can panic before
+    /// the process ends, so there can be several in a second.
+    fn new_report(&self, now: SystemTime) -> io::Result<(File, String)> {
+        let start = format!("crash-{}-{}", time::stamp(now), self.process);
+        let mut count = 1;
+        loop {
+            let name = format!("{start}-{count}.txt");
+            let mut options = OpenOptions::new();
+            match options
+                .write(true)
+                .create_new(true)
+                .open(self.folder.join(&name))
+            {
+                Ok(file) => return Ok((file, name)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && count < MOST => {
+                    count += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 }
 
@@ -97,17 +120,22 @@ pub fn is_report(name: &str) -> bool {
     let parts = name
         .strip_prefix("crash-")
         .and_then(|name| name.strip_suffix(".txt"));
-    parts
-        .and_then(|parts| parts.split_once('-'))
-        .is_some_and(|(stamp, process)| time::is_stamp(stamp) && is_number(process))
+    let parts: Vec<_> = parts.unwrap_or_default().split('-').collect();
+    let [stamp, process, count] = parts[..] else {
+        return false;
+    };
+    time::is_stamp(stamp) && is_number(process) && is_number(count)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::panic::PanicHookInfo;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime};
 
     use super::{Crash, is_report};
+
+    type Hook = dyn Fn(&PanicHookInfo<'_>) + Send + Sync;
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -133,29 +161,32 @@ mod tests {
     fn a_report_has_no_message_that_was_put_together() {
         let messages = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&messages);
-        let before = std::panic::take_hook();
+        let before: Arc<Hook> = std::panic::take_hook().into();
+        let others = Arc::clone(&before);
         std::panic::set_hook(Box::new(move |info| {
             // Other tests can panic on their own threads.
-            let thread = std::thread::current();
-            if thread.name() == Some("a crash") {
-                let text = Crash::new(info, "1", None).text(NOW, 7, "");
-                if let Ok(mut kept) = kept.lock() {
-                    kept.push(text);
-                }
+            if std::thread::current().name() != Some("a crash") {
+                others(info);
+            } else if let Ok(mut kept) = kept.lock() {
+                kept.push(Crash::new(info, "1", None).text(NOW, 7, ""));
             }
         }));
         let run = |panics: fn()| {
             let thread = std::thread::Builder::new().name("a crash".to_owned());
             let ended = thread.spawn(panics).map(std::thread::JoinHandle::join);
-            assert!(ended.is_ok_and(|ended| ended.is_err()));
+            ended.is_ok_and(|ended| ended.is_err())
         };
-        run(|| {
-            // Else the compiler puts it together.
-            let text = std::hint::black_box("s3cr3t");
-            panic!("the text is {text}");
-        });
-        run(|| panic!("only a constant"));
-        std::panic::set_hook(before);
+        let have_panicked = [
+            run(|| {
+                // Else the compiler puts it together.
+                let text = std::hint::black_box("s3cr3t");
+                panic!("the text is {text}");
+            }),
+            run(|| panic!("only a constant")),
+        ];
+        // Nothing can fail before this.
+        std::panic::set_hook(Box::new(move |info| before(info)));
+        assert_eq!(have_panicked, [true, true]);
         let texts = messages.lock().map(|texts| texts.clone());
         let texts = texts.unwrap_or_default();
         assert_eq!(texts.len(), 2);
@@ -167,13 +198,14 @@ mod tests {
 
     #[test]
     fn only_reports_have_their_names() {
-        assert!(is_report("crash-20261227T021500Z-7.txt"));
+        assert!(is_report("crash-20261227T021500Z-7-1.txt"));
         for name in [
             "crash-notes.txt",
-            "crash-20261227T021500Z-.txt",
-            "crash-20261227T021500Z-7.md",
-            "20261227T021500Z-7.txt",
-            "crash-2026-7.txt",
+            "crash-20261227T021500Z-7-.txt",
+            "crash-20261227T021500Z-7.txt",
+            "crash-20261227T021500Z-7-1.md",
+            "20261227T021500Z-7-1.txt",
+            "crash-2026-7-1.txt",
         ] {
             assert!(!is_report(name), "{name}");
         }
