@@ -586,9 +586,11 @@ mod tests {
         assert!(matches!(first.1, crate::external::Known::Present(_)));
         place.add("new", "other");
         if let Err(error) = fs::rename(place.0.join("new"), &at) {
-            // Windows can refuse that while the file is open.
-            assert!(cfg!(windows), "{error}");
-            return;
+            if cfg!(windows) {
+                // It can refuse that while the file is open.
+                return;
+            }
+            panic!("{error}");
         }
         assert_eq!(read().0, b"old");
     }
