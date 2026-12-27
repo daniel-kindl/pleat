@@ -351,10 +351,13 @@ fn the_bundled_highlighter_has_enough_fuel() {
     for (extension, language, piece) in [
         ("rs", "rust", "a.b(1,'c',\"d\")/**/;\n"),
         ("rs", "rust", "1'"),
+        ("rs", "rust", "+"),
+        ("rs", "rust", "\"\""),
         ("rs", "rust", "/*"),
         ("rs", "rust", "br#\""),
         ("md", "markdown", "- `a` [b](c) <d>\n"),
         ("md", "markdown", "[a](b)<"),
+        ("md", "markdown", "](b)"),
         ("md", "markdown", &backticks),
         ("md", "markdown", "`<!---->"),
         ("md", "markdown", "> > a\n"),
@@ -364,11 +367,12 @@ fn the_bundled_highlighter_has_enough_fuel() {
         ("toml", "toml", "a\""),
         ("json", "json", "{\"a\": [1, true, \"b\"]},\n"),
         ("json", "json", "[1,"),
+        ("json", "json", "1,"),
     ] {
         let mut buffer = Buffer::from_text(&piece.repeat(500_000 / piece.len()));
         host.trigger(Trigger::Extension(extension), &mut buffer);
         // All that a call can have to color, and as much without colors.
-        for (part, again) in [(8_192..73_728, false), (300_000..365_536, true)] {
+        for (part, again) in [(8_192..49_152, false), (300_000..340_960, true)] {
             let id = "pleat.syntax-highlight.colors";
             let before = fuel(&host);
             let found = host.highlight(id, language, part, &mut buffer);

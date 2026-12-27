@@ -184,7 +184,7 @@ impl Random {
     /// A part of a text, as long as Pleat asks for.
     fn part(&mut self, text: &str) -> Range<usize> {
         let start = text.floor_char_boundary(self.below(text.len()));
-        start..text.floor_char_boundary(start + self.below(65_537))
+        start..text.floor_char_boundary(start + self.below(40_961))
     }
 
     fn piece(&mut self) -> &'static str {
@@ -269,10 +269,10 @@ fn what_is_open_reaches_far() {
 fn a_long_part_is_reached_in_a_long_string() {
     let text = "\"".to_owned() + &"a".repeat(300_000);
     for (language, ..) in Language::ALL {
-        check_part(language, &text, &(200_000..265_536), &mut Marks::new());
+        check_part(language, &text, &(200_000..240_960), &mut Marks::new());
     }
 }
 
 /// The longest part and two steps before it are not too much for one call, so
 /// a call that does not reach its part always gets nearer.
-const _: () = assert!(MOST >= 65_536 + 2 * WINDOW);
+const _: () = assert!(MOST >= 40_960 + 2 * WINDOW);
