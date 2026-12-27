@@ -16,6 +16,8 @@ expect-selection 8 11
 type x
 expect-text two xthree
 key ctrl-z
+key ctrl-s
+expect-status Saved
 # The tab that is there, at the same place.
 key ctrl-tab
 expect-start text
