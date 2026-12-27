@@ -17,7 +17,7 @@ use pleat_plugins::{
     Did, PluginError, RenderReason, RenderTarget, Rendered, Side, Surface, SurfaceKind, Tree,
 };
 
-use super::commands::{COPY, CUT, REDO, SELECT_ALL, SHOW_PANEL, UNDO};
+use super::commands::{COPY, CUT, PASTE, REDO, SELECT_ALL, SHOW_PANEL, UNDO};
 use super::panel::{Clicked, Folders, PaintedText, Panel, WIDTH, whole};
 use super::rendering::{Asked, Rendering};
 use super::shell::LIST_WIDTH;
@@ -300,6 +300,9 @@ impl Editor {
             Some("") => {}
             // They are not for the text while the user types in the panel.
             Some(id) if EDITS.contains(&id) && self.is_on_line(window, cx) => {}
+            Some(PASTE) if self.is_on_line(window, cx) => {
+                window.dispatch_action(Box::new(Paste), cx);
+            }
             Some(SHOW_PANEL) => self.show_panels(&ShowPanel, window, cx),
             Some(id) if self.has_surface(id, cx) => self.toggle_panel(id, window, cx),
             // The others are for the text.
