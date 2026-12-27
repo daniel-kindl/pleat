@@ -63,6 +63,9 @@ struct Known {
     name: Option<String>,
     /// What the plugins had then.
     offer: Offer,
+    /// The plugins for the language were started. Else the highlighter is one of
+    /// those that run, since the document was not shown.
+    is_learned: bool,
     language: Option<String>,
     /// The highlighter for the language, and the tokens of its styles.
     highlighter: Option<(String, Rc<[SharedString]>)>,
@@ -73,6 +76,8 @@ struct Known {
 pub(super) struct Offer {
     /// Counts the hosts of the window.
     pub host: u64,
+    /// Counts the changes of their configuration.
+    pub configuration: u64,
     pub file_types: usize,
     pub highlighters: usize,
 }
@@ -81,8 +86,8 @@ pub(super) struct Offer {
 #[derive(Default)]
 pub(super) struct Colors {
     known: Option<Known>,
-    /// The host that the marks and the question are of.
-    host: Option<u64>,
+    /// The host that the marks and the question are of, and its configuration.
+    host: Option<(u64, u64)>,
     /// The text that `spans` fits, once there is one.
     text: Option<TextKey>,
     len: usize,
@@ -127,14 +132,55 @@ impl Colors {
         })
     }
 
-    /// Follows the host that runs now: the plugins of another one did not leave the
-    /// marks, and an answer of the old one never comes.
-    fn follow_host(&mut self, host: u64) {
-        if self.host.replace(host) != Some(host) {
-            self.marks = Marks::default();
-            self.asked = None;
-            self.waits = false;
+    /// Whether the plugins are not those that the colors are of.
+    fn is_behind(&self, offer: Offer) -> bool {
+        let known = self.known.as_ref();
+        self.host != Some((offer.host, offer.configuration))
+            || known.is_some_and(|known| known.offer != offer)
+    }
+
+    /// Follows the host that runs now: the plugins of another one, or with other
+    /// settings, did not leave the marks and may give other colors. The old ones stay
+    /// until then. Returns the tag of a question that is of no use any more.
+    fn follow_host(&mut self, offer: Offer) -> Option<u64> {
+        let new = (offer.host, offer.configuration);
+        let old = self.host.replace(new);
+        if old == Some(new) {
+            return None;
         }
+        self.marks = Marks::default();
+        self.covered = None;
+        self.is_cut = false;
+        self.refused = None;
+        self.waits = false;
+        if old.is_some_and(|(host, _)| host == offer.host) {
+            return self.cancel();
+        }
+        // Its answer never comes.
+        self.asked = None;
+        None
+    }
+
+    /// Follows the highlighters that run now, for a document that is not shown: only
+    /// the shown one may start a plugin. `choose` finds the one for a language.
+    /// Returns whether it is another one than before.
+    fn follow_offer(
+        &mut self,
+        offer: Offer,
+        choose: impl FnOnce(&str) -> Option<(String, Rc<[SharedString]>)>,
+    ) -> bool {
+        let Some(known) = self.known.as_mut().filter(|known| known.offer != offer) else {
+            return false;
+        };
+        let highlighter = known.language.as_deref().and_then(choose);
+        let is_same = known.highlighter == highlighter;
+        known.offer = offer;
+        known.highlighter = highlighter;
+        known.is_learned = false;
+        if !is_same {
+            self.clear();
+        }
+        !is_same
     }
 
     /// Follows the text to `text` with `len` bytes, whose caret is at `caret`.
@@ -317,6 +363,13 @@ fn choose<'a>(all: &[&'a Highlighter], language: &str) -> Option<&'a Highlighter
     all.filter(knows).min_by(|a, b| a.id.cmp(&b.id))
 }
 
+/// The identifier of the highlighter for `language`, and the tokens of its styles.
+fn chosen(all: &[&Highlighter], language: &str) -> Option<(String, Rc<[SharedString]>)> {
+    let chosen = choose(all, language)?;
+    let tokens = chosen.styles.iter().map(SharedString::from).collect();
+    Some((chosen.id.clone(), tokens))
+}
+
 impl Editor {
     /// The language of the document, if a plugin of the window knows one.
     pub(super) fn language(&self) -> Option<&str> {
@@ -346,9 +399,11 @@ impl Editor {
         let Some(offer) = self.tools.read(cx).offer() else {
             return;
         };
-        // A pane beside the shown one follows another host too.
-        let has_other = self.colors.host != Some(offer.host);
-        if has_other || self.must_learn(offer, cx) || self.wanted_colors().is_some() {
+        // A pane beside the shown one follows other plugins too.
+        if self.colors.is_behind(offer)
+            || self.must_learn(offer, cx)
+            || self.wanted_colors().is_some()
+        {
             cx.defer_in(window, Self::ask_for_colors);
         }
     }
@@ -358,7 +413,9 @@ impl Editor {
     fn must_learn(&self, offer: Offer, cx: &Context<Self>) -> bool {
         let known = self.colors.known.as_ref();
         self.tools.read(cx).shows(cx.entity_id())
-            && known.is_none_or(|known| known.offer != offer || known.name != self.file_name())
+            && known.is_none_or(|known| {
+                !known.is_learned || known.offer != offer || known.name != self.file_name()
+            })
     }
 
     fn file_name(&self) -> Option<String> {
@@ -410,7 +467,18 @@ impl Editor {
     fn ask_for_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.learn_if_needed(window, cx);
         if let Some(offer) = self.tools.read(cx).offer() {
-            self.colors.follow_host(offer.host);
+            let old = self.colors.follow_host(offer);
+            let chosen = |language: &str| {
+                let host = self.tools.read(cx).plugins.as_ref()?;
+                chosen(&host.highlighters(), language)
+            };
+            if self.colors.follow_offer(offer, chosen) {
+                cx.notify();
+            }
+            if let Some(old) = old {
+                let tools = &self.tools;
+                tools.update(cx, |tools, _| tools.cancel_highlight(old));
+            }
         }
         self.move_colors();
         let Some(whole) = self.wanted_colors() else {
@@ -471,11 +539,7 @@ impl Editor {
                     language = host.language_of(name, buffer);
                     if let Some(language) = &language {
                         host.trigger(Trigger::Language(language), buffer);
-                        let chosen = choose(&host.highlighters(), language);
-                        highlighter = chosen.map(|chosen| {
-                            let tokens = chosen.styles.iter().map(SharedString::from).collect();
-                            (chosen.id.clone(), tokens)
-                        });
+                        highlighter = chosen(&host.highlighters(), language);
                     }
                 },
                 window,
@@ -489,6 +553,7 @@ impl Editor {
         let known = Known {
             name,
             offer,
+            is_learned: true,
             language,
             highlighter,
         };
@@ -614,15 +679,21 @@ mod tests {
         }
     }
 
+    fn offer(host: u64, configuration: u64) -> Offer {
+        Offer {
+            host,
+            configuration,
+            file_types: 1,
+            highlighters: 2,
+        }
+    }
+
     /// What is known of a document with this highlighter.
     fn known(host: u64, highlighter: &str) -> Known {
         Known {
             name: None,
-            offer: Offer {
-                host,
-                file_types: 1,
-                highlighters: 2,
-            },
+            offer: offer(host, 0),
+            is_learned: true,
             language: Some("a language".to_owned()),
             highlighter: Some((highlighter.to_owned(), [].into())),
         }
@@ -856,28 +927,54 @@ mod tests {
         assert!(resumed > 2_000, "{resumed}");
     }
 
-    /// The marks are in the state of the plugin that left them, and only the shown
-    /// pane learns its language again.
+    /// The marks are in the state of the plugin that left them, with the settings that
+    /// it had, and only the shown pane learns its language again.
     #[test]
-    fn another_host_begins_without_marks() {
-        let mut colors = Colors::default();
-        colors.follow_host(5);
-        colors.follow((1, 0), 99, 0);
-        let mark = Mark {
-            offset: 32,
-            seen: 32,
-            state: "open".to_owned(),
-        };
-        colors.marks.add(&[mark], 40, 32);
-        colors.asked = Some(asked(&colors, 0..99));
-        colors.waits = true;
-        colors.follow_host(5);
-        assert!(colors.marks.before(40).is_some());
-        assert_eq!(colors.wanted(0..9, 0..99), None);
-        colors.follow_host(6);
-        assert!(colors.marks.before(99).is_none());
-        // Its answer never comes.
-        assert_eq!(colors.wanted(0..9, 0..99), Some(0..99));
+    fn another_host_or_configuration_begins_without_marks() {
+        for (new, cancelled) in [(offer(6, 0), None), (offer(5, 1), Some(0))] {
+            let mut colors = colors_of("a 1");
+            assert_eq!(colors.follow_host(offer(5, 0)), None);
+            let mark = Mark {
+                offset: 1,
+                seen: 1,
+                state: "open".to_owned(),
+            };
+            colors.marks.add(&[mark], 2, 1);
+            colors.covered = Some(0..3);
+            colors.asked = Some(asked(&colors, 0..3));
+            colors.waits = true;
+            colors.refused = colors.text;
+            assert_eq!(colors.follow_host(offer(5, 0)), None);
+            assert!(colors.marks.before(2).is_some());
+            assert_eq!(colors.wanted(0..3, 0..3), None);
+            // The answer never comes, or is not taken.
+            assert_eq!(colors.follow_host(new), cancelled);
+            assert!(colors.marks.before(3).is_none());
+            assert_eq!(colors.wanted(0..3, 0..3), Some(0..3));
+            // Until the next answer, the old colors are a good guess.
+            assert_eq!(shown(&colors, 0..3).len(), 1);
+        }
+    }
+
+    /// A pane beside the shown one loses the colors of a highlighter that is gone, and
+    /// gets those of another one.
+    #[test]
+    fn a_pane_that_is_not_shown_follows_the_highlighters() {
+        let mut colors = colors_of("a 1");
+        colors.known = Some(known(5, "first"));
+        assert!(!colors.follow_offer(offer(5, 0), |_| panic!("the same offer")));
+        let first = |_: &str| Some(("first".to_owned(), [].into()));
+        assert!(colors.is_behind(offer(6, 0)));
+        assert!(!colors.follow_offer(offer(6, 0), first));
+        assert_eq!(shown(&colors, 0..3).len(), 1);
+        assert_eq!(colors.subject(1), Some(subject(6, "first")));
+        assert!(colors.follow_offer(offer(7, 0), |_| None));
+        assert_eq!(shown(&colors, 0..3), []);
+        assert_eq!(colors.subject(1), None);
+        assert!(colors.follow_offer(offer(7, 1), first));
+        assert_eq!(colors.subject(1), Some(subject(7, "first")));
+        // Shown again, it starts the plugins for its language.
+        assert!(colors.known.is_some_and(|known| !known.is_learned));
     }
 
     #[test]
