@@ -95,30 +95,50 @@ start() {
   echo "smoke: ok ($compositor, $case)"
 }
 
+# Runs a start and looks at every path that it writes, where strace is. Pleat may
+# write its own files, the documents and what R-001 leaves out: the caches of the
+# graphics driver and of the fonts, and the devices, of which /dev/shm is a folder
+# for files. Usage: audited <folder of the documents> <command>...
+audited() {
+  local documents=$1 cache=${XDG_CACHE_HOME:-${HOME:-}/.cache} path others=()
+  shift
+  # Git for Windows has another program of this name.
+  if [[ $program != pleat ]] || ! command -v strace >/dev/null; then
+    echo "smoke: skipped (writes): no strace for this system"
+    "$@"
+    return
+  fi
+  traced=(strace -f -qq -y -s 4096 -e "trace=%file,bind,fchmod,fchown,fsetxattr,fremovexattr" -o "$work/trace")
+  "$@"
+  traced=()
+  "$here/written-paths.sh" "$work/trace" | sort -u >"$work/writes"
+  if ! grep -q -F "$documents/" "$work/writes"; then
+    echo "smoke-archive: FAIL (writes): the trace has no document" >&2
+    exit 1
+  fi
+  while IFS= read -r path; do
+    case $path in
+      */../* | */.. | /dev/shm*) others+=("$path") ;;
+      "$installation" | "$installation"/* | "$documents"/* | /dev/* | /proc/self/*) ;;
+      "$cache" | "$cache"/fontconfig | "$cache"/fontconfig/* | "$cache"/mesa_shader_cache*) ;;
+      *) others+=("$path") ;;
+    esac
+  done <"$work/writes"
+  if ((${#others[@]} > 0)); then
+    echo "smoke-archive: FAIL (writes): pleat wrote outside its folder" >&2
+    printf '%s\n' "${others[@]}" >&2
+    exit 1
+  fi
+}
+
 mkdir -p "$work/documents/notes"
 printf 'pub fn one() {}\n' >"$work/documents/one.rs"
 printf '# Two\n\nwords\n' >"$work/documents/two.md"
 printf 'hay needle\n' >"$work/documents/notes/a.txt"
-if [[ $program == pleat ]] && command -v strace >/dev/null; then
-  traced=(strace -f -qq -s 4096 -e trace=%file -o "$work/trace")
-  keep=yes start archive-first "$work/documents/one.rs"
-  traced=()
-  # Pleat may write its own files, the documents and what R-001 leaves out: the
-  # caches of the graphics driver and of the fonts, and the devices.
-  writes=$(grep -E 'O_WRONLY|O_RDWR|O_CREAT|(^|[^a-z])(mkdir|rename|unlink|link|symlink|truncate|chmod|chown|utimensat|mknod)[a-z0-9]*\(' "$work/trace" |
-    grep -v ' = -1 ' || true)
-  if ! grep -q -F "$installation/data/" <<<"$writes" || ! grep -q -F "$work/documents/two.md" <<<"$writes"; then
-    echo "smoke-archive: FAIL (writes): the trace has not the writes of Pleat" >&2
-    exit 1
-  fi
-  if grep -v -F -e "\"$installation/" -e "\"$work/documents/" <<<"$writes" |
-    grep -v -E '"/dev/|"/proc/self/|\.cache"|mesa_shader_cache|fontconfig|"/memfd'; then
-    echo "smoke-archive: FAIL (writes): pleat wrote outside its folder" >&2
-    exit 1
-  fi
-else
-  echo "smoke: skipped (writes): no strace"
-  keep=yes start archive-first "$work/documents/one.rs"
+keep=yes audited "$work/documents" start archive-first "$work/documents/one.rs"
+if [[ -e $work/writes ]] && ! grep -q -F "$installation/data/" "$work/writes"; then
+  echo "smoke-archive: FAIL (writes): the trace has not the files of Pleat" >&2
+  exit 1
 fi
 if [[ $(head -n 1 "$work/documents/two.md") != 'x# Two' ]]; then
   echo "smoke-archive: FAIL: the edit was not saved" >&2
@@ -162,7 +182,8 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
   case $plugin in
     syntax-highlight)
       with='wait-for-color #e0a458 pub'
-      without='wait-for-color #d9dce1 pub fn one() {}'
+      # Colors come after the first frame, so a plugin that runs gets time for them.
+      without=$'wait 2000\nexpect-color #d9dce1 pub fn one() {}'
       ;;
     markdown)
       with=$'open two.md\nkey ctrl-shift-v\nwait-for-view preview Markdown | Two | words'
@@ -211,7 +232,7 @@ if [[ $program == pleat ]]; then
   trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 fi
 if [[ $program == pleat && ! -w $installation ]]; then
-  keep=yes edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
+  keep=yes audited "$work/edits" edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
   if [[ $(cd "$installation" && find . -type f | LC_ALL=C sort | tr '\n' ' ') != "$expected" ]]; then
     echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
     exit 1

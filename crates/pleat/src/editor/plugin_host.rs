@@ -150,12 +150,7 @@ impl Editor {
             let count = ("files", log::Field::Number(files));
             log::warning("files of plugins cannot be read", &[count]);
         }
-        for id in &missing {
-            log::info(
-                "a plugin of the settings has no file",
-                &[("plugin", log::Field::Name(id))],
-            );
-        }
+        plugin_folder::log_missing(&missing, cx);
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         if self.is_read_only() {

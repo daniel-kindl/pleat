@@ -246,7 +246,8 @@ jobs:
       # same on both systems, and the program has the gate above.
       - name: Check the size of the distribution
         id: distribution
-        if: ${{ runner.os == 'Linux' }}
+        # Also after a finding of the gate above: one look then shows both.
+        if: ${{ !cancelled() && steps.size.outputs.status != '' && runner.os == 'Linux' }}
         env:
           IS_PR: ${{ github.event_name != 'push' }}
         run: |
@@ -263,7 +264,7 @@ jobs:
           if [[ "$status" != "0" && "$status" != "2" ]]; then exit 1; fi
 
       - name: Check the performance exception of the distribution
-        if: ${{ steps.distribution.outputs.status == '2' }}
+        if: ${{ !cancelled() && steps.distribution.outputs.status == '2' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

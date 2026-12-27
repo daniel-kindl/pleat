@@ -106,10 +106,29 @@ pub struct Installed {
     pub host: PluginHost,
     /// The files that cannot be read.
     pub unreadable: Vec<String>,
-    /// The plugins with a table in `pleat.toml` and no file. The cause may be
-    /// one that cannot be read or that the host refused, which is said then.
-    /// Alone it is no problem: the user may delete a plugin (R-002).
+    /// The plugins with a table in `pleat.toml` and no file. It is no problem:
+    /// the user may delete a plugin (R-002). None if a file did not say which
+    /// plugin it is, because it could be that one.
     pub missing: Vec<String>,
+}
+
+/// The plugins without a file that the log names already.
+#[derive(Default)]
+struct Told(BTreeSet<String>);
+
+impl Global for Told {}
+
+/// Writes an entry for each of `missing`, one for the process: each window reads
+/// the plugins.
+pub fn log_missing(missing: &[String], cx: &mut App) {
+    for id in missing {
+        if cx.default_global::<Told>().0.insert(id.clone()) {
+            crate::log::info(
+                "a plugin of the settings has no file",
+                &[("plugin", crate::log::Field::Name(id))],
+            );
+        }
+    }
 }
 
 pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) -> Installed {
@@ -125,8 +144,9 @@ pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) ->
         },
     );
     let installed = installed.into_inner();
+    let all_known = files.unreadable.is_empty() && installed.len() == files.plugins.len();
     for (id, plugin) in &settings.plugins {
-        if plugin.mode != Mode::Disabled && !installed.contains(id) {
+        if all_known && plugin.mode != Mode::Disabled && !installed.contains(id) {
             missing.push(id.clone());
         }
     }
@@ -204,8 +224,9 @@ fn is_plugin(path: &Path) -> bool {
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
-    use pleat_plugins::Quarantine;
+    use pleat_plugins::{PluginFile, Quarantine};
 
     use super::{Files, changed, installed, read};
 
@@ -290,5 +311,23 @@ mod tests {
         }
         let missing = installed(&Files::default(), &settings, &Quarantine::default()).missing;
         assert_eq!(missing, ["a"]);
+        // The file of the plugin may be the one that says nothing.
+        let unreadable = Files {
+            unreadable: vec!["cannot read a.wasm".to_owned()],
+            ..Files::default()
+        };
+        let refused = Files {
+            plugins: Arc::new(vec![PluginFile {
+                name: "a.wasm".to_owned(),
+                path: PathBuf::from("a.wasm"),
+                bytes: b"no plugin".to_vec(),
+                signature: None,
+            }]),
+            ..Files::default()
+        };
+        for files in [unreadable, refused] {
+            let missing = installed(&files, &settings, &Quarantine::default()).missing;
+            assert!(missing.is_empty(), "{missing:?}");
+        }
     }
 }
