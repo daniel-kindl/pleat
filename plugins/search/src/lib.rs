@@ -45,8 +45,12 @@ struct Finder {
     search: Option<Search>,
     /// The first result on the page.
     first: usize,
-    /// The first result on the page that the panel shows now, if it shows this search.
-    drawn: Option<usize>,
+    /// How many searches the user began.
+    searches: u64,
+    /// The pages that were drawn last, each as its search and its first result.
+    pages: Vec<(u64, usize)>,
+    /// The place of the newest of them.
+    page: usize,
     /// The lines of the results on the page, as far as they were read.
     texts: Vec<String>,
     /// The job that searches and draws, until it has ended.
@@ -66,14 +70,26 @@ impl Finder {
         Ok(())
     }
 
-    fn tree(&self) -> Node {
-        panel::draw(self.options, self.search.as_ref(), self.first, &self.texts)
+    /// The tree with the page. The buttons of each page have their own numbers: Pleat
+    /// may drop a tree that a job has drawn, so only the button says what the user saw.
+    fn tree(&mut self) -> Node {
+        let page = (self.searches, self.first);
+        if self.pages.get(self.page) != Some(&page) {
+            if self.pages.len() < panel::PAGES {
+                self.page = self.pages.len();
+                self.pages.push(page);
+            } else {
+                self.page = (self.page + 1) % panel::PAGES;
+                self.pages[self.page] = page;
+            }
+        }
+        let shown = (self.first, self.page);
+        panel::draw(self.options, self.search.as_ref(), shown, &self.texts)
     }
 
     fn draw(&mut self, host: &Host) -> Result<(), Error> {
-        host.update_surface(self.panel, None, &self.tree())?;
-        self.drawn = Some(self.first);
-        Ok(())
+        let tree = self.tree();
+        host.update_surface(self.panel, None, &tree)
     }
 
     /// Without a choice of the user, the folders if there are any.
@@ -98,7 +114,7 @@ impl Finder {
             text,
         };
         self.go_to(0);
-        self.drawn = None;
+        self.searches += 1;
         self.search = if query.text.is_empty() {
             None
         } else {
@@ -136,11 +152,15 @@ impl Finder {
 
     /// Shows the text of a result.
     fn open(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
-        let index = usize::from(action.action.saturating_sub(panel::FIRST));
-        // The user pressed what the panel shows, which may be the page before.
-        let (Some(search), Some(first)) = (&self.search, self.drawn) else {
+        let number = usize::from(action.action.saturating_sub(panel::FIRST));
+        let (page, index) = (number / PAGE, number % PAGE);
+        // The panel may still show the page before, or another search.
+        let (Some(search), Some(&(searches, first))) = (&self.search, self.pages.get(page)) else {
             return Ok(());
         };
+        if searches != self.searches {
+            return Ok(());
+        }
         let Some((source, hit)) = search.results.get(first + index) else {
             return Ok(());
         };
@@ -239,7 +259,9 @@ impl Plugin for Finder {
             search: None,
             first: 0,
             texts: Vec::new(),
-            drawn: None,
+            searches: 0,
+            pages: Vec::new(),
+            page: 0,
             job: None,
             again: false,
         })
@@ -247,7 +269,6 @@ impl Plugin for Finder {
 
     fn render(&mut self, host: &Host, _: &Render) -> Result<Node, Error> {
         self.follow_folders(host)?;
-        self.drawn = Some(self.first);
         Ok(self.tree())
     }
 
@@ -259,7 +280,15 @@ impl Plugin for Finder {
                 self.show(host)
             }
             (_, panel::NEXT) => {
-                self.go_to(self.first + PAGE);
+                // The user may press again before the panel shows the last page.
+                let next = self.first + PAGE;
+                let count = self
+                    .search
+                    .as_ref()
+                    .map_or(0, |search| search.results.len());
+                if next < count {
+                    self.go_to(next);
+                }
                 self.show(host)
             }
             (_, choice @ (panel::SCOPE | panel::EXPRESSION | panel::CASE)) => {
@@ -316,10 +345,14 @@ impl Plugin for Finder {
         self.job = None;
         let again = std::mem::take(&mut self.again);
         if job.is_stopped {
+            let mut has_more = again;
             if let Some(search) = &mut self.search {
+                has_more |= search.runs();
                 search.end(State::Stopped);
             }
-            return self.draw(host);
+            self.draw(host)?;
+            // The job did not get to the lines of the results that it found.
+            return if has_more { self.show(host) } else { Ok(()) };
         }
         match job.result {
             Ok(_) if again || self.search.as_ref().is_some_and(Search::runs) => self.show(host),

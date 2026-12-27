@@ -19,7 +19,10 @@ const QUERY: u16 = 1;
 const SCOPE: u16 = 2;
 const EXPRESSION: u16 = 3;
 const CASE: u16 = 4;
+const PREVIOUS: u16 = 5;
 const NEXT: u16 = 6;
+/// From this number on, it is a result.
+const FIRST: u16 = 100;
 
 /// The most fuel between two questions of a job whether it is cancelled. It is far less
 /// than what a job can use in the 100 ms that Pleat waits for it.
@@ -104,6 +107,17 @@ impl Window {
         let acted = host.act_in_panel(PANEL, &tree, (did, &texts), true, &mut self.buffer);
         assert_eq!(acted, Ok(()));
         self.most.1 = self.most.1.max(self.fuel() - before);
+    }
+
+    /// Presses a result that the panel shows, from 0.
+    fn press(&mut self, row: usize, query: &str) {
+        let tree = self.tree();
+        let mut results = tree.nodes.iter().filter_map(|node| match node.kind {
+            NodeKind::Button(action) if action >= FIRST => Some(action),
+            _ => None,
+        });
+        let action = results.nth(row).unwrap_or_else(|| panic!("no row {row}"));
+        self.act(Did::Press(action), query);
     }
 
     fn search(&mut self, query: &str) {
@@ -262,13 +276,14 @@ fn a_workspace_gives_each_result_in_its_order() {
         let time = begin.elapsed();
         assert!(time < Duration::from_millis(250), "{time:?}");
         assert!(worker.join().is_ok());
-        assert_eq!(window.host.job_state(PANEL), JobState::None);
-        assert!(window.host.start_job(&window.buffer).is_none());
         assert_eq!(window.host.diagnostics(), []);
         let stopped = window.lines();
         let state = stopped.iter().find(|line| line.starts_with("Stopped: "));
         let state = state.unwrap_or_else(|| panic!("{stopped:?}"));
         assert_ne!(state, "Stopped: 0 results", "{query}");
+        // Another job reads the lines of the results that this one found.
+        window.settle();
+        assert_eq!(window.host.job_state(PANEL), JobState::None);
         // It was the plugin that ended, and not its instance.
         assert_eq!(window.host.stores_created(), 1);
         assert_ne!(window.results().len(), 0);
@@ -362,7 +377,7 @@ fn a_press_opens_the_result_that_is_shown() {
     window.act(Did::Press(NEXT), "fold");
     // The page is not drawn yet.
     for line in [0, 200] {
-        window.act(Did::Press(100), "fold");
+        window.press(0, "fold");
         let showing = window.host.take_showing();
         let start = line * 5;
         assert!(
@@ -373,8 +388,118 @@ fn a_press_opens_the_result_that_is_shown() {
     }
     // Those of the search before say nothing about the next one.
     window.act(Did::Submit(QUERY), "old");
-    window.act(Did::Press(100), "old");
+    window.press(0, "old");
     assert!(window.host.take_showing().is_none());
+    // After the last page there is none, also for a user who presses fast.
+    window.search("fold");
+    for _ in 0..4 {
+        window.act(Did::Press(NEXT), "fold");
+    }
+    window.settle();
+    let lines = window.lines();
+    assert!(
+        lines.iter().any(|line| line == "401\u{2013}500 of 500"),
+        "{:?}",
+        &lines[..8]
+    );
+    // More pages than there are numbers for.
+    for _ in 0..310 {
+        window.act(Did::Press(PREVIOUS), "fold");
+        window.settle();
+        window.act(Did::Press(NEXT), "fold");
+        window.settle();
+    }
+    window.press(3, "fold");
+    let showing = window.host.take_showing();
+    let start = 403 * 5;
+    assert!(
+        matches!(&showing, Some(Showing::Range(range)) if *range == (start..start + 4)),
+        "{showing:?}"
+    );
+}
+
+/// The tree of a job counts only once Pleat has it, and the user can press before.
+#[test]
+fn a_press_opens_what_was_shown_when_a_drawing_is_dropped() {
+    let mut window = Window::new(&[], &"fold\n".repeat(500));
+    for did in [Did::Press(NEXT), Did::Submit(QUERY)] {
+        let is_same = matches!(did, Did::Press(_));
+        window.search("fold");
+        window.act(did, "fold");
+        for _ in 0..2 {
+            // The job has drawn, and its end is not known yet.
+            let Some(call) = window.host.start_job(&window.buffer) else {
+                break;
+            };
+            call.run();
+            window.press(1, "fold");
+            let showing = window.host.take_showing();
+            assert_eq!(
+                matches!(&showing, Some(Showing::Range(range)) if *range == (5..9)),
+                is_same,
+                "{showing:?}"
+            );
+            if is_same {
+                break;
+            }
+        }
+        window.settle();
+    }
+}
+
+/// The lines of the results that a stopped job found come after it.
+#[test]
+fn the_first_job_that_stops_leaves_whole_results() {
+    let text = "a needle in the hay\n".to_owned() + &hay(1, 15_000_000);
+    let mut window = Window::new(&[], &text);
+    window.act(Did::Submit(QUERY), "needle");
+    // It only makes the engines.
+    window.next_job();
+    let call = window.host.start_job(&window.buffer);
+    let call = call.unwrap_or_else(|| panic!("no job"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(|| call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    window.host.stop_jobs(PANEL, &mut window.buffer);
+    assert!(worker.join().is_ok());
+    window.settle();
+    assert_eq!(window.host.job_state(PANEL), JobState::None);
+    assert_eq!(window.host.stores_created(), 1);
+    let lines = window.lines();
+    assert_eq!(
+        lines[3..],
+        ["Stopped: 1 result", "1:3 a needle in the hay"],
+        "{lines:?}"
+    );
+}
+
+/// The names of a large folder: a job reads a part of them, and asks often whether it
+/// is cancelled.
+#[test]
+fn a_large_folder_has_enough_fuel() {
+    let place = Place::new("search-names");
+    for index in 0..20_000 {
+        place.add(
+            &format!("a file with a name of some length {index}.txt"),
+            "",
+        );
+    }
+    place.add("last.txt", "needle\n");
+    let mut window = Window::new(&[&place], "");
+    polls::take_most();
+    window.search("needle");
+    let silent = polls::take_most();
+    assert!(silent <= MOST_SILENT, "{silent}");
+    let most = Limits::default().background_fuel / 4 * 3;
+    assert!(window.most.0 <= most, "{:?}", window.most);
+    let lines = window.lines();
+    assert!(
+        lines.iter().any(|line| line == "1 result in 1 file"),
+        "{lines:?}"
+    );
 }
 
 #[test]
@@ -396,7 +521,7 @@ fn a_document_gives_its_results_and_selects_one() {
         "2:6 fold fold",
     ];
     assert_eq!(lines[3..], results);
-    window.act(Did::Press(100), "fold");
+    window.press(0, "fold");
     let showing = window.host.take_showing();
     assert!(
         matches!(&showing, Some(Showing::Range(range)) if *range == (5..9)),
@@ -413,7 +538,7 @@ fn a_document_gives_its_results_and_selects_one() {
     // The text is another one: the first press searches again.
     let edited = window.buffer.replace(0..0, "fold\n");
     assert!(edited.is_ok());
-    window.act(Did::Press(100), "^f.*d$");
+    window.press(0, "^f.*d$");
     assert!(window.host.take_showing().is_none());
     window.settle();
     assert_eq!(

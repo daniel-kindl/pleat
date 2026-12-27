@@ -24,6 +24,9 @@ pub const NEXT: u16 = 6;
 /// That of the first result on the page.
 pub const FIRST: u16 = 100;
 
+/// How many pages have their own numbers for the results.
+pub const PAGES: usize = 300;
+
 /// The most bytes of a path or a problem that the panel shows.
 const MOST_NAME: usize = 200;
 
@@ -35,9 +38,15 @@ pub struct Options {
     pub matches_case: bool,
 }
 
-/// The tree with the results from `first` on. `texts` are the lines of those that
-/// were read already.
-pub fn draw(options: Options, search: Option<&Search>, first: usize, texts: &[String]) -> Node {
+/// The tree with the results from the first number of `shown` on. The second one is the
+/// place of their page, for the numbers of the buttons. `texts` are the lines of those
+/// that were read already.
+pub fn draw(
+    options: Options,
+    search: Option<&Search>,
+    shown: (usize, usize),
+    texts: &[String],
+) -> Node {
     let mark = |is_on| if is_on { "\u{25a0}" } else { "\u{25a1}" };
     let scope = if options.in_folders {
         "In: folders of the window"
@@ -58,8 +67,8 @@ pub fn draw(options: Options, search: Option<&Search>, first: usize, texts: &[St
     ];
     if let Some(search) = search {
         nodes.push(state(search));
-        add_pages(&mut nodes, search, first);
-        add_results(&mut nodes, search, first, texts);
+        add_pages(&mut nodes, search, shown.0);
+        add_results(&mut nodes, search, shown, texts);
         for problem in &search.problems {
             nodes.push(Node::text(cut(problem)).style(WARNING));
         }
@@ -123,9 +132,15 @@ fn add_pages(nodes: &mut Vec<Node>, search: &Search, first: usize) {
 }
 
 /// Each file with its results on the page.
-fn add_results(nodes: &mut Vec<Node>, search: &Search, first: usize, texts: &[String]) {
+fn add_results(
+    nodes: &mut Vec<Node>,
+    search: &Search,
+    (first, page): (usize, usize),
+    texts: &[String],
+) {
     let mut last = None;
-    for (index, action) in (0..PAGE).zip(FIRST..) {
+    let numbers = (FIRST..).skip(page * PAGE);
+    for (index, action) in (0..PAGE).zip(numbers) {
         let Some((source, hit)) = search.results.get(first + index) else {
             return;
         };

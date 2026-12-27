@@ -1,6 +1,8 @@
 //! What the user searches for (spec R-032a). One engine finds fast the lines with a
-//! match, and another one the places in them. Both need time in proportion to the text
-//! for each expression, and what they do is counted, so that a job can end in time.
+//! match, and another one the places in them. Neither goes back in the text for another
+//! try, but the second one begins again after each match, so an expression that looks
+//! far ahead costs the square of a line. What they do is counted, so that a job can end
+//! in time.
 
 use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::syntax;

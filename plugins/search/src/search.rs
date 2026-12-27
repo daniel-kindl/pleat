@@ -25,6 +25,9 @@ const MOST_PROBLEMS: usize = 50;
 /// What a request costs.
 const COST_OF_REQUEST: usize = 4_096;
 
+/// What an entry of a folder costs, which comes as text.
+const COST_OF_ENTRY: usize = 90;
+
 /// Where a search is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -189,12 +192,13 @@ impl Search {
                 }
             }
             Some(Next::Folder { root, path, after }) => {
-                self.read_folder(host, root, &path, after.as_deref())?;
+                return self.read_folder(host, root, &path, after.as_deref());
             }
         }
         Ok(COST_OF_REQUEST)
     }
 
+    /// Reads the next entries of a folder. Returns what it cost.
     #[inline(never)]
     fn read_folder(
         &mut self,
@@ -202,10 +206,12 @@ impl Search {
         root: u64,
         path: &str,
         after: Option<&str>,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         let shown = self.path(root, path);
+        let mut costs = COST_OF_REQUEST;
         match host.read_folder(root, path, after) {
             Ok(listing) => {
+                costs += listing.entries.len() * COST_OF_ENTRY;
                 if listing.skipped > 0 && after.is_none() {
                     let count = listing.skipped;
                     self.problem(&format!("{shown}: {count} names that are not UTF-8"));
@@ -220,7 +226,7 @@ impl Search {
                 self.walk.read();
             }
         }
-        Ok(())
+        Ok(costs)
     }
 
     /// Reads the next part of a text.

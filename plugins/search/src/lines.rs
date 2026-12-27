@@ -57,6 +57,8 @@ pub struct Lines {
     at: Place,
     /// What comes belongs to a line that is too long.
     skips: bool,
+    /// The part of a character with which the bytes of such a line end.
+    half: Vec<u8>,
     /// The lines that were too long.
     pub too_long: Vec<usize>,
 }
@@ -175,6 +177,7 @@ impl Lines {
         }
         if self.skips {
             let end = memchr2(b'\n', b'\r', bytes).unwrap_or(bytes.len());
+            self.check_skipped(&bytes[..end], end < bytes.len() || left == 0)?;
             self.offset += end;
             bytes = &bytes[end..];
             // The end of the line stays, as an empty line with its number.
@@ -212,6 +215,20 @@ impl Lines {
             Err(_) => return Err(NoText),
         };
         Ok(())
+    }
+
+    /// The same for a part of a line that is not kept.
+    fn check_skipped(&mut self, part: &[u8], is_last: bool) -> Result<(), NoText> {
+        let mut text = std::mem::take(&mut self.half);
+        text.extend_from_slice(part);
+        match str::from_utf8(&text) {
+            Ok(_) => Ok(()),
+            Err(error) if error.error_len().is_none() && !is_last => {
+                self.half = text.split_off(error.valid_up_to());
+                Ok(())
+            }
+            Err(_) => Err(NoText),
+        }
     }
 
     /// Finds the matches in the whole lines. Returns whether that were all: false if
@@ -288,6 +305,7 @@ impl Lines {
         if length > MOST_LINE {
             self.too_long.push(self.line + 1);
             self.offset += length;
+            self.half = self.kept[self.checked.min(length)..length].to_vec();
             self.kept = self.kept.split_off(length);
             self.checked = self.kept.len();
             self.skips = self.kept.is_empty();
@@ -399,6 +417,44 @@ mod tests {
             assert_eq!(lines.feed(parts[0], parts[1].len()), Ok(()));
             assert!(lines.search(&mut matcher, |_| true));
             assert_eq!(lines.feed(parts[1], 0), expected);
+        }
+    }
+
+    /// Also what is not searched has to be text.
+    #[test]
+    fn a_line_that_is_too_long_is_text_too() {
+        let long = "a".repeat(MOST_LINE);
+        for (start, end, expected) in [
+            ("aa", &b"\xa9\nb"[..], Err(NoText)),
+            ("aa", b"a\xff\nb", Err(NoText)),
+            ("aa", b"a\xc3\nb", Err(NoText)),
+            ("aa", b"a\xc3", Err(NoText)),
+            ("aa", b"\xc3\xa9\nb", Ok(())),
+            ("a\u{e9}", b"\xa9\nb", Ok(())),
+            ("a\u{e9}", b"\xa9", Ok(())),
+            ("a\u{e9}", b"a\nb", Err(NoText)),
+        ] {
+            let mut text = long.clone().into_bytes();
+            text.extend(start.as_bytes());
+            if start.ends_with('\u{e9}') {
+                // The first part ends inside the character.
+                text.pop();
+            }
+            for size in [1, 9] {
+                let mut lines = Lines::default();
+                let mut matcher = matcher("b");
+                assert_eq!(lines.feed(&text, end.len()), Ok(()));
+                assert!(lines.search(&mut matcher, |_| true));
+                assert!(lines.skips);
+                let mut left = end.len();
+                let mut fed = Ok(());
+                for part in end.chunks(size) {
+                    left -= part.len();
+                    fed = fed.and_then(|()| lines.feed(part, left));
+                    assert!(lines.search(&mut matcher, |_| true));
+                }
+                assert_eq!(fed, expected, "{start} {end:?} {size}");
+            }
         }
     }
 
