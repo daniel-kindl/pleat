@@ -142,10 +142,17 @@ struct Open {
 
 impl Open {
     /// Whether the entries still get to the file with this name. Another process
-    /// can have deleted it as too old.
+    /// can have deleted it as too old. Nobody writes to it but this process, so
+    /// another file has another size or time.
     fn is_there(&self) -> bool {
-        std::fs::symlink_metadata(&self.path)
-            .is_ok_and(|found| found.is_file() && found.len() == self.size)
+        let Ok(found) = std::fs::symlink_metadata(&self.path) else {
+            return false;
+        };
+        let is_same = |own: std::fs::Metadata| {
+            let times = found.modified().ok().zip(own.modified().ok());
+            found.len() == own.len() && times.is_some_and(|(found, own)| found == own)
+        };
+        found.is_file() && self.file.metadata().is_ok_and(is_same)
     }
 }
 

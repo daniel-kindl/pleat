@@ -280,18 +280,34 @@ fn after_another_process_deleted_the_file_in_use_there_is_a_new_one() {
     assert_eq!(folder.entries().len(), 1);
 }
 
-/// What someone else put in the place of the file gets no entry.
+/// What someone else put in the place of the file gets no entry, and neither is
+/// the entry lost, also if the other file is as long.
 #[test]
 fn a_file_that_took_the_name_of_the_one_in_use_stays_as_it_is() {
-    let folder = Folder::new("replaced");
-    let log = folder.log(WIDE);
-    write(&log, at(0), &[]);
-    let path = folder.0.join(&folder.names()[0]);
-    let replaced = std::fs::remove_file(&path).and_then(|()| std::fs::write(&path, "notes\n"));
-    assert!(replaced.is_ok());
-    write(&log, at(60), &[]);
-    assert!(std::fs::read(&path).is_ok_and(|bytes| bytes == b"notes\n"));
-    assert_eq!(folder.names().len(), 2);
+    for other in ["notes\n", "as long as the log"] {
+        let folder = Folder::new("replaced");
+        let log = folder.log(WIDE);
+        write(&log, at(0), &[]);
+        let path = folder.0.join(&folder.names()[0]);
+        let length = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+        let length = usize::try_from(length).unwrap_or(0);
+        let other = match other {
+            "notes\n" => other.to_owned(),
+            _ => format!("{other:length$}"),
+        };
+        let replaced = std::fs::remove_file(&path)
+            .and_then(|()| std::fs::write(&path, &other))
+            .and_then(|()| {
+                let file = std::fs::File::options().write(true).open(&path)?;
+                // The clock of the file system can be slower than the test.
+                file.set_modified(SystemTime::now() - DAY)
+            });
+        assert!(replaced.is_ok());
+        write(&log, at(60), &[]);
+        assert!(std::fs::read(&path).is_ok_and(|bytes| bytes == other.as_bytes()));
+        let next = std::fs::read_to_string(folder.0.join("pleat-20261227T014303Z-7-2.jsonl"));
+        assert!(next.is_ok_and(|next| next.contains("it failed")));
+    }
 }
 
 #[cfg(unix)]
