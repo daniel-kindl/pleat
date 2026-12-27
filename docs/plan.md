@@ -1036,9 +1036,9 @@ Needs OK: none.
 
 #### 15b. The licenses of others (the rest of AC-043)
 Depends on: 15a
-Evidence first: unit tests: a crate that is needed only to build is not listed, a text that several crates have is there once, and a crate without a license stops the archive. `scripts/smoke-archive.sh` looks for crates of the program, of a plugin and of the standard library in the file.
-Work: `pleat-package` reads `cargo metadata` for the program and for the plugins, the license files of each crate, and the notices that the toolchain has for its standard library, and writes `THIRD-PARTY-NOTICES.txt`. No new crate and no new tool.
-Limit: the list can name a crate of which the linker has left nothing in the program.
+Evidence first: unit tests: a crate that is needed only to build is not listed, a text that several crates have is there once, a license in a folder of a crate is found, and a crate without a license stops the archive. `scripts/smoke-archive.sh` looks for crates of the program, of a plugin and of the standard library in the file.
+Work: `pleat-package` reads `cargo tree` for the program and for the plugins, the license files of each crate and of what it has from others, and the notices that the toolchain has for its standard library, and writes `THIRD-PARTY-NOTICES.txt`. No new crate and no new tool.
+Limit: the list can name a crate that only runs in the compiler, as a macro, or of which the linker has left nothing in the program.
 Verification: the tests above on Linux and Windows.
 Needs OK: none.
 
