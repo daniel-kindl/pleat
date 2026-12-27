@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Corners, Div, Pixels, Rgba, ScrollHandle, SharedString,
-    Styled, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, ScrollHandle,
+    SharedString, Styled, Window, canvas, div, prelude::*, px, relative,
 };
 pub(super) use pictures::Folders;
 use pictures::{Pictures, Shown};
