@@ -1492,7 +1492,7 @@ config=$'[keys]\n"f7" = "example.spaces.add"' mode=eager plugin=spaces.wasm \
 printf 'text\n' | tee "$work/input-paste.txt" >"$work/input-paste-expected.txt"
 if [[ $compositor != Wayland || -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
   click=$([[ $compositor != Wayland ]] || echo yes) mode=eager plugin=spaces.wasm \
-    grants=workspace.read,workspace.write,ui.render,commands.register \
+    grants=document.read,document.edit,workspace.read,workspace.write,ui.render,commands.register \
     run_case plugin-input-paste "$work/input-paste.txt" "$work/input-paste-expected.txt" "$here/../tests/smoke/plugin-input-paste.script"
 fi
 rm -r "$work/config"
