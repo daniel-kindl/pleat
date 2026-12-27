@@ -853,7 +853,7 @@ Evidence first: in the host, each rule of section 11.11 of `docs/abi/v1.md`: a v
 Work: the requests `storage_get` and `storage_set` in the host and the SDK; the files in `data/plugins/`; the plugin `pleat.workspace` with one provider, which keeps each workspace under a key of its own.
 Decided here:
 
-1. Pleat writes the file in the background after each call that changed a value, and waits for it when a window closes. If that fails, the status line says so, and Pleat tries again with the next change and at the end.
+1. Pleat writes the file in the background after each call that changed a value, and waits for it when a window closes. If that fails, the status line says so, and Pleat tries again with the next change and at the end. It never writes over a file that somebody else changed since: then the new values are only in memory until Pleat starts again.
 2. The plugin has to start with Pleat (`mode = "eager"`), as each provider of workspaces: no trigger is for one.
 
 Not in 13c: renaming and removing a workspace. The interface of a provider has no such action.
