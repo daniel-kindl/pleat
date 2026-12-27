@@ -132,6 +132,16 @@ fn the_golden_records_read_back() {
     };
     assert_eq!(tree.write(), golden!("render-buttons"));
     assert_eq!(RenderTree::read(&golden!("render-buttons")), Ok(tree));
+}
+
+#[test]
+fn the_golden_input_lines_read_back() {
+    let node = |kind, parent, style, text| RenderNode {
+        kind,
+        parent,
+        style,
+        text,
+    };
     let tree = RenderTree {
         surface: 0x0000_0001_0000_0005,
         document: 0,

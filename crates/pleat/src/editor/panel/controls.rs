@@ -15,7 +15,7 @@ pub(super) struct Controls {
     pub focus: FocusHandle,
     choice: Choice,
     /// The input lines by their action numbers.
-    lines: BTreeMap<u16, Line>,
+    lines: Lines,
     /// Counts the trees.
     tree: u64,
     /// The one that the last frame drew.
@@ -33,6 +33,37 @@ struct Line {
     start: String,
     /// What the user made of it.
     line: TextLine,
+}
+
+/// The input lines of a tree by their action numbers.
+#[derive(Default)]
+struct Lines(BTreeMap<u16, Line>);
+
+impl Lines {
+    /// A line keeps the text of the user, unless the plugin gives it another one
+    /// than before.
+    fn follow(&mut self, nodes: &[Node]) {
+        let mut before = std::mem::take(&mut self.0);
+        for node in nodes {
+            let NodeKind::Input(action) = node.kind else {
+                continue;
+            };
+            let same = before.remove(&action);
+            let line = same.filter(|line| line.start == node.text);
+            let line = line.unwrap_or_else(|| Line {
+                start: node.text.clone(),
+                line: TextLine::new(&node.text, MOST_INPUT),
+            });
+            self.0.insert(action, line);
+        }
+    }
+
+    fn texts(&self) -> BTreeMap<u16, String> {
+        let lines = self.0.iter();
+        lines
+            .map(|(action, line)| (*action, line.line.text()))
+            .collect()
+    }
 }
 
 /// What the user does with the buttons and the input lines, in their order, and the
@@ -77,7 +108,7 @@ impl Controls {
         Self {
             focus,
             choice: Choice::default(),
-            lines: BTreeMap::new(),
+            lines: Lines::default(),
             tree: 0,
             drawn: Cell::new(0),
             follows: Rc::default(),
@@ -93,19 +124,7 @@ impl Controls {
             _ => None,
         });
         self.choice.follow(actions.collect());
-        let mut before = std::mem::take(&mut self.lines);
-        for node in nodes {
-            let NodeKind::Input(action) = node.kind else {
-                continue;
-            };
-            let same = before.remove(&action);
-            let line = same.filter(|line| line.start == node.text);
-            let line = line.unwrap_or_else(|| Line {
-                start: node.text.clone(),
-                line: TextLine::new(&node.text, MOST_INPUT),
-            });
-            self.lines.insert(action, line);
-        }
+        self.lines.follow(nodes);
         self.follows.set(true);
     }
 
@@ -134,7 +153,7 @@ impl Controls {
 
     /// The input line with this action number.
     pub fn line(&self, action: u16) -> Option<&TextLine> {
-        self.lines.get(&action).map(|line| &line.line)
+        self.lines.0.get(&action).map(|line| &line.line)
     }
 
     /// The input line that the keyboard is on.
@@ -148,17 +167,14 @@ impl Controls {
     /// The same, to change it.
     pub fn chosen_line_mut(&mut self) -> Option<&mut TextLine> {
         match self.choice.chosen? {
-            Did::Submit(action) => Some(&mut self.lines.get_mut(&action)?.line),
+            Did::Submit(action) => Some(&mut self.lines.0.get_mut(&action)?.line),
             Did::Press(_) => None,
         }
     }
 
     /// What the input lines have, by their action numbers.
     pub fn texts(&self) -> BTreeMap<u16, String> {
-        let lines = self.lines.iter();
-        lines
-            .map(|(action, line)| (*action, line.line.text()))
-            .collect()
+        self.lines.texts()
     }
 
     /// The number of the tree.
@@ -193,7 +209,7 @@ mod tests {
 
     use pleat_plugins::{Did, Node, NodeKind};
 
-    use super::{Choice, Controls, distance};
+    use super::{Choice, Lines, distance};
 
     fn after(choice: &mut Choice, steps: &[bool]) -> Option<u16> {
         for is_forward in steps {
@@ -221,40 +237,39 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn the_text_of_an_input_line_belongs_to_the_user(cx: &mut gpui::TestAppContext) {
-        let mut controls = Controls::new(cx.update(|cx| cx.focus_handle()));
-        controls.follow(&[input(1, "a"), input(2, "")]);
-        controls.enter();
-        let texts = |controls: &Controls| {
-            let texts = controls.texts().into_iter();
+    #[test]
+    fn the_text_of_an_input_line_belongs_to_the_user() {
+        let mut lines = Lines::default();
+        lines.follow(&[input(1, "a"), input(2, "")]);
+        let texts = |lines: &Lines| {
+            let texts = lines.texts().into_iter();
             texts
                 .map(|(action, text)| format!("{action}{text}"))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(texts(&controls), ["1a", "2"]);
-        let mut write = |text: &str| {
-            let line = controls.chosen_line_mut();
-            line.unwrap_or_else(|| panic!("no line"))
-                .replace(None, text);
-        };
-        write("b");
-        // The same line, another text for it, and one that is gone.
+        assert_eq!(texts(&lines), ["1a", "2"]);
+        if let Some(line) = lines.0.get_mut(&1) {
+            line.line.replace(None, "b");
+        }
+        // The same line, one that is gone, and another text for it.
         for (nodes, expected) in [
             (vec![input(1, "a"), input(2, "")], vec!["1ab", "2"]),
             (vec![input(1, "a")], vec!["1ab"]),
             (vec![input(1, "c"), input(2, "")], vec!["1c", "2"]),
             (vec![input(1, "a")], vec!["1a"]),
         ] {
-            controls.follow(&nodes);
-            assert_eq!(texts(&controls), expected);
+            lines.follow(&nodes);
+            assert_eq!(texts(&lines), expected);
         }
-        // A button with the number of the line is another control.
-        controls.follow(&[Node {
-            kind: NodeKind::Button(1),
-            ..input(1, "")
-        }]);
-        assert!(controls.chosen_line().is_none() && controls.choice.chosen.is_none());
+    }
+
+    #[test]
+    fn a_button_with_the_number_of_a_line_is_another_control() {
+        let mut choice = Choice::default();
+        choice.follow(vec![Did::Submit(1)]);
+        choice.enter();
+        choice.follow(vec![Did::Press(1)]);
+        assert_eq!(choice.chosen, None);
     }
 
     #[test]
