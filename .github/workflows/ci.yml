@@ -173,6 +173,7 @@ jobs:
             target/release/pictures.wasm
             target/release/spaces.wasm
             target/release/syntax-highlight.wasm
+            target/release/markdown.wasm
             target/release/c.wasm
             target/release/uppercase.so
             target/release/pleat-bench

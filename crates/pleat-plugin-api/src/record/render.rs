@@ -40,10 +40,12 @@ pub enum NodeKind {
     Column,
     /// Its children are next to each other.
     Row,
-    /// A run of text.
-    Text,
+    /// A run of text that looks like this.
+    Text(TextStyle),
     /// A border of this many logical pixels, at most 16, around its children.
     Border(u32),
+    /// The left edge of such a border alone, as beside a quote.
+    LeftBorder(u32),
     /// A table of this many columns, 1 to 64. Its children are rows.
     Table(u32),
     /// A row of a table. Its children are cells, at most one a column.
@@ -53,6 +55,81 @@ pub enum NodeKind {
     /// A PNG or SVG file. Its path is relative to this folder, separated by
     /// `/`, and does not leave it unless a link does.
     Image(ImageFolder),
+    /// One text that wraps as a whole, made of its children, which are text
+    /// nodes. It has at least one.
+    Paragraph,
+}
+
+/// How a text looks, beside its color: the flags of a text node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextStyle(u16);
+
+impl TextStyle {
+    /// As the surface.
+    pub const PLAIN: Self = Self(0);
+    /// Bold.
+    pub const BOLD: Self = Self(1);
+    /// Italic.
+    pub const ITALIC: Self = Self(1 << 1);
+    /// Struck through.
+    pub const STRUCK: Self = Self(1 << 2);
+    /// Underlined.
+    pub const UNDERLINED: Self = Self(1 << 3);
+    /// Monospaced.
+    pub const MONOSPACED: Self = Self(1 << 4);
+
+    /// The bits of the size.
+    const LEVEL: u16 = 7 << 8;
+
+    /// The size of a heading of this level, 1 to 6; another level is the
+    /// nearest of these.
+    #[must_use]
+    pub const fn heading(level: u8) -> Self {
+        let level = match level {
+            0 => 1,
+            1..=6 => level,
+            _ => 6,
+        };
+        Self((level as u16) << 8)
+    }
+
+    /// Both together. The size is the one of `other`, if it has one.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        let own = if other.0 & Self::LEVEL == 0 {
+            self.0
+        } else {
+            self.0 & !Self::LEVEL
+        };
+        Self(own | other.0)
+    }
+
+    /// Whether it has all of `style`, also its size if that has one.
+    #[must_use]
+    pub const fn has(self, style: Self) -> bool {
+        let (level, flags) = (style.0 & Self::LEVEL, style.0 & !Self::LEVEL);
+        self.0 & flags == flags && (level == 0 || self.0 & Self::LEVEL == level)
+    }
+
+    /// The level of the heading whose size it has, 1 to 6.
+    #[must_use]
+    pub const fn level(self) -> Option<u8> {
+        match (self.0 & Self::LEVEL) >> 8 {
+            1 => Some(1),
+            2 => Some(2),
+            3 => Some(3),
+            4 => Some(4),
+            5 => Some(5),
+            6 => Some(6),
+            _ => None,
+        }
+    }
+
+    /// The style with these flags, if each is known.
+    const fn of(flags: u16) -> Option<Self> {
+        let known = flags & !(0x1f | Self::LEVEL) == 0 && flags & Self::LEVEL != Self::LEVEL;
+        if known { Some(Self(flags)) } else { None }
+    }
 }
 
 /// Where the path of an image begins.
@@ -76,17 +153,19 @@ impl RenderTree<'_> {
         writer.word(0);
         let mut data = RENDER_TREE_SIZE + self.nodes.len() * RENDER_NODE_SIZE;
         for node in &self.nodes {
-            // The flags are the upper half, and there are none.
+            // The flags are the upper half.
             let (kind, value) = match node.kind {
                 NodeKind::Column => (1, 0),
                 NodeKind::Row => (2, 0),
-                NodeKind::Text => (3, 0),
+                NodeKind::Text(style) => (3 | u32::from(style.0) << 16, 0),
                 NodeKind::Border(width) => (4, width),
+                NodeKind::LeftBorder(width) => (4 | 1 << 16, width),
                 NodeKind::Table(columns) => (5, columns),
                 NodeKind::TableRow => (6, 0),
                 NodeKind::TableCell => (7, 0),
                 NodeKind::Image(ImageFolder::Plugin) => (8, 0),
                 NodeKind::Image(ImageFolder::Document) => (8, 1),
+                NodeKind::Paragraph => (11, 0),
             };
             writer.int(kind);
             // No parent is all ones, as is one that no tree can have.
@@ -171,6 +250,14 @@ impl<'a> Record<'a> for RenderTree<'a> {
                 }
             }
         }
+        let mut nodes = tree.nodes.iter().zip(&children);
+        let empty =
+            nodes.position(|(node, children)| node.kind == NodeKind::Paragraph && *children == 0);
+        if let Some(index) = empty {
+            return Err(view.invalid(&format!(
+                "has node {index} that is a paragraph without a text"
+            )));
+        }
         Ok(tree)
     }
 }
@@ -184,10 +271,16 @@ impl<'a> RenderTree<'a> {
         text: &'a str,
     ) -> Result<RenderNode<'a>, &'static str> {
         let value = view.int(at + 12);
-        let kind = match view.int(at) {
+        let kind_and_flags = view.int(at);
+        // The flags are the upper half.
+        let flags = u16::try_from(kind_and_flags >> 16).unwrap_or(u16::MAX);
+        let kind = match kind_and_flags & 0xffff {
+            3 if let Some(style) = TextStyle::of(flags) => NodeKind::Text(style),
+            4 if flags == 1 && value <= 16 => NodeKind::LeftBorder(value),
+            4 if flags == 1 => return Err("has a value that its kind does not allow"),
+            _ if flags != 0 => return Err("has a flag that its kind does not have"),
             1 => NodeKind::Column,
             2 => NodeKind::Row,
-            3 => NodeKind::Text,
             4 if value <= 16 => NodeKind::Border(value),
             5 if (1..=64).contains(&value) => NodeKind::Table(value),
             6 => NodeKind::TableRow,
@@ -195,18 +288,18 @@ impl<'a> RenderTree<'a> {
             8 if value == 0 => NodeKind::Image(ImageFolder::Plugin),
             8 if value == 1 && self.document != 0 => NodeKind::Image(ImageFolder::Document),
             4 | 5 | 8 => return Err("has a value that its kind does not allow"),
-            // The flags are the upper half.
-            _ => return Err("has a kind or a flag that is unknown"),
+            11 => NodeKind::Paragraph,
+            _ => return Err("has a kind that is unknown"),
         };
         let valued = matches!(
             kind,
-            NodeKind::Border(_) | NodeKind::Table(_) | NodeKind::Image(_)
+            NodeKind::Border(_) | NodeKind::LeftBorder(_) | NodeKind::Table(_) | NodeKind::Image(_)
         );
         if !valued && value != 0 {
             return Err("has a value that its kind does not allow");
         }
         match kind {
-            NodeKind::Text => {}
+            NodeKind::Text(_) => {}
             NodeKind::Image(_) => {
                 if !is_image_path(text) {
                     return Err("has a path that is not one of an image in its folder");
@@ -227,7 +320,8 @@ impl<'a> RenderTree<'a> {
         };
         let parent_kind = parent.map(|parent| self.nodes[parent].kind);
         let fits = match (parent_kind, kind) {
-            (Some(NodeKind::Text | NodeKind::Image(_)), _) => false,
+            (Some(NodeKind::Text(_) | NodeKind::Image(_)), _) => false,
+            (Some(NodeKind::Paragraph), _) => matches!(kind, NodeKind::Text(_)),
             (Some(NodeKind::Table(_)), _) | (_, NodeKind::TableRow) => {
                 matches!(
                     (parent_kind, kind),
@@ -253,7 +347,8 @@ impl<'a> RenderTree<'a> {
 
 /// Whether `path` is one that an image may have (section 7.8). A backslash or
 /// a colon could lead out of the folder on Windows, so no path has one.
-fn is_image_path(path: &str) -> bool {
+#[must_use]
+pub fn is_image_path(path: &str) -> bool {
     let relative = !path.starts_with(['/', '\u{feff}']) && !path.contains(['\\', ':', '\0']);
     let inside = path.split('/').all(|part| part != "..");
     let end = path.rsplit_once('.').map(|(_, end)| end);

@@ -6,6 +6,7 @@
 //! surfaces (12m) and the views of a renderer (12l) are drawn in the same way.
 
 mod pictures;
+mod texts;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, ScrollHandle,
-    SharedString, Styled, Window, canvas, div, prelude::*, px, relative,
+    SharedString, Styled, StyledText, Window, canvas, div, prelude::*, px, relative,
 };
 pub(super) use pictures::Folders;
 use pictures::{Pictures, Shown};
@@ -25,12 +26,19 @@ use crate::log;
 use crate::smoke;
 use crate::strings;
 use crate::theme::{color, named};
+use texts::Look;
 
 /// The width of the panels in logical pixels.
 pub(super) const WIDTH: u16 = 280;
 
 /// The width of the line on its left, in logical pixels.
 const BORDER: u16 = 1;
+
+/// The size of its text, in logical pixels.
+const TEXT_SIZE: f32 = 13.;
+
+/// The height of a line of a heading, as a part of its size.
+const HEADING_LINE: f32 = 1.4;
 
 /// The space around what it shows, in logical pixels.
 const MARGIN: u16 = 8;
@@ -45,6 +53,9 @@ const MOST_OF_ROW: f32 = 0.75;
 /// How much more of the missing room in a row the parts with text give: they
 /// can wrap, and an icon beside a long label keeps its size.
 const TEXT_GIVES: f32 = 1000.;
+
+/// The most characters of a text that keeps its width in a row.
+const MOST_MARK: usize = 8;
 
 /// What the window draws of a tree. A plugin may send much more, but GPUI
 /// lays out a tree with one call inside another, and every node of it: a deep
@@ -71,6 +82,9 @@ type Painted = Rc<RefCell<Vec<PaintedText>>>;
 
 /// Notes a text about what a frame painted at `bounds`, if it is visible.
 fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &Window) {
+    if text.trim().is_empty() {
+        return;
+    }
     let shown = bounds.intersect(&window.content_mask().bounds);
     if shown.size.width > px(0.) && shown.size.height > px(0.) {
         painted.borrow_mut().push(PaintedText {
@@ -223,7 +237,11 @@ impl Panel {
 
     /// A text that notes where a frame painted it.
     fn text(&self, text: SharedString) -> Div {
-        let noted = text.clone();
+        self.noted(text.clone(), text)
+    }
+
+    /// The element of `text` that notes where a frame painted it.
+    fn noted(&self, text: impl IntoElement, noted: SharedString) -> Div {
         let painted = Rc::clone(&self.painted);
         div().child(text).relative().child(
             canvas(
@@ -281,24 +299,44 @@ impl Panel {
 
     /// The element of a tree within the limits. A theme that changes needs no
     /// new tree: the colors come from it in each frame.
-    fn draw(&self, nodes: &[Node], cx: &App) -> AnyElement {
+    fn draw(&self, nodes: &[Node], window: &Window, cx: &App) -> AnyElement {
         let styles = self.styles.iter();
         let styles: Vec<_> = styles.map(|token| named(token, cx)).collect();
         let line = color(Token::Line, cx);
+        let look = Look::new(window, self.size(window), cx);
         // A node comes after its parent, so from the last to the first, each
         // one has all its children, the last child first.
         let mut children: Vec<Vec<AnyElement>> = Vec::new();
         children.resize_with(nodes.len(), Vec::new);
+        // The texts of each paragraph, the last one first.
+        let mut texts: Vec<Vec<(&Node, Option<Rgba>)>> = vec![Vec::new(); nodes.len()];
         let has_text = have_text(nodes);
         let most = most_of_rows(nodes, &has_text);
         for (index, node) in nodes.iter().enumerate().rev() {
             let mut inside = std::mem::take(&mut children[index]);
             inside.reverse();
             let style = styles.get(node.style).copied().flatten();
-            let element = self.node(nodes, node, inside, (style, line));
             let parent = node.parent.and_then(|parent| nodes.get(parent));
+            if let (Some(NodeKind::Paragraph), Some(at)) =
+                (parent.map(|parent| parent.kind), node.parent)
+            {
+                texts[at].push((node, style));
+                continue;
+            }
+            let element = match node.kind {
+                NodeKind::Text(_) => self.paragraph(&[(node, style)], &look),
+                NodeKind::Paragraph => {
+                    texts[index].reverse();
+                    self.paragraph(&texts[index], &look)
+                }
+                _ => self.node(nodes, node, inside, (style, line)),
+            };
             let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
-                let gives = if has_text[index] { TEXT_GIVES } else { 1. };
+                let gives = if has_text[index] && !is_mark(node) {
+                    TEXT_GIVES
+                } else {
+                    1.
+                };
                 let mut element = element.min_w_0();
                 element.style().flex_shrink = Some(gives);
                 element.when_some(most[index], |element, most| element.max_w(relative(most)))
@@ -315,7 +353,38 @@ impl Panel {
         div().into_any_element()
     }
 
-    /// The element of one node. `style` is the color of its style, if the theme
+    /// The size of a text without another one.
+    fn size(&self, window: &Window) -> Pixels {
+        match self.purpose {
+            Purpose::Panel => px(TEXT_SIZE),
+            Purpose::Document => {
+                let size = window.text_style().font_size;
+                size.to_pixels(window.rem_size())
+            }
+        }
+    }
+
+    /// One text made of these nodes, each with the color of its style.
+    fn paragraph(&self, texts: &[(&Node, Option<Rgba>)], look: &Look) -> Div {
+        let whole: String = texts.iter().map(|(node, _)| node.text.as_str()).collect();
+        let whole = SharedString::from(whole);
+        if whole.is_empty() {
+            return self.text(whole);
+        }
+        let runs = texts.iter().map(|(node, color)| look.run(node, *color));
+        let styled = StyledText::new(whole.clone()).with_runs(runs.collect());
+        let first = texts.first();
+        let color = first.and_then(|(_, color)| *color);
+        self.noted(styled, whole)
+            .min_w_0()
+            .when_some(color, Styled::text_color)
+            .when_some(
+                first.and_then(|(node, _)| look.heading(node)),
+                |text, size| text.text_size(size).line_height(relative(HEADING_LINE)),
+            )
+    }
+
+    /// The element of one node but a text. `style` is the color of its style, if the theme
     /// has it, and `line` the one of a border without.
     fn node(
         &self,
@@ -329,9 +398,13 @@ impl Panel {
             NodeKind::Column | NodeKind::Table(_) => column(),
             NodeKind::Row => div().flex().flex_row().min_w_0().gap(px(8.)),
             NodeKind::TableRow => div().flex().flex_row().min_w_0(),
-            NodeKind::Text => {
-                let text = self.text(node.text.clone().into()).min_w_0();
-                text.when_some(style, Styled::text_color)
+            NodeKind::Text(_) | NodeKind::Paragraph => div(),
+            NodeKind::LeftBorder(width) => {
+                // At most 16, as the host has checked.
+                let width = f32::from(u8::try_from(width).unwrap_or(u8::MAX));
+                let mut border = column().border_color(style.unwrap_or(line)).pl(px(8.));
+                border.style().border_widths.left = Some(px(width).into());
+                border
             }
             NodeKind::Border(width) => {
                 // At most 16, as the host has checked.
@@ -381,7 +454,7 @@ fn cell_width(nodes: &[Node], cell: &Node) -> f32 {
 fn have_text(nodes: &[Node]) -> Vec<bool> {
     let mut have: Vec<bool> = nodes
         .iter()
-        .map(|node| node.kind == NodeKind::Text)
+        .map(|node| matches!(node.kind, NodeKind::Text(_)))
         .collect();
     // A node comes after its parent.
     for (index, node) in nodes.iter().enumerate().rev() {
@@ -390,6 +463,12 @@ fn have_text(nodes: &[Node]) -> Vec<bool> {
         }
     }
     have
+}
+
+/// Whether `node` is a text so short that it keeps its width beside a longer
+/// one, such as the number of an item in a list.
+fn is_mark(node: &Node) -> bool {
+    matches!(node.kind, NodeKind::Text(_)) && node.text.chars().nth(MOST_MARK).is_none()
 }
 
 /// The most of its row that each node takes: only one without text beside one
@@ -427,7 +506,7 @@ fn is_drawable(nodes: &[Node]) -> bool {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.painted.borrow_mut().clear();
         let title = div()
             .flex_none()
@@ -453,7 +532,7 @@ impl Render for Panel {
             strings::RENDERING
         };
         let content = match &self.tree {
-            Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, cx),
+            Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, window, cx),
             Some(_) => self.text(too_large.into()).into_any_element(),
             None => self.text(empty.into()).into_any_element(),
         };
@@ -469,7 +548,7 @@ impl Render for Panel {
                 panel
                     .border_l(px(f32::from(BORDER)))
                     .border_color(color(Token::Line, cx))
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_SIZE))
             })
             .child(title)
             .child(
@@ -504,7 +583,7 @@ pub(super) fn whole(length: Pixels) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use pleat_plugins::{ImageFolder, Node, NodeKind};
+    use pleat_plugins::{ImageFolder, Node, NodeKind, TextStyle};
 
     use super::{
         MOST_LEVELS, MOST_NODES, MOST_OF_ROW, MOST_TEXT, MOST_TITLE, cell_width, have_text,
@@ -536,7 +615,7 @@ mod tests {
             node(image, Some(1), "icon.png"),
             node(NodeKind::Column, Some(0), ""),
             node(NodeKind::Border(1), Some(3), ""),
-            node(NodeKind::Text, Some(4), "label"),
+            node(NodeKind::Text(TextStyle::PLAIN), Some(4), "label"),
         ];
         let expected = [true, false, false, true, true, true];
         assert_eq!(have_text(&nodes), expected);
@@ -556,7 +635,7 @@ mod tests {
         ];
         let most = |nodes: &[Node]| most_of_rows(nodes, &have_text(nodes));
         assert_eq!(most(&nodes), [None; 7]);
-        nodes.push(node(NodeKind::Text, Some(1), "label"));
+        nodes.push(node(NodeKind::Text(TextStyle::PLAIN), Some(1), "label"));
         let half = Some(MOST_OF_ROW / 2.);
         let expected = [None, None, half, half, None, None, None, None];
         assert_eq!(most(&nodes), expected);
@@ -574,7 +653,7 @@ mod tests {
     fn a_tree_is_drawn_up_to_4096_nodes_and_64_kib_of_text() {
         let flat = |count: usize, text: &str| {
             let mut nodes = nested(1);
-            nodes.resize(count, node(NodeKind::Text, Some(0), text));
+            nodes.resize(count, node(NodeKind::Text(TextStyle::PLAIN), Some(0), text));
             nodes
         };
         assert!(is_drawable(&flat(MOST_NODES, "a")));

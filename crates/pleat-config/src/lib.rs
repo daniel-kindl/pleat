@@ -335,7 +335,7 @@ const PLUGIN_KEYS: &[Key<pleat_plugins::Settings>] = &[
         name: "limits.background_fuel",
         values: "whole number of units, 1 to 4000000000",
         default: Some("1000000000"),
-        meaning: "The same for one background job.",
+        meaning: "The same for one background job or one render of a view or a panel.",
         set: |plugin, value| {
             plugin.limits.background_fuel = whole(value, strings::UNITS, 4_000_000_000)?.into();
             Ok(())

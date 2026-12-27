@@ -7,8 +7,8 @@ use pleat_kernel::{Buffer, Selection};
 use crate::section::{Target, manifest_json};
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
-    Digest, Distrust, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile, PluginHost,
-    Policy, Problem, Quarantine, Settings, Status, Trigger,
+    Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile,
+    PluginHost, Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger, ViewMode,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -160,6 +160,10 @@ fn written(name: &str, bytes: Vec<u8>) -> PluginFile {
 
 /// A host with one lazy plugin that is trusted as native code.
 fn host(file: PluginFile) -> PluginHost {
+    host_with(file, &sample_grants())
+}
+
+fn host_with(file: PluginFile, grants: &Grants) -> PluginHost {
     let digest = Some(Digest::of(&file.bytes));
     PluginHost::new(vec![file], &Policy::Digest, &Quarantine::default(), |_| {
         Settings {
@@ -171,7 +175,7 @@ fn host(file: PluginFile) -> PluginHost {
                 fuel: 1_000_000_000,
                 ..Limits::default()
             },
-            grants: sample_grants(),
+            grants: grants.clone(),
         }
     })
 }
@@ -385,6 +389,57 @@ fn the_bundled_highlighter_has_enough_fuel() {
             assert!(found.spans.is_empty() || !again, "{language} {piece:?}");
             assert!(!found.marks.is_empty(), "{language} {piece:?}");
         }
+    }
+    assert!(over.is_empty(), "over {most}: {over:#?}");
+}
+
+/// R-033: the bundled renderer shows as much of a text as the window draws,
+/// within the fuel of a render.
+#[test]
+fn the_bundled_renderer_has_enough_fuel() {
+    let path = library_path("markdown");
+    let plugin = ("../../plugins/markdown", "pleat_markdown");
+    cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+    let grants = Grants::new(["document.read", "ui.render"]);
+    let grants = grants.unwrap_or_else(|error| panic!("{error}"));
+    let mut host = host_with(written("markdown-run", bytes), &grants);
+    // Some to spare: the next release of the compiler can need more.
+    let most = Limits::default().background_fuel / 5 * 4;
+    let fuel = |host: &PluginHost| {
+        host.metrics()
+            .filter_map(|(_, used)| used.fuel)
+            .sum::<u64>()
+    };
+    let plan = include_str!("../../../../docs/plan.md").to_owned();
+    let mut over = Vec::new();
+    for (name, text) in [
+        ("plan", plan),
+        ("words", "some words ".repeat(20_000)),
+        ("paragraphs", "a\n\n".repeat(40_000)),
+        ("lists", "- a\n  - b\n".repeat(20_000)),
+        (
+            "tables",
+            "| a | b |\n| - | - |\n| c | d |\n\n".repeat(5_000),
+        ),
+        ("marks", "*a* **b** `c` [d](e) ".repeat(8_000)),
+        ("open marks", "*a _b [c ".repeat(20_000)),
+        ("addresses", "www.a.b c@d.e ".repeat(10_000)),
+        ("quotes", "> ".repeat(100_000)),
+        ("code", "    a\n".repeat(30_000)),
+    ] {
+        let mut buffer = Buffer::from_text(&text);
+        host.trigger(Trigger::Extension("md"), &mut buffer);
+        let id = host.open_view("markdown", ViewMode::Preview, &mut buffer);
+        let id = id.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let before = fuel(&host);
+        let shown = host.render_view(id, RenderReason::Open, (640, 800), &mut buffer);
+        assert_eq!(shown, Ok(()), "{name}");
+        let used = fuel(&host) - before;
+        if used > most {
+            over.push((name, used));
+        }
+        host.close_view(id);
     }
     assert!(over.is_empty(), "over {most}: {over:#?}");
 }

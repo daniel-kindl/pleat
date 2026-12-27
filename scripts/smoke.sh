@@ -26,7 +26,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -131,6 +131,7 @@ plugin_table() {
     pictures.wasm) id=example.pictures ;;
     spaces.wasm) id=example.spaces ;;
     syntax-highlight.wasm) id=pleat.syntax-highlight ;;
+    markdown.wasm) id=pleat.markdown ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
 }
@@ -1620,6 +1621,14 @@ plugin=syntax-highlight.wasm table=no run_case syntax-off "$work/syntax/one.rs" 
 awk 'BEGIN { print "/*"; for (i = 0; i < 100000; i++) print "let a = \"a\";"; print "\"last\"" }' >"$work/syntax-large.rs"
 cp "$work/syntax-large.rs" "$work/syntax-large-expected.rs"
 plugin=syntax-highlight.wasm grants=document.read run_case syntax-large "$work/syntax-large.rs" "$work/syntax-large-expected.rs" "$here/../tests/smoke/syntax-large.script"
+
+# The bundled plugin markdown (plan increment 13b2, R-033, AC-033). Looking at a
+# document in each mode changes only what the edit does.
+mkdir "$work/markdown"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>\n' >"$work/markdown/a b.svg"
+printf '# One\n\nTwo *three* and\nfour www.five.org.\n\n1. six\n2. seven\n\n- [x] eight\n\n| a | b |\n| - | - |\n| c | ~~d~~ |\n\n![e](a%%20b.svg)\n\n![f](https://example.invalid/g.png)\n\n<script>alert(1)</script>\n\n    code\n\nlast  \nline' >"$work/markdown/text.md"
+{ printf 'x'; cat "$work/markdown/text.md"; } >"$work/markdown-expected.md"
+plugin=markdown.wasm grants=document.read,ui.render run_case markdown "$work/markdown/text.md" "$work/markdown-expected.md" "$here/../tests/smoke/markdown.script"
 
 # The colors of a highlighter (plan increment 12k, R-035, AC-035).
 printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"

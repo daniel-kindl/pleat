@@ -306,6 +306,18 @@ static int node_value_valid(uint16_t kind, uint32_t value,
   }
 }
 
+/* The flags of a render node (v1.md 7.8). */
+static int node_flags_valid(uint16_t kind, uint16_t flags) {
+  switch (kind) {
+  case PLEAT_NODE_TEXT:
+    return (flags & ~0x071fu) == 0 && (flags >> 8) <= 6;
+  case PLEAT_NODE_BORDER:
+    return flags <= PLEAT_BORDER_LEFT;
+  default:
+    return flags == 0;
+  }
+}
+
 static pleat_status validate_batch(const unsigned char *b, uint32_t size) {
   uint32_t item_magic = u32_at(b, 16);
   uint32_t count = u32_at(b, 20);
@@ -368,8 +380,9 @@ static pleat_status render_rules(const unsigned char *b, uint32_t count) {
     uint32_t text_length = u32_at(b, node + 20);
     uint16_t parent_kind = 0;
     int leaf_with_text = kind == PLEAT_NODE_TEXT || kind == PLEAT_NODE_IMAGE;
-    if (u16_at(b, node + 2) != 0 || kind < PLEAT_NODE_COLUMN ||
-        kind > PLEAT_NODE_IMAGE ||
+    int is_known = (kind >= PLEAT_NODE_COLUMN && kind <= PLEAT_NODE_IMAGE) ||
+                   kind == PLEAT_NODE_PARAGRAPH;
+    if (!is_known || !node_flags_valid(kind, u16_at(b, node + 2)) ||
         !node_value_valid(kind, u32_at(b, node + 12), tree_document) ||
         (!leaf_with_text && text_length != 0) ||
         (kind == PLEAT_NODE_IMAGE && text_length == 0)) {
@@ -384,6 +397,7 @@ static pleat_status render_rules(const unsigned char *b, uint32_t count) {
     } else {
       parent_kind = u16_at(b, fixed + parent * node_size);
       if (parent_kind == PLEAT_NODE_TEXT || parent_kind == PLEAT_NODE_IMAGE ||
+          (parent_kind == PLEAT_NODE_PARAGRAPH && kind != PLEAT_NODE_TEXT) ||
           (parent_kind == PLEAT_NODE_TABLE) != (kind == PLEAT_NODE_TABLE_ROW) ||
           (parent_kind == PLEAT_NODE_TABLE_ROW) !=
               (kind == PLEAT_NODE_TABLE_CELL)) {
@@ -395,7 +409,15 @@ static pleat_status render_rules(const unsigned char *b, uint32_t count) {
         if (children[parent] > u32_at(b, fixed + table * node_size + 12)) {
           status = PLEAT_ERR_INVALID_ARGUMENT;
         }
+      } else if (parent_kind == PLEAT_NODE_PARAGRAPH) {
+        children[parent]++;
       }
+    }
+  }
+  for (uint32_t i = 0; i < count && status == PLEAT_OK; i++) {
+    if (u16_at(b, fixed + i * node_size) == PLEAT_NODE_PARAGRAPH &&
+        children[i] == 0) {
+      status = PLEAT_ERR_INVALID_ARGUMENT;
     }
   }
   free(children);
@@ -1086,6 +1108,37 @@ static void check_render_tree(void) {
   free(b);
 }
 
+static void check_render_text(void) {
+  uint32_t length = 0;
+  unsigned char *b = load("render-text.hex", PLEAT_MAGIC_RENDER_TREE, &length);
+  /* kind, flags, parent, value for the four nodes. */
+  static const uint32_t expected[4][4] = {
+      {PLEAT_NODE_BORDER, PLEAT_BORDER_LEFT, PLEAT_NODE_NO_PARENT, 3},
+      {PLEAT_NODE_PARAGRAPH, 0, 0, 0},
+      {PLEAT_NODE_TEXT, PLEAT_TEXT_HEADING(2), 1, 0},
+      {PLEAT_NODE_TEXT,
+       PLEAT_TEXT_BOLD | PLEAT_TEXT_ITALIC | PLEAT_TEXT_STRUCK |
+           PLEAT_TEXT_UNDERLINED | PLEAT_TEXT_MONOSPACED,
+       1, 0},
+  };
+  if (b == NULL) {
+    return;
+  }
+  CHECK(length == 147);
+  check_header(b, PLEAT_MAGIC_RENDER_TREE, 147);
+  CHECK(u32_at(b, 40) == 4);
+  for (uint32_t i = 0; i < 4; i++) {
+    uint32_t at = 48 + i * 24;
+    CHECK(u16_at(b, at) == expected[i][0]);
+    CHECK(u16_at(b, at + 2) == expected[i][1]);
+    CHECK(u32_at(b, at + 4) == expected[i][2]);
+    CHECK(u32_at(b, at + 12) == expected[i][3]);
+  }
+  CHECK(span_is(b, 48 + 2 * 24 + 16, "a "));
+  CHECK(span_is(b, 48 + 3 * 24 + 16, "b"));
+  free(b);
+}
+
 static void check_command(void) {
   uint32_t length = 0;
   unsigned char *b = load("command.hex", PLEAT_MAGIC_COMMAND, &length);
@@ -1316,6 +1369,7 @@ int main(int argc, char **argv) {
   check_edit_result();
   check_highlight();
   check_render_tree();
+  check_render_text();
   check_command();
   check_highlight_request();
   check_transform();
@@ -1344,6 +1398,10 @@ int main(int argc, char **argv) {
                   PLEAT_ERR_INVALID_ARGUMENT);
   check_malformed("bad-empty-span.hex", PLEAT_MAGIC_COMMAND,
                   PLEAT_ERR_BAD_LENGTH);
+  check_malformed("bad-render-flag.hex", PLEAT_MAGIC_RENDER_TREE,
+                  PLEAT_ERR_INVALID_ARGUMENT);
+  check_malformed("bad-empty-paragraph.hex", PLEAT_MAGIC_RENDER_TREE,
+                  PLEAT_ERR_INVALID_ARGUMENT);
   check_malformed("bad-root-row.hex", PLEAT_MAGIC_RENDER_TREE,
                   PLEAT_ERR_INVALID_ARGUMENT);
   check_malformed("bad-batch-count.hex", PLEAT_MAGIC_BATCH,

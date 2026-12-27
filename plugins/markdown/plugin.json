@@ -1,0 +1,10 @@
+{
+  "id": "pleat.markdown",
+  "name": "Markdown",
+  "version": "0.0.0",
+  "api": "0.3",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["document.read", "ui.render"],
+  "activation": ["on_extension:md", "on_extension:markdown"]
+}

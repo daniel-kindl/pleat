@@ -1,0 +1,23 @@
+[package]
+name = "pleat-markdown"
+description = "The bundled plugin that shows a Markdown document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pleat-plugin-sdk = { path = "../../crates/pleat-plugin-sdk", version = "0.0.0" }
+pulldown-cmark = { version = "0.13.6", default-features = false }
+
+# Writes the HTML that the CommonMark suite compares.
+[dev-dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+
+[lints]
+workspace = true

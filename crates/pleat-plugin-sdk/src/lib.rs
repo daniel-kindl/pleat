@@ -90,7 +90,7 @@ pub use message::{
 };
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,
-    Refusal as Error, Replacement, Status, Transform,
+    Refusal as Error, Replacement, Status, TextStyle, Transform, is_image_path,
 };
 pub use tree::Node;
 

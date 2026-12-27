@@ -246,7 +246,7 @@ mod tests {
     use std::path::PathBuf;
 
     use pleat_images::{Frame, Picture, RgbaImage};
-    use pleat_plugins::{ImageFolder, Node, NodeKind};
+    use pleat_plugins::{ImageFolder, Node, NodeKind, TextStyle};
 
     use super::{Folders, MOST_BYTES, MOST_PICTURES, Name, Shown, begin, failure, names, put};
 
@@ -261,7 +261,7 @@ mod tests {
         let (plugin, document) = (ImageFolder::Plugin, ImageFolder::Document);
         let nodes = [
             node(NodeKind::Image(plugin), "b.png"),
-            node(NodeKind::Text, "c.png"),
+            node(NodeKind::Text(TextStyle::PLAIN), "c.png"),
             node(NodeKind::Image(document), "b.png"),
             node(NodeKind::Image(plugin), "a.png"),
             node(NodeKind::Image(plugin), "b.png"),

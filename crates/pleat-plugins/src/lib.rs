@@ -98,7 +98,7 @@ pub use manifest::{
     is_identifier,
 };
 pub use metrics::Metrics;
-pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status};
+pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};

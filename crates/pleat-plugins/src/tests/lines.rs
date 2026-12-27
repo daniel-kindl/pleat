@@ -49,7 +49,7 @@ fn tree(text: &str) -> Tree {
 
 fn texts(tree: &Tree) -> Vec<&str> {
     let nodes = tree.nodes.iter();
-    let texts = nodes.filter(|node| node.kind == NodeKind::Text);
+    let texts = nodes.filter(|node| matches!(node.kind, NodeKind::Text(_)));
     texts.map(|node| node.text.as_str()).collect()
 }
 

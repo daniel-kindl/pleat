@@ -13,8 +13,8 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Status, SurfaceKind, Theme, Transform, Trigger, Values, ViewMode, Workspace,
-    WorkspaceContent, WorkspaceProvider,
+    Settings, Status, SurfaceKind, TextStyle, Theme, Transform, Trigger, Values, ViewMode,
+    Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -256,15 +256,20 @@ fn renders(host: &mut PluginHost, kind: &str) {
     };
     let node = |kind, parent, style, text: &str| (kind, parent, style, text.to_owned());
     let image = NodeKind::Image;
+    let title = TextStyle::BOLD.and(TextStyle::heading(2));
     let mut nodes = vec![
         node(NodeKind::Column, None, 0, ""),
-        node(NodeKind::Text, Some(0), 1, "Open 320x200"),
+        node(NodeKind::Text(TextStyle::PLAIN), Some(0), 1, "Open 320x200"),
         node(NodeKind::Table(1), Some(0), 0, ""),
         node(NodeKind::TableRow, Some(2), 0, ""),
         node(NodeKind::TableCell, Some(3), 0, ""),
-        node(NodeKind::Text, Some(4), 0, "cell"),
+        node(NodeKind::Text(TextStyle::PLAIN), Some(4), 0, "cell"),
         node(NodeKind::Border(1), Some(0), 0, ""),
         node(NodeKind::Row, Some(6), 0, ""),
+        node(NodeKind::LeftBorder(3), Some(0), 0, ""),
+        node(NodeKind::Paragraph, Some(8), 0, ""),
+        node(NodeKind::Text(TextStyle::PLAIN), Some(9), 0, "a "),
+        node(NodeKind::Text(title), Some(9), 0, "b"),
         node(image(ImageFolder::Plugin), Some(0), 0, "a/b.png"),
         node(image(ImageFolder::Document), Some(0), 0, "c.svg"),
     ];

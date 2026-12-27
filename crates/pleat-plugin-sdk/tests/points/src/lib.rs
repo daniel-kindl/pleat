@@ -5,8 +5,8 @@
 use pleat_plugin_sdk::{
     Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob, HighlightRequest,
     HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin, Range, Render,
-    Renderer, Replacement, ServiceCall, Status, Theme, Transform, View, Workspace, WorkspaceAction,
-    WorkspaceAnswer, WorkspaceCall, plugin,
+    Renderer, Replacement, ServiceCall, Status, TextStyle, Theme, Transform, View, Workspace,
+    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
 #[cfg(target_family = "wasm")]
@@ -167,6 +167,13 @@ impl Plugin for Points {
             Node::text(request).style(1),
             Node::table(1, vec![vec![Node::text("cell")]]),
             Node::border(1, vec![Node::row(Vec::new())]),
+            Node::left_border(
+                3,
+                vec![Node::paragraph(vec![
+                    Node::text("a "),
+                    Node::styled("b", TextStyle::BOLD.and(TextStyle::heading(2))),
+                ])],
+            ),
             Node::image(ImageFolder::Plugin, "a/b.png"),
         ];
         if render.document.is_some() {

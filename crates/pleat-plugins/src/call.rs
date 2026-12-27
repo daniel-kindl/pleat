@@ -106,6 +106,8 @@ pub struct Call {
     handles: Handles,
     /// The job that it runs, if it does.
     job: Option<u64>,
+    /// Whether it has the fuel of work that nobody waits for.
+    has_background_fuel: bool,
     /// Whether it is cancelled, for a call beside the user.
     cancelled: Option<Arc<AtomicBool>>,
     /// The jobs of the plugin that wait, each with its bytes.
@@ -201,6 +203,7 @@ impl Call {
             deactivating: false,
             handles: Handles::default(),
             job: None,
+            has_background_fuel: false,
             cancelled: None,
             jobs: Vec::new(),
             cancelled_jobs: CancelledJobs::default(),
@@ -328,6 +331,13 @@ impl Call {
     /// The same call for the job `handle`.
     pub const fn for_job(mut self, handle: u64) -> Self {
         self.job = Some(handle);
+        self.with_background_fuel()
+    }
+
+    /// The same call for work that runs while the user goes on, such as a
+    /// render.
+    pub const fn with_background_fuel(mut self) -> Self {
+        self.has_background_fuel = true;
         self
     }
 
@@ -345,7 +355,7 @@ impl Call {
 
     /// The fuel that it may use of `limits`.
     pub const fn fuel_limit(&self, limits: &Limits) -> u64 {
-        if self.job.is_some() {
+        if self.has_background_fuel {
             limits.background_fuel
         } else {
             limits.fuel
