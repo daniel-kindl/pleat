@@ -428,11 +428,12 @@ fn only_what_the_user_asked_for_opens_a_file_and_only_if_it_succeeds() {
     }
     let denied = Status::Denied.code();
     // An event that the command causes.
+    let mut hears = Code::default();
+    hears.activate = hears.subscribe("example.upper.ran");
+    hears.event = opens_a(&mut hears);
     let mut code = Code::default();
-    code.activate = code.subscribe("example.upper.ran");
-    code.event = opens_a(&mut code);
     code.command = code.publish("example.upper.ran", "{}");
-    let mut host = started(&[code.build("example.upper")]);
+    let mut host = started(&[hears.build(OTHER), code.build("example.upper")]);
     host.set_roots(vec![place.root()], &mut Buffer::new());
     assert_eq!(host.run_command(super::RUN, &mut abc()), Ok(()));
     let problems = problems(&host);
