@@ -99,6 +99,7 @@ mod tests {
             focus,
             panes: panes.iter().map(pane).collect(),
             folders: Vec::new(),
+            workspace: None,
         }
     }
 
