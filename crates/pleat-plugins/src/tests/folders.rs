@@ -503,9 +503,10 @@ fn a_plugin_hears_of_other_folders() {
     };
     assert!(host.roots.find(0, handle).is_some());
     for (grants, times) in [
-        (grants_but("workspace.read"), 5),
-        (grants(), 6),
-        (grants(), 6),
+        // It has no use for that now.
+        (grants_but("workspace.read"), 4),
+        (grants(), 5),
+        (grants(), 5),
     ] {
         let settings = Settings {
             grants,
