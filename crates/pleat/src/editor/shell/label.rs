@@ -12,7 +12,7 @@ use crate::editor::Editor;
 pub struct Label {
     pub name: SharedString,
     /// The folder of its file, if it has one.
-    folder: Option<PathBuf>,
+    pub(super) folder: Option<PathBuf>,
     /// Whether the document has unsaved edits.
     pub edited: bool,
 }

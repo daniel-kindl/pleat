@@ -4,13 +4,14 @@
 use gpui::{Action, App, KeyBinding};
 
 use super::{
-    Backspace, Close, CloseBanner, CompareWithDisk, Copy, Cut, Delete, DiscardRecovery, Dismiss,
-    Down, End, Home, KeepPluginsOff, Left, NewWindow, Newline, NextPane, NextTab, Open, Overwrite,
-    PageDown, PageUp, Paste, PreviousPane, PreviousTab, Recover, Redo, ReloadFromDisk,
-    ReopenWithNextEncoding, Right, Save, SaveAs, SaveAsUtf8, SelectAll, SelectDown, SelectEnd,
-    SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight, SelectUp, SelectWordLeft,
-    SelectWordRight, ShowDocumentList, ShowPalette, ShowPanel, ShowPluginMetrics, ShowPreview,
-    ShowSplitView, SplitPane, ToggleProfile, TurnPluginsOn, Undo, Up, WordLeft, WordRight,
+    Backspace, Close, CloseBanner, CloseFolder, CompareWithDisk, Copy, Cut, Delete,
+    DiscardRecovery, Dismiss, Down, End, Home, KeepPluginsOff, Left, NewWindow, Newline, NextPane,
+    NextTab, Open, OpenFolder, Overwrite, PageDown, PageUp, Paste, PreviousPane, PreviousTab,
+    Recover, Redo, ReloadFromDisk, ReopenWithNextEncoding, Right, Save, SaveAs, SaveAsUtf8,
+    SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp,
+    SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShowDocumentList, ShowPalette,
+    ShowPanel, ShowPluginMetrics, ShowPreview, ShowSplitView, SplitPane, ToggleProfile,
+    TurnPluginsOn, Undo, Up, WordLeft, WordRight,
 };
 use crate::strings::command;
 
@@ -79,6 +80,18 @@ pub const COMMANDS: &[Command] = &[
         title: command::OPEN,
         keys: &["ctrl+o"],
         action: || Box::new(Open),
+    },
+    Command {
+        id: "pleat.open-folder",
+        title: command::OPEN_FOLDER,
+        keys: &["ctrl+shift+o"],
+        action: || Box::new(OpenFolder),
+    },
+    Command {
+        id: "pleat.close-folder",
+        title: command::CLOSE_FOLDER,
+        keys: &[],
+        action: || Box::new(CloseFolder),
     },
     Command {
         id: "pleat.new-window",

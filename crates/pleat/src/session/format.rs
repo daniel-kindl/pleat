@@ -31,6 +31,16 @@ pub struct WindowState {
     pub focus: usize,
     /// None for a window with an untitled document alone.
     pub panes: Vec<PaneState>,
+    pub folders: Vec<FolderState>,
+}
+
+/// A folder of a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderState {
+    pub path: PathBuf,
+    /// The user opened it. Else a provider of workspaces named it and the user
+    /// let Pleat show it, which gives no plugin its files.
+    pub opened: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,7 +163,17 @@ fn read_window(table: &Table) -> Option<WindowState> {
         list,
         focus: focus.min(panes.len().saturating_sub(1)),
         panes,
+        folders: read_each(table, "folders", read_folder)?,
     })
+}
+
+fn read_folder(table: &Table) -> Option<FolderState> {
+    let opened = match table.get("opened") {
+        None => false,
+        Some(opened) => opened.as_bool()?,
+    };
+    let path = read_path(table)?;
+    Some(FolderState { path, opened })
 }
 
 /// The width of a pane is not read: all panes of a window have the same one.
@@ -166,15 +186,18 @@ fn read_pane(table: &Table) -> Option<PaneState> {
     })
 }
 
-fn read_tab(table: &Table) -> Option<TabState> {
+fn read_path(table: &Table) -> Option<PathBuf> {
     let path = match table.get("path") {
         Some(path) => PathBuf::from(path.as_str()?),
         None => path_of_bytes(table.get("path_bytes")?.as_str()?)?,
     };
     // Any other one would depend on the folder that Pleat starts in.
-    path.is_absolute().then_some(())?;
+    path.is_absolute().then_some(path)
+}
+
+fn read_tab(table: &Table) -> Option<TabState> {
     Some(TabState {
-        path,
+        path: read_path(table)?,
         place: Place {
             caret: read_number(table, "caret")?,
             anchor: read_number(table, "anchor")?,
@@ -202,7 +225,7 @@ fn write_window(window: &WindowState) -> Value {
     #[expect(clippy::cast_precision_loss, reason = "a window has few panes")]
     let width = 1. / window.panes.len().max(1) as f64;
     let panes = panes.map(|pane| write_pane(pane, width)).collect();
-    Value::Table(to_table([
+    let mut table = to_table([
         ("bounds", Value::Array(bounds)),
         (
             "state",
@@ -211,7 +234,20 @@ fn write_window(window: &WindowState) -> Value {
         ("list", Value::Boolean(window.list)),
         ("focus", number(window.focus)),
         ("panes", Value::Array(panes)),
-    ]))
+    ]);
+    if !window.folders.is_empty() {
+        let folders = window.folders.iter().filter_map(write_folder).collect();
+        table.insert("folders".to_owned(), Value::Array(folders));
+    }
+    Value::Table(table)
+}
+
+fn write_folder(folder: &FolderState) -> Option<Value> {
+    let (key, path) = path_entry(&folder.path)?;
+    Some(Value::Table(to_table([
+        (key, Value::String(path)),
+        ("opened", Value::Boolean(folder.opened)),
+    ])))
 }
 
 fn write_pane(pane: &PaneState, width: f64) -> Value {
@@ -286,7 +322,7 @@ const fn path_of_bytes(_: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Mode, PaneState, Place, Session, TabState, Unusable, WindowState};
+    use super::{FolderState, Mode, PaneState, Place, Session, TabState, Unusable, WindowState};
 
     /// An absolute path on each system.
     fn path(name: &str) -> PathBuf {
@@ -313,14 +349,20 @@ mod tests {
             list: true,
             focus: 1,
             panes,
+            folders: Vec::new(),
         };
         let pane = |shown, tabs| PaneState { shown, tabs };
         let panes = vec![
             pane(1, vec![tab("a \"1\".txt", 0), tab("é.txt", 7)]),
             pane(0, vec![tab("c.txt", 120)]),
         ];
+        let folder = |name, opened| FolderState {
+            path: path(name),
+            opened,
+        };
         let empty = WindowState {
             focus: 0,
+            folders: vec![folder("notes", true), folder("shared", false)],
             ..window(Mode::Normal, Vec::new())
         };
         Session {
@@ -377,6 +419,7 @@ line = 14
             list: true,
             focus: 0,
             panes: vec![PaneState { shown: 0, tabs }],
+            folders: Vec::new(),
         };
         let expected = Session {
             windows: vec![window],
@@ -407,13 +450,19 @@ line = 14
             ("list = true", "list = 1"),
             ("caret = 7", "caret = -7"),
             ("caret = 7", "caret = \"7\""),
+            ("opened = true", "opened = 1"),
         ] {
             assert!(text.contains(part), "{part} in {text}");
             let text = text.replacen(part, wrong, 1);
             assert_eq!(Session::parse(&text), Err(Unusable::Broken), "{wrong}");
         }
         let tab = "[[windows.panes.tabs]]\npath = \"a.txt\"";
-        for panes in ["[[windows.panes]]", &format!("[[windows.panes]]\n{tab}")] {
+        let folder = "[[windows.folders]]\npath = \"notes\"";
+        for panes in [
+            "[[windows.panes]]",
+            &format!("[[windows.panes]]\n{tab}"),
+            folder,
+        ] {
             let text = format!("version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n{panes}");
             assert_eq!(Session::parse(&text), Err(Unusable::Broken), "{panes}");
         }
@@ -428,7 +477,10 @@ line = 14
         let path = PathBuf::from(OsString::from_vec(b"/a/\xff\x01.txt".to_vec()));
         let mut session = session();
         session.windows[1].panes[1].tabs[0].path = path;
+        session.windows[0].folders[0].path = "/b".into();
+        session.windows[0].folders[1].path = OsString::from_vec(b"/\xfe".to_vec()).into();
         let text = session.to_text();
+        assert!(text.contains("path_bytes = \"2ffe\""), "{text}");
         assert!(
             text.contains("path_bytes = \"2f612fff012e747874\""),
             "{text}"
