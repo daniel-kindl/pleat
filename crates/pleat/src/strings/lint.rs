@@ -3,9 +3,9 @@
 //! It reads the tokens of each source file of this crate, so it also sees what
 //! is inside of a macro. A literal is a text for the user when a word in it
 //! begins with a capital letter or when it has a space between words, and each
-//! word that is the child of an element. The rest names something: an
-//! identifier, a key, a file. So one word in small letters that reaches the
-//! window another way is not found.
+//! word that an expression gives an element as its child. The rest names
+//! something: an identifier, a key, a file, a variable like `PLEAT_LOGS`. So one
+//! word in small letters that reaches the window another way is not found.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
         }
         match token {
             TokenTree::Group(group) if !is_for_developers(&tokens[..at], group) => {
-                look(group.stream(), is_method(&tokens[..at], "child"), found);
+                look(group.stream(), is_in_child(&tokens[..at], is_child), found);
             }
             TokenTree::Literal(literal) => {
                 let text = content(&literal.to_string());
@@ -155,6 +155,14 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
     }
 }
 
+/// Whether the group after `before` gives a child its text: it is the argument of
+/// `.child(..)`, or stands in one that is no call of another method. Such a call
+/// builds an element: `.child(div().id("panel"))`.
+fn is_in_child(before: &[TokenTree], is_child: bool) -> bool {
+    let is_call = matches!(before, [.., dot, TokenTree::Ident(_)] if is_punct(dot, '.'));
+    is_method(before, "child") || is_child && !is_call
+}
+
 /// Whether `before` ends with `.method`.
 fn is_method(before: &[TokenTree], method: &str) -> bool {
     matches!(before, [.., dot, TokenTree::Ident(name)] if is_punct(dot, '.') && name == method)
@@ -180,14 +188,14 @@ fn is_text(literal: &str) -> bool {
             // The ending of a file: `{name}.toml`.
             continue;
         }
-        let letters: Vec<_> = word.chars().filter(|c| c.is_alphabetic()).collect();
-        let is_capitalized = letters.len() > 1
-            && letters[0].is_uppercase()
-            && letters[1..].iter().any(|c| c.is_lowercase());
-        if is_capitalized {
+        let mut letters = word.chars().filter(|c| c.is_alphabetic());
+        let is_capitalized = letters.next().is_some_and(char::is_uppercase);
+        // `OK` is a text, `PLEAT_LOGS` a variable and `F` a key.
+        let has_letters = word.chars().any(char::is_alphabetic);
+        if is_capitalized && letters.next().is_some() && !word.contains('_') {
             return true;
         }
-        words += usize::from(!letters.is_empty());
+        words += usize::from(has_letters);
     }
     // `{name} is off` has one value and two words: the space tells.
     words > 1
@@ -269,7 +277,7 @@ mod tests {
     use super::{is_text, texts};
 
     fn found(source: &str) -> Vec<String> {
-        let found = texts(source).unwrap_or_default();
+        let found = texts(source).unwrap_or_else(|error| panic!("{source}: {error}"));
         found.into_iter().map(|(_, text)| text).collect()
     }
 
@@ -278,6 +286,15 @@ mod tests {
         for (source, expected) in [
             (r#"fn a() { div().child("Save") }"#, "Save"),
             (r#"fn a() { div().child("untitled") }"#, "untitled"),
+            (
+                r#"fn a() { div().child(if b { "ready" } else { c }) }"#,
+                "ready",
+            ),
+            (
+                r#"fn a() { div().child(SharedString::from("untitled")) }"#,
+                "untitled",
+            ),
+            (r#"fn a() { b("OK") }"#, "OK"),
             (
                 r#"const A: &str = "no command matches";"#,
                 "no command matches",
@@ -316,6 +333,7 @@ mod tests {
             r#"#[cfg(test)] mod tests { const A: &str = "It is open"; }"#,
             r#"const A: &[u8] = b"It is open";"#,
             r#"fn a() { div().key_context("Editor") }"#,
+            r#"fn a() { div().child(div().id("panel")) }"#,
             r#"const A: B = KeyBinding::new("tab", Right, Some("Dialog"));"#,
         ] {
             assert_eq!(found(source), [""; 0], "{source}");

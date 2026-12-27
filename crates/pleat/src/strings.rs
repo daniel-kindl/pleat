@@ -129,6 +129,9 @@ texts! {
     window_title(name) = "{name} - pleat";
     with_bom(encoding) = "{encoding} with BOM";
     place_of_caret(line, column) = "Line {line}, column {column}";
+    CRLF = "CRLF";
+    CR = "CR";
+    LF = "LF";
     READ_ONLY = "read-only";
     COMPARISON_OPENED = "Read-only: the file as it is on disk now";
     COMPARISON_IS_READ_ONLY = "Read-only: this window shows the file as it is on disk";

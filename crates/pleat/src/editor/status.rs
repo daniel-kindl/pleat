@@ -66,9 +66,9 @@ pub(super) fn new_line(buffer: &Buffer) -> &'static str {
 /// The name of the line ending, which the status line shows.
 fn line_ending(buffer: &Buffer) -> Option<&'static str> {
     line_break(buffer).map(|text| match text {
-        "\r\n" => "CRLF",
-        "\r" => "CR",
-        _ => "LF",
+        "\r\n" => strings::CRLF,
+        "\r" => strings::CR,
+        _ => strings::LF,
     })
 }
 
