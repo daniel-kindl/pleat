@@ -24,7 +24,7 @@ key ctrl-z
 key ctrl-a
 key ctrl-x
 # So does the shortcut of a text transform.
-key f6
+key f7
 expect-button 1start2
 expect-start text
 expect-unmodified
