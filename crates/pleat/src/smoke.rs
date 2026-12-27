@@ -42,8 +42,21 @@ static STEP: Mutex<String> = Mutex::new(String::new());
 /// The result of a smoke run: the checked compositor on success.
 pub type Outcome = Rc<RefCell<Option<Result<String, String>>>>;
 
+/// Begins a smoke run, if the environment names a script: its steps.
+pub fn begin() -> Result<Option<Vec<Step>>, String> {
+    let Some(script) = std::env::var_os("PLEAT_SMOKE_SCRIPT") else {
+        return Ok(None);
+    };
+    let steps = load(script.as_ref())?;
+    if steps.first() == Some(&Step::Crash) {
+        crash();
+    }
+    start_watchdog();
+    Ok(Some(steps))
+}
+
 /// Reads and parses a smoke script.
-pub fn load(path: &Path) -> Result<Vec<Step>, String> {
+fn load(path: &Path) -> Result<Vec<Step>, String> {
     let source = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     script::parse(&source).map_err(|error| format!("{}: {error}", path.display()))
@@ -51,7 +64,7 @@ pub fn load(path: &Path) -> Result<Vec<Step>, String> {
 
 /// Ends the process with status 3 if the run takes longer than [`TIMEOUT`],
 /// so a hung window fails the suite instead of blocking it.
-pub fn start_watchdog() {
+fn start_watchdog() {
     std::thread::spawn(|| {
         std::thread::sleep(TIMEOUT);
         let step = STEP.lock().unwrap_or_else(PoisonError::into_inner);
@@ -173,7 +186,7 @@ pub fn note(text: impl Into<String>) -> String {
 
 /// Ends the process as a crash does. A script whose first step is `crash`
 /// does it before the window opens.
-pub fn crash() -> ! {
+fn crash() -> ! {
     eprintln!("smoke: crashing on purpose");
     std::process::abort();
 }
