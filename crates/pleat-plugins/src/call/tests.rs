@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use crate::limits::Limit;
 use pleat_kernel::{Buffer, Selection};
-use pleat_plugin_api::{
-    Highlight, HighlightSpan, MESSAGE_LIMIT, Record, Status, request, write_batch,
-};
+use pleat_plugin_api::{Highlight, HighlightSpan, MESSAGE_LIMIT, Status, request, write_batch};
 
 use super::{Call, Document, Highlighting, Mark, Transaction};
 use crate::grants::Grants;
