@@ -106,14 +106,12 @@ impl Shell {
         }
     }
 
-    /// Follows the place of the window, and gives the session the last state.
+    /// Follows the place of the window.
     pub(super) fn keep_in_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let moved = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.note_bounds(window.window_bounds(), cx);
         });
         self.hooks.push(moved);
-        cx.on_release(|shell, cx| session::window_closed(shell.state(cx), cx))
-            .detach();
     }
 
     fn note_bounds(&mut self, bounds: WindowBounds, cx: &mut App) {

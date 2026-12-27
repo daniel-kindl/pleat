@@ -6,7 +6,8 @@ expect-placeholder two.txt does not exist any more
 expect-unmodified
 key ctrl-s
 expect-status two.txt does not exist any more
-expect-unbound ctrl-v
+key ctrl-v
+expect-unbound backspace
 expect-unmodified
 key ctrl-tab
 expect-start one 001
@@ -14,4 +15,5 @@ key ctrl-tab
 expect-placeholder two.txt does not exist any more
 key ctrl-w
 expect-tabs [one.txt] || (three.txt)
-close
+close-window
+expect-closed
