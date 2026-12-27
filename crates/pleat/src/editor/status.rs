@@ -46,14 +46,17 @@ fn line_break(buffer: &Buffer) -> Option<&'static str> {
 }
 
 /// What Enter inserts in place of the selection: a new line ends as the first
-/// one does (R-008). Between endings of another kind, a CR and an LF side by
-/// side would be one ending and give no line, which a CRLF does not do.
+/// one does (R-008). An ending that would join a CR before it or an LF after it
+/// gives no line, which a CRLF does. Between a CR and an LF, which are one
+/// ending without the selection, an LF ends the first line, and theirs the
+/// second.
 pub(super) fn new_line(buffer: &Buffer) -> &'static str {
     let selected = buffer.selection().range();
     let is = |range: Range<usize>, letter| buffer.slice(range).is_ok_and(|text| text == letter);
     let after_cr = selected.start > 0 && is(selected.start - 1..selected.start, "\r");
     let before_lf = is(selected.end..selected.end + 1, "\n");
     match line_break(buffer).unwrap_or("\n") {
+        _ if after_cr && before_lf => "\n",
         "\n" if after_cr => "\r\n",
         "\r" if before_lf => "\r\n",
         text => text,
@@ -224,19 +227,18 @@ mod tests {
                     (0..=text.len()).flat_map(|end| (0..=end).map(move |s| (s, end)))
                 {
                     let mut buffer = buffer(text);
-                    if buffer.set_selection(Selection::new(start, end)).is_err() {
-                        // Inside a CRLF.
-                        continue;
-                    }
+                    // Also inside a CRLF.
+                    assert!(buffer.set_selection(Selection::new(start, end)).is_ok());
                     let new = new_line(&buffer);
                     buffer.insert(new);
                     let (before, after) = (&text[..start], &text[end..]);
                     assert_eq!(buffer.text(), format!("{before}{new}{after}"));
-                    let expected = lines(before) + lines(after);
+                    let expected = lines(&format!("{before}{after}")) + 1;
                     assert_eq!(buffer.line_count(), expected, "{text:?} {start}..{end}");
                     // The caret begins what followed it.
                     let line = buffer.line_of(buffer.selection().head());
-                    assert_eq!(line, Ok(lines(before)), "{text:?} {start}..{end}");
+                    let expected = expected - lines(after);
+                    assert_eq!(line, Ok(expected), "{text:?} {start}..{end}");
                 }
             }
         }
