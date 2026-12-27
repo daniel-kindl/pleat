@@ -1,5 +1,5 @@
 //! Calls of plugins beside the user: background jobs (R-019, R-036;
-//! `docs/abi/v1.md`, section 11.7), highlighters and the renders of views.
+//! `docs/abi/v1.md`, section 11.7), highlighters and renders.
 //!
 //! The host queues what plugins spawn. [`PluginHost::start_job`] gives the
 //! next call to the caller, which runs it on another thread, and
@@ -48,7 +48,7 @@ pub struct Jobs {
     closed: u64,
     /// The answers of highlighters that nobody has taken yet.
     highlighted: Vec<Highlighted>,
-    /// The same for the renders of views.
+    /// The same for renders.
     rendered: Vec<Rendered>,
 }
 
@@ -64,23 +64,34 @@ struct Running {
 enum Work {
     Job(StagedJob),
     Highlight(Asked),
-    Render(AskedView),
+    Render(AskedTree),
 }
 
-/// What a renderer was asked.
-struct AskedView {
-    view: ViewId,
+/// What a plugin renders beside the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenderTarget {
+    /// A view of a renderer.
+    View(ViewId),
+    /// The panel or surface with this identifier.
+    Surface(String),
+}
+
+/// What a plugin was asked to render.
+pub struct AskedTree {
+    pub target: RenderTarget,
     /// The revision of the buffer.
-    revision: u64,
-    /// The plugin got the handle of the view with it.
-    is_new: bool,
+    pub revision: u64,
+    /// It shows the document, so it is of no use for another text.
+    pub document_bound: bool,
+    /// The plugin got the handle of a view with it.
+    pub is_new: bool,
 }
 
-/// How a render of a view that ran beside the user ended.
+/// How a render that ran beside the user ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rendered {
-    /// Which view.
-    pub view: ViewId,
+    /// Of what.
+    pub target: RenderTarget,
     /// The revision of the text that it saw.
     pub revision: u64,
     /// Nothing if it was cancelled or the text is another one now. Otherwise
@@ -419,29 +430,34 @@ impl PluginHost {
     /// Tells the renderer of a view that its tree is of no use any more, if it
     /// renders one. It does not wait for it.
     pub fn cancel_render(&self, view: ViewId) {
-        self.cancel_renders(|asked| asked == view);
+        self.cancel_renders(|asked| asked.target == RenderTarget::View(view));
     }
 
-    pub(crate) fn cancel_renders(&self, chosen: impl Fn(ViewId) -> bool) {
+    /// The same for the panel or surface `id`.
+    pub fn cancel_surface(&self, id: &str) {
+        self.cancel_renders(
+            |asked| matches!(&asked.target, RenderTarget::Surface(own) if own == id),
+        );
+    }
+
+    pub(crate) fn cancel_renders(&self, chosen: impl Fn(&AskedTree) -> bool) {
         for running in &self.jobs.running {
-            if matches!(&running.work, Work::Render(asked) if chosen(asked.view)) {
+            if matches!(&running.work, Work::Render(asked) if chosen(asked)) {
                 running.slot.cancelled.store(true, Ordering::Relaxed);
             }
         }
     }
 
-    /// How the renders of views ended since the last time.
+    /// How the renders ended since the last time.
     pub fn take_rendered(&mut self) -> Vec<Rendered> {
         std::mem::take(&mut self.jobs.rendered)
     }
 
-    /// Makes the render of a view ready for another thread. `is_new` says that
-    /// the plugin gets the handle of the view with it.
-    pub(crate) fn hand_over_view(
+    /// Makes a render ready for another thread.
+    pub(crate) fn hand_over_render(
         &mut self,
         plugin: usize,
-        (view, is_new): (ViewId, bool),
-        revision: u64,
+        asked: AskedTree,
         input: Vec<u8>,
         transaction: Transaction,
     ) -> Result<JobCall, PluginError> {
@@ -450,11 +466,6 @@ impl PluginHost {
             return Err(PluginError::Busy);
         };
         let call = self.call(plugin, input, transaction);
-        let asked = AskedView {
-            view,
-            revision,
-            is_new,
-        };
         Ok(self.hand_over(plugin, Work::Render(asked), program, call))
     }
 
@@ -658,18 +669,19 @@ impl PluginHost {
             Work::Render(asked) => {
                 let is_cancelled = slot.cancelled.load(Ordering::Relaxed);
                 let is_current = |buffer: &&mut Buffer| {
-                    is_open && !is_cancelled && buffer.revision() == asked.revision
+                    let is_same = is_open && buffer.revision() == asked.revision;
+                    !is_cancelled && (is_same || !asked.document_bound)
                 };
                 let buffer = buffer.filter(is_current);
-                self.end_render(plugin, &asked, transaction, result, buffer);
+                self.end_render(plugin, &asked, transaction, result, (is_open, buffer));
             }
         }
     }
 
     /// A render that no thread ran to its end.
-    fn not_rendered(&mut self, asked: &AskedView, result: Option<Result<(), PluginError>>) {
-        if asked.is_new {
-            self.forget_handle(asked.view);
+    fn not_rendered(&mut self, asked: &AskedTree, result: Option<Result<(), PluginError>>) {
+        if let (RenderTarget::View(view), true) = (&asked.target, asked.is_new) {
+            self.forget_handle(*view);
         }
         self.jobs.rendered.push(asked.ended(result));
     }
@@ -679,10 +691,10 @@ impl PluginHost {
     fn end_render(
         &mut self,
         plugin: usize,
-        asked: &AskedView,
+        asked: &AskedTree,
         mut transaction: Transaction,
         result: Result<Vec<u8>, PluginError>,
-        buffer: Option<&mut Buffer>,
+        (is_open, buffer): (bool, Option<&mut Buffer>),
     ) {
         let is_wanted = buffer.is_some();
         let result = result.and_then(|_| {
@@ -690,7 +702,7 @@ impl PluginHost {
                 return Ok(None);
             };
             refuse_edits(&transaction)?;
-            let committed = transaction.commit_later(true, buffer);
+            let committed = transaction.commit_later(is_open, buffer);
             committed.map(Some).map_err(PluginError::Commit)
         });
         let ended = match result {
@@ -702,10 +714,15 @@ impl PluginHost {
             // It may say that it was cancelled.
             Err(error) if !is_wanted && !error.stopped_plugin() => None,
             Err(error) => {
-                let mut views = self.views.iter();
-                let view = views.find(|view| view.id == asked.view);
-                if let Some(renderer) = view.map(|view| view.renderer.clone()) {
-                    self.report_once(plugin, Problem::Render(renderer, error.clone()));
+                let problem = match &asked.target {
+                    RenderTarget::Surface(id) => Some(Problem::Surface(id.clone(), error.clone())),
+                    RenderTarget::View(id) => {
+                        let view = self.views.iter().find(|view| view.id == *id);
+                        view.map(|view| Problem::Render(view.renderer.clone(), error.clone()))
+                    }
+                };
+                if let Some(problem) = problem {
+                    self.report_once(plugin, problem);
                 }
                 Some(Err(error))
             }
@@ -796,10 +813,10 @@ impl PluginHost {
     }
 }
 
-impl AskedView {
-    const fn ended(&self, result: Option<Result<(), PluginError>>) -> Rendered {
+impl AskedTree {
+    fn ended(&self, result: Option<Result<(), PluginError>>) -> Rendered {
         Rendered {
-            view: self.view,
+            target: self.target.clone(),
             revision: self.revision,
             result,
         }

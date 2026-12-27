@@ -4,10 +4,11 @@
 use std::path::Path;
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::{NodeKind, invoke};
+use pleat_plugin_api::NodeKind;
 
 use crate::call::{Document, Transaction};
-use crate::{Plugin, PluginError, PluginHost, View};
+use crate::jobs::{AskedTree, RenderTarget};
+use crate::{JobCall, Plugin, PluginError, PluginHost, View};
 
 /// How many times its message limit the trees of one plugin may take in
 /// memory: each surface keeps one, and a plugin can have many surfaces.
@@ -34,6 +35,13 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Another number for each registration, so also after its plugin started
+    /// anew.
+    #[must_use]
+    pub const fn registration(&self) -> u64 {
+        self.handle
+    }
+
     /// The bytes of its texts and of the list, whose texts may be short.
     pub(crate) fn size(&self) -> usize {
         let styles = self.styles.iter();
@@ -214,12 +222,53 @@ impl PluginHost {
         &mut self,
         id: &str,
         reason: RenderReason,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
         self.free_for(reason, |active| active.surfaces.iter().any(|s| s.id == id))?;
         self.begin();
         self.settle();
+        let (index, input, transaction, _) = self.surface_call(id, reason, size, buffer)?;
+        self.invoke_render(index, input, transaction, buffer)
+    }
+
+    /// Asks a plugin, as [`render_surface`](Self::render_surface), but on
+    /// another thread: [`finish_jobs`](Self::finish_jobs) shows the tree, and
+    /// [`take_rendered`](Self::take_rendered) says so. A surface that is bound
+    /// to the document drops a result for an older text.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Busy`] if something of the plugin runs, or another
+    /// [`PluginError`]; the surface stays as it is.
+    pub fn start_surface(
+        &mut self,
+        id: &str,
+        reason: RenderReason,
+        size: (u32, u32),
+        buffer: &Buffer,
+    ) -> Result<JobCall, PluginError> {
+        self.settle();
+        let (index, input, transaction, document_bound) =
+            self.surface_call(id, reason, size, buffer)?;
+        let asked = AskedTree {
+            target: RenderTarget::Surface(id.to_owned()),
+            revision: buffer.revision(),
+            document_bound,
+            is_new: false,
+        };
+        self.hand_over_render(index, asked, input, transaction)
+    }
+
+    /// The call that renders a surface: its plugin, its input and what it
+    /// begins with, and whether it is bound to the document.
+    fn surface_call(
+        &mut self,
+        id: &str,
+        reason: RenderReason,
+        (width, height): (u32, u32),
+        buffer: &Buffer,
+    ) -> Result<(usize, Vec<u8>, Transaction, bool), PluginError> {
         let handles = &self.handles;
         let mut plugins = self.plugins.iter_mut().enumerate();
         let Some((index, rendering, active)) = plugins.find_map(|(index, plugin)| {
@@ -251,10 +300,8 @@ impl PluginHost {
             reason.name()
         );
         let transaction = Transaction::on(document).rendering(rendering);
-        let input = input.into_bytes();
-        let result = self.invoke(index, invoke::RENDER, input, transaction, buffer);
-        self.stop_quarantined();
-        result.map(drop)
+        let document_bound = rendering.document_bound;
+        Ok((index, input.into_bytes(), transaction, document_bound))
     }
 
     /// Shows the trees that a successful call staged.

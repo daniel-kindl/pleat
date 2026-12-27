@@ -201,6 +201,9 @@ pub enum Problem {
     Highlight(String, PluginError),
     /// Its renderer with this identifier failed. Said once for each reason.
     Render(String, PluginError),
+    /// The render of its panel or surface with this identifier failed. Said
+    /// once for each reason.
+    Surface(String, PluginError),
     /// Its background job with this name did not end when it was cancelled, so
     /// the plugin starts anew, or no thread ran it to its end.
     JobLost(String),
@@ -281,6 +284,7 @@ impl fmt::Display for Problem {
             Self::Highlight(id, error) => {
                 write!(formatter, "the highlighter {id:?} failed: {error}")
             }
+            Self::Surface(id, error) => write!(formatter, "the panel {id:?} failed: {error}"),
             Self::Render(id, error) => write!(formatter, "the renderer {id:?} failed: {error}"),
             Self::JobLost(name) => write!(
                 formatter,

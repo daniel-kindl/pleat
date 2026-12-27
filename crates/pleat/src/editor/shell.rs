@@ -248,7 +248,7 @@ impl Shell {
         self.list_scroll.scroll_to_item(index);
         let is_new = self.tools.update(cx, |tools, _| tools.show(shown));
         if is_new {
-            editor.update(cx, |editor, cx| editor.sync_panel(window, cx));
+            editor.update(cx, |editor, cx| editor.sync_panels(window, cx));
         }
         window.focus(&editor.focus_handle(cx), cx);
         self.show_title(window, cx);
@@ -266,7 +266,7 @@ impl Shell {
             }
         }
         if document == self.editor().entity_id() {
-            // The window draws the status line and the panel for it.
+            // The window draws the status line and the panels for it.
             cx.notify();
         }
         self.show_title(window, cx);
@@ -686,16 +686,16 @@ impl Shell {
         div().flex_1().min_w_0().h_full().flex().children(panes)
     }
 
-    /// The panel of a plugin beside the panes, as high as their texts.
-    fn panel(&self, room: Pixels, cx: &App) -> Option<Div> {
-        let panel = self.editor().read(cx).panel_element(cx)?;
+    /// The panels of plugins beside the panes, together as high as their texts.
+    fn panels(&self, room: Pixels, cx: &App) -> Option<Div> {
+        let panels = Editor::panel_column(self.editor(), cx)?;
         let bar = div().flex_none().h(px(36.));
         let column = div().flex_none().w(panel_width(room)).h_full();
         let column = column.flex().flex_col();
         Some(
             column
                 .child(bar.bg(color(Token::Surface, cx)))
-                .child(div().flex_1().min_h_0().child(panel)),
+                .child(div().flex_1().min_h_0().child(panels)),
         )
     }
 }
@@ -709,8 +709,8 @@ impl Render for Shell {
         if list.is_some() {
             room -= list_width(room);
         }
-        let panel = self.panel(room, cx);
-        let taken = panel.as_ref().map_or(px(0.), |_| panel_width(room));
+        let panels = self.panels(room, cx);
+        let taken = panels.as_ref().map_or(px(0.), |_| panel_width(room));
         let texts = self.panes(room - taken, &folders, cx);
         let drawn = Rc::clone(&self.drawn_banners);
         let window = div()
@@ -743,13 +743,13 @@ impl Render for Shell {
                             .min_h_0()
                             .flex()
                             .flex_row()
-                            // Also those of the panel.
+                            // Also those of the panels.
                             .bg(color(Token::Background, cx))
                             .text_color(color(Token::Text, cx))
                             .text_size(px(15.))
                             .line_height(px(21.))
                             .child(texts)
-                            .children(panel),
+                            .children(panels),
                     )
                     .child(self.editor().read(cx).status_line(cx)),
             );

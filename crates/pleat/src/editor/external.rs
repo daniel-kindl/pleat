@@ -242,7 +242,7 @@ impl Editor {
     /// due after a while.
     pub(super) fn text_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.schedule_autosave(window, cx);
-        self.mark_panel(cx);
+        self.mark_panels(cx);
         self.mark_view(cx);
         let clean = self.buffer.revision() == self.saved_revision;
         if let Some(standing) = after_edit(self.external.standing, clean) {

@@ -24,8 +24,8 @@ pub struct Reply {
     pub workspaces: Option<Answer>,
 }
 
-/// The render of a view cannot edit the document: each edit would ask for the
-/// next render, without an end.
+/// A render cannot edit the document: each edit would ask for the next render,
+/// without an end.
 pub(crate) fn refuse_edits(transaction: &Transaction) -> Result<(), PluginError> {
     let document = transaction.document.as_ref();
     if !document.is_some_and(Document::is_edited) {
@@ -33,7 +33,7 @@ pub(crate) fn refuse_edits(transaction: &Transaction) -> Result<(), PluginError>
     }
     Err(PluginError::Commit(Refusal::new(
         Status::Unsupported,
-        "the render of a view cannot edit the document".to_owned(),
+        "a render cannot edit the document".to_owned(),
     )))
 }
 
@@ -132,6 +132,22 @@ impl PluginHost {
         let (transaction, result) = self.enter(index, kind, input, transaction);
         result?;
         self.take_effect(transaction, buffer)
+    }
+
+    /// The same for a render, which cannot edit the document.
+    pub(crate) fn invoke_render(
+        &mut self,
+        index: usize,
+        input: Vec<u8>,
+        transaction: Transaction,
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        let (transaction, result) = self.enter(index, invoke::RENDER, input, transaction);
+        let result = result
+            .and_then(|_| refuse_edits(&transaction))
+            .and_then(|()| self.take_effect(transaction, buffer));
+        self.stop_quarantined();
+        result.map(drop)
     }
 
     /// Commits what a call that succeeded staged.

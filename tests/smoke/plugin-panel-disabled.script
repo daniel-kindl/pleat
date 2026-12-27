@@ -2,7 +2,7 @@
 # 12c1, R-027).
 
 key f4
-expect-panel Lines
+wait-for-panel Lines | Line breaks | 2
 signal disabled
 wait 1000
 expect-no-panel

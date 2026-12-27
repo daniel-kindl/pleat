@@ -306,14 +306,6 @@ impl Editor {
         )
     }
 
-    /// How high the text and the banners over it are: as high as the panel of a
-    /// plugin beside them.
-    pub(super) fn drawn_height(&self) -> Option<Pixels> {
-        let text = self.text_bounds()?;
-        let drawn = self.drawn_banners.borrow();
-        Some(height_with(text, drawn.banners.first()))
-    }
-
     /// The banners as the smoke driver reads them: the text, then each choice with
     /// its shortcut. An error if the last frame did not draw them in their place.
     pub fn drawn_banner_text(&self, cx: &App) -> Result<String, String> {
@@ -340,26 +332,10 @@ impl Editor {
     }
 }
 
-/// The height from the first banner, if there is one, to the end of the text.
-fn height_with(text: Bounds<Pixels>, first: Option<&Bounds<Pixels>>) -> Pixels {
-    text.bottom() - first.map_or(text.top(), Bounds::top)
-}
-
 #[cfg(test)]
 mod tests {
-    use gpui::{bounds, point, px, size};
-
-    use super::{CHANGED, CONFLICT, DELETED, NOT_ENCODED, NOT_SAVED, RECOVERY, height_with};
+    use super::{CHANGED, CONFLICT, DELETED, NOT_ENCODED, NOT_SAVED, RECOVERY};
     use crate::editor::commands::COMMANDS;
-
-    #[test]
-    fn a_banner_takes_no_height_from_a_panel() {
-        let whole = bounds(point(px(8.), px(36.)), size(px(600.), px(500.)));
-        assert_eq!(height_with(whole, None), px(500.));
-        let banner = bounds(point(px(0.), px(36.)), size(px(616.), px(28.)));
-        let below = bounds(point(px(8.), px(64.)), size(px(600.), px(472.)));
-        assert_eq!(height_with(below, Some(&banner)), px(500.));
-    }
 
     #[test]
     fn each_choice_names_a_command_of_pleat() {

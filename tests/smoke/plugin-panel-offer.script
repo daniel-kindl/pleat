@@ -2,10 +2,10 @@
 # scripts/smoke.sh made two starts fail, so plugins are off at first.
 
 key f4
-expect-status The panel did not open: plugins are off
+expect-status No panel opened: plugins are off
 key shift-f7
-expect-status The panel did not open
+expect-status No panel opened
 key f4
-expect-panel Lines
-expect-status-not The panel did not open
+wait-for-panel Lines | Line breaks
+expect-status-not No panel opened
 close

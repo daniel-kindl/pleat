@@ -155,7 +155,7 @@ impl Editor {
                 tools.close_document();
             }
         });
-        self.sync_panel(window, cx);
+        self.sync_panels(window, cx);
         self.read_only = read_only;
         self.scroll_lines = 0.;
         self.scroll_x = px(0.);
@@ -281,6 +281,7 @@ impl Editor {
                 self.saved(message, window, cx);
                 // The document can be in another folder now, with other images.
                 self.sync_view(window, cx);
+                self.sync_panels(window, cx);
                 return true;
             }
             Err(SaveError::Conflict) => {

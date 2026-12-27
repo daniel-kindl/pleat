@@ -681,6 +681,19 @@ Not in 12l: a renderer that calls a service, which is refused as in a job (12j2)
 Verification: smoke cases on X11, Wayland and Windows; the tests above; screenshots of both modes.
 Needs OK: none.
 
+#### 12m. Panels and custom surfaces (R-017, AC-017)
+Depends on: 12g, 12j, 12l
+
+Tests first. In the host, without a window: a panel and a custom surface render on another thread and show the same tree as before; a surface that is bound to the document drops a result for an older text, and one that is not keeps it; one that fails is reported once; its render cannot edit. As smoke cases: `plugin-panel`, where the panel follows an edit by itself; `panels`, where a panel and a custom surface of one plugin and the panel of another are open together, each of them opens and closes from the palette, `F4` hides all and shows the same ones again, and a changed theme restyles all of them (AC-017); a plugin that is disabled takes only its own along.
+
+Work: `PluginHost::start_surface`, which shares the way of the views of 12l; a surface renders again when it has another size, when the document that it shows changes, and when its plugin started anew. The palette has `Show or hide <title>` for each panel and each custom surface of a plugin that runs. The command of the sample plugin that F4 ran goes.
+
+Decided here: panels and custom surfaces stand in one column on the right, with equal heights, in the order in which they were opened. `F4` hides all of them and shows them again; if none was open, it opens every panel, but no custom surface. No trigger of R-015 is for a panel, so a plugin that has only panels needs the mode `eager`; one that has not started has nothing to list. A document that is read-only leaves a surface that shows it empty, with the reason. A surface that stopped its plugin renders again only when the user opens it again. A failure stands in the panel and not only in the status line, as in a view.
+
+Not in 12m: another place or size for a panel; the open panels after a restart (12i); a panel that opens by itself.
+Verification: smoke cases on X11, Wayland and Windows; the tests above; screenshots.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.

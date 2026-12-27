@@ -4,11 +4,9 @@
 use std::fmt;
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::invoke;
 
 use crate::call::{Document, Transaction};
-use crate::jobs::JobCall;
-use crate::running::refuse_edits;
+use crate::jobs::{AskedTree, JobCall, RenderTarget};
 use crate::surfaces::Rendering;
 use crate::{Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger};
 
@@ -189,12 +187,7 @@ impl PluginHost {
         self.begin();
         self.settle();
         let (index, input, transaction, _) = self.view_call(id, reason, (width, height), buffer)?;
-        let (transaction, result) = self.enter(index, invoke::RENDER, input, transaction);
-        let result = result
-            .and_then(|_| refuse_edits(&transaction))
-            .and_then(|()| self.take_effect(transaction, buffer));
-        self.stop_quarantined();
-        result.map(drop)
+        self.invoke_render(index, input, transaction, buffer)
     }
 
     /// Asks the renderer of a view, as [`render_view`](Self::render_view), but
@@ -220,7 +213,13 @@ impl PluginHost {
             return Err(PluginError::Busy);
         }
         let (index, input, transaction, is_new) = self.view_call(id, reason, size, buffer)?;
-        self.hand_over_view(index, (id, is_new), buffer.revision(), input, transaction)
+        let asked = AskedTree {
+            target: RenderTarget::View(id),
+            revision: buffer.revision(),
+            document_bound: true,
+            is_new,
+        };
+        self.hand_over_render(index, asked, input, transaction)
     }
 
     /// The call that renders a view: its plugin, its input and what it begins

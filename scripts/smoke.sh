@@ -385,7 +385,7 @@ printf 'abc\n' >"$work/plugin-two.txt"
 printf 'ABC\n' >"$work/plugin-two-expected.txt"
 mkdir "$work/plugins-plugin-two"
 cp "$(dirname "$binary")/lines.wasm" "$work/plugins-plugin-two/"
-config=$(plugin_table lines.wasm "$(plugin_digest "$(dirname "$binary")" lines.wasm)" document.read,ui.render) \
+config=$(plugin_table lines.wasm "$(plugin_digest "$(dirname "$binary")" lines.wasm)" document.read,ui.render && printf 'mode = "eager"') \
   run_case plugin-two "$work/plugin-two.txt" "$work/plugin-two-expected.txt" "$here/../tests/smoke/plugin-two.script"
 for name in plugin-disabled plugin-eager plugin-unlisted plugin-unsigned plugin-signature; do
   printf 'abc\n' >"$work/$name.txt"
@@ -794,9 +794,9 @@ disable_plugin() {
   local good
   good=$(<"$settings")
   wait_for_signal "$1" disabled
-  save_settings "${good/lazy/disabled}"
+  save_settings "${good/eager/disabled}"
 }
-launches=disable_plugin plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-disabled "$work/plugin-panel-disabled.txt" "$work/plugin-panel-disabled-expected.txt" "$here/../tests/smoke/plugin-panel-disabled.script"
+launches=disable_plugin mode=eager plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-disabled "$work/plugin-panel-disabled.txt" "$work/plugin-panel-disabled-expected.txt" "$here/../tests/smoke/plugin-panel-disabled.script"
 printf 'abc\n' >"$work/plugin-revoked.txt"
 cp "$work/plugin-revoked.txt" "$work/plugin-revoked-expected.txt"
 change_plugin() {
@@ -999,13 +999,13 @@ change_hidden() {
   wait_for_signal "$1" shown
   printf 'theirs\n' >"$work/tabs-hidden.txt"
 }
-launches=change_hidden plugin=lines.wasm grants=document.read,ui.render run_case tabs-hidden "$work/tabs-hidden.txt" "$work/tabs-hidden-expected.txt" "$here/../tests/smoke/tabs-hidden.script"
+launches=change_hidden mode=eager plugin=lines.wasm grants=document.read,ui.render run_case tabs-hidden "$work/tabs-hidden.txt" "$work/tabs-hidden-expected.txt" "$here/../tests/smoke/tabs-hidden.script"
 # Panes side by side (12g2, R-028).
 printf 'text\n' >"$work/panes.txt"
 printf 'text\n12' >"$work/panes-expected.txt"
 printf '1\n2\n3\n' >"$work/panes-other.txt"
 printf 'third\n' >"$work/panes-third.txt"
-plugin=lines.wasm grants=document.read,ui.render run_case panes "$work/panes.txt" "$work/panes-expected.txt" "$here/../tests/smoke/panes.script"
+mode=eager plugin=lines.wasm grants=document.read,ui.render run_case panes "$work/panes.txt" "$work/panes-expected.txt" "$here/../tests/smoke/panes.script"
 printf 'text\n' >"$work/panes-narrow.txt"
 cp "$work/panes-narrow.txt" "$work/panes-narrow-expected.txt"
 for name in two three four; do printf '%s\n' "$name" >"$work/panes-narrow-$name.txt"; done
@@ -1017,7 +1017,7 @@ change_unfocused() {
   wait_for_signal "$1" shown
   printf 'theirs\n' >"$work/panes-reload.txt"
 }
-launches=change_unfocused plugin=lines.wasm grants=document.read,ui.render run_case panes-reload "$work/panes-reload.txt" "$work/panes-reload-expected.txt" "$here/../tests/smoke/panes-reload.script"
+launches=change_unfocused mode=eager plugin=lines.wasm grants=document.read,ui.render run_case panes-reload "$work/panes-reload.txt" "$work/panes-reload-expected.txt" "$here/../tests/smoke/panes-reload.script"
 # The banners of a document (12h2, R-011).
 printf 'text\n' >"$work/banner-panes.txt"
 printf 'mine text\n' >"$work/banner-panes-expected.txt"
@@ -1220,7 +1220,7 @@ awk 'BEGIN { for (i = 0; i < 12000; i++) print "a" }' >"$work/plugin-panel-large
 } >"$work/plugin-panel-large-expected.txt"
 awk 'BEGIN { for (i = 0; i < 250000; i++) print "abcdefg" }' >"$work/plugin-panel-limit.txt"
 {
-  printf 'X'
+  printf 'XYZ'
   cat "$work/plugin-panel-limit.txt"
 } >"$work/plugin-panel-limit-expected.txt"
 cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined.txt"
@@ -1228,16 +1228,16 @@ cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined-expected.txt"
 awk 'BEGIN { for (i = 0; i < 300; i++) printf "a"; print "" }' >"$work/plugin-panel-narrow.txt"
 cp "$work/plugin-panel-narrow.txt" "$work/plugin-panel-narrow-expected.txt"
 for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-limit plugin-panel-narrow plugin-panel-quarantined; do
-  plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+  mode=eager plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 for name in plugin-panel-none plugin-panel-ungranted; do
   printf 'a\n' >"$work/$name.txt"
   cp "$work/$name.txt" "$work/$name-expected.txt"
 done
 cp "$fixtures/shift_jis-lf.txt" "$work/plugin-panel-utf8.txt"
-plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-utf8 "$work/plugin-panel-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/plugin-panel-utf8.script"
+mode=eager plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-utf8 "$work/plugin-panel-utf8.txt" "$work/unrepresentable-utf8-expected.txt" "$here/../tests/smoke/plugin-panel-utf8.script"
 run_case plugin-panel-none "$work/plugin-panel-none.txt" "$work/plugin-panel-none-expected.txt" "$here/../tests/smoke/plugin-panel-none.script"
-plugin=lines.wasm grants=document.read run_case plugin-panel-ungranted "$work/plugin-panel-ungranted.txt" "$work/plugin-panel-ungranted-expected.txt" "$here/../tests/smoke/plugin-panel-ungranted.script"
+mode=eager plugin=lines.wasm grants=document.read run_case plugin-panel-ungranted "$work/plugin-panel-ungranted.txt" "$work/plugin-panel-ungranted-expected.txt" "$here/../tests/smoke/plugin-panel-ungranted.script"
 
 # The images of a panel (plan increment 11c3, R-017): the lines of the document
 # name them. A folder of its own, for the image beside the plugin.
@@ -1251,12 +1251,35 @@ printf 'plugin icons/small.png\ndocument drawn.svg\ndocument wide.png\ndocument 
 printf 'document endless.svg\ndocument drawn.svg\n' >"$work/plugin-pictures-endless.txt"
 cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
 {
-  printf 'X'
   cat "$work/plugin-pictures-endless.txt"
+  printf 'X'
 } >"$work/plugin-pictures-endless-expected.txt"
 for name in plugin-pictures plugin-pictures-endless; do
-  plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+  mode=eager plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
+
+# Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
+# AC-017).
+printf 'plain\nthe end\n' >"$work/panels.txt"
+cp "$work/panels.txt" "$work/panels-expected.txt"
+cp "$fixtures/invalid-utf-16le.txt" "$work/panels-read-only.txt"
+mkdir "$work/plugins-panels"
+cp "$(dirname "$binary")/lines.wasm" "$work/plugins-panels/"
+change_panels() {
+  local first
+  first=$(<"$settings")
+  wait_for_signal "$1" light
+  first=${first/example.pictures.dusk/pleat-light}
+  save_settings "$first"
+  wait_for_signal "$1" disabled
+  # The first one is that of `lines`.
+  save_settings "${first/eager/disabled}"
+}
+config=$(printf '[ui]\ntheme = "example.pictures.dusk"\n' && plugin_table lines.wasm "$(plugin_digest "$(dirname "$binary")" lines.wasm)" document.read,ui.render && printf 'mode = "eager"') \
+  mode=eager launches=change_panels plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case panels "$work/panels.txt" "$work/panels-expected.txt" "$here/../tests/smoke/panels.script"
+printf 'fail\nthe end\n' >"$work/panels-tabs.txt"
+cp "$work/panels-tabs.txt" "$work/panels-tabs-expected.txt"
+mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case panels-tabs "$work/panels-tabs.txt" "$work/panels-tabs-expected.txt" "$here/../tests/smoke/panels-tabs.script"
 
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"
@@ -1368,7 +1391,7 @@ crash_start "$work/startup-panel"
 crash_start "$work/startup-panel"
 printf 'abc\n' >"$work/plugin-panel-offer.txt"
 cp "$work/plugin-panel-offer.txt" "$work/plugin-panel-offer-expected.txt"
-startup=$work/startup-panel plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-offer "$work/plugin-panel-offer.txt" "$work/plugin-panel-offer-expected.txt" "$here/../tests/smoke/plugin-panel-offer.script"
+startup=$work/startup-panel mode=eager plugin=lines.wasm grants=document.read,ui.render run_case plugin-panel-offer "$work/plugin-panel-offer.txt" "$work/plugin-panel-offer-expected.txt" "$here/../tests/smoke/plugin-panel-offer.script"
 crash_start "$work/startup-once"
 printf 'abc\n' >"$work/safe-mode-not-offered.txt"
 printf 'ABC\n' >"$work/safe-mode-not-offered-expected.txt"

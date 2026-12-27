@@ -10,7 +10,7 @@ use super::surfaces::{
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     JobCall, Limits, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, RenderReason,
-    Renderer, Settings, Status, View, ViewId, ViewMode,
+    RenderTarget, Renderer, Settings, Status, View, ViewId, ViewMode,
 };
 
 const UPPER: &str = "example.upper";
@@ -618,13 +618,20 @@ fn begin(host: &mut PluginHost, id: ViewId, buffer: &Buffer) -> std::thread::Joi
     worker
 }
 
+fn viewed(target: &RenderTarget) -> ViewId {
+    match target {
+        RenderTarget::View(view) => *view,
+        RenderTarget::Surface(id) => panic!("{id} is no view"),
+    }
+}
+
 /// How the renders ended, each with the revision that it saw.
 type Ends = Vec<(ViewId, u64, Option<Result<(), PluginError>>)>;
 
 fn ends(host: &mut PluginHost, buffer: &mut Buffer) -> Ends {
     host.finish_jobs(buffer);
     let rendered = host.take_rendered().into_iter();
-    let ends = rendered.map(|end| (end.view, end.revision, end.result));
+    let ends = rendered.map(|end| (viewed(&end.target), end.revision, end.result));
     ends.collect()
 }
 

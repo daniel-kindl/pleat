@@ -2,9 +2,10 @@
 # increment 11c2), and typing goes on.
 
 key f4
-expect-panel This panel is too large to show
+wait-for-panel Lines | This panel is too large to show
 type X
-expect-panel Lines | (out of date)
+expect-start Xa
+wait-for-panel Lines | This panel is too large to show
 key ctrl-s
 expect-status Saved
 close

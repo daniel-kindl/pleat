@@ -20,7 +20,7 @@ expect-unmodified
 run example.upper.run
 expect-unmodified
 key f4
-expect-status Read-only
+expect-unmodified
 expect-no-panel
 key ctrl-s
 expect-status Read-only

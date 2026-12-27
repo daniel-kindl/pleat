@@ -135,7 +135,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "pleat.show-panel",
-        title: "Show or hide the panel",
+        title: "Show or hide the panels",
         keys: &["f4"],
         action: || Box::new(ShowPanel),
     },

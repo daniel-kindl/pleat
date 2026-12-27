@@ -76,7 +76,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `pictures.wasm`. The suite installs them
   itself, in new folders. To run one yourself, follow "Run it" in
   [docs/plugin-guide.md](docs/plugin-guide.md); for F4, install `lines.wasm` as
-  `example.lines` with the grants `document.read` and `ui.render`. After three failures in ten
+  `example.lines` with the mode `eager` and the grants `document.read` and `ui.render`. After three failures in ten
   minutes, Pleat disables the plugin: press Enable in the banner. The
   suite replaces the system clipboard; on a desktop
   session, do not use the keyboard or mouse while it runs. The clipboard

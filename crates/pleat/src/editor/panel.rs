@@ -1,38 +1,30 @@
-//! The panel of a plugin beside the text (plan increment 11c2, spec R-017).
+//! A panel of a plugin beside the text (plan increment 11c2, spec R-017).
 //! The plugin describes it as a tree, and the window draws the tree.
 //!
 //! The panel is a view of its own that GPUI caches, so typing does not draw
-//! it again. It never calls the plugin: the editor does, from its actions. The
-//! views of a renderer (12l) are drawn in the same way.
+//! it again. It never calls the plugin: the editor does, after a frame. Custom
+//! surfaces (12m) and the views of a renderer (12l) are drawn in the same way.
 
 mod pictures;
 
 use std::cell::RefCell;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, ScrollHandle,
-    SharedString, Size, StyleRefinement, Styled, Window, canvas, div, prelude::*, px, relative,
+    SharedString, Styled, Window, canvas, div, prelude::*, px, relative,
 };
-use pictures::{Folders, Pictures, Shown};
+pub(super) use pictures::Folders;
+use pictures::{Pictures, Shown};
 use pleat_config::Token;
 use pleat_images::Space;
-use pleat_plugins::{
-    ImageFolder, Node, NodeKind, PluginError, RenderReason, Surface, SurfaceKind, Tree, Trigger,
-};
+use pleat_plugins::{ImageFolder, Node, NodeKind, Surface, Tree};
 
-use super::shell::list_width;
-use super::{Editor, ShowPanel};
 use crate::theme::{color, named};
 
-/// The command that starts the sample plugin with a panel, until the
-/// configuration says which panels are open (plan increment 12).
-const SAMPLE_COMMAND: &str = "example.lines.open";
-
-/// The panel's width in logical pixels.
-const WIDTH: u16 = 280;
+/// The width of the panels in logical pixels.
+pub(super) const WIDTH: u16 = 280;
 
 /// The width of the line on its left, in logical pixels.
 const BORDER: u16 = 1;
@@ -69,12 +61,8 @@ const MOST_TITLE: usize = 80;
 /// What it shows beside the title of a tree that is older than the text.
 const OUTDATED: &str = "(out of date)";
 
-/// The start of the message that F4 opened nothing.
-const NOT_OPENED: &str = "The panel did not open";
-
-/// What it shows without a tree, as after another document opened.
-const EMPTY: &str = "Nothing to show";
-const VIEW_EMPTY: &str = "Rendering\u{2026}";
+/// What it shows before the first tree.
+const EMPTY: &str = "Rendering\u{2026}";
 
 /// A text that a frame painted. An image has its path and its size.
 #[derive(Clone, Debug)]
@@ -103,6 +91,7 @@ fn note(painted: &Painted, text: SharedString, bounds: Bounds<Pixels>, window: &
 /// What a tree is drawn for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Purpose {
+    /// Also a custom surface.
     Panel,
     /// A view of the document (R-016).
     Document,
@@ -129,7 +118,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    fn of(surface: &Surface) -> Self {
+    pub(super) fn of(surface: &Surface) -> Self {
         Self::new(Purpose::Panel, &surface.id, &surface.title, &surface.styles)
     }
 
@@ -192,22 +181,22 @@ impl Panel {
         self.id == id
     }
 
-    /// Shows the tree of a view, if it is another one or has another width or
-    /// other folders now, as after Save As.
-    /// `styles` are the theme tokens of its nodes.
-    pub(super) fn show_view(
+    /// Shows this tree, if it is another one or has another width or other
+    /// folders now, as after Save As. `styles` are the theme tokens of its
+    /// nodes.
+    pub(super) fn follow(
         &mut self,
-        tree: &Tree,
+        tree: Option<&Tree>,
         styles: &[String],
         folders: &Folders,
         (width, scale): (f32, f32),
         cx: &mut Context<Self>,
     ) {
-        let is_same = self.tree.as_ref() == Some(tree) && self.styles == styles;
+        let is_same = self.tree.as_ref() == tree && self.styles == styles;
         #[expect(clippy::float_cmp, reason = "it is the same number until a resize")]
         if !is_same || self.space != width || self.folders != *folders {
             self.styles = styles.to_vec();
-            self.show(Some(tree.clone()), folders, (width, scale), cx);
+            self.show(tree.cloned(), folders, (width, scale), cx);
         }
     }
 
@@ -457,11 +446,11 @@ impl Render for Panel {
                 self.outdated
                     .then(|| self.text(OUTDATED.into()).flex_none().whitespace_nowrap()),
             );
-        let (too_large, empty) = match self.purpose {
-            Purpose::Panel => (TOO_LARGE, EMPTY),
-            Purpose::Document if self.problem.is_some() => (VIEW_TOO_LARGE, ""),
-            Purpose::Document => (VIEW_TOO_LARGE, VIEW_EMPTY),
+        let too_large = match self.purpose {
+            Purpose::Panel => TOO_LARGE,
+            Purpose::Document => VIEW_TOO_LARGE,
         };
+        let empty = if self.problem.is_some() { "" } else { EMPTY };
         let content = match &self.tree {
             Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, cx),
             Some(_) => self.text(too_large.into()).into_any_element(),
@@ -496,176 +485,9 @@ impl Render for Panel {
     }
 }
 
-impl Editor {
-    /// F4: opens the panel of the sample plugin, or closes it. When there is
-    /// none to show, the status line says why.
-    pub(super) fn show_panel(
-        &mut self,
-        _: &ShowPanel,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.set_panel(None, cx) {
-            cx.notify();
-            return;
-        }
-        // An event of the call may edit the text.
-        if self.refuse_read_only(cx) {
-            return;
-        }
-        let Some(mut host) = self.plugin_host(NOT_OPENED, window, cx) else {
-            return;
-        };
-        let known = host.diagnostics().len();
-        let revision = self.buffer.revision();
-        host.trigger(Trigger::Command(SAMPLE_COMMAND), &mut self.buffer);
-        let surfaces = host.surfaces();
-        let mut panels = surfaces.iter();
-        let panel = panels.find(|surface| surface.kind == SurfaceKind::Panel);
-        let result = if let Some(id) = panel.map(|panel| panel.id.clone()) {
-            let text = self.drawn_height();
-            let mut room = window.viewport_size();
-            if self.tools.read(cx).has_list {
-                room.width -= list_width(room.width);
-            }
-            let size = panel_size(room, text);
-            let result = host.render_surface(&id, RenderReason::Open, size, &mut self.buffer);
-            result.map(|()| id).map_err(|error| error.to_string())
-        } else if let Some(diagnostic) = host.diagnostics()[known..].first() {
-            Err(diagnostic.problem.to_string())
-        } else if host.is_quarantined(Trigger::Command(SAMPLE_COMMAND)) {
-            // It was before this call, which therefore says nothing new.
-            Err(PluginError::Quarantined.to_string())
-        } else {
-            Err("the plugin has none".to_owned())
-        };
-        self.put_host(host, cx);
-        let said = result.as_ref().err().map_or("", String::as_str);
-        let failure = self.after_plugins(known, revision, said, window, cx);
-        match result {
-            Ok(id) if self.open_panel(&id, window, cx) => {
-                // An event after the call may have failed.
-                if !failure.is_empty() {
-                    self.report(format!("A plugin failed{failure}"), cx);
-                }
-            }
-            Ok(_) => self.report(format!("{NOT_OPENED}: the plugin stopped{failure}"), cx),
-            Err(error) => self.report(format!("{NOT_OPENED}: {error}{failure}"), cx),
-        }
-    }
-
-    /// Opens the panel `id`, unless an event after its render has stopped the
-    /// plugin. Returns whether it did.
-    fn open_panel(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) -> bool {
-        let host = self.tools.read(cx).plugins.as_ref();
-        let surfaces = host.map(|host| host.surfaces());
-        let mut surfaces = surfaces.into_iter().flatten();
-        let Some(surface) = surfaces.find(|surface| surface.id == id) else {
-            return false;
-        };
-        let (panel, tree) = (Panel::of(surface), surface.tree.clone());
-        let (folders, scale) = (self.folders(id, cx), window.scale_factor());
-        let panel = panel.open(cx);
-        panel.update(cx, |panel, cx| {
-            panel.show(tree, &folders, (f32::from(WIDTH), scale), cx);
-        });
-        self.set_panel(Some(panel), cx);
-        // Only its own message.
-        if self.status.starts_with(NOT_OPENED) {
-            self.status = SharedString::default();
-        }
-        // The text has less room now: the caret stays in it.
-        self.follow_caret_x = true;
-        self.mark_panel(cx);
-        cx.notify();
-        true
-    }
-
-    /// Shows what the plugins say now: call it after each call of the host. A
-    /// panel whose plugin stopped goes.
-    pub(super) fn sync_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let tools = self.tools.read(cx);
-        let Some(panel) = tools.panel.clone() else {
-            return;
-        };
-        if !tools.shows(cx.entity_id()) {
-            return;
-        }
-        let surfaces = tools.plugins.as_ref().map(|host| host.surfaces());
-        let mut surfaces = surfaces.into_iter().flatten();
-        let id = &panel.read(cx).id;
-        if let Some(surface) = surfaces.find(|surface| surface.id == *id) {
-            if panel.read(cx).tree != surface.tree {
-                let tree = surface.tree.clone();
-                let (folders, scale) = (self.folders(id, cx), window.scale_factor());
-                let space = (f32::from(WIDTH), scale);
-                panel.update(cx, |panel, cx| panel.show(tree, &folders, space, cx));
-            }
-            self.mark_panel(cx);
-        } else {
-            self.set_panel(None, cx);
-            cx.notify();
-        }
-    }
-
-    /// Shows this panel, or none, and says whether there was one.
-    fn set_panel(&self, panel: Option<Entity<Panel>>, cx: &mut Context<Self>) -> bool {
-        self.tools.update(cx, |tools, _| {
-            std::mem::replace(&mut tools.panel, panel).is_some()
-        })
-    }
-
-    /// Where the images of the surface or the renderer `id` are.
-    pub(super) fn folders(&self, id: &str, cx: &App) -> Folders {
-        let host = self.tools.read(cx).plugins.as_ref();
-        let plugin = host.and_then(|host| host.folder_of(id));
-        let document = self.target.path().and_then(Path::parent);
-        Folders {
-            plugin: plugin.map(Path::to_path_buf),
-            document: document.map(Path::to_path_buf),
-        }
-    }
-
-    /// Says on the panel whether its tree is of an older text.
-    pub(super) fn mark_panel(&self, cx: &mut Context<Self>) {
-        let tools = self.tools.read(cx);
-        let Some(panel) = tools.panel.clone() else {
-            return;
-        };
-        if !tools.shows(cx.entity_id()) {
-            return;
-        }
-        let revision = panel.read(cx).tree.as_ref().and_then(|tree| tree.revision);
-        let outdated = revision.is_some_and(|revision| revision != self.buffer.revision());
-        panel.update(cx, |panel, cx| panel.mark(outdated, None, cx));
-    }
-
-    /// The panel beside the text, if one is open.
-    pub(super) fn panel_element(&self, cx: &App) -> Option<AnyElement> {
-        let panel = self.tools.read(cx).panel.clone()?;
-        let style = StyleRefinement::default().size_full();
-        Some(panel.cached(style).into_any_element())
-    }
-
-    /// The texts of the panel that the last frame painted, for the smoke
-    /// driver; none without a panel.
-    pub fn painted_panel(&self, cx: &App) -> Option<Vec<PaintedText>> {
-        let panel = self.tools.read(cx).panel.as_ref()?;
-        Some(panel.read(cx).painted())
-    }
-}
-
-/// The width of the panel in the room that the document list leaves.
+/// The width of the panels in the room that the document list leaves.
 pub(super) fn panel_width(room: Pixels) -> Pixels {
     px(f32::from(WIDTH)).min(room * MOST_OF_WINDOW)
-}
-
-/// The size of the panel for the plugin, in whole logical pixels: as wide as
-/// it is drawn in the room that the document list leaves, and as high as the
-/// text and its banners beside it, or as the window before the text is laid out.
-fn panel_size(room: Size<Pixels>, text_height: Option<Pixels>) -> (u32, u32) {
-    let height = text_height.unwrap_or(room.height);
-    (whole(panel_width(room.width)), whole(height))
 }
 
 /// A length in whole logical pixels.
@@ -681,12 +503,11 @@ pub(super) fn whole(length: Pixels) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{px, size};
     use pleat_plugins::{ImageFolder, Node, NodeKind};
 
     use super::{
         MOST_LEVELS, MOST_NODES, MOST_OF_ROW, MOST_TEXT, MOST_TITLE, cell_width, have_text,
-        is_drawable, most_of_rows, one_line, panel_size,
+        is_drawable, most_of_rows, one_line,
     };
 
     fn node(kind: NodeKind, parent: Option<usize>, text: &str) -> Node {
@@ -761,14 +582,6 @@ mod tests {
         assert!(is_drawable(&flat(3, &half)));
         let more = "a".repeat(MOST_TEXT / 2 + 1);
         assert!(!is_drawable(&flat(3, &more)));
-    }
-
-    #[test]
-    fn a_plugin_gets_the_size_that_the_window_draws() {
-        let wide = size(px(1000.), px(700.));
-        assert_eq!(panel_size(wide, Some(px(650.5))), (280, 650));
-        assert_eq!(panel_size(wide, None), (280, 700));
-        assert_eq!(panel_size(size(px(400.), px(300.)), None), (200, 300));
     }
 
     #[test]

@@ -271,6 +271,17 @@ fn expect_selection(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// The steps about what plugins show.
+fn perform_plugin_step(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<Flow, String> {
+    match step {
+        Step::WaitForPanel(_) => return wait_for(run, expect_panel(run, step, window, cx)),
+        Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
+        Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
+        _ => expect_panel(run, step, window, cx)?,
+    }
+    Ok(Flow::Next)
+}
+
 fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<Flow, String> {
     match step {
         Step::Compositor(expected) => {
@@ -288,12 +299,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         }
         Step::Scroll(lines) => scroll(run, *lines, window, cx)?,
         Step::ExpectTopLine(expected) => expect_top_line(run, *expected, cx)?,
-        Step::ExpectCaretVisible => {
-            if !run.editor(cx).read(cx).caret_drawn_inside() {
-                return Err("the caret was not drawn inside the text".to_owned());
-            }
-        }
         Step::Caret(_)
+        | Step::ExpectCaretVisible
         | Step::ExpectLeft(..)
         | Step::ExpectSame(..)
         | Step::ExpectCaretAtRightEdge
@@ -358,12 +365,13 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::Signal(_) => {
             return perform_window_step(run, step, window, cx);
         }
-        Step::ExpectPanel(_) | Step::ExpectNoPanel => expect_panel(run, step, window, cx)?,
-        Step::WaitForPanel(_) => {
-            return wait_for(run, expect_panel(run, step, window, cx));
-        }
-        Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
-        Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
+        Step::ExpectPanel(_)
+        | Step::ExpectPanels(_)
+        | Step::ExpectNoPanel
+        | Step::WaitForPanel(_)
+        | Step::ExpectView(_)
+        | Step::ExpectNoView
+        | Step::WaitForView(_) => return perform_plugin_step(run, step, window, cx),
         Step::Render(_) | Step::RenderAll(_) | Step::WaitForRender => {
             return render(run, step, cx);
         }
@@ -450,7 +458,8 @@ fn expect_palette(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
 
 /// Checks what the last frame painted of a plugin's panel: one text of it, or
 /// several that follow each other, with ` | ` between them; or that it is gone. The
-/// panel is in the right half of the window, and the text of the last pane beside it.
+/// panels are in the right half of the window, with equal heights and each below the one
+/// before it, and the text of the last pane beside them.
 fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
     let editor = run.editor(cx).read(cx);
     let shell = run.shell.read(cx);
@@ -459,8 +468,29 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         .drawn_text(last, cx)
         .ok_or("the text is not laid out yet")?;
     let width = window.viewport_size().width;
-    match (step, editor.painted_panel(cx)) {
-        (Step::ExpectPanel(expected) | Step::WaitForPanel(expected), Some(painted)) => {
+    let panels = editor.painted_panels(cx);
+    match step {
+        Step::ExpectPanels(titles) => expect_titles(&panels, titles),
+        Step::ExpectPanel(_) | Step::WaitForPanel(_) if panels.is_empty() => {
+            Err("there is no panel".to_owned())
+        }
+        Step::ExpectPanel(expected) | Step::WaitForPanel(expected) => {
+            for pair in panels.windows(2) {
+                let (above, below) = (pair[0].0, pair[1].0);
+                let differ = (above.size.height - below.size.height).abs() > px(2.);
+                if differ || (below.top() - above.bottom()).abs() > px(2.) {
+                    return Err(format!("the panels are at {above:?} and {below:?}"));
+                }
+            }
+            for (place, painted) in &panels {
+                let is_inside = |shown: &PaintedText| {
+                    shown.bounds.top() < place.bottom() && shown.bounds.bottom() > place.top()
+                };
+                if let Some(shown) = painted.iter().find(|shown| !is_inside(shown)) {
+                    return Err(format!("{shown:?} is not in its panel at {place:?}"));
+                }
+            }
+            let painted: Vec<_> = panels.into_iter().flat_map(|panel| panel.1).collect();
             let part = find_texts(expected, &painted)?;
             for PaintedText {
                 text: shown,
@@ -477,11 +507,24 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
             }
             Ok(())
         }
-        (Step::ExpectPanel(_) | Step::WaitForPanel(_), None) => Err("there is no panel".to_owned()),
-        (_, Some(_)) => Err("there is a panel".to_owned()),
+        _ if !panels.is_empty() => Err("there is a panel".to_owned()),
         // The text has the whole width but its margins.
-        (_, None) if text.right() + px(8.) >= width => Ok(()),
-        (_, None) => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+        _ if text.right() + px(8.) >= width => Ok(()),
+        _ => Err(format!("the text ends at {:?} of {width:?}", text.right())),
+    }
+}
+
+/// Checks which panels are open, by their titles from the top.
+fn expect_titles(
+    panels: &[(Bounds<Pixels>, Vec<PaintedText>)],
+    titles: &str,
+) -> Result<(), String> {
+    let first = panels.iter().filter_map(|(_, painted)| painted.first());
+    let open: Vec<_> = first.map(|title| title.text.as_ref()).collect();
+    if open.join(" | ") == titles {
+        Ok(())
+    } else {
+        Err(format!("the panels are {open:?}"))
     }
 }
 
@@ -841,9 +884,8 @@ fn perform_window_step(
         }
         Step::ExpectPanelColor(expected) => {
             let (expected, text) = expected.split_once(' ').ok_or("no text")?;
-            let painted = run.editor(cx).read(cx).painted_panel(cx);
-            let painted = painted.ok_or("there is no panel")?;
-            let mut painted = painted.iter();
+            let panels = run.editor(cx).read(cx).painted_panels(cx);
+            let mut painted = panels.iter().flat_map(|panel| &panel.1);
             let shown = painted.find(|shown| shown.text == text);
             is_color(shown.ok_or("the panel does not show it")?.color, expected)?;
         }
@@ -949,6 +991,11 @@ fn perform_caret_step(
     cx: &mut App,
 ) -> Result<(), String> {
     match step {
+        Step::ExpectCaretVisible => {
+            if !run.editor(cx).read(cx).caret_drawn_inside() {
+                return Err("the caret was not drawn inside the text".to_owned());
+            }
+        }
         Step::Caret(name) => {
             let caret = painted_caret(run, cx)?;
             run.carets.borrow_mut().insert(name.clone(), caret);

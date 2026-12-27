@@ -1,0 +1,95 @@
+# Panels and custom surfaces of two plugins (plan increment 12m, R-017, AC-017).
+# scripts/smoke.sh changes `ui.theme` and the mode of the plugin `lines` at the
+# signals.
+
+expect-status-not Warning
+# F4 opens every panel, but no custom surface.
+key f4
+wait-for-panel Lines | Line breaks | 2
+wait-for-panel Pictures | plain | the end
+expect-panels Lines | Pictures
+# The palette opens and closes each one.
+key ctrl-shift-p
+type drawings
+expect-palette Show or hide Drawings
+key enter
+wait-for-panel Drawings | open | 1
+expect-panels Lines | Pictures | Drawings
+# The ones that show the document follow it, and the other one does not.
+type X
+wait-for-panel Pictures | Xplain | the end
+wait-for-panel Lines | Line breaks | 2
+expect-panel Drawings | open | 1
+# Each one hears of its size.
+resize 900 500
+wait-for-panel Drawings | resize
+# A theme changes all of them, without a call of a plugin.
+expect-panel-color #8fb8de the end
+expect-panel-color #8fb8de resize
+expect-panel-color #e8e6e3 Line breaks
+signal light
+wait 1000
+expect-panel-color #1f2328 the end
+expect-panel-color #1f2328 resize
+expect-panel-color #1f2328 Line breaks
+key ctrl-shift-p
+type drawings
+key enter
+expect-panels Lines | Pictures
+key ctrl-shift-p
+type drawings
+key enter
+wait-for-panel Drawings | open
+# F4 hides all, and shows the same ones.
+key f4
+expect-no-panel
+key f4
+wait-for-panel Drawings | open
+expect-panels Lines | Pictures | Drawings
+key ctrl-z
+wait-for-panel Pictures | plain | the end
+# The old tree of a panel that fails stays, and says so (R-036).
+type fail
+wait-for-panel Pictures | (out of date) | The plugin failed: the plugin returned error -1: the text begins with fail | plain
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+wait-for-panel Pictures | plain | the end
+# No plugin sees a read-only document.
+open panels-read-only.txt
+expect-status Read-only
+wait-for-panel Pictures | Nothing to show: the document is read-only
+expect-panel Lines | Nothing to show: the document is read-only
+# The banner of the document takes some of the height.
+wait-for-panel Drawings | resize
+key ctrl-tab
+wait-for-panel Pictures | plain | the end
+wait-for-panel Lines | Line breaks | 2
+# A plugin that stops starts anew, and draws its other surface again.
+type trap
+wait-for-panel Drawings | open | 1
+expect-panels Lines | Pictures | Drawings
+key ctrl-z
+key ctrl-z
+key ctrl-z
+key ctrl-z
+wait-for-panel Lines | Line breaks | 2
+# Only the user has the panel that stopped it drawn again, and no edit.
+wait 500
+expect-panel The plugin failed: the plugin trapped: wasm `unreachable` instruction executed
+type y
+wait 500
+expect-panel The plugin failed: the plugin trapped: wasm `unreachable` instruction executed
+key ctrl-z
+key f4
+key f4
+wait-for-panel Pictures | plain | the end
+expect-panels Lines | Pictures | Drawings
+# A plugin that is disabled takes only its own panel along.
+signal disabled
+wait 1000
+expect-panels Pictures | Drawings
+key ctrl-s
+expect-status Saved
+close

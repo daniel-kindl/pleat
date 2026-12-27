@@ -7,6 +7,7 @@ expect-color background #101418
 # Of pleat-dark.
 expect-color surface #1d2024
 key f4
+wait-for-panel Pictures | plain | the end
 expect-panel-color #e8e6e3 plain
 expect-panel-color #8fb8de the end
 signal light

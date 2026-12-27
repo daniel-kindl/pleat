@@ -6,12 +6,12 @@ use std::fmt::Write as _;
 
 use pleat_kernel::Buffer;
 
-use super::events::{Code, grants_but, host_with, problems, started};
+use super::events::{Code, grants_but, host_with, patient, problems, started};
 use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, Settings, Status, SurfaceKind, Tree,
+    Quarantine, RenderReason, RenderTarget, Settings, Status, Surface, SurfaceKind, Tree,
 };
 
 const UPPER: &str = "example.upper";
@@ -1031,6 +1031,163 @@ fn the_events_of_a_render_follow_it() {
         matches!(problems[..], [(A, Problem::Event(..))]),
         "{problems:?}"
     );
+}
+
+fn begin(host: &mut PluginHost, id: &str, buffer: &Buffer) -> std::thread::JoinHandle<()> {
+    let call = host.start_surface(id, RenderReason::Open, (320, 200), buffer);
+    let call = call.unwrap_or_else(|error| panic!("{error}"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(move || call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    worker
+}
+
+/// How the renders ended.
+type Ends = Vec<(RenderTarget, Option<Result<(), PluginError>>)>;
+
+fn ends(host: &mut PluginHost, buffer: &mut Buffer) -> Ends {
+    host.finish_jobs(buffer);
+    let rendered = host.take_rendered().into_iter();
+    rendered.map(|end| (end.target, end.result)).collect()
+}
+
+#[test]
+fn a_surface_that_renders_beside_the_user_shows_the_same_tree() {
+    let length = word("hello").len();
+    let panel = aim(TREE, PANEL_HANDLE) + &write(TREE, length);
+    for (id, render, expected) in [
+        (PANEL, panel, shown(None, "hello")),
+        (VIEW, answer_view(length, 1), shown(Some(0), "hello")),
+    ] {
+        let target = || RenderTarget::Surface(id.to_owned());
+        let mut code = plugin();
+        code.bytes(TREE, &word("hello"));
+        code.render = render;
+        let code = code.build(UPPER);
+        let mut host = started(std::slice::from_ref(&code));
+        let mut buffer = abc();
+        let worker = begin(&mut host, id, &buffer);
+        let busy = host.start_surface(id, RenderReason::Open, (320, 200), &buffer);
+        assert_eq!(busy.map(drop), Err(PluginError::Busy));
+        assert!(worker.join().is_ok());
+        assert_eq!(tree(&host, id), None);
+        assert_eq!(ends(&mut host, &mut buffer), [(target(), Some(Ok(())))]);
+        assert_eq!(ends(&mut host, &mut buffer), []);
+        assert_eq!(tree(&host, id), Some(&expected));
+
+        // Only a surface that shows the document has no use for another text,
+        // or for none.
+        let is_bound = id == VIEW;
+        let result = || (!is_bound).then_some(Ok(()));
+        let kept = || (!is_bound).then_some(&expected);
+        let mut host = started(std::slice::from_ref(&code));
+        let worker = begin(&mut host, id, &buffer);
+        buffer.insert("x");
+        assert!(worker.join().is_ok());
+        assert_eq!(ends(&mut host, &mut buffer), [(target(), result())]);
+        assert_eq!(tree(&host, id), kept());
+        let mut host = started(&[code]);
+        let mut buffer = abc();
+        let worker = begin(&mut host, id, &buffer);
+        host.close_document();
+        assert!(worker.join().is_ok());
+        assert_eq!(ends(&mut host, &mut buffer), [(target(), result())]);
+        assert_eq!(tree(&host, id), kept());
+        assert_eq!(host.diagnostics(), []);
+    }
+}
+
+#[test]
+fn a_surface_that_closes_cancels_its_render() {
+    let mut code = plugin();
+    code.render = "(loop $again
+          (br_if $again (i32.eqz (call $is_cancelled (local.get $call)))))
+        (return (i32.const -12))"
+        .to_owned();
+    let mut host = patient(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let worker = begin(&mut host, PANEL, &buffer);
+    host.cancel_surface(VIEW);
+    assert_eq!(ends(&mut host, &mut buffer), []);
+    host.cancel_surface(PANEL);
+    assert!(worker.join().is_ok());
+    let cancelled = (RenderTarget::Surface(PANEL.to_owned()), None);
+    assert_eq!(ends(&mut host, &mut buffer), [cancelled]);
+    assert_eq!(host.diagnostics(), []);
+}
+
+#[test]
+fn a_surface_that_fails_beside_the_user_is_named_once() {
+    let mut code = plugin();
+    code.render = "(return (i32.const 5))".to_owned();
+    let mut host = started(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let error = PluginError::Failed {
+        status: 5,
+        message: String::new(),
+    };
+    for _ in 0..3 {
+        assert!(begin(&mut host, PANEL, &buffer).join().is_ok());
+        let failed = (
+            RenderTarget::Surface(PANEL.to_owned()),
+            Some(Err(error.clone())),
+        );
+        assert_eq!(ends(&mut host, &mut buffer), [failed]);
+    }
+    let problem = Problem::Surface(PANEL.to_owned(), error);
+    assert_eq!(problems(&host), [(UPPER, &problem)]);
+}
+
+/// Its edit would ask for the next render, without an end.
+#[test]
+fn the_render_of_a_surface_cannot_edit() {
+    let length = word("hello").len();
+    let know = "(i64.store (i32.const 144) (i64.load (i32.const 14024)))";
+    let edit = "(if (call $request (local.get $call) (i32.const 0x0102)
+           (i32.const 128) (i32.const 65) (i32.const 1000))
+         (then unreachable))";
+    let mut code = plugin();
+    code.bytes(TREE, &word("hello"));
+    code.render = answer_view(length, 2) + know + edit;
+    let file = code.build(UPPER);
+    for is_beside in [true, false] {
+        let mut host = started(std::slice::from_ref(&file));
+        let mut buffer = abc();
+        let result = if is_beside {
+            assert!(begin(&mut host, VIEW, &buffer).join().is_ok());
+            ends(&mut host, &mut buffer).pop().and_then(|end| end.1)
+        } else {
+            Some(open(&mut host, VIEW, &mut buffer))
+        };
+        match result {
+            Some(Err(PluginError::Commit(refusal))) => {
+                assert_eq!(refusal.status(), Status::Unsupported);
+            }
+            other => panic!("{is_beside}: {other:?}"),
+        }
+        assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
+        assert_eq!(tree(&host, VIEW), None);
+    }
+}
+
+#[test]
+fn a_new_instance_registers_its_surfaces_anew() {
+    let mut code = plugin();
+    code.command = "unreachable".to_owned();
+    let mut host = started(&[code.build(UPPER)]);
+    let of = |host: &PluginHost| {
+        let ids = host.surfaces().into_iter();
+        ids.map(Surface::registration).collect::<Vec<_>>()
+    };
+    let old = of(&host);
+    assert_eq!(of(&host), old);
+    assert!(host.run_command(RUN, &mut abc()).is_err());
+    let _ = open(&mut host, VIEW, &mut abc());
+    let new = of(&host);
+    assert_eq!(new.len(), old.len());
+    assert!(new.iter().all(|new| !old.contains(new)));
 }
 
 #[test]

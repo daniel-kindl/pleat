@@ -4,7 +4,7 @@
 
 open tabs-hidden-other.txt
 key f4
-expect-panel Lines | Line breaks | 3
+wait-for-panel Lines | Line breaks | 3
 signal shown
 wait 1000
 expect-window tabs-hidden-other.txt - pleat
@@ -13,6 +13,6 @@ expect-start 1
 key ctrl-tab
 expect-start theirs
 expect-status Reloaded
-# The plugins know only the shown document.
-expect-panel Nothing to show
+# The panel follows the shown document.
+wait-for-panel Lines | Line breaks | 1
 close
