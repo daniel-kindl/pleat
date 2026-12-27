@@ -377,9 +377,10 @@ impl Editor {
         if was_known && !open.is_known && !view.rendering.is_running() {
             // The plugin stopped, maybe before the first tree.
             view.rendering.lose();
-            cx.notify();
         }
         let Some(tree) = known.tree.clone() else {
+            // The next frame asks for one.
+            cx.notify();
             return;
         };
         view.shown = tree.revision.map(|revision| (document, revision));

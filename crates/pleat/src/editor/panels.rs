@@ -51,8 +51,8 @@ impl Known {
     /// no use now: it started anew, or the document is another one.
     fn follow(&mut self, registration: u64, has_tree: bool) -> bool {
         let old = self.registration.replace(registration);
-        let had_tree = std::mem::replace(&mut self.has_tree, has_tree);
-        old.is_some_and(|old| old != registration) || (had_tree && !has_tree)
+        let lost_tree = std::mem::replace(&mut self.has_tree, has_tree) && !has_tree;
+        lost_tree || old.is_some_and(|old| old != registration)
     }
 }
 
