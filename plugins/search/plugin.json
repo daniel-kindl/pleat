@@ -1,0 +1,10 @@
+{
+  "id": "pleat.search",
+  "name": "Search",
+  "version": "0.0.0",
+  "api": "0.3",
+  "abi": 1,
+  "kind": "wasm",
+  "capabilities": ["document.read", "workspace.read", "ui.render", "jobs.spawn", "events.subscribe"],
+  "activation": []
+}

@@ -1,0 +1,302 @@
+//! One search, which goes on step by step.
+
+use std::collections::BTreeMap;
+
+use pleat_plugin_sdk::{Error, Host, Range, Root, Status};
+
+use crate::lines::Lines;
+use crate::matcher::{Matcher, Query};
+use crate::results::{Results, Source};
+use crate::walk::{Next, Walk};
+
+/// The bytes of one step: the plugin asks after each one whether it is cancelled.
+const PART: u64 = 65_536;
+
+/// The most problems that the panel names.
+const MOST_PROBLEMS: usize = 50;
+
+/// What a result and a request cost, as the bytes that take as long to search.
+const COST_OF_HIT: usize = 128;
+const COST_OF_REQUEST: usize = 4_096;
+
+/// Where a search is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Runs,
+    Done,
+    /// There are too many results.
+    Full,
+    /// The user stopped it.
+    Stopped,
+    /// The text or the folders are others now.
+    Old,
+    Failed(String),
+}
+
+/// See the module.
+#[derive(Debug)]
+pub struct Search {
+    query: Query,
+    matcher: Option<Matcher>,
+    walk: Walk,
+    /// The names of the folders, by their handles.
+    names: BTreeMap<u64, String>,
+    /// The document that it searches, with its revision.
+    pub document: Option<(u64, u64)>,
+    reads: Option<Reads>,
+    pub results: Results,
+    /// What was not searched, and why.
+    pub problems: Vec<String>,
+    /// How many more there are.
+    pub more_problems: usize,
+    pub state: State,
+}
+
+/// The text that is read now.
+#[derive(Debug)]
+struct Reads {
+    source: Source,
+    offset: u64,
+    size: u64,
+    lines: Lines,
+}
+
+impl Search {
+    /// In the active document, with its handle, its revision.
+    pub fn in_document(query: Query, document: (u64, u64)) -> Self {
+        let reads = Reads {
+            source: Source::Document,
+            offset: 0,
+            size: 0,
+            lines: Lines::default(),
+        };
+        Self {
+            document: Some(document),
+            reads: Some(reads),
+            ..Self::in_folders(query, &[])
+        }
+    }
+
+    pub fn in_folders(query: Query, roots: &[Root]) -> Self {
+        let there = roots.iter().filter(|root| !root.missing);
+        let mut search = Self {
+            query,
+            matcher: None,
+            walk: Walk::new(there.map(|root| root.handle)),
+            names: BTreeMap::new(),
+            document: None,
+            reads: None,
+            results: Results::default(),
+            problems: Vec::new(),
+            more_problems: 0,
+            state: State::Runs,
+        };
+        for root in roots {
+            // Two folders can have one name.
+            let is_only = roots.iter().filter(|other| other.name == root.name).count() == 1;
+            let path = root.path.as_ref().filter(|_| !is_only);
+            let name = path.unwrap_or(&root.name).clone();
+            if root.missing {
+                search.problem(&format!("{name}: the folder is missing"));
+            }
+            search.names.insert(root.handle, name);
+        }
+        search
+    }
+
+    pub fn runs(&self) -> bool {
+        self.state == State::Runs
+    }
+
+    /// Ends it, if it runs. What it found stays.
+    pub fn end(&mut self, state: State) {
+        if self.runs() {
+            if let Some(reads) = self.reads.take() {
+                self.results.end(reads.source);
+            }
+            self.matcher = None;
+            self.state = state;
+        }
+    }
+
+    /// The path of a file for the user, with the folder if there are several.
+    pub fn path(&self, root: u64, path: &str) -> String {
+        match self.names.get(&root) {
+            Some(name) if path.is_empty() => name.clone(),
+            Some(name) if self.names.len() > 1 => format!("{name}/{path}"),
+            _ => path.to_owned(),
+        }
+    }
+
+    fn problem(&mut self, problem: &str) {
+        if self.problems.len() < MOST_PROBLEMS {
+            self.problems.push(problem.to_owned());
+        } else {
+            self.more_problems += 1;
+        }
+    }
+
+    /// Does the next step. Returns what it cost.
+    ///
+    /// # Errors
+    ///
+    /// Only that the call was cancelled. The search can go on then.
+    pub fn step(&mut self, host: &Host) -> Result<usize, Error> {
+        if self.matcher.is_none() {
+            match Matcher::new(&self.query) {
+                Ok(matcher) => self.matcher = Some(matcher),
+                Err(problem) => {
+                    self.end(State::Failed(problem));
+                    return Ok(0);
+                }
+            }
+        }
+        if self.reads.is_some() {
+            return self.read(host);
+        }
+        match self.walk.step() {
+            None => self.end(State::Done),
+            Some(Next::File { root, path, size }) => {
+                if u32::try_from(size).is_ok() {
+                    self.reads = Some(Reads {
+                        source: Source::File { root, path },
+                        offset: 0,
+                        size,
+                        lines: Lines::default(),
+                    });
+                } else {
+                    let path = self.path(root, &path);
+                    self.problem(&format!("{path}: larger than 4 GB"));
+                }
+            }
+            Some(Next::Folder { root, path, after }) => {
+                self.read_folder(host, root, &path, after.as_deref())?;
+            }
+        }
+        Ok(COST_OF_REQUEST)
+    }
+
+    fn read_folder(
+        &mut self,
+        host: &Host,
+        root: u64,
+        path: &str,
+        after: Option<&str>,
+    ) -> Result<(), Error> {
+        let shown = self.path(root, path);
+        match host.read_folder(root, path, after) {
+            Ok(listing) => {
+                if listing.skipped > 0 && after.is_none() {
+                    let count = listing.skipped;
+                    self.problem(&format!("{shown}: {count} names that are not UTF-8"));
+                }
+                if !self.walk.entries(listing.entries, listing.more) {
+                    self.problem(&format!("{shown}: too many entries, some are left out"));
+                }
+            }
+            Err(error) if error.status() == Status::Cancelled => return Err(error),
+            Err(error) => {
+                self.problem(&format!("{shown}: {error}"));
+                self.walk.read();
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads and searches the next part of a text.
+    fn read(&mut self, host: &Host) -> Result<usize, Error> {
+        let (Some(reads), Some(matcher)) = (&mut self.reads, &self.matcher) else {
+            return Ok(0);
+        };
+        let (offset, end) = (reads.offset, reads.offset + PART);
+        let part = match (&reads.source, self.document) {
+            (Source::File { root, path }, _) => {
+                let bytes = host.read_file(*root, path, offset, PART);
+                bytes.map(|bytes| {
+                    // A short part is the last one.
+                    let is_last = (bytes.len() as u64) < PART;
+                    let left = reads.size.saturating_sub(end);
+                    (bytes, if is_last { 0 } else { left })
+                })
+            }
+            (Source::Document, Some((document, revision))) => {
+                let text = host.read_text(Range {
+                    document,
+                    revision,
+                    start: offset,
+                    end,
+                });
+                text.map(|text| {
+                    let left = text.length.saturating_sub(text.end());
+                    let left = if text.text.is_empty() { 0 } else { left };
+                    (text.text.into_bytes(), left)
+                })
+            }
+            (Source::Document, None) => return Ok(0),
+        };
+        let (bytes, left) = match part {
+            Ok(part) => part,
+            Err(error) if error.status() == Status::Cancelled => return Err(error),
+            Err(error) => {
+                self.leave(&error);
+                return Ok(COST_OF_REQUEST);
+            }
+        };
+        reads.offset += bytes.len() as u64;
+        let before = self.results.found();
+        let mut has_room = true;
+        let results = &mut self.results;
+        let left = usize::try_from(left).unwrap_or(usize::MAX);
+        let result = reads.lines.feed(matcher, &bytes, left, |hit| {
+            has_room = results.push(hit);
+            has_room
+        });
+        let hits = self.results.found() - before;
+        if result.is_err() {
+            self.results.forget();
+            let reads = self.reads.take();
+            if let Some(Source::File { root, path }) = reads.map(|reads| reads.source) {
+                let path = self.path(root, &path);
+                self.problem(&format!("{path}: not UTF-8"));
+            }
+        } else if !has_room {
+            self.end(State::Full);
+        } else if left == 0 {
+            self.end_text();
+        }
+        Ok(COST_OF_REQUEST + bytes.len() + hits * COST_OF_HIT)
+    }
+
+    /// The text was searched to its end.
+    fn end_text(&mut self) {
+        let Some(reads) = self.reads.take() else {
+            return;
+        };
+        for line in &reads.lines.too_long {
+            let place = match &reads.source {
+                Source::File { root, path } => self.path(*root, path),
+                Source::Document => "The document".to_owned(),
+            };
+            self.problem(&format!("{place}: line {line} is longer than 16 MB"));
+        }
+        self.results.end(reads.source);
+        if self.results.is_full() {
+            self.end(State::Full);
+        } else if self.document.is_some() {
+            self.end(State::Done);
+        }
+    }
+
+    /// The text cannot be read, or not any more.
+    fn leave(&mut self, error: &Error) {
+        self.results.forget();
+        match self.reads.take().map(|reads| reads.source) {
+            Some(Source::File { root, path }) => {
+                let path = self.path(root, &path);
+                self.problem(&format!("{path}: {error}"));
+            }
+            Some(Source::Document) => self.end(State::Old),
+            None => {}
+        }
+    }
+}

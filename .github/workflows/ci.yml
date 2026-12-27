@@ -176,6 +176,7 @@ jobs:
             target/release/markdown.wasm
             target/release/workspace.wasm
             target/release/file-explorer.wasm
+            target/release/search.wasm
             target/release/c.wasm
             target/release/uppercase.so
             target/release/pleat-bench
