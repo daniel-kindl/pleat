@@ -1356,9 +1356,10 @@ if grep -r 's3cr3t' "$work/crash-logs"; then
 fi
 
 # Every common workflow with the keyboard alone (plan increment 14e, R-039a, a
-# part of AC-039a). The search comes with the bundled plugins (13).
+# part of AC-039a). The search comes with the bundled plugins (13). The case
+# `clipboard` has the clipboard, which on Weston needs keys from outside.
 printf 'one two\nthree\n' >"$work/keyboard.txt"
-printf 'Xone two\none two\nthree\n' >"$work/keyboard-expected.txt"
+printf 'Xone two\nthree\n' >"$work/keyboard-expected.txt"
 printf 'other\n' >"$work/keyboard-other.txt"
 printf 'plugins = ["example.upper"]\n' >"$work/keyboard-disabled.toml"
 cat >"$work/keyboard.steps" <<EOF
@@ -1382,15 +1383,11 @@ key ctrl-tab
 expect-tabs [keyboard.txt] | keyboard-other.txt
 key shift-end
 expect-selection 0 7
-key ctrl-c
-key home
-key ctrl-v
-key enter
-expect-start one two
-type Y
+type 4
+expect-start 4
 key ctrl-z
+expect-start one two
 key home
-key up
 type X
 expect-start Xone two
 key ctrl-s
