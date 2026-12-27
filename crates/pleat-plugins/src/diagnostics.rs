@@ -69,6 +69,9 @@ pub enum PluginError {
     /// The selection is longer than the plugin can receive in one message of
     /// at most this many bytes.
     SelectionTooLong(usize),
+    /// The texts of the panel are longer than the plugin can receive in one
+    /// message of at most this many bytes.
+    ActionTooLong(usize),
     /// The plugin of the command is disabled because it failed too often.
     Quarantined,
     /// A background job of the plugin runs, and this call does not cancel it.
@@ -128,6 +131,7 @@ impl fmt::Display for PluginError {
             Self::UnknownWorkspaceProvider(id) => strings::no_workspace_provider(&quoted(id)),
             Self::Input(refusal) => strings::no_workspace(refusal),
             Self::SelectionTooLong(limit) => strings::selection_too_long(limit),
+            Self::ActionTooLong(limit) => strings::action_too_long(limit),
             Self::Quarantined => strings::QUARANTINED.to_owned(),
             Self::Busy => strings::BUSY.to_owned(),
             Self::Output(refusal) => strings::wrong_output(refusal),

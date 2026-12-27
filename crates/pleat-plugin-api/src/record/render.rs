@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::Record;
 use super::bytes::{View, Writer, word};
-use crate::{MAX_RENDER_NODES, Refusal, Status};
+use crate::{MAX_INPUT_LINES, MAX_INPUT_TEXT, MAX_RENDER_NODES, Refusal, Status};
 
 const RENDER_TREE_SIZE: usize = 48;
 const RENDER_NODE_SIZE: usize = 24;
@@ -31,7 +31,7 @@ pub struct RenderNode<'a> {
     pub parent: Option<usize>,
     /// The index of its style in the list that the surface registered.
     pub style: u32,
-    /// The text of a text node, or the path of an image.
+    /// The text of a text node or an input line, or the path of an image.
     pub text: &'a str,
 }
 
@@ -59,8 +59,11 @@ pub enum NodeKind {
     Image(ImageFolder),
     /// What the user can press, with its action number, which is not 0 and which
     /// no other node of the tree has. Its children, at least one, are what it
-    /// shows. None is a button, at any depth.
+    /// shows. None is a button or an input line, at any depth.
     Button(u16),
+    /// One line of text that the user can change, with its action number as a
+    /// button has one. Its text is what it starts with.
+    Input(u16),
     /// One text that wraps as a whole, made of its children, which are text
     /// nodes. It has at least one.
     Paragraph,
@@ -171,6 +174,7 @@ impl RenderTree<'_> {
                 NodeKind::Image(ImageFolder::Plugin) => (8, 0),
                 NodeKind::Image(ImageFolder::Document) => (8, 1),
                 NodeKind::Button(action) => (9, u32::from(action)),
+                NodeKind::Input(action) => (10, u32::from(action)),
                 NodeKind::Paragraph => (11, 0),
             };
             writer.int(kind);
@@ -236,16 +240,23 @@ impl<'a> Record<'a> for RenderTree<'a> {
         // Whether each node is a button or in one.
         let mut pressed = Vec::with_capacity(texts.len());
         let mut actions = HashSet::new();
+        let mut input_lines = 0;
         for (index, text) in texts.into_iter().enumerate() {
             let at = RENDER_TREE_SIZE + index * RENDER_NODE_SIZE;
             let node = tree.node(&view, at, text).and_then(|node| {
                 let in_button = node.parent.is_some_and(|parent| pressed[parent]);
-                if let NodeKind::Button(action) = node.kind {
+                if let NodeKind::Button(action) | NodeKind::Input(action) = node.kind {
                     if in_button {
-                        return Err("is a button inside a button");
+                        return Err("is a button or an input line inside a button");
                     }
                     if !actions.insert(action) {
                         return Err("has the action number of another node");
+                    }
+                }
+                if let NodeKind::Input(_) = node.kind {
+                    input_lines += 1;
+                    if input_lines > MAX_INPUT_LINES {
+                        return Err("is an input line too many");
                     }
                 }
                 pressed.push(in_button || matches!(node.kind, NodeKind::Button(_)));
@@ -313,7 +324,8 @@ impl<'a> RenderTree<'a> {
             8 if value == 0 => NodeKind::Image(ImageFolder::Plugin),
             8 if value == 1 && self.document != 0 => NodeKind::Image(ImageFolder::Document),
             9 if let Ok(action @ 1..) = u16::try_from(value) => NodeKind::Button(action),
-            4 | 5 | 8 | 9 => return Err("has a value that its kind does not allow"),
+            10 if let Ok(action @ 1..) = u16::try_from(value) => NodeKind::Input(action),
+            4 | 5 | 8 | 9 | 10 => return Err("has a value that its kind does not allow"),
             11 => NodeKind::Paragraph,
             _ => return Err("has a kind that is unknown"),
         };
@@ -324,6 +336,7 @@ impl<'a> RenderTree<'a> {
                 | NodeKind::Table(_)
                 | NodeKind::Image(_)
                 | NodeKind::Button(_)
+                | NodeKind::Input(_)
         );
         if !valued && value != 0 {
             return Err("has a value that its kind does not allow");
@@ -333,6 +346,11 @@ impl<'a> RenderTree<'a> {
             NodeKind::Image(_) => {
                 if !is_image_path(text) {
                     return Err("has a path that is not one of an image in its folder");
+                }
+            }
+            NodeKind::Input(_) => {
+                if text.len() > MAX_INPUT_TEXT || text.contains(char::is_control) {
+                    return Err("has a text that an input line cannot have");
                 }
             }
             _ if !text.is_empty() => return Err("has a text, which its kind does not allow"),
@@ -350,7 +368,7 @@ impl<'a> RenderTree<'a> {
         };
         let parent_kind = parent.map(|parent| self.nodes[parent].kind);
         let fits = match (parent_kind, kind) {
-            (Some(NodeKind::Text(_) | NodeKind::Image(_)), _) => false,
+            (Some(NodeKind::Text(_) | NodeKind::Image(_) | NodeKind::Input(_)), _) => false,
             (Some(NodeKind::Paragraph), _) => matches!(kind, NodeKind::Text(_)),
             (Some(NodeKind::Table(_)), _) | (_, NodeKind::TableRow) => {
                 matches!(

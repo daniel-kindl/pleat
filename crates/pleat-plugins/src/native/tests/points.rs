@@ -2,6 +2,7 @@
 //! point of plugin API 0.3, and what the host sends and receives there is
 //! what the plugin and the host meant. Its peers are plugins in WAT.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pleat_kernel::{Buffer, Selection};
@@ -12,7 +13,7 @@ use crate::tests::folders::Place;
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
+    Appearance, Color, Did, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
     Settings, Showing, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace,
     TextStyle, Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent,
@@ -326,7 +327,7 @@ fn opens_a_file(host: &mut PluginHost, kind: &str) {
     let keys = surfaces.into_iter().find(|surface| surface.id == KEYS);
     let tree = keys.and_then(|surface| surface.tree.clone());
     let tree = tree.unwrap_or_else(|| panic!("{kind}: no tree"));
-    let result = host.press_button(KEYS, &tree, 7, true, buffer);
+    let result = host.act_in_panel(KEYS, &tree, (Did::Press(7), &BTreeMap::new()), true, buffer);
     assert_eq!(result, Ok(()), "{kind}");
     let Some(Showing::File(opening)) = host.take_showing() else {
         panic!("{kind}: no file");
@@ -356,8 +357,16 @@ fn hears_of_a_button(host: &mut PluginHost, kind: &str) {
             tree.unwrap_or_else(|| panic!("{kind}: no tree"))
         };
         let before = tree(host);
-        assert_eq!(before.nodes[0].kind, NodeKind::Button(7), "{kind}");
-        let result = host.press_button(KEYS, &before, 7, has_document, &mut buffer);
+        assert_eq!(before.nodes[1].kind, NodeKind::Button(7), "{kind}");
+        let line = &before.nodes[3];
+        assert_eq!((line.kind, &*line.text), (NodeKind::Input(8), "a \u{e9}"));
+        let result = host.act_in_panel(
+            KEYS,
+            &before,
+            (Did::Press(7), &BTreeMap::new()),
+            has_document,
+            &mut buffer,
+        );
         assert_eq!(result, Ok(()), "{kind}");
         assert_eq!(tree(host).nodes[0].text, shown, "{kind}");
         assert_eq!(buffer.text(), text, "{kind}");
@@ -367,6 +376,15 @@ fn hears_of_a_button(host: &mut PluginHost, kind: &str) {
         };
         // The word that the plugin wrote, in the text after its edit.
         assert_eq!(selected, has_document.then_some(0..7), "{kind}");
+        let result = host.render_surface(KEYS, RenderReason::Open, (320, 200), &mut buffer);
+        assert_eq!(result, Ok(()), "{kind}");
+        let before = tree(host);
+        let texts = BTreeMap::from([(8, "\"b\" \u{e9}".to_owned())]);
+        let did = (Did::Submit(8), &texts);
+        let result = host.act_in_panel(KEYS, &before, did, has_document, &mut buffer);
+        assert_eq!(result, Ok(()), "{kind}");
+        let expected = format!("8 {texts:?}");
+        assert_eq!(tree(host).nodes[0].text, expected, "{kind}");
     }
 }
 

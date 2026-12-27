@@ -20,6 +20,8 @@ texts! {
     no_workspace(reason) = "the plugin cannot get the workspace: {reason}";
     selection_too_long(bytes) =
         "the selection does not fit in the plugin's message limit of {bytes} bytes";
+    action_too_long(bytes) =
+        "the texts of the panel do not fit in the plugin's message limit of {bytes} bytes";
     QUARANTINED = "the plugin is disabled because it failed 3 times in 10 minutes";
     BUSY = "a background job of the plugin runs";
     wrong_output(reason) = "the plugin's output is wrong: {reason}";

@@ -104,6 +104,8 @@ typedef uint64_t pleat_handle;
 #define PLEAT_MAX_STORAGE 900000u
 #define PLEAT_MAX_STORAGE_KEY 128u
 #define PLEAT_MAX_FOLDER_ENTRIES 4096u
+#define PLEAT_MAX_INPUT_LINES 16u
+#define PLEAT_MAX_INPUT_TEXT 4096u
 #define PLEAT_MAX_FILE_PATTERNS 256u
 #define PLEAT_MAX_FILE_PATTERN_LENGTH 128u
 
@@ -211,6 +213,7 @@ typedef struct pleat_highlight {
 #define PLEAT_NODE_TABLE_CELL 7u
 #define PLEAT_NODE_IMAGE 8u
 #define PLEAT_NODE_BUTTON 9u
+#define PLEAT_NODE_INPUT 10u
 #define PLEAT_NODE_PARAGRAPH 11u
 
 /* The flags of a TEXT node. */

@@ -3,7 +3,7 @@
 //! receives there.
 
 use pleat_plugin_sdk::{
-    Action, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob,
+    Action, ActionKind, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob,
     HighlightRequest, HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin,
     Range, Render, Renderer, Replacement, ServiceCall, Side, Status, TextPlace, TextStyle, Theme,
     Transform, View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts,
@@ -173,6 +173,10 @@ impl Plugin for Points {
     /// Shows the press in place of the button, and in the document if there is one.
     fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
         let is_own = action.surface == self.keys;
+        if action.kind == ActionKind::Submit {
+            let text = format!("{} {:?}", action.action, action.texts);
+            return host.update_surface(self.keys, None, &Node::text(text));
+        }
         if let Some((document, base_revision)) = action.document {
             let edited = host.edit(&Edit {
                 document,
@@ -203,7 +207,8 @@ impl Plugin for Points {
     /// Shows the request and a node of each kind, or a button.
     fn render(&mut self, _: &Host, render: &Render) -> Result<Node, Error> {
         if render.surface == self.keys {
-            return Ok(Node::button(7, vec![Node::text("Press")]));
+            let button = Node::button(7, vec![Node::text("Press")]);
+            return Ok(Node::column(vec![button, Node::input(8, "a \u{e9}")]));
         }
         let mut request = format!("{:?} {}x{}", render.reason, render.width, render.height);
         if let Some(view) = &render.view {

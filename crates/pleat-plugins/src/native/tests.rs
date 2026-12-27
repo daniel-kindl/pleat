@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::OnceLock;
@@ -8,7 +9,7 @@ use crate::section::{Target, manifest_json};
 use crate::tests::folders::Place;
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
-    Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, NodeKind, PluginError,
+    Did, Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, NodeKind, PluginError,
     PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger,
     ViewMode,
 };
@@ -500,7 +501,13 @@ fn the_bundled_explorer_has_enough_fuel() {
         });
         let button = button.unwrap_or_else(|| panic!("no button"));
         let before = fuel(&host);
-        let pressed = host.press_button(panel, &tree, button, false, buffer);
+        let pressed = host.act_in_panel(
+            panel,
+            &tree,
+            (Did::Press(button), &BTreeMap::new()),
+            false,
+            buffer,
+        );
         assert_eq!(pressed, Ok(()), "{press}");
         used.push((fuel(&host) - before, limits.fuel));
         used.push((show(&mut host, buffer), limits.background_fuel));

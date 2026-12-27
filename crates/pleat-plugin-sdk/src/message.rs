@@ -1,6 +1,8 @@
 //! The inputs of the invocations that the host writes as JSON
 //! (`docs/abi/v1.md`, sections 11.5 to 11.9), and the outputs that the plugin writes so.
 
+use std::collections::BTreeMap;
+
 use pleat_plugin_api::{Refusal as Error, Status};
 
 use crate::json::{Fields, string, strings};
@@ -222,28 +224,52 @@ impl Render {
 pub struct Action {
     /// The panel's handle, which registering it returned.
     pub surface: u64,
-    /// The number of the button that the user pressed.
+    /// What the user did.
+    pub kind: ActionKind,
+    /// The number of the button or the input line.
     pub action: u16,
+    /// The text of each input line of the panel, by its number.
+    pub texts: BTreeMap<u16, String>,
     /// The handle and the revision of the active document, if there is one that
     /// can change.
     pub document: Option<(u64, u64)>,
 }
 
+/// What the user did in a panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ActionKind {
+    /// Pressed a button.
+    Press,
+    /// Pressed Enter in an input line.
+    Submit,
+}
+
 impl Action {
     pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
         let fields = Fields::read(json)?;
-        let kind = fields.string("kind")?;
-        if kind != "press" {
-            return Err(Error::new(
-                Status::Unsupported,
-                format!("the SDK does not know the kind {kind:?} of an action"),
-            ));
-        }
-        let action = u16::try_from(fields.integer("action")?)
-            .map_err(|_| Error::new(Status::BadJson, "the action has no number".to_owned()))?;
+        let kind = match &*fields.string("kind")? {
+            "press" => ActionKind::Press,
+            "submit" => ActionKind::Submit,
+            kind => {
+                return Err(Error::new(
+                    Status::Unsupported,
+                    format!("the SDK does not know the kind {kind:?} of an action"),
+                ));
+            }
+        };
+        let no_number = || Error::new(Status::BadJson, "the action has no number".to_owned());
+        let action = u16::try_from(fields.integer("action")?).map_err(|_| no_number())?;
+        let texts = Fields::read(fields.raw("texts")?.as_bytes())?;
+        let texts = texts.strings_by_key()?.into_iter().map(|(key, text)| {
+            let line = key.parse().map_err(|_| no_number())?;
+            Ok((line, text))
+        });
         Ok(Self {
             surface: fields.handle("surface")?,
+            kind,
             action,
+            texts: texts.collect::<Result<_, Error>>()?,
             document: document(&fields)?,
         })
     }
@@ -416,16 +442,18 @@ mod tests {
     }
 
     #[test]
-    fn an_action_names_its_button() {
+    fn an_action_names_its_node_and_has_the_texts() {
         let read = |kind: &str, action: &str, document: &str| {
             let json = format!(
-                r#"{{"surface":"0000000100000005","action":{action},"kind":"{kind}","document":{document},"revision":7}}"#
+                r#"{{"surface":"0000000100000005","action":{action},"kind":"{kind}","document":{document},"revision":7,"texts":{{"1":"a\\n","65535":""}}}}"#
             );
             Action::read(json.as_bytes())
         };
         let action = Action {
             surface: 0x0000_0001_0000_0005,
+            kind: ActionKind::Press,
             action: u16::MAX,
+            texts: BTreeMap::from([(1, "a\n".to_owned()), (u16::MAX, String::new())]),
             document: Some((255, 7)),
         };
         let read_one = read("press", "65535", "\"00000000000000ff\"");
@@ -434,9 +462,14 @@ mod tests {
             document: None,
             ..action
         };
-        assert_eq!(read("press", "65535", "null"), Ok(unbound));
+        assert_eq!(read("press", "65535", "null"), Ok(unbound.clone()));
+        let submitted = Action {
+            kind: ActionKind::Submit,
+            ..unbound
+        };
+        assert_eq!(read("submit", "65535", "null"), Ok(submitted));
         for (kind, number, status) in [
-            ("submit", "1", Status::Unsupported),
+            ("drop", "1", Status::Unsupported),
             ("press", "65536", Status::BadJson),
         ] {
             let error = read(kind, number, "null").err();

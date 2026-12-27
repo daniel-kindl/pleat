@@ -54,38 +54,10 @@ In [v1.md](v1.md), section 11.11.
 
 ## 4. An input line
 
-Buttons, the `action` invocation and the keys `side` and `shortcut` of a panel are in
-[v1.md](v1.md), sections 7.8, 11.3 and 11.13. What they say of a button holds for this
-node too: it is for panels alone, and does not stand in a button.
-
-| Kind | Value | `value` | `text` | Children |
-| --- | --- | --- | --- | --- |
-| Input line | 10 | Action number, 1 to 65,535, unique among those of the buttons too | The text that it starts with, without a line break | None |
-
-- A tree has at most 16 input lines.
-- The arrow keys and `Tab` go to an input line as to a button. After a new tree, the
-  keyboard stays on a control of the same kind with the same action number.
-- The text of an input line belongs to the user. It is one line of at most 4,096
-  bytes, and the input of an `action` with all texts of the panel fits one message of
-  the plugin: typing and pasting take no more than that, and the line shows it. A new
-  tree whose texts, with the ones that the user keeps, would not fit fails with
-  `PLEAT_ERR_LIMIT_EXCEEDED`. The room is counted with the longest numbers and
-  handles that the input can have. A new tree with the same input line keeps it, unless the
-  node has another `text` than in the tree before: then it has that one. An input
-  line that a tree does not have is forgotten.
-- Input methods, selection and clipboard work in it as in the palette.
-
-The input of `action` gets one more `kind` and one more key:
-
-- `kind` is `"submit"` for `Enter` in an input line, with its action number. There is
-  none for each typed character in 0.3.
-- `texts`, such as `{"1": "needle"}`, has the text of each input line of the surface.
-  Each key is its action number in decimal digits without a leading zero.
-- A plugin that shows results of a document compares `document` and `revision`: the
-  user may have gone to another one or changed the text since.
-
-`Escape` in a panel first stops a running job (section 2), and then gives the keyboard
-back.
+In [v1.md](v1.md), sections 7.8 and 11.13. One rule is simpler than in the reviewed
+proposal: Pleat does not count the room for the texts of the user when a tree comes. It
+looks at the input of the `action` instead, and does not call the plugin if that is
+too long.
 
 ## 5. Text styles and paragraphs
 
@@ -105,8 +77,7 @@ In [v1.md](v1.md), section 11.10.
   conflict, so there is no diagnostic. `markdown` and `syntax-highlight` both know
   Markdown files, and each works without the other.
 - Transactions (8.8): `storage_set` is staged, and a nested step that fails takes its own with it.
-- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
-  input lines in one tree; 4,096 bytes in one input line.
+- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`.
 
 ## Not in 0.3
 

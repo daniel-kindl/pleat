@@ -92,8 +92,8 @@ pub use host::{
 };
 pub use json::{strings as json_of_texts, texts as texts_of_json};
 pub use message::{
-    Action, Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall, Workspace,
-    WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
+    Action, ActionKind, Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall,
+    Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
 };
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,
