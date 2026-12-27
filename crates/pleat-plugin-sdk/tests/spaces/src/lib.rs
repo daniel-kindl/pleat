@@ -4,7 +4,7 @@
 //! a panel on the left with more buttons than fit (13d).
 
 use pleat_plugin_sdk::{
-    Action, Error, Host, Node, Plugin, Render, Setting, Side, Status, View, Workspace,
+    Action, Error, Host, Node, Plugin, Render, Setting, Side, Status, TextPlace, View, Workspace,
     WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
@@ -52,8 +52,18 @@ impl Plugin for Spaces {
         Ok(keys("press one", 1..=KEYS))
     }
 
-    /// Says which one it was. After the last one, only the first ones are left.
+    /// Says which one it was. After the last one, only the first ones are left. With
+    /// a folder, the fourth opens a file in it at a place, and the fifth without one.
     fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
+        let place = TextPlace {
+            line: 2,
+            column: 4,
+            length: 3,
+        };
+        if let (Some(root), 4 | 5) = (host.roots()?.first(), action.action) {
+            let place = (action.action == 4).then_some(place);
+            host.open_document(root.handle, "in/place.txt", place)?;
+        }
         let has_document = action.document.is_some();
         let line = format!("pressed {} {has_document}", action.action);
         let last = if action.action == KEYS { 2 } else { KEYS };

@@ -1404,6 +1404,16 @@ printf 'bctext\n' >"$work/buttons-expected.txt"
 cp "$fixtures/invalid-utf-16le.txt" "$work/buttons-read-only.txt"
 mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render \
   run_case plugin-buttons "$work/buttons.txt" "$work/buttons-expected.txt" "$here/../tests/smoke/plugin-buttons.script"
+# A button opens a file of a folder of the window. The file goes at `gone`.
+mkdir -p "$work/opens/folder/in"
+printf 'one\ntwo \303\251 three\nfour\n' >"$work/opens/folder/in/place.txt"
+printf 'text\n' >"$work/opens/text.txt"
+remove_place() {
+  wait_for_signal "$1" gone
+  rm "$work/opens/folder/in/place.txt"
+}
+mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render launches=remove_place \
+  run_case plugin-opens "$work/opens/text.txt" "$work/opens/text.txt" "$here/../tests/smoke/plugin-opens.script"
 
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
 # AC-017).
