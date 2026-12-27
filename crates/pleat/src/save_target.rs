@@ -5,6 +5,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pleat_files::external::{Change, Known, Stamp, change, is_changed_on_disk};
 use pleat_files::{FileFormat, Unrepresentable};
@@ -22,6 +23,18 @@ pub enum SaveError {
     Conflict,
 }
 
+/// The number of a document. No other one of this process has it, so that the
+/// answer of a dialog or of a plugin asked for another one is recognized.
+#[derive(Clone, Copy, Debug)]
+struct Number(u64);
+
+impl Default for Number {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The file a document saves to, its format and the pending offer.
 #[derive(Debug, Default)]
 pub struct SaveTarget {
@@ -33,9 +46,7 @@ pub struct SaveTarget {
     /// Whether the refused save was an explicit overwrite of a file that
     /// changed on disk (Alt+O): Save as UTF-8 then overwrites it too.
     utf8_overwrite: bool,
-    /// How many documents were opened, so that the answer of a dialog asked
-    /// for an earlier one is recognized.
-    document: u64,
+    document: Number,
     /// What the document knows of its file, to tell an external change.
     known: Known,
 }
@@ -81,12 +92,12 @@ impl SaveTarget {
 
     /// Identifies the current document; see [`Self::is_current`].
     pub const fn document(&self) -> u64 {
-        self.document
+        self.document.0
     }
 
     /// Whether `document`, from [`Self::document`], is still the one shown.
     pub const fn is_current(&self, document: u64) -> bool {
-        self.document == document
+        self.document.0 == document
     }
 
     /// Another document was opened from `path` in `format`; its file was
@@ -96,7 +107,7 @@ impl SaveTarget {
         self.format = format;
         self.known = known;
         self.utf8_offer = None;
-        self.document += 1;
+        self.document = Number::default();
     }
 
     /// Recovered edits replace the document: they save to `path`, if any,
@@ -107,7 +118,7 @@ impl SaveTarget {
         self.format = format;
         self.known = Known::Unknown;
         self.utf8_offer = None;
-        self.document += 1;
+        self.document = Number::default();
     }
 
     /// A save to `path` was refused because the format cannot represent the
@@ -349,6 +360,13 @@ mod tests {
             Known::Absent,
         );
         assert!(!target.is_current(asked));
+    }
+
+    /// A window has one target for each tab.
+    #[test]
+    fn no_two_targets_have_the_same_document() {
+        let targets = [SaveTarget::default(), SaveTarget::default()];
+        assert!(!targets[0].is_current(targets[1].document()));
     }
 
     #[test]

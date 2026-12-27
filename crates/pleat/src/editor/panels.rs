@@ -155,7 +155,7 @@ impl Editor {
         };
         let open = Open {
             id: id.to_owned(),
-            panel: cx.new(|_| panel),
+            panel: panel.open(cx),
             rendering: Rendering::default(),
             given_up: false,
             known: Known::default(),
