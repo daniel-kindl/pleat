@@ -11,8 +11,8 @@ use std::time::SystemTime;
 use crate::{Field, Level, Log, is_number, time};
 
 /// What a report says of a panic. Its message is there only if it is a constant
-/// of the source: one that is put together can quote a document, as that of a
-/// slice does.
+/// of the source: one that is put together can quote a document, as the value of
+/// an error can.
 #[derive(Clone, Copy, Debug)]
 pub struct Crash<'a> {
     /// The version of Pleat.
@@ -129,7 +129,6 @@ mod tests {
         );
     }
 
-    /// The message of a slice quotes the text.
     #[test]
     fn a_report_has_no_message_that_was_put_together() {
         let messages = Arc::new(Mutex::new(Vec::new()));
@@ -151,8 +150,9 @@ mod tests {
             assert!(ended.is_ok_and(|ended| ended.is_err()));
         };
         run(|| {
-            let text = String::from("s3cr3t \u{e9}");
-            let _ = std::hint::black_box(&text[..8]).len();
+            // Else the compiler puts it together.
+            let text = std::hint::black_box("s3cr3t");
+            panic!("the text is {text}");
         });
         run(|| panic!("only a constant"));
         std::panic::set_hook(before);

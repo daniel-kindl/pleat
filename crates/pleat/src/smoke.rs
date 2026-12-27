@@ -651,10 +651,9 @@ fn perform_recovery_step(
             .hold_recovery(Duration::from_millis(*milliseconds)),
         Step::Crash => crash(),
         Step::Panic => {
-            // As a wrong slice does, the message quotes the document.
             let text = run.editor(cx).read(cx).text();
             eprintln!("smoke: crashing on purpose");
-            let _ = &text[..=text.len()];
+            panic!("the document has {text}");
         }
         _ => return Ok(wait(run, step, cx)),
     }

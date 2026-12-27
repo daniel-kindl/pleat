@@ -723,7 +723,7 @@ Needs OK: none.
 
 #### 14b. Crash reports (R-040, a part of AC-040)
 Depends on: 14a
-Evidence first: unit tests in `pleat-logs`: a report has the version, the system, the time, the thread, the place and the calls; it has no message that was put together, since that of a slice quotes the text; it is there also when the thread that crashed holds the log; an old one goes as a log does. A smoke case: Pleat panics with the text of the document in the message, and the report and the log do not have it.
+Evidence first: unit tests in `pleat-logs`: a report has the version, the system, the time, the thread, the place and the calls; it has no message that was put together, since that can quote the text; it is there also when the thread that crashed holds the log; an old one goes as a log does. A smoke case: Pleat panics with the text of the document in the message, and the report and the log do not have it.
 Work:
 
 1. A panic writes `logs/crash-<time>-<process>.txt`, a text for a person, and an entry that names it. Standard error has the panic as before, then the path of the report. The process then ends, as before.
