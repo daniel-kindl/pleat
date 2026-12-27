@@ -2,8 +2,7 @@
 //! documents of the window, which collapses.
 
 use gpui::{
-    App, ClickEvent, Context, Div, ElementId, Focusable, Hsla, Pixels, Stateful, Window, div,
-    prelude::*, px,
+    App, ClickEvent, Context, Div, Focusable, Hsla, Pixels, Stateful, Window, div, prelude::*, px,
 };
 use pleat_config::Token;
 
@@ -231,9 +230,8 @@ impl Shell {
     }
 
     /// A line without its content.
-    pub(super) fn list_line(id: impl Into<ElementId>) -> Stateful<Div> {
+    pub(super) fn list_line() -> Div {
         div()
-            .id(id)
             .flex_none()
             .h(px(28.))
             .px(px(10.))
@@ -257,10 +255,11 @@ impl Shell {
         let document = tab.editor.entity_id();
         let accent = color(Token::Accent, cx);
         let drawn = self.drawn.clone();
-        Self::list_line(("document", index))
+        Self::list_line()
             .on_children_prepainted(move |bounds, _, _| {
                 drawn.borrow_mut().line_parts[index] = bounds;
             })
+            .id(("document", index))
             .when(index == self.layout.active(), |line| {
                 line.bg(color(Token::Selection, cx))
                     .text_color(color(Token::Text, cx))

@@ -213,7 +213,8 @@ impl Shell {
             let part = div().flex_none().text_color(color(Token::Warning, cx));
             part.child(strings::FOLDER_MISSING)
         });
-        Self::list_line(("folder", index))
+        Self::list_line()
+            .id(("folder", index))
             .when(is_selected, |line| line.border_color(accent))
             .on_click(choose)
             .child(part(label.name).flex_1())

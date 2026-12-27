@@ -29,7 +29,6 @@ pub use layout::Layout;
 use pleat_config::Token;
 use pleat_plugins::Highlighted;
 use window_folders::Folder;
-pub use window_folders::FolderLabel;
 
 use super::banner::SharedDrawn;
 use super::external::AskToReload;
