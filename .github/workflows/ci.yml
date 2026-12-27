@@ -133,6 +133,7 @@ jobs:
           cargo run --locked -p pleat-plugins --example sample-wasm -- target/release/lines.wasm
           scripts/build-example.sh target/release/sdk.wasm
           scripts/build-example.sh target/release/pictures.wasm
+          scripts/build-plugins.sh target/release
           cargo run --locked -p pleat-plugins --example sample-c -- target/release/c.wasm
           cargo run --locked -p pleat-plugins --example sample-c -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
 
@@ -169,6 +170,7 @@ jobs:
             target/release/lines.wasm
             target/release/sdk.wasm
             target/release/pictures.wasm
+            target/release/syntax-highlight.wasm
             target/release/c.wasm
             target/release/uppercase.so
             target/release/pleat-bench

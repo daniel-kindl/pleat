@@ -4006,6 +4006,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-syntax-highlight"
+version = "0.0.0"
+dependencies = [
+ "pleat-plugin-sdk",
+]
+
+[[package]]
 name = "pleat-workers"
 version = "0.0.0"
 dependencies = [

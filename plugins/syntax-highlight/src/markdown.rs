@@ -1,6 +1,8 @@
 //! The parts of a Markdown text, line by line: enough to see how it is built,
 //! not what `CommonMark` makes of each line.
 
+use std::collections::BTreeMap;
+
 use crate::cursor::Cursor;
 use crate::{Spans, Style};
 
@@ -115,69 +117,94 @@ fn list_mark(line: &str) -> Option<usize> {
     (is_mark && after.is_none_or(char::is_whitespace)).then_some(digits + 1)
 }
 
+/// The marks of code in a line, found once: a line can be very long.
+struct Marks {
+    /// Where the line ends.
+    end: usize,
+    /// Where the marks of each length begin.
+    starts: BTreeMap<usize, Vec<usize>>,
+}
+
+impl Marks {
+    /// Those of the line from the place of `cursor` on.
+    fn after(cursor: &Cursor) -> Self {
+        let (at, rest) = (cursor.at(), cursor.rest());
+        let length = rest.find('\n').unwrap_or(rest.len());
+        let mut starts = BTreeMap::<_, Vec<_>>::new();
+        let mut marks = 0;
+        for (index, byte) in rest.bytes().take(length).chain([b'\n']).enumerate() {
+            if byte == b'`' {
+                marks += 1;
+            } else if marks > 0 {
+                starts.entry(marks).or_default().push(at + index - marks);
+                marks = 0;
+            }
+        }
+        Self {
+            end: at + length,
+            starts,
+        }
+    }
+
+    /// Where the code ends that begins before `at`, after `count` marks.
+    fn end_of_code(&self, at: usize, count: usize) -> Option<usize> {
+        let starts = self.starts.get(&count)?;
+        let next = starts.partition_point(|start| *start < at);
+        starts.get(next).map(|start| start + count)
+    }
+}
+
 /// The text of a line: code, comments and the addresses of links.
 fn inline(cursor: &mut Cursor) {
-    while !cursor.is_at_end() && cursor.peek(0) != b'\n' {
+    let mut marks = Marks::after(cursor);
+    while cursor.at() < marks.end {
         let start = cursor.at();
-        let rest = cursor.rest();
-        let line = rest.split('\n').next().unwrap_or(rest);
         match cursor.peek(0) {
-            b'\\' => cursor.skip(if cursor.peek(1) == b'\n' { 1 } else { 2 }),
+            b'\\' if start + 1 < marks.end => cursor.skip(2),
             b'`' => {
-                let marks = cursor.take_while(|byte| byte == b'`');
-                if let Some(length) = code_length(&line[marks.len()..], marks.len()) {
-                    cursor.skip(length);
+                let count = cursor.take_while(|byte| byte == b'`').len();
+                if let Some(end) = marks.end_of_code(cursor.at(), count) {
+                    cursor.skip(end - cursor.at());
                     cursor.note(start, Style::Literal);
                 }
             }
-            b'<' if rest.starts_with("<!--") => {
+            b'<' if cursor.rest().starts_with("<!--") => {
                 cursor.skip(4);
                 cursor.skip_past("-->");
                 cursor.note(start, Style::Comment);
+                if cursor.at() > marks.end {
+                    marks = Marks::after(cursor);
+                }
             }
             b'<' => {
-                let address = line[1..].split('>').next().unwrap_or("");
+                cursor.skip(1);
+                let address = cursor.take_while(|byte| !matches!(byte, b'<' | b'>' | b' ' | b'\n'));
                 let is_address = address.contains("://") || address.starts_with("mailto:");
-                if is_address && address.len() + 1 < line.len() && !address.contains(' ') {
-                    cursor.skip(address.len() + 2);
-                    cursor.note(start, Style::Type);
-                } else {
+                if is_address && cursor.peek(0) == b'>' {
                     cursor.skip(1);
+                    cursor.note(start, Style::Type);
                 }
             }
             b']' if cursor.peek(1) == b'(' => {
                 cursor.skip(2);
-                let inside = cursor.at();
-                let mut depth = 1_usize;
-                while !cursor.is_at_end() && cursor.peek(0) != b'\n' {
-                    match cursor.peek(0) {
-                        b'(' => depth += 1,
-                        b')' => depth -= 1,
-                        _ => {}
-                    }
-                    if depth == 0 {
-                        break;
-                    }
-                    cursor.skip(1);
-                }
-                cursor.note(inside, Style::Type);
+                skip_address(cursor, marks.end);
+                cursor.note(start + 2, Style::Type);
             }
             _ => cursor.skip(1),
         }
     }
 }
 
-/// The length of the code in `line`, which comes after `count` marks, with the
-/// marks that end it.
-fn code_length(line: &str, count: usize) -> Option<usize> {
-    let mut at = 0;
-    while let Some(next) = line[at..].find('`') {
-        let marks = line[at + next..].bytes().take_while(|byte| *byte == b'`');
-        let marks = marks.count();
-        at += next + marks;
-        if marks == count {
-            return Some(at);
+/// Goes on to the bracket that ends the address of a link, or to `end`.
+fn skip_address(cursor: &mut Cursor, end: usize) {
+    let mut depth = 0_usize;
+    while cursor.at() < end {
+        match cursor.peek(0) {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return,
+            b')' => depth -= 1,
+            _ => {}
         }
+        cursor.skip(1);
     }
-    None
 }

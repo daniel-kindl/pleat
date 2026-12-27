@@ -328,6 +328,41 @@ fn the_samples_in_wasm_c_and_rust_do_the_same() {
     }
 }
 
+/// R-046: the bundled highlighter colors the longest part that it takes, with
+/// all the text that it reads before it, within the fuel of a call. Three
+/// failures would disable it.
+#[test]
+fn the_bundled_highlighter_has_enough_fuel() {
+    let path = library_path("syntax-highlight");
+    let plugin = ("../../plugins/syntax-highlight", "pleat_syntax_highlight");
+    cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+    let mut host = host(written("syntax-highlight-run", bytes));
+    // Many short parts, and lines that never end.
+    let backticks: String = (1..80).map(|count| "`".repeat(count) + " ").collect();
+    for (language, piece) in [
+        ("rust", "a.b(1,'c',\"d\")/**/;\n"),
+        ("rust", "'"),
+        ("rust", "/*"),
+        ("markdown", "- `a` [b](c) <d>\n"),
+        ("markdown", "[a](b)<"),
+        ("markdown", &backticks),
+        ("toml", "a.b = [1.5, \"c\", 'd'] # e\n"),
+        ("toml", "1.5, "),
+        ("json", "{\"a\": [1, true, \"b\"]},\n"),
+        ("json", "[1,"),
+    ] {
+        let mut buffer = Buffer::from_text(&piece.repeat(300_000 / piece.len()));
+        let part = 100_000..buffer.len();
+        let found = host.highlight("pleat.syntax-highlight.colors", language, part, &mut buffer);
+        let found = found.unwrap_or_else(|error| panic!("{language} {piece:?}: {error}"));
+        assert!(
+            !found.spans.is_empty() || piece == "'",
+            "{language} {piece:?}"
+        );
+    }
+}
+
 /// The template in Rust, in a folder of its own as its user has it, but with
 /// the SDK of this checkout.
 fn rust_template() -> PathBuf {

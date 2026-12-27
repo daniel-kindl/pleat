@@ -132,9 +132,7 @@ fn word(cursor: &mut Cursor) {
 
 /// Whether what begins at `start` is after a `=`, `[` or `,` and not a key.
 fn is_value(cursor: &Cursor, start: usize) -> bool {
-    let rest = cursor.rest();
-    let line = rest.split('\n').next().unwrap_or(rest);
-    let number = line.trim_start_matches(|c: char| {
+    let number = cursor.rest().trim_start_matches(|c: char| {
         c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '_' | '-' | '+')
     });
     let before = cursor.text()[..start].trim_end_matches([' ', '\t']);

@@ -16,6 +16,7 @@
 # scripts/build-example.sh target/release/sdk.wasm
 # And the plugin whose panel shows images, with the same script:
 # scripts/build-example.sh target/release/pictures.wasm
+# And the bundled plugins: scripts/build-plugins.sh target/release
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
 # target/release/pleat. The driver checks that GPUI uses the expected backend:
@@ -24,7 +25,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm c.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm c.wasm syntax-highlight.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -127,6 +128,7 @@ plugin_table() {
   case $1 in
     lines.wasm) id=example.lines ;;
     pictures.wasm) id=example.pictures ;;
+    syntax-highlight.wasm) id=pleat.syntax-highlight ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
 }
@@ -1505,6 +1507,19 @@ mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.regi
 printf 'a\nb\n' >"$work/plugin-job.txt"
 printf '2 lines\nxa\nb\n' >"$work/plugin-job-expected.txt"
 mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case plugin-job "$work/plugin-job.txt" "$work/plugin-job-expected.txt" "$here/../tests/smoke/plugin-job.script"
+
+# The bundled plugin syntax-highlight (plan increment 13a, R-046, AC-046).
+# Without it, the same edits give the same bytes.
+mkdir "$work/syntax"
+printf '[package]\nname = "a" # b\n' >"$work/syntax/two.toml"
+printf '{"key": "value", "is": true}\n' >"$work/syntax/three.json"
+printf '# Title\n\nA `code`.\n' >"$work/syntax/four.md"
+printf 'pub fn a() -> u8 {\n    "b"\n}\n' >"$work/syntax/one.rs"
+printf 'x pub fn a() -> u8 {\n    "b"\n}\n' >"$work/syntax-expected.rs"
+cp "$work/syntax/one.rs" "$work/syntax.rs"
+plugin=syntax-highlight.wasm grants=document.read run_case syntax "$work/syntax/one.rs" "$work/syntax-expected.rs" "$here/../tests/smoke/syntax.script"
+cp "$work/syntax.rs" "$work/syntax/one.rs"
+plugin=syntax-highlight.wasm table=no run_case syntax-off "$work/syntax/one.rs" "$work/syntax-expected.rs" "$here/../tests/smoke/syntax-off.script"
 
 # The colors of a highlighter (plan increment 12k, R-035, AC-035).
 printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"

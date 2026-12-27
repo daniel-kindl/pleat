@@ -1,0 +1,29 @@
+# The bundled plugin syntax-highlight colors a file of each of its languages,
+# and an edit changes what is a comment (plan increment 13a, R-046, AC-046).
+
+wait-for-color #e0a458 pub
+wait-for-color #8fb8de u8
+wait-for-color #a3c08a "b"
+expect-status rust
+type /* 
+wait-for-color #9ba1ab "b"
+key ctrl-z
+wait-for-color #a3c08a "b"
+open two.toml
+wait-for-color #e0a458 [package]
+wait-for-color #8fb8de name
+wait-for-color #a3c08a "a"
+wait-for-color #9ba1ab # b
+open three.json
+wait-for-color #8fb8de "key"
+wait-for-color #a3c08a "value"
+wait-for-color #e0a458 true
+open four.md
+wait-for-color #e0a458 # Title
+wait-for-color #a3c08a `code`
+key ctrl-tab
+expect-status one.rs
+type x 
+key ctrl-s
+expect-status Saved
+close

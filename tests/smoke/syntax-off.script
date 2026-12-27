@@ -1,0 +1,10 @@
+# Without the plugin syntax-highlight the text has one color, and the same edits
+# save the same bytes (plan increment 13a, AC-046).
+
+wait-for-color #d9dce1 pub fn a() -> u8 {
+type /* 
+key ctrl-z
+type x 
+key ctrl-s
+expect-status Saved
+close
