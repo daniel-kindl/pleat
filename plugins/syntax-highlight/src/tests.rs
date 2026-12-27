@@ -426,11 +426,10 @@ fn what_is_open_reaches_far() {
 #[test]
 fn a_quote_that_ends_leaves_one_mark() {
     for shorter in 0..16 {
-        let mut text = "> ~~~\n".to_owned();
-        text += &format!("> {}\n", "a".repeat(2_052 - shorter));
-        text += &format!("> {}\n", "a".repeat(2_045)).repeat(7);
-        let end = text.len();
-        text += &"a".repeat(20_000);
+        let line = |length| format!("> {}\n", "a".repeat(length));
+        let quote = "> ~~~\n".to_owned() + &line(2_052 - shorter) + &line(2_045).repeat(7);
+        let end = quote.len();
+        let text = quote + &"a".repeat(20_000);
         for start in [end - 1, end, end + 1] {
             let part = start..start + 16_384;
             check_part(Language::Markdown, &text, &part, &mut Marks::new());
