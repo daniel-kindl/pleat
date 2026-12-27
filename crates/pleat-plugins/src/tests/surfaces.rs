@@ -1251,7 +1251,7 @@ fn a_press_says_which_button_and_which_document() {
     let text = says(true);
     let end = r#","action":7,"kind":"press","document":"00000000000000"#;
     assert!(text[29..].starts_with(end), "{text}");
-    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2}"#);
+    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2,"texts":{}}"#);
 }
 
 #[test]
