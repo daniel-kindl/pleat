@@ -484,6 +484,7 @@ impl Shell {
         session::changed(cx);
         if self.tabs.len() == 1 {
             self.is_emptied = true;
+            session::window_closes(self.state(cx), cx);
             window.remove_window();
             return;
         }

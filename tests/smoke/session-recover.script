@@ -15,4 +15,5 @@ key ctrl-w
 expect-dialog Save the edits of four.txt? | [Save] | Don't save | Cancel
 click-answer 1
 expect-tabs one.txt | [two.txt] || (three.txt)
-close
+close-window
+expect-closed
