@@ -236,7 +236,7 @@ mod tests {
                     assert_eq!(buffer.line_count(), expected, "{text:?} {start}..{end}");
                     // The caret begins what followed it.
                     let line = buffer.line_of(buffer.selection().head());
-                    assert_eq!(line, Some(lines(before)), "{text:?} {start}..{end}");
+                    assert_eq!(line, Ok(lines(before)), "{text:?} {start}..{end}");
                 }
             }
         }
