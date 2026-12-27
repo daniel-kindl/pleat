@@ -712,6 +712,7 @@ Decided here:
 - Pleat trusts the path that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does, and only a program that already writes to his files can do it for him. A plugin cannot.
 - The dialog has all unknown folders of the workspace at once, with "Show", "Leave out" and "Cancel". It starts on "Leave out". Each path is whole, on lines of its own with a number, and the list scrolls. A control character and a character that changes the direction of text stand as their code. The dialog names the plugin by its identifier, not only by the title that it gave itself.
 - Pleat compares a path byte by byte and follows no link before it is confirmed.
+- A window has the workspace that it opened, unless the user left a folder out: to save it under its name would drop that folder. Then "Save workspace…" makes a new one, as it does when the provider does not know the workspace any more.
 
 The file `data/folders.toml`, next to `session.toml` and written the same way:
 

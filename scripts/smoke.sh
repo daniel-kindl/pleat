@@ -16,6 +16,7 @@
 # scripts/build-example.sh target/release/sdk.wasm
 # And the plugin whose panel shows images, with the same script:
 # scripts/build-example.sh target/release/pictures.wasm
+# scripts/build-example.sh target/release/spaces.wasm
 # And the bundled plugins: scripts/build-plugins.sh target/release
 # Runs on the display of the environment: wrap it in display-check.sh for a
 # headless one, for example scripts/display-check.sh weston scripts/smoke.sh
@@ -25,7 +26,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm c.wasm syntax-highlight.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -128,6 +129,7 @@ plugin_table() {
   case $1 in
     lines.wasm) id=example.lines ;;
     pictures.wasm) id=example.pictures ;;
+    spaces.wasm) id=example.spaces ;;
     syntax-highlight.wasm) id=pleat.syntax-highlight ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
@@ -150,7 +152,8 @@ plugin_table() {
 # one, and trusted=true trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. session= names the file of the session,
-# by default none, and alone=yes starts pleat without the input. launches= names a function that runs next to
+# by default none, folders= the one of the folders that the user knows, and
+# alone=yes starts pleat without the input. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
 # [config=<text>] [beside=yes] [flags=<arguments>] [plugins=<folder>] [table=no] [mode=<mode>] [digest=<sha256>] [plugin=<file>] [trusted=true] [grants=<names>]
 # [logged=<line>] [session=<file>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
@@ -193,6 +196,9 @@ run_case() {
   fi
   if [[ -n ${session:-} ]]; then
     launch=(env PLEAT_SESSION_FILE="$(native_path "$session")" "${launch[@]}")
+  fi
+  if [[ -n ${folders:-} ]]; then
+    launch=(env PLEAT_FOLDERS_FILE="$(native_path "$folders")" "${launch[@]}")
   fi
   local open=("$input")
   [[ -z ${alone:-} ]] || open=()
@@ -1210,6 +1216,29 @@ if ! grep -q 'opened = true' "$work/session/folders.toml"; then
   echo "smoke: FAIL (folders-restore): the session has no folder" >&2
   exit 1
 fi
+# A provider of workspaces names folders (plan increment 12n2, R-016). `gone` is
+# not there.
+mkdir -p "$work/session/src" "$work/session/shared" "$work/config/plugins"
+{
+  printf "roots = '''\n"
+  for folder in notes shared gone; do
+    native_path "$work/session/$folder"
+  done
+  printf "'''\n"
+} >"$work/config/plugins/example.spaces.toml"
+workspace_case() {
+  local script
+  script=$(<"$here/../tests/smoke/$1.script")
+  script=${script//@PLUGIN@/The plugin example.spaces names folders that you have not opened before. Show them?}
+  script=${script//@SHARED@/"$(native_path "$work/session/shared")"}
+  script=${script//@GONE@/"$(native_path "$work/session/gone")"}
+  printf '%s\n' "$script" >"$work/$1.steps"
+  mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write folders=$work/session/known.toml \
+    session=$work/session/workspace.toml run_case "$1" "$work/session/one.txt" "$work/session-expected.txt" "$work/$1.steps"
+}
+workspace_case workspace-open
+alone=yes workspace_case workspace-again
+rm -r "$work/config"
 # 100 tabs of 1 MB: only the shown one is read.
 mkdir "$work/session/many"
 head -c 1000000 /dev/zero | tr '\0' 'x' >"$work/session/many/1.txt"
