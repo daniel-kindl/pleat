@@ -147,10 +147,7 @@ impl Editor {
         for id in &ids {
             self.open_panel(id, window, cx);
         }
-        if let Some(first) = ids.first() {
-            self.enter_panel(first, window, cx);
-            self.settle_keyboard(window, cx);
-        }
+        self.offer_keyboard(&ids, window, cx);
     }
 
     /// Opens the panel or surface `id`. An open one gets the keyboard if it has
@@ -158,8 +155,7 @@ impl Editor {
     pub(super) fn toggle_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.tools.read(cx).panels.get(id) else {
             self.open_panel(id, window, cx);
-            self.enter_panel(id, window, cx);
-            self.settle_keyboard(window, cx);
+            self.offer_keyboard(&[id.to_owned()], window, cx);
             return;
         };
         let panel = open.panel.read(cx);
@@ -197,6 +193,20 @@ impl Editor {
         };
         panel.update(cx, Panel::enter);
         window.focus(&panel.read(cx).focus().clone(), cx);
+    }
+
+    /// Gives the keyboard to the first of these panels, which the user just opened,
+    /// that has a button.
+    fn offer_keyboard(&self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        self.tools.update(cx, |tools, _| {
+            for open in &mut tools.panels.open {
+                open.is_offered = ids.contains(&open.id);
+            }
+        });
+        if let Some(first) = ids.first() {
+            self.enter_panel(first, window, cx);
+            self.settle_keyboard(window, cx);
+        }
     }
 
     /// Gives the keyboard back when the panel that the user opened has answered
@@ -319,7 +329,7 @@ impl Editor {
             given_up: false,
             known: Known::default(),
             bounds: None,
-            is_offered: true,
+            is_offered: false,
         };
         self.tools.update(cx, |tools, _| {
             tools.panels.hidden.clear();
