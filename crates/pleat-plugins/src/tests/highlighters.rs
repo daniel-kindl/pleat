@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use pleat_kernel::Buffer;
 
-use super::events::{Code, TEXTS, grants_but, host_with, problems, started};
+use super::events::{Code, TEXTS, grants_but, host_with, patient, problems, started};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     Highlighter, Highlights, JobCall, Limit, Limits, Mode, PluginError, PluginHost, Policy,
@@ -642,7 +642,7 @@ const UNTIL_CANCELLED: &str = "(loop $again
 
 #[test]
 fn a_highlighter_of_no_use_ends_without_an_answer() {
-    let mut host = alone(&highlights(UNTIL_CANCELLED));
+    let mut host = patient(&[highlights(UNTIL_CANCELLED).build(UPPER)]);
     let mut buffer = abc();
     let worker = begin(&mut host, 1, true, &buffer);
     let busy = beside(&mut host, 2, true, &buffer).map(drop);
