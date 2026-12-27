@@ -60,6 +60,7 @@ fn host(file: PluginFile, peers: &[Vec<u8>]) -> PluginHost {
 fn a_plugin_of_the_sdk_uses_each_extension_point() {
     for (kind, file) in both_kinds() {
         registers(&mut host(file.clone(), &[]), kind);
+        registers_surfaces(&host(file.clone(), &[]), kind);
         highlights(&mut host(file.clone(), &[]), kind);
         goes_on_from_marks(&mut host(file.clone(), &[]), kind);
         transforms(&mut host(file.clone(), &[]), kind);
@@ -137,6 +138,9 @@ fn registers(host: &mut PluginHost, kind: &str) {
         title: "Spaces".to_owned(),
     };
     assert_eq!(host.workspace_providers(), [&provider], "{kind}");
+}
+
+fn registers_surfaces(host: &PluginHost, kind: &str) {
     let surfaces = host.surfaces();
     let surfaces: Vec<_> = surfaces
         .iter()

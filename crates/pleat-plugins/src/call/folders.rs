@@ -68,7 +68,7 @@ impl Call {
         let mut more = listing.more;
         let mut result = String::from(r#"{"entries":["#);
         // The rest of the object after them.
-        let room = self.message_limit.saturating_sub(64);
+        let space = self.message_limit.saturating_sub(64);
         for (index, entry) in listing.entries.iter().enumerate() {
             let kind = match entry.kind {
                 EntryKind::File => "file",
@@ -78,7 +78,7 @@ impl Call {
             };
             let (name, size) = (json::string(&entry.name), entry.size);
             let entry = format!(r#"{{"name":{name},"kind":"{kind}","size":{size}}}"#);
-            if result.len() + 1 + entry.len() > room {
+            if result.len() + 1 + entry.len() > space {
                 if index == 0 {
                     // A plugin that asks on would get nowhere.
                     return Err(Refusal::new(
