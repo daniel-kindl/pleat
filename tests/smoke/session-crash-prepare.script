@@ -1,0 +1,6 @@
+# The session is the one that the user leaves, also after a change.
+
+expect-no-list
+expect-tabs one.txt | [two.txt] || (three.txt)
+expect-files-read 2
+close

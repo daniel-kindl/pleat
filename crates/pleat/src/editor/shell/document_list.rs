@@ -11,6 +11,7 @@ use super::{Shell, Tab};
 use crate::editor::commands::{CLOSE, DOCUMENT_LIST};
 use crate::editor::shortcuts::Press;
 use crate::editor::{Dismiss, Down, End, Home, Newline, ShowDocumentList, Up};
+use crate::session;
 use crate::theme::color;
 
 /// Its width in logical pixels.
@@ -59,6 +60,7 @@ impl Shell {
     ) {
         if self.has_list(cx) {
             self.tools.update(cx, |tools, _| tools.has_list = false);
+            session::changed(cx);
             self.focus_text(window, cx);
             cx.notify();
         } else {
@@ -70,6 +72,7 @@ impl Shell {
     fn open_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(window, cx);
         self.tools.update(cx, |tools, _| tools.has_list = true);
+        session::changed(cx);
         window.focus(&self.list_focus, cx);
         self.select(self.layout.active(), cx);
     }

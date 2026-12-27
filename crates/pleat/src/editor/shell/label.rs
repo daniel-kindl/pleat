@@ -22,7 +22,7 @@ impl Label {
         Self {
             name: editor.name().into(),
             folder: editor.path().and_then(Path::parent).map(Path::to_path_buf),
-            edited: editor.is_modified(),
+            edited: editor.is_modified() || editor.waits_with_edits(),
         }
     }
 }

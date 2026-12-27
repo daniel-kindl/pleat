@@ -1,0 +1,7 @@
+# The window used last is in front.
+
+expect-windows 2
+expect-tabs [three.txt]
+expect-window two.txt - pleat
+expect-files-read 2
+close

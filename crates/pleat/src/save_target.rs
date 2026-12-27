@@ -82,6 +82,11 @@ impl SaveTarget {
             .transpose()
     }
 
+    /// Whether the file did not exist when the document last knew it.
+    pub fn is_absent(&self) -> bool {
+        matches!(self.known, Known::Absent)
+    }
+
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

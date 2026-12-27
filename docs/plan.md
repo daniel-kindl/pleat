@@ -681,8 +681,17 @@ line = 14 # the first line that shows
 - A launch with a file restores the session and opens the file as a tab of the window used last.
 
 - **12i1: a later launch opens a tab.** Tests first, as smoke cases: the file of a later launch gets a tab in the window used last, or in place of its untouched untitled document; one that is open is shown where it is; the new command "New window" (`Ctrl+Shift+N`) opens an empty window, since a launch no longer does.
-- **12i2: the session is saved and comes back.** Tests first: the round trip of the format, a broken file and another version, without a window. As smoke cases: windows, tabs, panes, caret, first line and the open list come back, also after a crash; `--safe-mode` restores nothing and keeps the file.
-- **12i3: only shown documents load.** Tests first, as smoke cases: 100 tabs of 1 MB read only the shown files, and a shown tab reads its own; a deleted file has a placeholder, which no save writes over; edits of a crash are offered in the tab of their file.
+- **12i2: the session is saved and comes back.** Tests first: the round trip of the format, a broken file and another version, without a window. As smoke cases: windows, tabs, panes, size, caret, first line and the open list come back; 100 tabs of 1 MB read only the shown file, and a shown tab reads its own; a file that is gone has a placeholder, which no save writes over; after a crash the windows come back too, and its edits are offered in the tab of their file; `--safe-mode` restores nothing and keeps the file. It is one slice, because a tab that comes back is from its first line on one that waits for its file.
+
+What 12i2 decided:
+
+- The file is written 2 s after a change and when Pleat ends. The text is written only if it differs.
+- The last window that closes is the session. A window that closes before another one does not come back.
+- A window without a file comes back only if it is the only one. A document whose file was never saved does not come back.
+- A start that offers safe mode restores nothing either: a session that Pleat cannot start with must not come back each time. The file stays for the next start.
+- A tab whose file is gone tries again each time it shows and when the window becomes active.
+- The benchmark has no session, and a smoke run only with `PLEAT_SESSION_FILE`.
+- On Wayland, no program can say where its window opens, so only the size comes back.
 
 Not in 12i: the undo history; what an untitled document holds, unless recovery has it.
 Verification: smoke cases on X11, Wayland and Windows.

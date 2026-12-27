@@ -1,0 +1,18 @@
+# After a crash, the windows come back as they were a moment before, and the
+# edits are offered in the tab of their file, which has the dot.
+
+expect-tabs one.txt | [two.txt] | four.txt * || (three.txt)
+expect-files-read 2
+expect-banner-not earlier session
+click-tab 2
+expect-banner four.txt from an earlier session | Recover F9 | Discard Shift+F9
+expect-start four 001
+key f9
+expect-start edited four 001
+expect-tabs one.txt | two.txt | [four.txt *] || (three.txt)
+key ctrl-z
+key ctrl-w
+expect-dialog Save the edits of four.txt? | [Save] | Don't save | Cancel
+click-answer 1
+expect-tabs one.txt | [two.txt] || (three.txt)
+close

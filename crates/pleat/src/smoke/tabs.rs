@@ -8,12 +8,18 @@ use std::path::PathBuf;
 use gpui::{App, Entity, Pixels, Point, Window, point, px};
 
 use super::click_at;
-use crate::editor::{NAME_LEAST, Shell, file_picker};
+use crate::editor::{NAME_LEAST, Shell, file_picker, files_read};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabStep {
     ExpectTabs(String),
     ExpectHiddenTabs(usize),
+    /// In place of the text, for a file that is not there.
+    ExpectPlaceholder(String),
+    /// How many files Pleat has read as documents.
+    ExpectFilesRead(usize),
+    /// The content of the window has this size, with a pixel more or less.
+    ExpectSize(usize, usize),
     ExpectList(String),
     ExpectNoList,
     ExpectDialog(String),
@@ -55,6 +61,9 @@ impl fmt::Display for TabStep {
         match self {
             Self::ExpectTabs(tabs) => write!(formatter, "expect-tabs {tabs}"),
             Self::ExpectHiddenTabs(count) => write!(formatter, "expect-hidden-tabs {count}"),
+            Self::ExpectPlaceholder(text) => write!(formatter, "expect-placeholder {text}"),
+            Self::ExpectFilesRead(count) => write!(formatter, "expect-files-read {count}"),
+            Self::ExpectSize(width, height) => write!(formatter, "expect-size {width} {height}"),
             Self::ExpectList(documents) => write!(formatter, "expect-list {documents}"),
             Self::ExpectNoList => write!(formatter, "expect-no-list"),
             Self::ExpectDialog(dialog) => write!(formatter, "expect-dialog {dialog}"),
@@ -116,6 +125,7 @@ impl TabStep {
         let text: Option<fn(String) -> Self> = match command {
             "expect-tabs" => Some(Self::ExpectTabs),
             "expect-list" => Some(Self::ExpectList),
+            "expect-placeholder" => Some(Self::ExpectPlaceholder),
             "expect-window-banner" => Some(Self::ExpectWindowBanner),
             "click-window-banner" => Some(Self::ClickWindowBanner),
             "expect-dialog" => Some(Self::ExpectDialog),
@@ -127,7 +137,16 @@ impl TabStep {
             let text = (!argument.is_empty()).then(|| make(argument.to_owned()));
             return Some(text.ok_or_else(missing));
         }
+        if command == "expect-size" {
+            let size = argument.split_once(' ');
+            let size =
+                size.and_then(|(w, h)| Some(Self::ExpectSize(w.parse().ok()?, h.parse().ok()?)));
+            return Some(size.ok_or_else(|| {
+                format!("expect-size needs a width and a height, got {argument:?}")
+            }));
+        }
         let make: fn(usize) -> Self = match command {
+            "expect-files-read" => Self::ExpectFilesRead,
             "expect-hidden-tabs" => Self::ExpectHiddenTabs,
             "click-tab" => |index| Self::Click(Target::Tab(index)),
             "click-close" => |index| Self::Click(Target::Close(index)),
@@ -185,6 +204,31 @@ impl TabStep {
             Self::ExpectHiddenTabs(expected) => {
                 let hidden = shown.hidden_tabs();
                 return same("hidden tabs:", &hidden.to_string(), &expected.to_string());
+            }
+            Self::ExpectPlaceholder(expected) => {
+                let shown = shown.editor().read(cx).missing();
+                let shown = shown.ok_or("the document has a text")?;
+                let found = shown.contains(expected.as_str());
+                return found
+                    .then_some(())
+                    .ok_or_else(|| format!("it is {shown:?}"));
+            }
+            Self::ExpectFilesRead(expected) => {
+                let read = files_read();
+                return same("files read:", &read.to_string(), &expected.to_string());
+            }
+            Self::ExpectSize(width, height) => {
+                let actual = window.viewport_size();
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a window has a few thousand pixels"
+                )]
+                let differs =
+                    |actual: Pixels, expected: usize| (actual - px(expected as f32)).abs() > px(1.);
+                let wrong = differs(actual.width, *width) || differs(actual.height, *height);
+                return (!wrong)
+                    .then_some(())
+                    .ok_or_else(|| format!("it is {actual:?}"));
             }
             Self::ExpectList(_) if !shown.has_list(cx) => {
                 return Err("the window shows no document list".to_owned());
@@ -345,6 +389,9 @@ mod tests {
             "expect-tabs [a] | b *",
             "expect-hidden-tabs 2",
             "expect-list >[a] | b",
+            "expect-placeholder a.txt",
+            "expect-files-read 2",
+            "expect-size 700 500",
             "expect-no-list",
             "click-tab 1",
             "click-close 0",

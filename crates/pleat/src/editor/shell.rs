@@ -8,6 +8,7 @@ mod dialog;
 mod document_list;
 mod label;
 mod layout;
+mod restoring;
 mod window_banner;
 
 use std::cell::RefCell;
@@ -19,8 +20,8 @@ use dialog::Question;
 pub use document_list::width as list_width;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
-    prelude::*, px, relative,
+    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Window,
+    WindowBounds, div, prelude::*, px, relative,
 };
 pub use label::{Label, folders};
 pub use layout::Layout;
@@ -41,6 +42,7 @@ use super::{
 use crate::config::Config;
 use crate::launch;
 use crate::log::{self, Field};
+use crate::session;
 use crate::strings;
 use crate::theme::color;
 
@@ -82,6 +84,10 @@ pub struct Shell {
     hooks: Vec<Subscription>,
     drawn: Rc<RefCell<Drawn>>,
     drawn_banners: SharedDrawn,
+    /// Where the window is, for the session.
+    bounds: WindowBounds,
+    /// Whether its last tab closed, which closes the window.
+    is_emptied: bool,
 }
 
 struct Tab {
@@ -131,11 +137,19 @@ impl Shell {
         cx: &mut Context<Self>,
         editor: impl FnOnce(Entity<WindowTools>, &mut Context<Editor>) -> Editor,
     ) -> Self {
-        let tools = cx.new(|cx| WindowTools::new(cx));
-        let mut shell = Self {
+        let mut shell = Self::without_tabs(window, cx);
+        let tools = shell.tools.clone();
+        let editor = cx.new(|cx| editor(tools, cx));
+        shell.add(editor, window, cx);
+        shell
+    }
+
+    /// It needs a tab before anything else.
+    fn without_tabs(window: &Window, cx: &mut Context<Self>) -> Self {
+        Self {
             tabs: Vec::new(),
             layout: Layout::default(),
-            tools: tools.clone(),
+            tools: cx.new(|cx| WindowTools::new(cx)),
             list_focus: cx.focus_handle(),
             // The first document takes its place.
             selected: cx.entity_id(),
@@ -147,10 +161,9 @@ impl Shell {
             hooks: Vec::new(),
             drawn: Rc::default(),
             drawn_banners: SharedDrawn::default(),
-        };
-        let editor = cx.new(|cx| editor(tools, cx));
-        shell.add(editor, window, cx);
-        shell
+            bounds: window.window_bounds(),
+            is_emptied: false,
+        }
     }
 
     /// Hooks the shown document to its file and to its recovery, and starts the
@@ -175,9 +188,11 @@ impl Shell {
             close.unwrap_or(true)
         });
         self.hooks = vec![
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, |shell, window, cx| {
                 if window.is_window_active() {
                     note_use(window.window_handle(), cx);
+                    // A file that was not there may have come back.
+                    shell.load_shown(window, cx);
                 }
             }),
             cx.subscribe_in(&self.tools, window, |shell, _, _: &JobEnded, window, cx| {
@@ -199,6 +214,7 @@ impl Shell {
                 shell.editor().update(cx, |_, cx| cx.notify());
             }),
         ];
+        self.keep_in_session(window, cx);
     }
 
     /// Gives the documents the answers of highlighters. The ones that the window
@@ -224,6 +240,13 @@ impl Shell {
 
     /// Adds a tab after the shown one, and shows it.
     fn add(&mut self, editor: Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = Self::tab_of(editor, window, cx);
+        let index = self.layout.insert();
+        self.tabs.insert(index, tab);
+        self.show(index, window, cx);
+    }
+
+    fn tab_of(editor: Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) -> Tab {
         register(&editor, window, cx);
         let follow = cx.observe_in(&editor, window, |shell, editor, window, cx| {
             shell.follow(editor.entity_id(), window, cx);
@@ -235,14 +258,11 @@ impl Shell {
                 shell.ask_to_reload(editor.entity_id(), window, cx);
             },
         );
-        let tab = Tab {
+        Tab {
             label: Label::of(editor.read(cx)),
             editor,
             _hooks: [follow, ask],
-        };
-        let index = self.layout.insert();
-        self.tabs.insert(index, tab);
-        self.show(index, window, cx);
+        }
     }
 
     /// Shows the tab at `index`, with the focus. The plugins of the window see its document from
@@ -257,6 +277,8 @@ impl Shell {
         let shown = editor.entity_id();
         self.selected = shown;
         self.list_scroll.scroll_to_item(index);
+        editor.update(cx, |editor, cx| editor.load(window, cx));
+        session::changed(cx);
         let is_new = self.tools.update(cx, |tools, _| tools.show(shown));
         if is_new {
             editor.update(cx, |editor, cx| editor.sync_panels(window, cx));
@@ -268,6 +290,7 @@ impl Shell {
 
     /// Follows a document that changed.
     fn follow(&mut self, document: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        session::changed(cx);
         let mut tabs = self.tabs.iter_mut();
         if let Some(tab) = tabs.find(|tab| tab.editor.entity_id() == document) {
             let label = Label::of(tab.editor.read(cx));
@@ -382,8 +405,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The first document of the process offers what a crash left.
-        let recovery = Recovery::start_without_offers(Config::settings(cx).recovery_cap);
+        let recovery = Recovery::start(Config::settings(cx).recovery_cap);
         let tools = self.tools.clone();
         let editor = cx.new(|cx| {
             let is_file = path.is_some();
@@ -459,7 +481,9 @@ impl Shell {
         let document = self.tabs[index].editor.entity_id();
         // The last frame holds the document until the next one.
         unregister(document, cx);
+        session::changed(cx);
         if self.tabs.len() == 1 {
+            self.is_emptied = true;
             window.remove_window();
             return;
         }

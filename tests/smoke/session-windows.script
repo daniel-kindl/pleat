@@ -1,0 +1,9 @@
+# Two windows are open when the user signs out: both come back.
+
+key ctrl-shift-n
+wait-for-windows 2
+signal ready
+wait-for-other-status Opened
+open two.txt
+expect-tabs one.txt | [two.txt]
+quit

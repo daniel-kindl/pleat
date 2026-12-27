@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::strings;
 use pleat_files::external::Known;
@@ -54,8 +55,17 @@ pub fn read_file(path: &Path) -> io::Result<Document> {
     read_file_as(path, None)
 }
 
+static FILES_READ: AtomicUsize = AtomicUsize::new(0);
+
+/// How many files the process has read as documents, for the smoke driver
+/// (AC-029).
+pub fn files_read() -> usize {
+    FILES_READ.load(Ordering::Relaxed)
+}
+
 /// Reads an existing file in `encoding`, or in the detected one.
 pub fn read_file_as(path: &Path, encoding: Option<TextEncoding>) -> io::Result<Document> {
+    FILES_READ.fetch_add(1, Ordering::Relaxed);
     let (bytes, known) = pleat_files::external::read(path)?;
     let decoded = pleat_files::decode(bytes, encoding);
     Ok(Document {

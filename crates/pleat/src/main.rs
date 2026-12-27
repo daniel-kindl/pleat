@@ -15,6 +15,7 @@ mod follow;
 mod launch;
 mod log;
 mod save_target;
+mod session;
 mod smoke;
 mod startup;
 mod synthetic;
@@ -87,6 +88,7 @@ fn run() -> ExitCode {
     let config = Config::at_start(flags);
     log::keep(config.current());
     let startup = Startup::begin();
+    let is_safe = safe_mode || startup.offers_safe_mode();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));
     let bench = match bench::Bench::from_env(process_start) {
@@ -96,6 +98,11 @@ fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // A session that Pleat cannot start with must not come back in safe mode. The
+    // file then stays as it is.
+    let session = (!is_safe && bench.is_none())
+        .then(|| session::Store::at_start(driven))
+        .flatten();
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }
@@ -126,6 +133,7 @@ fn run() -> ExitCode {
         bench,
         outcome: Rc::clone(&outcome),
         startup: Rc::clone(&startup),
+        session,
         requests,
     };
     gpui_platform::application()

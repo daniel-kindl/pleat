@@ -36,6 +36,24 @@ const fn after_close(closed: usize, shown: usize, count: usize) -> usize {
 }
 
 impl Layout {
+    /// The panes with these numbers of tabs, none of them 0, and the shown one
+    /// of each.
+    pub fn of(panes: impl IntoIterator<Item = (usize, usize)>, focused: usize) -> Self {
+        let panes = panes.into_iter().map(|(tabs, shown)| Pane {
+            tabs,
+            shown: shown.min(tabs - 1),
+            first: 0,
+        });
+        let panes: Vec<_> = panes.collect();
+        if panes.is_empty() {
+            return Self::default();
+        }
+        Self {
+            focused: focused.min(panes.len() - 1),
+            panes,
+        }
+    }
+
     pub const fn panes(&self) -> usize {
         self.panes.len()
     }

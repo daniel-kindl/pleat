@@ -1,0 +1,8 @@
+# 100 tabs of 1 MB (AC-029).
+
+expect-files-read 1
+expect-start xxx
+key ctrl-tab
+expect-files-read 2
+expect-start xxx
+close

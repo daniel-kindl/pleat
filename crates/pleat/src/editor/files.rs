@@ -77,7 +77,7 @@ impl Editor {
     /// Whether nothing may change the text, as [`Self::refuse_read_only`] says to
     /// the user.
     pub(super) const fn is_read_only(&self) -> bool {
-        self.read_only.is_some() || self.comparison
+        self.read_only.is_some() || self.comparison || self.waiting.is_some()
     }
 
     /// Reads the file again in the encoding after the current one in
@@ -166,6 +166,11 @@ impl Editor {
         self.scroll_x = px(0.);
         self.layout = None;
         self.text_changed(window, cx);
+        if self.waiting.take().is_some() {
+            // The settings can be other ones than when the tab was made.
+            self.configure(window, cx);
+            self.watch(window, cx);
+        }
     }
 
     pub(super) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
@@ -335,6 +340,10 @@ impl Editor {
     pub(super) fn refuse_read_only(&mut self, cx: &mut Context<Self>) -> bool {
         if self.comparison {
             self.report(strings::COMPARISON_IS_READ_ONLY.to_owned(), cx);
+            return true;
+        }
+        if self.waiting.is_some() {
+            self.report(self.missing().unwrap_or_default().to_string(), cx);
             return true;
         }
         let Some(reason) = self.read_only else {

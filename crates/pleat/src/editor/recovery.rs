@@ -11,13 +11,14 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Global, Window};
+use gpui::{App, Context, Entity, Global, Window};
 use pleat_files::recovery::{Checkpoint, DocumentId, Orphan, Outcome, Schedule, Store};
 use pleat_kernel::Buffer;
 
 use super::banner::{self, Banner};
-use super::windows::documents;
+use super::windows::{document_showing, documents};
 use super::{DiscardRecovery, Editor, Recover};
+use crate::config::Config;
 use crate::log::{self, Field};
 use crate::strings;
 
@@ -187,60 +188,25 @@ pub struct Recovery {
     /// a checkpoint of that revision or an earlier one that ends later
     /// changes nothing, since the save protects its text.
     saved: Option<u64>,
+    /// Whether the store closes with the document.
+    closes: bool,
 }
 
 impl Recovery {
-    /// Opens this installation's store and finds what crashed sessions left.
-    /// Without a store, editing works and a warning says that recovery is
+    /// Opens this installation's store. Without a store, editing works and a warning says that recovery is
     /// off (spec R-001: a read-only installation). The store holds `cap` bytes
     /// at most.
     pub fn start(cap: u64) -> Self {
-        Self::open(true, cap)
-    }
-
-    /// As [`Self::start`] for a further window of this process: the first
-    /// one offers what crashed sessions left.
-    pub fn start_without_offers(cap: u64) -> Self {
-        Self::open(false, cap)
-    }
-
-    fn open(with_offers: bool, cap: u64) -> Self {
         let root = match crate::data::path(DIRECTORY_ENV, "recovery") {
             Ok(root) => root,
             Err(error) => return Self::off(strings::recovery_is_off(&error)),
         };
         match Store::open(&root, cap) {
-            Ok(store) => {
-                let orphans = if with_offers {
-                    store.orphans().unwrap_or_else(|error| {
-                        eprintln!("pleat: cannot read the recovery checkpoints: {error}");
-                        log::warning(
-                            "cannot read the recovery checkpoints",
-                            &[("error", Field::Io(&error))],
-                        );
-                        Vec::new()
-                    })
-                } else {
-                    Vec::new()
-                };
-                let offers = orphans
-                    .into_iter()
-                    .map(|orphan| {
-                        let name = match orphan.path() {
-                            Ok(Some(path)) => path.display().to_string(),
-                            Ok(None) => strings::AN_UNTITLED_DOCUMENT.to_owned(),
-                            Err(_) => strings::A_DOCUMENT.to_owned(),
-                        };
-                        (orphan, name)
-                    })
-                    .collect();
-                Self {
-                    store: Some(Arc::new(Mutex::new(Some(store)))),
-                    cap,
-                    offers,
-                    ..Self::off(String::new())
-                }
-            }
+            Ok(store) => Self {
+                store: Some(Arc::new(Mutex::new(Some(store)))),
+                cap,
+                ..Self::off(String::new())
+            },
             Err(error) => Self::off(strings::recovery_is_off(&strings::cannot_use(
                 &root.display(),
                 &error,
@@ -265,7 +231,53 @@ impl Recovery {
             offers: Vec::new(),
             written: 0,
             saved: None,
+            closes: false,
         }
+    }
+
+    /// What crashed sessions left, newest first, each with its file.
+    fn orphans(&self) -> Vec<(Orphan, io::Result<Option<PathBuf>>)> {
+        let Some(store) = &self.store else {
+            return Vec::new();
+        };
+        let orphans = lock(store).as_ref().map_or(Ok(Vec::new()), Store::orphans);
+        let orphans = orphans.unwrap_or_else(|error| {
+            eprintln!("pleat: cannot read the recovery checkpoints: {error}");
+            log::warning(
+                "cannot read the recovery checkpoints",
+                &[("error", Field::Io(&error))],
+            );
+            Vec::new()
+        });
+        let orphans = orphans.into_iter();
+        let orphans = orphans.map(|orphan| {
+            let path = orphan.path();
+            (orphan, path)
+        });
+        orphans.collect()
+    }
+}
+
+/// Offers what crashed sessions left, once at the start: in the document of its
+/// file if that is open, else in `shown`.
+pub fn offer_edits(shown: &Entity<Editor>, cx: &mut App) {
+    for (orphan, path) in shown.read(cx).recovery.orphans() {
+        let name = match &path {
+            Ok(Some(path)) => path.display().to_string(),
+            Ok(None) => strings::AN_UNTITLED_DOCUMENT.to_owned(),
+            Err(_) => strings::A_DOCUMENT.to_owned(),
+        };
+        let path = path.ok().flatten();
+        let document = path.and_then(|path| document_showing(&path, None, cx));
+        let documents = documents(cx).into_iter().map(|(_, editor)| editor);
+        let editor = document.and_then(|(_, document)| {
+            let mut documents = documents;
+            documents.find(|editor| editor.entity_id() == document)
+        });
+        editor.as_ref().unwrap_or(shown).update(cx, |editor, cx| {
+            editor.recovery.offers.push((orphan, name));
+            cx.notify();
+        });
     }
 }
 
@@ -566,10 +578,13 @@ impl Editor {
     /// not offered at the next launch. The close runs on the background
     /// executor, after a checkpoint being written; [`Sessions`] waits for it
     /// when the app quits.
-    pub(super) fn close_recovery_at_the_end(&self, cx: &mut Context<Self>) {
+    pub(super) fn close_recovery_at_the_end(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.recovery.store.clone() else {
             return;
         };
+        if std::mem::replace(&mut self.recovery.closes, true) {
+            return;
+        }
         cx.default_global::<Sessions>().add(Arc::clone(&store));
         cx.on_release(move |editor, cx| {
             // The app quit with edits in the window.
@@ -581,6 +596,25 @@ impl Editor {
                 .detach();
         })
         .detach();
+    }
+
+    /// Opens the store of a document that had none until its file is read. It
+    /// keeps what it offers.
+    pub(super) fn open_recovery(&mut self, cx: &mut Context<Self>) {
+        if self.recovery.store.is_some() {
+            return;
+        }
+        self.recovery = Recovery {
+            offers: std::mem::take(&mut self.recovery.offers),
+            ..Recovery::start(Config::settings(cx).recovery_cap)
+        };
+        self.close_recovery_at_the_end(cx);
+    }
+
+    /// Whether a tab whose file was not read yet offers edits of an earlier
+    /// session.
+    pub(super) fn waits_with_edits(&self) -> bool {
+        self.waiting.is_some() && !self.recovery.offers.is_empty()
     }
 
     /// F9: shows the offered edits in place of the document, which must have
