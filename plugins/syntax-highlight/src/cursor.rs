@@ -18,6 +18,13 @@ pub const WINDOW: usize = 4_096;
 /// sees at least the rest of [`WINDOW`] after it.
 const ROOM: usize = WINDOW / 2;
 
+/// Each of these ends a line, and so do both, as in the editor.
+pub const LINE_BREAK: &[u8] = b"\r\n";
+
+pub const fn is_line_break(byte: u8) -> bool {
+    matches!(byte, b'\r' | b'\n')
+}
+
 /// Some of the bytes. A set has to have all bytes that are not ASCII or none.
 pub struct Set([bool; 256]);
 
@@ -191,14 +198,14 @@ impl<'a> Cursor<'a> {
         &self.text[start..self.at]
     }
 
-    /// Whether `byte` is before this place.
-    pub fn is_after(&self, byte: u8) -> bool {
-        self.at > 0 && self.text.as_bytes()[self.at - 1] == byte
+    /// Whether the line ends at this place.
+    pub const fn is_at_line_break(&self) -> bool {
+        is_line_break(self.peek(0))
     }
 
     /// How many bytes the line goes on.
     pub fn count_line(&self) -> usize {
-        const LINE: Set = Set::of(b"\n").not();
+        const LINE: Set = Set::of(LINE_BREAK).not();
         self.count(&LINE)
     }
 
@@ -212,7 +219,7 @@ impl<'a> Cursor<'a> {
     /// the string if it `is_one_line`. Returns whether the string has ended.
     #[inline(never)]
     pub fn skip_string(&mut self, quote: u8, has_escapes: bool, is_one_line: bool) -> bool {
-        const INSIDE: Set = Set::of(b"\"'\\\n").not();
+        const INSIDE: Set = Set::of(b"\"'\\").and(LINE_BREAK).not();
         loop {
             self.pass_all(&INSIDE);
             let byte = self.peek(0);
@@ -224,11 +231,11 @@ impl<'a> Cursor<'a> {
             if self.must_stop(5) {
                 return false;
             }
-            if byte == b'\n' && is_one_line {
+            if is_line_break(byte) && is_one_line {
                 return true;
             }
             self.pass(1);
-            if byte == b'\\' && has_escapes && !(is_one_line && self.peek(0) == b'\n') {
+            if byte == b'\\' && has_escapes && !(is_one_line && self.is_at_line_break()) {
                 self.skip(1);
             }
         }
