@@ -26,37 +26,19 @@ const CRATES: &[&str] = &[
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages
-/// of the log. Of the plugin host, the modules that check what a plugin sends:
-/// the plugin gets their reasons through its API, for its author.
+/// of the log and what they call an error.
 const LEFT_OUT: &[&str] = &[
+    "pleat-plugins/src/log_name.rs",
     "pleat/src/bench.rs",
     "pleat/src/editor/probe.rs",
     "pleat/src/log.rs",
     "pleat/src/smoke.rs",
     "pleat/src/smoke/",
     "pleat/src/synthetic.rs",
-    "pleat-plugins/src/call.rs",
-    "pleat-plugins/src/call/",
-    "pleat-plugins/src/grants.rs",
-    "pleat-plugins/src/jobs.rs",
-    "pleat-plugins/src/json.rs",
-    "pleat-plugins/src/manifest.rs",
-    "pleat-plugins/src/native.rs",
-    "pleat-plugins/src/running.rs",
-    "pleat-plugins/src/section.rs",
-    "pleat-plugins/src/section/",
-    "pleat-plugins/src/services.rs",
-    "pleat-plugins/src/surfaces.rs",
-    "pleat-plugins/src/views.rs",
-    "pleat-plugins/src/wasm.rs",
-    "pleat-plugins/src/workspaces.rs",
 ];
 
-/// Functions whose texts only the log has.
-const LOGGED: &[&str] = &["kind"];
-
 /// What is the same in each language: encodings and fonts, a part of a file of
-/// Pleat and of one of Linux, and the names of types.
+/// Pleat and of one of Linux, systems, a processor and types.
 const NAMES: &[&str] = &[
     "UTF-8",
     "UTF-16LE",
@@ -80,6 +62,10 @@ const NAMES: &[&str] = &[
     "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
     "VmRSS:",
     " kB",
+    "Linux",
+    "Windows",
+    "ARM64",
+    "JobCall",
     "PluginHost",
     "Quarantine",
 ];
@@ -132,7 +118,7 @@ fn look(tokens: TokenStream, is_child: bool, found: &mut Vec<Found>) {
     for (at, token) in tokens.iter().enumerate() {
         let before = &tokens[..at];
         match token {
-            TokenTree::Group(group) if !is_for_developers(before, group) && !is_logged(before) => {
+            TokenTree::Group(group) if !is_for_developers(before, group) => {
                 look(group.stream(), is_in_child(before, is_child), found);
             }
             TokenTree::Literal(literal) if !is_for_a_test(before) => {
@@ -231,19 +217,6 @@ fn is_for_developers(before: &[TokenTree], group: &Group) -> bool {
     }
 }
 
-/// Whether the group after `before` is the body of one of [`LOGGED`].
-fn is_logged(before: &[TokenTree]) -> bool {
-    let is_end = |token: &TokenTree| match token {
-        TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
-        token => is_punct(token, ';'),
-    };
-    let start = before.iter().rposition(is_end).map_or(0, |end| end + 1);
-    before[start..].windows(2).any(|words| {
-        matches!(words, [TokenTree::Ident(word), TokenTree::Ident(name)]
-            if word == "fn" && LOGGED.iter().any(|logged| name == logged))
-    })
-}
-
 /// Whether the literal after `before` is the value of one of [`FIELDS`].
 fn is_for_a_test(before: &[TokenTree]) -> bool {
     matches!(before, [.., TokenTree::Ident(field), colon]
@@ -273,7 +246,7 @@ fn content(literal: &str) -> Option<String> {
 
 fn is_text(literal: &str) -> bool {
     let has_prefix = PREFIXES.iter().any(|prefix| literal.starts_with(prefix));
-    if has_prefix || NAMES.contains(&literal) {
+    if has_prefix || is_json(literal) || NAMES.contains(&literal) {
         return false;
     }
     let mut words = 0;
@@ -295,6 +268,14 @@ fn is_text(literal: &str) -> bool {
     words > 1
         || words == 1 && literal.trim() != literal
         || words == 1 && literal.contains('{') && literal.contains(' ')
+}
+
+/// Whether `literal` is JSON for a plugin, which begins with a key: a text for
+/// the user does not.
+fn is_json(literal: &str) -> bool {
+    let key = literal.trim_start_matches('{').strip_prefix('"');
+    key.and_then(|key| key.split_once('"'))
+        .is_some_and(|(key, rest)| !key.contains(' ') && rest.starts_with(':'))
 }
 
 /// The literal without its values and its escapes: `{name:?} is\n off`.
@@ -490,7 +471,10 @@ mod tests {
                 "untitled",
             ),
             (r#"fn a() { b("OK") }"#, "OK"),
-            (r#"fn kind() {} fn a() { b("Close") }"#, "Close"),
+            (
+                "const A: &str = r#\"{name} \"key\": it is open\"#;",
+                "{name} \"key\": it is open",
+            ),
             (
                 r#"const A: &str = "no command matches";"#,
                 "no command matches",
@@ -530,8 +514,8 @@ mod tests {
             r#"const A: &[u8] = b"It is open";"#,
             r#"fn a() { div().key_context("Editor") }"#,
             r#"fn a() { div().child(div().id("panel")) }"#,
-            r#"const fn kind(&self) -> &'static str { match self { A => "not loaded" } }"#,
             r#"const A: Key = Key { values: "a list", meaning: "It is on." };"#,
+            "const A: &str = r#\"{{\"job\":\"{handle}\",\"output\":{output}}}\"#;",
             r#"const A: B = KeyBinding::new("tab", Right, Some("Dialog"));"#,
         ] {
             assert_eq!(found(source), [""; 0], "{source}");

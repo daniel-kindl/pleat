@@ -6,6 +6,7 @@ use pleat_plugin_api::{
     MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_RENDERER_LANGUAGES, MAX_STYLES,
     MAX_THEME_TOKENS, Refusal, Status,
 };
+use pleat_strings::plugins as strings;
 
 use super::transaction::owned;
 use super::{Answer, Call, Transaction, utf8};
@@ -18,7 +19,10 @@ use crate::{Appearance, Color, Service, Theme, ViewMode, WorkspaceProvider, json
 
 impl Call {
     pub(super) fn register(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
-        let mut fields = Fields::new("the input of `register`", json::parse(utf8(input)?)?);
+        let mut fields = Fields::new(
+            strings::reason::INPUT_OF_REGISTER,
+            json::parse(utf8(input)?)?,
+        );
         let point = fields.string("point")?;
         let capabilities: &[&str] = match point.as_str() {
             "command" => &["commands.register"],
@@ -36,7 +40,7 @@ impl Call {
         if capabilities.is_empty() {
             return Err(Refusal::new(
                 Status::Unsupported,
-                format!("this Pleat has no extension point {point:?}"),
+                strings::reason::no_extension_point(&format_args!("{point:?}")),
             ));
         }
         let id = own_identifier(&self.manifest.id, fields.string("id")?)?;
@@ -92,7 +96,7 @@ impl Call {
         let shortcut = match fields.optional("shortcut") {
             None => None,
             Some(json::Value::String(shortcut)) => Some(shortcut),
-            Some(_) => return Err(bad("`shortcut` is not a string".to_owned())),
+            Some(_) => return Err(bad(strings::reason::SHORTCUT_NO_STRING.to_owned())),
         };
         fields.end()?;
         self.check_new(&id)?;
@@ -117,7 +121,7 @@ impl Call {
         let document_bound = match fields.optional("document_bound") {
             None => false,
             Some(json::Value::Bool(bound)) => bound,
-            Some(_) => return Err(bad("`document_bound` is not true or false".to_owned())),
+            Some(_) => return Err(bad(strings::reason::BOUND_NO_BOOLEAN.to_owned())),
         };
         fields.end()?;
         check_styles(&styles)?;
@@ -190,7 +194,7 @@ impl Call {
         if languages.len() > MAX_RENDERER_LANGUAGES {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("there are more than {MAX_RENDERER_LANGUAGES} languages"),
+                strings::reason::too_many_languages(&MAX_RENDERER_LANGUAGES),
             ));
         }
         let languages = languages.into_iter().map(identifier);
@@ -202,7 +206,7 @@ impl Call {
             ViewMode::named(name).ok_or_else(|| {
                 Refusal::new(
                     Status::InvalidArgument,
-                    "a mode is neither \"preview\" nor \"split\"".to_owned(),
+                    strings::reason::UNKNOWN_MODE.to_owned(),
                 )
             })
         });
@@ -222,16 +226,16 @@ impl Call {
     fn register_theme(&mut self, id: String, title: String, mut fields: Fields) -> Answer<Vec<u8>> {
         let appearance = fields.string("appearance")?;
         let json::Value::Object(tokens) = fields.required("tokens")? else {
-            return Err(bad("`tokens` is not an object".to_owned()));
+            return Err(bad(strings::reason::TOKENS_NO_OBJECT.to_owned()));
         };
         fields.end()?;
         let invalid = |reason| Refusal::new(Status::InvalidArgument, reason);
         let appearance = Appearance::named(&appearance)
-            .ok_or_else(|| invalid("`appearance` is neither \"light\" nor \"dark\"".to_owned()))?;
+            .ok_or_else(|| invalid(strings::reason::UNKNOWN_APPEARANCE.to_owned()))?;
         if tokens.len() > MAX_THEME_TOKENS {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("there are more than {MAX_THEME_TOKENS} tokens"),
+                strings::reason::too_many_tokens(&MAX_THEME_TOKENS),
             ));
         }
         let tokens = tokens.into_iter().map(|(name, value)| {
@@ -241,13 +245,12 @@ impl Call {
                 _ => refusal,
             })?;
             let json::Value::String(text) = value else {
-                return Err(bad(format!("the color of {name:?} is not a string")));
+                return Err(bad(strings::reason::color_no_string(&format_args!(
+                    "{name:?}"
+                ))));
             };
-            let color = Color::parse(&text).ok_or_else(|| {
-                invalid(format!(
-                    "the color of {name:?} is neither `#rrggbb` nor `#rrggbbaa`"
-                ))
-            })?;
+            let color = Color::parse(&text)
+                .ok_or_else(|| invalid(strings::reason::no_color(&format_args!("{name:?}"))))?;
             Ok((name, color))
         });
         let theme = Theme {
@@ -310,7 +313,7 @@ impl Call {
         if known.any(|known| known == id) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                format!("{id:?} is registered already"),
+                strings::reason::registered_already(&format_args!("{id:?}")),
             ));
         }
         Ok(())
@@ -325,7 +328,7 @@ fn check_distinct(key: &str, texts: &[String]) -> Answer<()> {
     }
     Err(Refusal::new(
         Status::InvalidArgument,
-        format!("`{key}` is empty or has a value twice"),
+        strings::reason::empty_or_twice(&key),
     ))
 }
 
@@ -335,7 +338,7 @@ fn check_styles(styles: &[String]) -> Answer<()> {
     }
     Err(Refusal::new(
         Status::LimitExceeded,
-        format!("there are more than {MAX_STYLES} styles"),
+        strings::reason::too_many_styles(&MAX_STYLES),
     ))
 }
 
@@ -347,27 +350,27 @@ fn check_patterns(file_type: &FileType) -> Answer<()> {
     if extensions.is_empty() && names.is_empty() {
         return Err(Refusal::new(
             Status::InvalidArgument,
-            "a file type needs an extension or a name".to_owned(),
+            strings::reason::NO_PATTERN.to_owned(),
         ));
     }
     if extensions.len().max(names.len()) > MAX_FILE_PATTERNS {
         return Err(Refusal::new(
             Status::LimitExceeded,
-            format!("there are more than {MAX_FILE_PATTERNS} extensions or names"),
+            strings::reason::too_many_patterns(&MAX_FILE_PATTERNS),
         ));
     }
     for text in extensions.iter().chain(names) {
         if text.len() > MAX_FILE_PATTERN_LENGTH {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("an extension or name is longer than {MAX_FILE_PATTERN_LENGTH} bytes"),
+                strings::reason::pattern_too_long(&MAX_FILE_PATTERN_LENGTH),
             ));
         }
         // The JSON reader refused U+0000.
         if text.is_empty() || text.contains(['/', '\\']) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                format!("{text:?} is no extension or name of a file"),
+                strings::reason::no_file_pattern(&format_args!("{text:?}")),
             ));
         }
     }
@@ -375,7 +378,7 @@ fn check_patterns(file_type: &FileType) -> Answer<()> {
     if let Some(extension) = extensions.iter().find(dotted) {
         return Err(Refusal::new(
             Status::InvalidArgument,
-            format!("the extension {extension:?} has a dot at its start or end"),
+            strings::reason::dot_at_the_end(&format_args!("{extension:?}")),
         ));
     }
     Ok(())

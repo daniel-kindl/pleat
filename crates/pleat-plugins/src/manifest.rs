@@ -3,6 +3,7 @@
 //! R-020).
 
 use pleat_plugin_api::{ABI_VERSION, MAX_ID_LENGTH, Refusal, Status};
+use pleat_strings::plugins as strings;
 use semver::{Version, VersionReq};
 
 use crate::ViewMode;
@@ -226,7 +227,7 @@ impl Manifest {
     }
 
     fn from_object(manifest: Object, file: Kind) -> Result<Self, Refusal> {
-        let mut fields = Fields::new("the manifest", manifest);
+        let mut fields = Fields::new(strings::reason::THE_MANIFEST, manifest);
         // Read above; taken here so that they are not unknown keys.
         fields.required("api")?;
         fields.required("abi")?;
@@ -239,22 +240,30 @@ impl Manifest {
         let kind = match fields.string("kind")?.as_str() {
             "wasm" => Kind::Wasm,
             "native" => Kind::Native,
-            kind => return Err(bad(format!("unknown kind {kind:?}"))),
+            kind => {
+                return Err(bad(strings::reason::unknown_kind(&format_args!(
+                    "{kind:?}"
+                ))));
+            }
         };
         if kind != file {
             let reason = match file {
-                Kind::Wasm => "the manifest is for a native plugin, but the file is WASM",
-                Kind::Native => "the manifest is for a WASM plugin, but the file is a library",
+                Kind::Wasm => strings::reason::FOR_NATIVE,
+                Kind::Native => strings::reason::FOR_WASM,
             };
             return Err(Refusal::new(Status::Incompatible, reason.to_owned()));
         }
         let capabilities = strings("capabilities", fields.required("capabilities")?)?;
         for (index, capability) in capabilities.iter().enumerate() {
             if !CAPABILITIES.contains(&capability.as_str()) {
-                return Err(bad(format!("unknown capability {capability:?}")));
+                return Err(bad(strings::reason::unknown_capability(&format_args!(
+                    "{capability:?}"
+                ))));
             }
             if capabilities[..index].contains(capability) {
-                return Err(bad(format!("capability {capability:?} is listed twice")));
+                return Err(bad(strings::reason::capability_twice(&format_args!(
+                    "{capability:?}"
+                ))));
             }
         }
         let activation = strings("activation", fields.required("activation")?)?;
@@ -266,7 +275,7 @@ impl Manifest {
         let (commands, services) = match fields.optional("contributes") {
             None => (Vec::new(), Vec::new()),
             Some(Value::Object(object)) => contributions(&id, object)?,
-            Some(_) => return Err(bad("`contributes` is not an object".to_owned())),
+            Some(_) => return Err(bad(strings::reason::CONTRIBUTES_NO_OBJECT.to_owned())),
         };
         fields.end()?;
         Ok(Self {
@@ -290,7 +299,7 @@ pub fn bad(reason: String) -> Refusal {
 fn too_long(what: &str) -> Refusal {
     Refusal::new(
         Status::LimitExceeded,
-        format!("`{what}` is longer than {MAX_NAME} bytes"),
+        strings::reason::name_too_long(&what, &MAX_NAME),
     )
 }
 
@@ -313,13 +322,13 @@ impl Fields {
 
     pub fn required(&mut self, key: &str) -> Result<Value, Refusal> {
         self.optional(key)
-            .ok_or_else(|| bad(format!("{} has no `{key}`", self.of)))
+            .ok_or_else(|| bad(strings::reason::lacks(&self.of, &key)))
     }
 
     pub fn string(&mut self, key: &str) -> Result<String, Refusal> {
         match self.required(key)? {
             Value::String(text) => Ok(text),
-            _ => Err(bad(format!("`{key}` of {} is not a string", self.of))),
+            _ => Err(bad(strings::reason::no_string(&key, &self.of))),
         }
     }
 
@@ -327,7 +336,10 @@ impl Fields {
     pub fn end(self) -> Result<(), Refusal> {
         match self.left.first() {
             None => Ok(()),
-            Some((key, _)) => Err(bad(format!("{} has an unknown key {key:?}", self.of))),
+            Some((key, _)) => Err(bad(strings::reason::has_unknown_key(
+                &self.of,
+                &format_args!("{key:?}"),
+            ))),
         }
     }
 }
@@ -338,15 +350,15 @@ fn check_versions(manifest: &Object, host: &Api) -> Result<(), Refusal> {
         let entry = manifest.iter().find(|(name, _)| name == key);
         entry
             .map(|(_, value)| value)
-            .ok_or_else(|| bad(format!("the manifest has no `{key}`")))
+            .ok_or_else(|| bad(strings::reason::manifest_lacks(&key)))
     };
     let Value::Integer(abi) = get("abi")? else {
-        return Err(bad("`abi` of the manifest is not an integer".to_owned()));
+        return Err(bad(strings::reason::ABI_NO_INTEGER.to_owned()));
     };
     if *abi != i64::from(ABI_VERSION) {
         return Err(Refusal::new(
             Status::Incompatible,
-            format!("it needs plugin ABI {abi}, but this Pleat has {ABI_VERSION}"),
+            strings::reason::needs_abi(&abi, &ABI_VERSION),
         ));
     }
     let api = match get("api")? {
@@ -354,17 +366,12 @@ fn check_versions(manifest: &Object, host: &Api) -> Result<(), Refusal> {
         _ => None,
     };
     let Some((text, version)) = api else {
-        return Err(bad(
-            "`api` of the manifest is not a version such as \"0.2\"".to_owned(),
-        ));
+        return Err(bad(strings::reason::API_NO_VERSION.to_owned()));
     };
     if !host.runs(version) {
         return Err(Refusal::new(
             Status::Incompatible,
-            format!(
-                "it needs plugin API {text}, but this Pleat has {}.{}",
-                host.version.0, host.version.1
-            ),
+            strings::reason::needs_api(&text, &host.version.0, &host.version.1),
         ));
     }
     Ok(())
@@ -401,7 +408,9 @@ pub fn identifier(text: String) -> Result<String, Refusal> {
     if text.split(['.', '_', '-']).all(word) {
         Ok(text)
     } else {
-        Err(bad(format!("{text:?} is not an identifier")))
+        Err(bad(strings::reason::not_an_identifier(&format_args!(
+            "{text:?}"
+        ))))
     }
 }
 
@@ -414,17 +423,29 @@ pub fn own_identifier(plugin: &str, id: String) -> Result<String, Refusal> {
     {
         Ok(id)
     } else {
-        Err(bad(format!("{id:?} does not start with \"{plugin}.\"")))
+        Err(bad(strings::reason::not_its_own(
+            &format_args!("{id:?}"),
+            &plugin,
+        )))
     }
 }
 
 pub fn version(text: &str) -> Result<Version, Refusal> {
-    Version::parse(text).map_err(|error| bad(format!("{text:?} is not a version: {error}")))
+    Version::parse(text).map_err(|error| {
+        bad(strings::reason::not_a_version(
+            &format_args!("{text:?}"),
+            &error,
+        ))
+    })
 }
 
 pub fn version_requirement(text: &str) -> Result<VersionReq, Refusal> {
-    VersionReq::parse(text)
-        .map_err(|error| bad(format!("{text:?} is not a version requirement: {error}")))
+    VersionReq::parse(text).map_err(|error| {
+        bad(strings::reason::not_a_requirement(
+            &format_args!("{text:?}"),
+            &error,
+        ))
+    })
 }
 
 /// Checks a trigger of R-015.
@@ -434,16 +455,18 @@ fn trigger(text: &str) -> Result<(), Refusal> {
             identifier(id.to_owned()).map(drop)
         }
         Some(("on_extension" | "on_view", value)) if !value.is_empty() => Ok(()),
-        _ => Err(bad(format!("unknown activation trigger {text:?}"))),
+        _ => Err(bad(strings::reason::unknown_trigger(&format_args!(
+            "{text:?}"
+        )))),
     }
 }
 
 fn dependency(object: Object) -> Result<Dependency, Refusal> {
-    let mut fields = Fields::new("a dependency", object);
+    let mut fields = Fields::new(strings::reason::A_DEPENDENCY, object);
     let id = identifier(fields.string("id")?)?;
     let version = version_requirement(&fields.string("version")?)?;
     let Value::Bool(optional) = fields.required("optional")? else {
-        return Err(bad("`optional` of a dependency is not a boolean".to_owned()));
+        return Err(bad(strings::reason::OPTIONAL_NO_BOOLEAN.to_owned()));
     };
     fields.end()?;
     Ok(Dependency {
@@ -458,7 +481,7 @@ fn contributions(plugin: &str, object: Object) -> Result<(Vec<Command>, Vec<Serv
     let commands = objects("commands", fields.optional("commands"))?
         .into_iter()
         .map(|object| {
-            let mut fields = Fields::new("a command", object);
+            let mut fields = Fields::new(strings::reason::A_COMMAND, object);
             let id = own_identifier(plugin, fields.string("id")?)?;
             let title = fields.string("title")?;
             fields.end()?;
@@ -472,7 +495,7 @@ fn contributions(plugin: &str, object: Object) -> Result<(Vec<Command>, Vec<Serv
     let services = objects("services", fields.optional("services"))?
         .into_iter()
         .map(|object| {
-            let mut fields = Fields::new("a service", object);
+            let mut fields = Fields::new(strings::reason::A_SERVICE, object);
             let id = own_identifier(plugin, fields.string("id")?)?;
             let version = version(&fields.string("version")?)?;
             fields.end()?;
@@ -486,7 +509,7 @@ fn contributions(plugin: &str, object: Object) -> Result<(Vec<Command>, Vec<Serv
 fn array(key: &str, value: Value) -> Result<Vec<Value>, Refusal> {
     match value {
         Value::Array(values) => Ok(values),
-        _ => Err(bad(format!("`{key}` is not an array"))),
+        _ => Err(bad(strings::reason::no_array(&key))),
     }
 }
 
@@ -495,7 +518,7 @@ pub fn strings(key: &str, value: Value) -> Result<Vec<String>, Refusal> {
         .into_iter()
         .map(|value| match value {
             Value::String(text) => Ok(text),
-            _ => Err(bad(format!("`{key}` holds a value that is not a string"))),
+            _ => Err(bad(strings::reason::holds_no_string(&key))),
         })
         .collect()
 }
@@ -507,7 +530,7 @@ fn objects(key: &str, value: Option<Value>) -> Result<Vec<Object>, Refusal> {
         .into_iter()
         .map(|value| match value {
             Value::Object(object) => Ok(object),
-            _ => Err(bad(format!("`{key}` holds a value that is not an object"))),
+            _ => Err(bad(strings::reason::holds_no_object(&key))),
         })
         .collect()
 }

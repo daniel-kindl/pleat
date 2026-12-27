@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pleat_plugin_api::{
     MAX_ERROR_LENGTH, MAX_LOG_LENGTH, MESSAGE_LIMIT, Refusal, Status, invoke, request,
 };
+use pleat_strings::plugins as strings;
 
 use crate::grants::Grants;
 use crate::limits::{Limit, Limits};
@@ -409,7 +410,7 @@ impl Call {
             self.out_of_fuel = true;
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                "the call has too little fuel left".to_owned(),
+                strings::reason::LITTLE_FUEL.to_owned(),
             ));
         };
         self.fuel = Some(left);
@@ -461,12 +462,10 @@ impl Call {
     /// `result_read`: what there is to copy.
     pub fn result_read(&self, call: u64, offset: usize) -> Answer<&[u8]> {
         self.check(call)?;
-        let result = self.result.as_ref().ok_or_else(|| {
-            Refusal::new(
-                Status::NotFound,
-                "no request succeeded in this call".to_owned(),
-            )
-        })?;
+        let result = self
+            .result
+            .as_ref()
+            .ok_or_else(|| Refusal::new(Status::NotFound, strings::reason::NO_RESULT.to_owned()))?;
         rest(result, offset)
     }
 
@@ -478,14 +477,14 @@ impl Call {
         let output = self.output.as_mut().ok_or_else(|| {
             Refusal::new(
                 Status::InvalidArgument,
-                "this call has no output".to_owned(),
+                strings::reason::NO_OUTPUT.to_owned(),
             )
         })?;
         if data.len() > limit - output.len() {
             self.exhausted = Some(Limit::Message(limit));
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("the output is longer than {limit} bytes"),
+                strings::reason::output_too_long(&limit),
             ));
         }
         output.extend(data);
@@ -498,7 +497,7 @@ impl Call {
         if message.len() > MAX_ERROR_LENGTH {
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("the message is longer than {MAX_ERROR_LENGTH} bytes"),
+                strings::reason::message_too_long(&MAX_ERROR_LENGTH),
             ));
         }
         self.message = Some(protocol_text(message)?.to_owned());
@@ -523,7 +522,7 @@ impl Call {
         match &self.cancelled {
             Some(cancelled) if cancelled.load(Ordering::Relaxed) => Err(Refusal::new(
                 Status::Cancelled,
-                "the call was cancelled".to_owned(),
+                strings::reason::CALL_CANCELLED.to_owned(),
             )),
             _ => Ok(()),
         }
@@ -536,7 +535,7 @@ impl Call {
         if !(1..=4).contains(&level) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                format!("there is no log level {level}"),
+                strings::reason::no_log_level(&level),
             ));
         }
         // A longer message is cut at a character boundary (section 6).
@@ -570,7 +569,7 @@ impl Call {
             self.exhausted = Some(Limit::Message(limit));
             return Err(Refusal::new(
                 Status::LimitExceeded,
-                format!("the input of a request is longer than {limit} bytes"),
+                strings::reason::input_too_long(&limit),
             ));
         }
         if let Some(deprecation) = self.api.deprecation(kind) {
@@ -578,7 +577,7 @@ impl Call {
                 let Deprecation { name, instead, .. } = deprecation;
                 return Err(Refusal::new(
                     Status::Unsupported,
-                    format!("plugin API {major}.{minor} removed `{name}`: use `{instead}`"),
+                    strings::reason::removed(&major, &minor, &name, &instead),
                 ));
             }
             self.deprecated.push(deprecation);
@@ -591,7 +590,7 @@ impl Call {
         if self.deactivating && creates.contains(&kind) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
-                "a plugin that stops can create nothing".to_owned(),
+                strings::reason::STOPS.to_owned(),
             ));
         }
         match kind {
@@ -635,7 +634,7 @@ impl Call {
             }
             _ => Err(Refusal::new(
                 Status::Unsupported,
-                format!("this Pleat has no request {kind:#06x}"),
+                strings::reason::no_request(&format_args!("{kind:#06x}")),
             )),
         }
     }
@@ -646,11 +645,11 @@ impl Call {
         let denied = |reason| Err(Refusal::new(Status::Denied, reason));
         let declared = &self.manifest.capabilities;
         if !declared.iter().any(|declared| declared == capability) {
-            return denied(format!("the manifest does not declare `{capability}`"));
+            return denied(strings::reason::not_declared(&capability));
         }
         let grants = self.grants.as_ref();
         if !grants.is_some_and(|grants| grants.contains(capability)) {
-            return denied(format!("configuration does not grant `{capability}`"));
+            return denied(strings::reason::not_granted(&capability));
         }
         Ok(())
     }
@@ -664,17 +663,14 @@ impl Call {
         }
         Err(Refusal::new(
             Status::LimitExceeded,
-            format!("what the plugin registers needs more than {limit} bytes"),
+            strings::reason::registers_too_much(&limit),
         ))
     }
 }
 
 /// The refusal of a call handle that is not the running call's.
 pub fn stale_call() -> Refusal {
-    Refusal::new(
-        Status::StaleHandle,
-        "the call handle is not valid".to_owned(),
-    )
+    Refusal::new(Status::StaleHandle, strings::reason::STALE_CALL.to_owned())
 }
 
 /// `refusal`, with the index of its item if the input is a batch.
@@ -691,14 +687,18 @@ fn rest(source: &[u8], offset: usize) -> Answer<&[u8]> {
     source.get(offset..).ok_or_else(|| {
         Refusal::new(
             Status::BadLength,
-            format!("offset {offset} is past the end ({} bytes)", source.len()),
+            strings::reason::past_the_end(&offset, &source.len()),
         )
     })
 }
 
 fn utf8(bytes: &[u8]) -> Answer<&str> {
-    std::str::from_utf8(bytes)
-        .map_err(|_| Refusal::new(Status::InvalidUtf8, "the text is not UTF-8".to_owned()))
+    std::str::from_utf8(bytes).map_err(|_| {
+        Refusal::new(
+            Status::InvalidUtf8,
+            strings::reason::TEXT_NOT_UTF_8.to_owned(),
+        )
+    })
 }
 
 /// Text that is not a document's: no byte order mark and no U+0000 (section
@@ -708,7 +708,7 @@ fn protocol_text(bytes: &[u8]) -> Answer<&str> {
     if text.starts_with('\u{feff}') || text.contains('\0') {
         return Err(Refusal::new(
             Status::InvalidArgument,
-            "the text has a byte order mark or a U+0000".to_owned(),
+            strings::reason::MARK_OR_NUL.to_owned(),
         ));
     }
     Ok(text)

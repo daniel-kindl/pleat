@@ -3,6 +3,7 @@
 //! continues its transaction.
 
 use pleat_plugin_api::{Refusal, Status, invoke};
+use pleat_strings::plugins as strings;
 use semver::{Version, VersionReq};
 
 use crate::call::{Answer, ServiceCall, Transaction, wrapped_room};
@@ -89,11 +90,20 @@ impl PluginHost {
             return Ok((handle, self.plugins[provider].manifest.id.clone(), found));
         }
         Err(other.map_or_else(
-            || Refusal::new(Status::NotFound, format!("no plugin provides {id:?}")),
+            || {
+                Refusal::new(
+                    Status::NotFound,
+                    strings::reason::no_provider(&format_args!("{id:?}")),
+                )
+            },
             |other| {
                 Refusal::new(
                     Status::Incompatible,
-                    format!("{id:?} has version {other}, not {version}"),
+                    strings::reason::other_service_version(
+                        &format_args!("{id:?}"),
+                        &other,
+                        &version,
+                    ),
                 )
             },
         ))
@@ -133,7 +143,7 @@ impl PluginHost {
                     Ok(output) if output.len() <= limit => Ok(output),
                     Ok(_) => Err(Refusal::new(
                         Status::LimitExceeded,
-                        format!("the result is longer than {limit} bytes"),
+                        strings::reason::result_too_long(&limit),
                     )),
                     Err(error) => {
                         let refusal = provider_failed(&error);
@@ -160,29 +170,23 @@ impl PluginHost {
         }
         // Only now: a job that is cancelled may lose its instance.
         let Some(service) = self.known_service(caller, call.handle) else {
-            return refuse(Status::StaleHandle, "the service handle is not valid");
+            return refuse(Status::StaleHandle, strings::reason::STALE_SERVICE);
         };
         let provider = &self.plugins[service.provider];
         let running = provider.active().is_some_and(|a| a.program.is_none());
         if running || self.is_changing(service.provider) {
-            return refuse(
-                Status::Reentrant,
-                "the provider, or a plugin that it requires, is running",
-            );
+            return refuse(Status::Reentrant, strings::reason::PROVIDER_RUNS);
         }
         if self.service_calls > MAX_NESTED_CALLS {
-            return refuse(Status::LimitExceeded, "too many service calls are nested");
+            return refuse(Status::LimitExceeded, strings::reason::NESTED_CALLS);
         }
         if call.params.len() > wrapped_room(provider.limits.message) {
-            return refuse(
-                Status::LimitExceeded,
-                "`params` is longer than the provider's messages may be",
-            );
+            return refuse(Status::LimitExceeded, strings::reason::PARAMS_TOO_LONG);
         }
         if self.provider_fuel >= provider.limits.fuel.saturating_mul(PROVIDER_BUDGETS) {
             return refuse(
                 Status::LimitExceeded,
-                "the services that ran since the last action used too much fuel",
+                strings::reason::SERVICES_USED_TOO_MUCH,
             );
         }
         if provider.is_waiting() {
@@ -201,7 +205,7 @@ impl PluginHost {
         } else {
             refuse(
                 Status::PluginFailed,
-                "the provider did not register the service that its manifest names",
+                strings::reason::SERVICE_NOT_REGISTERED,
             )
         }
     }
@@ -228,7 +232,7 @@ impl PluginHost {
 /// Checks the output of a service: a JSON object (section 11.1).
 fn checked_output(output: &[u8]) -> Answer<()> {
     let text = std::str::from_utf8(output)
-        .map_err(|_| Refusal::new(Status::InvalidUtf8, "it is not UTF-8".to_owned()))?;
+        .map_err(|_| Refusal::new(Status::InvalidUtf8, strings::reason::NOT_UTF_8.to_owned()))?;
     json::parse(text).map(drop)
 }
 

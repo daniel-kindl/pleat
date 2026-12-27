@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
+use pleat_strings::plugins as strings;
 
 use crate::call::{Call, Document, Transaction, wrapped_room};
 use crate::metrics::{self, Used};
@@ -34,7 +35,7 @@ pub(crate) fn refuse_edits(transaction: &Transaction) -> Result<(), PluginError>
     }
     Err(PluginError::Commit(Refusal::new(
         Status::Unsupported,
-        "a render cannot edit the document".to_owned(),
+        strings::reason::RENDER_EDITED.to_owned(),
     )))
 }
 

@@ -796,9 +796,11 @@ Needs OK: none.
 #### 14g. The texts of the plugin host (R-039a, a part of AC-039a)
 Depends on: 14f
 Evidence first: the check of 14f reads `pleat-plugins` too, and fails on the code before the move.
-Work: the part `plugins` of the table has what the window says about a plugin: errors of a call, problems, limits, missing or failed dependencies and a file that is not trusted.
+Work: the part `plugins` of the table has what the window says about a plugin: errors of a call, problems, limits, missing or failed dependencies, a file that is not trusted, and each reason for which the host refuses a file, a request or an answer.
 
-Decided here: the reason for which Pleat refuses what a plugin sends stays where the check is. It goes back to the plugin for its author, in the terms of the plugin API, and `pleat-plugin-api` may have no dependency. So the check leaves out the modules that only make such reasons, by name.
+Decided here: the reasons are in the table although a plugin can get one through `error_get`, because the same checks read the file and the answers of a plugin, and then only the user sees the reason.
+
+Not in 14g: the reasons of `pleat-plugin-api`, which a plugin links too and which may have no dependency, and the errors of an edit from `pleat-kernel`. The window shows one inside the message "the plugin's output is wrong: ..", so AC-039a stays open for them.
 
 Verification: the check; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
 Needs OK: none.

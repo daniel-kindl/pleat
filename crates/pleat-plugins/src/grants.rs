@@ -2,6 +2,7 @@
 //! 13).
 
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 use crate::manifest::CAPABILITIES;
 
@@ -23,7 +24,7 @@ impl Grants {
             } else {
                 Err(Refusal::new(
                     Status::InvalidArgument,
-                    format!("unknown capability {name:?}"),
+                    strings::reason::unknown_capability(&format_args!("{name:?}")),
                 ))
             }
         });

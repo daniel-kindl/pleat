@@ -6,6 +6,7 @@ use object::read::elf::{FileHeader, SectionHeader};
 use object::read::pe::ImageNtHeaders;
 use object::{LittleEndian as LE, elf, pe};
 use pleat_plugin_api::Refusal;
+use pleat_strings::plugins as strings;
 
 use super::{incompatible, invalid};
 
@@ -73,9 +74,7 @@ pub fn section<'a>(file: &'a [u8], target: &Target) -> Option<Result<&'a [u8], R
     };
     let (processor, for_elf, for_pe) = target.processor;
     let found = if target.format != Some(format) {
-        Err(incompatible(&format!(
-            "the file is a program or library for {system}, which is not this system"
-        )))
+        Err(incompatible(&strings::reason::other_system(&system)))
     } else if format == Format::Elf {
         in_elf(file, processor, for_elf)
     } else {
@@ -85,13 +84,11 @@ pub fn section<'a>(file: &'a [u8], target: &Target) -> Option<Result<&'a [u8], R
 }
 
 fn other_processor(processor: &str) -> Refusal {
-    incompatible(&format!(
-        "the library is not for a 64-bit {processor} processor"
-    ))
+    incompatible(&strings::reason::other_processor(&processor))
 }
 
 fn malformed(error: object::Error) -> Refusal {
-    invalid(&format!("the library is malformed: {error}"))
+    invalid(&strings::reason::malformed_library(&error))
 }
 
 /// The content of the one section among `sections`: whether each is
@@ -101,16 +98,12 @@ fn only<'a>(
 ) -> Result<&'a [u8], Refusal> {
     let (read_only, content) = sections
         .next()
-        .ok_or_else(|| invalid("the library has no manifest section `.pleatmd`"))?;
+        .ok_or_else(|| invalid(strings::reason::NO_LIBRARY_MANIFEST))?;
     if sections.next().is_some() {
-        return Err(invalid(
-            "the library has more than one manifest section `.pleatmd`",
-        ));
+        return Err(invalid(strings::reason::TWO_LIBRARY_MANIFESTS));
     }
     if !read_only {
-        return Err(invalid(
-            "the manifest section `.pleatmd` is not read-only data",
-        ));
+        return Err(invalid(strings::reason::WRITABLE_MANIFEST));
     }
     content.map_err(malformed)
 }
@@ -124,7 +117,7 @@ fn in_elf<'a>(file: &'a [u8], processor: &str, machine: u16) -> Result<&'a [u8],
     }
     let header = elf::FileHeader64::<LE>::parse(file).map_err(malformed)?;
     if header.e_type(LE) != elf::ET_DYN {
-        return Err(incompatible("the file is not a shared library"));
+        return Err(incompatible(strings::reason::NO_SHARED_LIBRARY));
     }
     let table = header.sections(LE, file).map_err(malformed)?;
     let named = table.iter().filter(|section| {
@@ -150,7 +143,7 @@ fn in_pe<'a>(file: &'a [u8], processor: &str, machine: u16) -> Result<&'a [u8], 
     let (header, _) = pe::ImageNtHeaders64::parse(file, &mut offset).map_err(malformed)?;
     let flags = header.file_header().characteristics.get(LE).0;
     if flags & pe::IMAGE_FILE_DLL.0 == 0 {
-        return Err(incompatible("the file is not a DLL"));
+        return Err(incompatible(strings::reason::NO_DLL));
     }
     let table = header.sections(file, offset).map_err(malformed)?;
     let named = table.iter().filter(|section| section.raw_name() == SECTION);

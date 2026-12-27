@@ -6,6 +6,7 @@
 mod library;
 
 use pleat_plugin_api::{Refusal, Status};
+use pleat_strings::plugins as strings;
 
 use crate::manifest::Kind;
 pub use library::Target;
@@ -34,9 +35,9 @@ pub fn manifest_json<'a>(file: &'a [u8], target: &Target) -> Result<(Kind, &'a s
         return Ok((Kind::Wasm, blob_json(custom_section(module)?)?));
     }
     Err(incompatible(if file.starts_with(WASM) {
-        "the file is not a WASM core module"
+        strings::reason::NO_CORE_MODULE
     } else {
-        "the file is neither a WASM core module nor a native library"
+        strings::reason::NO_PLUGIN_FILE
     }))
 }
 
@@ -52,14 +53,12 @@ fn custom_section(mut rest: &[u8]) -> Result<&[u8], Refusal> {
         let mut content = take_sized(&mut rest).ok_or_else(cut_off)?;
         if id == 0 && take_sized(&mut content).ok_or_else(cut_off)? == SECTION {
             if found.is_some() {
-                return Err(invalid(
-                    "the file has more than one manifest section `pleat.manifest.v1`",
-                ));
+                return Err(invalid(strings::reason::TWO_WASM_MANIFESTS));
             }
             found = Some(content);
         }
     }
-    found.ok_or_else(|| invalid("the file has no manifest section `pleat.manifest.v1`"))
+    found.ok_or_else(|| invalid(strings::reason::NO_WASM_MANIFEST))
 }
 
 fn invalid(reason: &str) -> Refusal {
@@ -67,10 +66,7 @@ fn invalid(reason: &str) -> Refusal {
 }
 
 fn cut_off() -> Refusal {
-    Refusal::new(
-        Status::BadLength,
-        "a section of the WASM file is cut off or has a bad length".to_owned(),
-    )
+    Refusal::new(Status::BadLength, strings::reason::CUT_OFF.to_owned())
 }
 
 /// Takes a LEB128 length and that many bytes from the front of `rest`.
@@ -97,34 +93,34 @@ fn take_sized<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
 /// The JSON of the manifest blob at the start of `section`, checked in the
 /// order of section 3.4.
 fn blob_json(section: &[u8]) -> Result<&str, Refusal> {
-    let refuse = |status, what: &str| Refusal::new(status, format!("the manifest blob {what}"));
+    let refuse = |status, what: &str| Refusal::new(status, strings::reason::manifest_blob(&what));
     let word = |at: usize| -> Option<u32> {
         let bytes = section.get(at..at + 4)?;
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     };
-    let size_error = || refuse(Status::BadSize, "has a bad size");
+    let size_error = || refuse(Status::BadSize, strings::reason::BAD_SIZE);
     if section.len() < HEADER_SIZE {
         return Err(size_error());
     }
     if !section.starts_with(b"PLMD") {
-        return Err(refuse(Status::BadMagic, "has a wrong magic number"));
+        return Err(refuse(Status::BadMagic, strings::reason::BAD_MAGIC));
     }
     // The version and the flags share a word.
     let version_and_flags = word(4).ok_or_else(size_error)?;
     if version_and_flags & 0xffff != 1 {
-        return Err(refuse(Status::BadVersion, "has another ABI version"));
+        return Err(refuse(Status::BadVersion, strings::reason::OTHER_ABI));
     }
     if version_and_flags >> 16 != 0 || word(12) != Some(0) {
         return Err(refuse(
             Status::InvalidArgument,
-            "has a reserved field that is not 0",
+            strings::reason::RESERVED_FIELD,
         ));
     }
     let size = word(8).and_then(|size| usize::try_from(size).ok());
     let size = size.filter(|size| (BLOB_SIZE..=section.len()).contains(size));
     let (blob, padding) = section.split_at(size.ok_or_else(size_error)?);
     if blob.len() > MAX_BLOB_SIZE {
-        return Err(refuse(Status::LimitExceeded, "is larger than 65536 bytes"));
+        return Err(refuse(Status::LimitExceeded, strings::reason::TOO_LARGE));
     }
     let span = || -> Option<&[u8]> {
         let start = usize::try_from(word(16)?).ok()?;
@@ -136,13 +132,13 @@ fn blob_json(section: &[u8]) -> Result<&str, Refusal> {
             _ => blob.get(start..start.checked_add(length)?),
         }
     };
-    let json = span().ok_or_else(|| refuse(Status::BadLength, "names JSON outside itself"))?;
+    let json = span().ok_or_else(|| refuse(Status::BadLength, strings::reason::JSON_OUTSIDE))?;
     let json = std::str::from_utf8(json)
-        .map_err(|_| refuse(Status::InvalidUtf8, "holds JSON that is not UTF-8"))?;
+        .map_err(|_| refuse(Status::InvalidUtf8, strings::reason::JSON_NOT_UTF_8))?;
     if padding.iter().any(|&byte| byte != 0) {
         return Err(refuse(
             Status::InvalidArgument,
-            "is followed by bytes that are not 0",
+            strings::reason::BYTES_AFTER,
         ));
     }
     Ok(json)

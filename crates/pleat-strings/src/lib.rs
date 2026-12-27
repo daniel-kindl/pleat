@@ -3,9 +3,9 @@
 //! on one that no crate uses.
 //!
 //! A text with values is a function, so a value cannot be forgotten. What only
-//! a developer reads is not here: the log, the lines on standard error, the
-//! smoke driver, the reasons that a plugin gets for its author, and a name that is the same in each language, such as the one
-//! of an encoding.
+//! a developer reads is not here: the log, the lines on standard error and the
+//! smoke driver. Nor is a name that is the same in each language, such as the
+//! one of an encoding.
 
 /// `NAME = "text";` is a constant and `name(value) = "text with {value}";` is a
 /// function.

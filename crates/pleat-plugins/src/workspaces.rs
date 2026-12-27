@@ -12,6 +12,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{
     MAX_ID_LENGTH, MAX_WORKSPACE_ROOTS, MAX_WORKSPACES, Refusal, Status, invoke,
 };
+use pleat_strings::plugins as strings;
 use serde_json::Value as Json;
 
 use crate::call::{Document, Transaction};
@@ -76,7 +77,7 @@ pub enum Answer {
 impl Question {
     /// Reads and checks the answer.
     pub fn read(&self, output: Object) -> Result<Answer, Refusal> {
-        let mut fields = Fields::new("the output of `workspace`", output);
+        let mut fields = Fields::new(strings::reason::OUTPUT_OF_WORKSPACE, output);
         let answer = match self {
             Self::List => Answer::List(workspaces(fields.required("workspaces")?)?),
             Self::Open => {
@@ -89,7 +90,9 @@ impl Question {
                 let saved = fields.string("workspace")?;
                 check_id(&saved)?;
                 if asked.as_ref().is_some_and(|asked| *asked != saved) {
-                    return Err(invalid(format!("it saved {saved:?}, another workspace")));
+                    return Err(invalid(strings::reason::saved_another(&format_args!(
+                        "{saved:?}"
+                    ))));
                 }
                 Answer::Save(saved)
             }
@@ -101,18 +104,16 @@ impl Question {
 
 fn workspaces(list: Value) -> Result<Vec<Workspace>, Refusal> {
     let Value::Array(items) = list else {
-        return Err(bad("`workspaces` is not an array".to_owned()));
+        return Err(bad(strings::reason::WORKSPACES_NO_ARRAY.to_owned()));
     };
     if items.len() > MAX_WORKSPACES {
-        return Err(over(format!(
-            "there are more than {MAX_WORKSPACES} workspaces"
-        )));
+        return Err(over(strings::reason::too_many_workspaces(&MAX_WORKSPACES)));
     }
     let items = items.into_iter().map(|item| {
         let Value::Object(item) = item else {
-            return Err(bad("a workspace is not an object".to_owned()));
+            return Err(bad(strings::reason::WORKSPACE_NO_OBJECT.to_owned()));
         };
-        let mut fields = Fields::new("a workspace", item);
+        let mut fields = Fields::new(strings::reason::A_WORKSPACE, item);
         let workspace = Workspace {
             id: fields.string("id")?,
             title: fields.string("title")?,
@@ -124,31 +125,29 @@ fn workspaces(list: Value) -> Result<Vec<Workspace>, Refusal> {
     let items = items.collect::<Result<Vec<_>, _>>()?;
     let mut known = HashSet::new();
     if let Some(twice) = items.iter().find(|item| !known.insert(&item.id)) {
-        return Err(invalid(format!(
-            "the workspace {:?} is there twice",
+        return Err(invalid(strings::reason::workspace_twice(&format_args!(
+            "{:?}",
             twice.id
-        )));
+        ))));
     }
     Ok(items)
 }
 
 fn check_id(id: &str) -> Result<(), Refusal> {
     if id.len() > MAX_ID_LENGTH {
-        return Err(over(format!(
-            "the identifier of a workspace is longer than {MAX_ID_LENGTH} bytes"
-        )));
+        return Err(over(strings::reason::workspace_id_too_long(&MAX_ID_LENGTH)));
     }
     if id.is_empty() || id.contains('\0') {
-        return Err(invalid(format!("{id:?} is no identifier of a workspace")));
+        return Err(invalid(strings::reason::no_workspace_id(&format_args!(
+            "{id:?}"
+        ))));
     }
     Ok(())
 }
 
 fn check_roots(roots: &[String]) -> Result<(), Refusal> {
     if roots.len() > MAX_WORKSPACE_ROOTS {
-        return Err(over(format!(
-            "there are more than {MAX_WORKSPACE_ROOTS} roots"
-        )));
+        return Err(over(strings::reason::too_many_roots(&MAX_WORKSPACE_ROOTS)));
     }
     let mut roots = roots.iter();
     roots.try_for_each(|root| check_root(root, cfg!(windows)))
@@ -166,9 +165,9 @@ pub fn check_root(path: &str, windows: bool) -> Result<(), Refusal> {
     if absolute && !path.contains('\0') && !parts.any(|part| part == "." || part == "..") {
         return Ok(());
     }
-    Err(invalid(format!(
-        "{path:?} is no absolute path of a directory"
-    )))
+    Err(invalid(strings::reason::no_directory(&format_args!(
+        "{path:?}"
+    ))))
 }
 
 /// Whether `path` starts with a drive, such as `C:\`.
@@ -310,9 +309,9 @@ impl PluginHost {
         // Identifiers need no escapes in JSON.
         let input = format!(r#"{{"provider":"{provider}",{action}}}"#);
         if input.len() > limit {
-            return Err(PluginError::Input(over(format!(
-                "the workspace does not fit in the plugin's message limit of {limit} bytes"
-            ))));
+            return Err(PluginError::Input(over(
+                strings::reason::workspace_too_long(&limit),
+            )));
         }
         let transaction = Transaction::on(Document::new(document, buffer)).asking(question);
         let result = self.invoke(
@@ -334,11 +333,11 @@ impl PluginHost {
 fn check_save(id: Option<&str>, title: &str, roots: &[PathBuf]) -> Result<Vec<String>, Refusal> {
     id.map_or(Ok(()), check_id)?;
     if title.contains('\0') {
-        return Err(invalid("the title has a U+0000".to_owned()));
+        return Err(invalid(strings::reason::NUL_IN_TITLE.to_owned()));
     }
     let roots = roots.iter().map(|root| {
         let text = root.to_str().map(str::to_owned);
-        text.ok_or_else(|| invalid(format!("the name {} is not valid UTF-8", root.display())))
+        text.ok_or_else(|| invalid(strings::reason::name_not_utf_8(&root.display())))
     });
     let roots = roots.collect::<Result<Vec<_>, _>>()?;
     check_roots(&roots)?;

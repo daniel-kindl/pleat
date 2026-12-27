@@ -9,6 +9,7 @@ use pleat_plugin_api::{
     Edit, EditResult, Highlight, HighlightSpan, Items, Range, Record, Refusal, Status, TextChunk,
     edit_text_size, read_items, write_batch,
 };
+use pleat_strings::plugins as strings;
 
 use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, item};
 use crate::StyledRange;
@@ -60,7 +61,7 @@ impl Document {
         if buffer.revision() != self.base {
             return Err(Refusal::new(
                 Status::StaleRevision,
-                "the document changed while the plugin ran".to_owned(),
+                strings::reason::DOCUMENT_CHANGED.to_owned(),
             ));
         }
         buffer
@@ -76,10 +77,7 @@ impl Document {
         if revision != self.revision() {
             return Err(Refusal::new(
                 Status::StaleRevision,
-                format!(
-                    "revision {revision} is not the current one, {}",
-                    self.revision()
-                ),
+                strings::reason::other_revision(&revision, &self.revision()),
             ));
         }
         Ok(())
@@ -155,7 +153,7 @@ impl Document {
 pub fn stale_document() -> Refusal {
     Refusal::new(
         Status::StaleHandle,
-        "the document handle is not valid".to_owned(),
+        strings::reason::STALE_DOCUMENT.to_owned(),
     )
 }
 
@@ -191,10 +189,7 @@ impl Call {
         let mut room = limit.checked_sub(fixed).ok_or_else(|| {
             Refusal::new(
                 Status::LimitExceeded,
-                format!(
-                    "the result is longer than {} bytes, also without text",
-                    self.message_limit
-                ),
+                strings::reason::no_room_for_text(&self.message_limit),
             )
         })?;
         let mut places = Vec::new();
@@ -224,7 +219,7 @@ impl Call {
         let mut documents = HashSet::new();
         for (index, edit) in items.iter().enumerate() {
             if !documents.insert(edit.document) {
-                let twice = "an earlier item edits the same document".to_owned();
+                let twice = strings::reason::DOCUMENT_TWICE.to_owned();
                 return Err(Refusal::new(Status::InvalidArgument, twice).in_item(index));
             }
         }
@@ -264,7 +259,7 @@ impl Call {
             if style >= styles {
                 return Err(Refusal::new(
                     Status::InvalidArgument,
-                    format!("span {index} has style {style}, but the highlighter has {styles}"),
+                    strings::reason::unknown_span_style(&index, &style, &styles),
                 ));
             }
             known.push(style);
@@ -275,7 +270,7 @@ impl Call {
         if !document.staged.is_empty() {
             return Err(Refusal::new(
                 Status::StaleRevision,
-                "the highlighter changed the text".to_owned(),
+                strings::reason::HIGHLIGHTER_EDITED.to_owned(),
             ));
         }
         let spans = highlight.spans.iter().zip(known).map(|(span, style)| {
