@@ -199,7 +199,7 @@ const KEYS: &[Key<Settings>] = &[
         name: "logs.days",
         values: "whole number of days, 1 to 365",
         default: Some("7"),
-        meaning: "How long Pleat keeps its logs.",
+        meaning: "How long Pleat keeps its logs and crash reports.",
         set: |settings, value| {
             let days = whole(value, "days", 365)?;
             settings.log_age = Duration::from_hours(u64::from(days) * 24);
@@ -210,7 +210,7 @@ const KEYS: &[Key<Settings>] = &[
         name: "logs.size",
         values: "whole number of MB, 1 to 1000",
         default: Some("25"),
-        meaning: "The most disk space for the logs. The oldest go first.",
+        meaning: "The most disk space for the logs and the crash reports. The oldest go first.",
         set: |settings, value| {
             let megabytes = whole(value, "MB", 1_000)?;
             settings.log_size = u64::from(megabytes) * u64::from(MB);

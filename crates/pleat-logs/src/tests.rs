@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::{Entry, Field, Level, Limits, Log, WATCHED};
+use super::{Crash, Entry, Field, Level, Limits, Log, WATCHED};
 
 const DAY: Duration = Duration::from_hours(24);
 const LIMITS: Limits = Limits {
@@ -349,6 +349,59 @@ fn without_a_folder_there_is_nothing_to_delete() {
     let log = folder.log(LIMITS);
     log.prune(at(0)).unwrap_or_else(|error| panic!("{error}"));
     assert!(!folder.0.exists());
+}
+
+/// The thread that crashed can hold the log.
+#[test]
+fn a_crash_leaves_a_report_and_deletes_old_files_also_while_the_log_is_held() {
+    let folder = Folder::new("crash");
+    let log = folder.log(LIMITS);
+    let now = SystemTime::now();
+    let old = "pleat-20200101T000000Z-1-1.jsonl";
+    folder.add(old, now, DAY * 2);
+    let held = log.state();
+    let path = log.crash(now, &Crash::constant("1.2.3"), "a call");
+    drop(held);
+    let path = path.unwrap_or_else(|error| panic!("{error}"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert!(text.ends_with("\n\na call\n"), "{text}");
+    let names = folder.names();
+    assert_eq!(names.len(), 1);
+    assert_eq!(path, folder.0.join(&names[0]));
+}
+
+#[test]
+fn an_old_report_goes_as_a_log_does() {
+    let folder = Folder::new("old-crash");
+    let now = SystemTime::now();
+    let (old, new) = (
+        "crash-20200101T000000Z-1-1.txt",
+        "crash-20200102T000000Z-1-1.txt",
+    );
+    folder.add(old, now, DAY * 2);
+    folder.add(new, now, DAY / 2);
+    folder.add("crash-notes.txt", now, DAY * 2);
+    let pruned = folder.log(LIMITS).prune(now);
+    assert!(pruned.is_ok());
+    assert_eq!(folder.names(), [new, "crash-notes.txt"]);
+}
+
+/// Two threads can panic in the same second, and a link leads elsewhere.
+#[test]
+fn a_report_takes_the_place_of_no_other_file() {
+    let folder = Folder::new("two-crashes");
+    let log = folder.log(WIDE);
+    let now = SystemTime::now();
+    let report = |calls| {
+        let path = log.crash(now, &Crash::constant("1.2.3"), calls);
+        path.unwrap_or_else(|error| panic!("{error}"))
+    };
+    let (first, second) = (report("first"), report("second"));
+    assert_ne!(first, second);
+    for (path, calls) in [(first, "first\n"), (second, "second\n")] {
+        let text = std::fs::read_to_string(path);
+        assert!(text.is_ok_and(|text| text.ends_with(calls)));
+    }
 }
 
 /// The limits hold for the file in use too.

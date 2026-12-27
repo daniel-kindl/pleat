@@ -1324,6 +1324,37 @@ if [[ $(grep -c '^pleat: cannot write the log: ' "$work/local-logs-none.log") !=
   exit 1
 fi
 
+# The report of a crash (plan increment 14b, R-040, a part of AC-040): it has the
+# place and the calls, and not the text of the document, which the message on
+# standard error quotes.
+printf 's3cr3t-text\n' >"$work/crash-report.txt"
+PLEAT_LOG_DIR=$(native_path "$work/crash-logs") \
+  crash_run crash-report "$work/crash-report-store" "$work/crash-report.txt" 'wait-for-start s3cr3t-text\npanic\n'
+if ! grep -q 's3cr3t-text' "$work/crash-report.log"; then
+  echo "smoke: FAIL (crash-report): standard error does not have the text, so the case proves nothing" >&2
+  exit 1
+fi
+reports=("$work/crash-logs"/crash-*.txt)
+if [[ ${#reports[@]} != 1 || ! -f ${reports[0]} ]]; then
+  echo "smoke: FAIL (crash-report): there is not one report: ${reports[*]}" >&2
+  exit 1
+fi
+cat "${reports[0]}"
+for line in 'Pleat [0-9.]* on ' 'thread: main$' 'place: .*smoke.rs:' 'message: left out, ' 'main: 0x' ' *3: *0x'; do
+  if ! grep -q "^$line" "${reports[0]}"; then
+    echo "smoke: FAIL (crash-report): the report has no line with $line" >&2
+    exit 1
+  fi
+done
+if ! grep -q "\"level\":\"error\",\"message\":\"Pleat crashed\",\"report\":\"$(basename "${reports[0]}")\"}$" "$work/crash-logs"/pleat-*.jsonl; then
+  echo "smoke: FAIL (crash-report): the log does not name the report" >&2
+  exit 1
+fi
+if grep -r 's3cr3t' "$work/crash-logs"; then
+  echo "smoke: FAIL (crash-report): the report or the log has the text of the document" >&2
+  exit 1
+fi
+
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"
 printf '2 lines\nxa\nb\n' >"$work/plugin-job-expected.txt"

@@ -6,6 +6,7 @@
 //! So a message is a constant, and a [`Field`] has no kind for free text, such
 //! as an error of a plugin, which can quote what the plugin read.
 
+mod crash;
 mod time;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+pub use crash::Crash;
 use serde_json::Value;
 
 /// The same entry is written once in this time.
@@ -240,8 +242,8 @@ impl Log {
     }
 
     /// Deletes the files that are too old or too many, the oldest first, also
-    /// that of this process, which then begins another. Each file that is not a
-    /// log of Pleat stays.
+    /// that of this process, which then begins another. Each file that
+    /// Pleat did not write stays.
     ///
     /// # Errors
     /// The folder cannot be read, or a file cannot be deleted. The other files
@@ -259,7 +261,8 @@ impl Log {
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(name) = name.to_str().filter(|name| is_log(name)) else {
+            let is_own = |name: &&str| is_log(name) || crash::is_report(name);
+            let Some(name) = name.to_str().filter(is_own) else {
                 continue;
             };
             // Of the file itself and not of what a link names, which is no log of
@@ -329,6 +332,12 @@ fn is_new(at: SystemTime, now: SystemTime) -> bool {
     now.duration_since(at).is_ok_and(|past| past < REPEAT)
 }
 
+fn is_number(text: &str) -> bool {
+    !text.starts_with('0')
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text.parse::<u32>().is_ok()
+}
+
 /// Whether `file` is what has the name `path` now. A link is not.
 #[cfg(unix)]
 fn is_same(file: &File, path: &Path) -> io::Result<bool> {
@@ -346,11 +355,6 @@ fn is_same(file: &File, path: &Path) -> io::Result<bool> {
 
 /// Whether a [`Log`] gave a file this name.
 fn is_log(name: &str) -> bool {
-    let is_number = |text: &str| {
-        !text.starts_with('0')
-            && text.bytes().all(|byte| byte.is_ascii_digit())
-            && text.parse::<u32>().is_ok()
-    };
     let parts = name
         .strip_prefix("pleat-")
         .and_then(|name| name.strip_suffix(".jsonl"));

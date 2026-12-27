@@ -721,6 +721,21 @@ Not in 14a: crash reports, metrics, a view of the logs; messages of the instance
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
 Needs OK: none.
 
+#### 14b. Crash reports (R-040, a part of AC-040)
+Depends on: 14a
+Evidence first: unit tests in `pleat-logs`: a report has the version, the system, the time, the thread, the place and the calls; it has no message that was put together, since that can quote the text; it is there also when the thread that crashed holds the log, and old files go then too; an old one goes as a log does. A smoke case: Pleat panics with the text of the document in the message, and the report and the log do not have it.
+Work:
+
+1. A panic writes `logs/crash-<time>-<process>-<count>.txt`, a text for a person, and an entry that names it. If the thread that writes the entries is the one that panics, there is only the report. Standard error has the panic as before, then the path of the report. The process then ends, as before.
+2. A message that is a constant of the source is in the report. Another one is left out.
+3. The limits of the logs count the reports too.
+
+Decided here: a release has no names of functions, so a report has the addresses of the calls and that of `main`. With them, a build of the same version that keeps its symbols gives the names.
+
+Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a driver, a full stack or no memory left. The process cannot safely write after one, so that needs a second process that watches it, and with it a new dependency. The system may keep its own report. Also not: a message at the next start that there is a report.
+Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
+Needs OK: none.
+
 ## Phase E: release readiness
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)

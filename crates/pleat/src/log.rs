@@ -2,14 +2,18 @@
 //! has the full text of what went wrong. The log has the same without what a
 //! plugin, a document or a setting can put in such a text.
 
+use std::backtrace::Backtrace;
+use std::io::Write as _;
+use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, SystemTime};
 
 use gpui::App;
 use pleat_config::Settings;
-use pleat_logs::{Entry, Level, Limits, Log};
+use pleat_logs::{Crash, Entry, Level, Limits, Log};
 use pleat_plugins::{Diagnostic, PluginError};
 
 pub use pleat_logs::Field;
@@ -34,6 +38,7 @@ struct Writer {
     orders: Sender<Order>,
     /// How many entries wait.
     waiting: Arc<AtomicUsize>,
+    thread: ThreadId,
 }
 
 enum Order {
@@ -62,10 +67,13 @@ impl Writer {
                 }
             }
         };
-        std::thread::Builder::new()
-            .name("log".to_owned())
-            .spawn(run)?;
-        Ok(Self { orders, waiting })
+        let thread = std::thread::Builder::new().name("log".to_owned());
+        let thread = thread.spawn(run)?.thread().id();
+        Ok(Self {
+            orders,
+            waiting,
+            thread,
+        })
     }
 
     /// The entry is lost if too many wait, so only if the disk does not answer.
@@ -77,8 +85,12 @@ impl Writer {
         }
     }
 
-    /// Waits for all entries before it, but not for long.
+    /// Waits for all entries before it, but not for long. The thread that writes
+    /// them does not wait for itself.
     fn finish(&self) {
+        if std::thread::current().id() == self.thread {
+            return;
+        }
         let (done, is_done) = channel();
         if self.orders.send(Order::Tell(done)).is_ok() {
             let _ = is_done.recv_timeout(END);
@@ -111,6 +123,7 @@ pub fn start() {
     match writer {
         Ok(writer) => {
             LOG.get_or_init(|| Own { log, writer });
+            report_panics();
         }
         Err(error) => eprintln!("pleat: there is no log: {error}"),
     }
@@ -122,6 +135,37 @@ pub fn finish() {
     if let Some(own) = LOG.get() {
         own.writer.finish();
     }
+}
+
+/// Writes a report of a panic (plan increment 14b), which ends the process.
+/// Standard error has the message, which the report leaves out.
+fn report_panics() {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        print(info);
+        let Some(own) = LOG.get() else {
+            return;
+        };
+        let thread = std::thread::current();
+        let crash = Crash::new(info, env!("CARGO_PKG_VERSION"), thread.name());
+        // A release has no names of functions, only addresses. Where the system
+        // put the program differs in each process, and where `main` is tells.
+        let main: fn() -> ExitCode = crate::main;
+        let calls = format!("main: {main:p}\n{:#}", Backtrace::force_capture());
+        let said = match own.log.crash(SystemTime::now(), &crash, &calls) {
+            Ok(report) => {
+                let name = report.file_name().unwrap_or_default().to_string_lossy();
+                error("Pleat crashed", &[("report", Field::Name(&name))]);
+                format!("a report of the crash is in {}", report.display())
+            }
+            Err(error) => format!("cannot write a report of the crash: {error}"),
+        };
+        // `eprintln` panics when nobody reads it any more, and a panic in here
+        // hides the first one.
+        let _ = writeln!(std::io::stderr(), "pleat: {said}");
+        // What went wrong before it can say why.
+        finish();
+    }));
 }
 
 /// The user wants this much of the logs. The next look applies it.
@@ -202,14 +246,14 @@ fn say_once(error: &std::io::Error) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
-    use std::time::{Duration, SystemTime};
+    use std::sync::{Arc, OnceLock};
+    use std::time::{Duration, Instant, SystemTime};
 
     use pleat_logs::{Entry, Level};
 
-    use super::{WAITING, Writer};
+    use super::{END, WAITING, Writer};
 
     #[test]
     fn the_end_waits_also_when_as_many_entries_wait_as_can() {
@@ -234,5 +278,21 @@ mod tests {
         assert!(disk.join().is_ok_and(|sent| sent.is_ok()));
         // The others were too many.
         assert_eq!(written.load(Ordering::Relaxed), WAITING);
+    }
+
+    /// It can panic, and the hook waits for the log.
+    #[test]
+    fn the_thread_that_writes_does_not_wait_for_itself() {
+        let own = Arc::new(OnceLock::<Writer>::new());
+        let same = Arc::clone(&own);
+        let (took, taken) = channel();
+        let writer = Writer::begin(move |_| {
+            let start = Instant::now();
+            same.wait().finish();
+            let _ = took.send(start.elapsed());
+        });
+        let writer = own.get_or_init(|| writer.unwrap_or_else(|error| panic!("{error}")));
+        writer.write(Entry::new(SystemTime::now(), Level::Error, "failed", &[]));
+        assert!(taken.recv().is_ok_and(|took| took < END));
     }
 }
