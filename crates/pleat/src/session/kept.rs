@@ -1,11 +1,16 @@
 //! A file in `data/` that Pleat reads when it starts and writes as a whole.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use super::format::Unusable;
 use crate::log::{self, Field};
+
+/// The most bytes of a file. What Pleat writes is far smaller, and a larger one
+/// could take all memory at the start.
+const MOST: u64 = 64_000_000;
 
 pub struct Kept {
     path: PathBuf,
@@ -50,7 +55,7 @@ impl Kept {
         path: PathBuf,
         parse: fn(&str) -> Result<T, Unusable>,
     ) -> Option<(T, Self)> {
-        let (value, text) = match std::fs::read_to_string(&path) {
+        let (value, text) = match read_at_most(&path, MOST) {
             Ok(text) => match parse(&text) {
                 Ok(value) => (value, text),
                 Err(problem) => {
@@ -110,6 +115,16 @@ impl Kept {
     }
 }
 
+/// The text of the file, unless it has more bytes than `most`.
+fn read_at_most(path: &Path, most: u64) -> io::Result<String> {
+    let mut text = String::new();
+    let mut file = File::open(path)?.take(most + 1);
+    if file.read_to_string(&mut text)? as u64 > most {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(text)
+}
+
 /// Another start may read a file that this one cannot use.
 fn put_aside(path: &Path) -> Option<()> {
     let old = path.with_added_extension("old");
@@ -124,4 +139,36 @@ fn put_aside(path: &Path) -> Option<()> {
 fn failure<'a>(path: &'a Path, error: &'a io::Error) -> [(&'static str, Field<'a>); 2] {
     eprintln!("pleat: {}: {error}", path.display());
     [("file", Field::Path(path)), ("error", Field::Io(error))]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use super::{MOST, read_at_most};
+    use crate::session::format::Unusable;
+    use crate::session::kept::Kept;
+
+    #[test]
+    fn a_file_that_is_too_large_gets_another_name() {
+        let folder = std::env::temp_dir().join(format!("pleat-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap_or_else(|error| panic!("{error}"));
+        let path = folder.join("a.toml");
+        let write = |text: &str| {
+            std::fs::write(&path, text).unwrap_or_else(|error| panic!("{error}"));
+        };
+        write("1234");
+        assert_eq!(read_at_most(&path, 4).ok().as_deref(), Some("1234"));
+        let error = read_at_most(&path, 3).map_err(|error| error.kind());
+        assert_eq!(error, Err(ErrorKind::FileTooLarge));
+        // A file with a hole takes no room on the disk.
+        let file = std::fs::File::create(&path);
+        let sized = file.and_then(|file| file.set_len(MOST + 1));
+        sized.unwrap_or_else(|error| panic!("{error}"));
+        let parse = |_: &str| -> Result<u8, Unusable> { panic!("nobody reads it") };
+        let read = Kept::read(path.clone(), parse);
+        assert_eq!(read.map(|(value, _)| value), Some(0));
+        assert!(!path.exists() && folder.join("a.toml.old").exists());
+        std::fs::remove_dir_all(&folder).unwrap_or_else(|error| panic!("{error}"));
+    }
 }
