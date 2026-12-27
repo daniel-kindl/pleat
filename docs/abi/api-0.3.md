@@ -29,17 +29,25 @@ samples, the templates and the test plugins.
 | `storage_get` | 0x0209 | `{"keys": [<string>, ...]}`, or `{}` for all | `{"values": {<key>: <value>, ...}}`, only keys that exist | `storage.private` | None |
 | `storage_set` | 0x020A | `{"values": {<key>: <value or null>, ...}}` | `{}` | `storage.private` | Stages the values, written after the commit (8.8). `null` removes a key |
 
-- A key is a string of 1 to 128 bytes without U+0000, and a value is any JSON
-  that 11.1 allows in a plugin's own object.
-- A plugin has at most 1,000,000 bytes, counted as the JSON object of all its
-  keys and values. A `storage_set` over that fails with
-  `PLEAT_ERR_LIMIT_EXCEEDED` and stages nothing.
+- A key is a string of 1 to 128 bytes without U+0000. A value is any JSON that
+  11.1 allows in a plugin's own object, at most 60 levels deep.
+- The size of the storage is the length of the JSON object with all keys and
+  values, written without spaces between its parts. It is at most 900,000 bytes, or
+  the message limit of the plugin less 4,096 bytes if that is lower, so
+  `storage_get` can always answer. A `storage_set` that goes over it with what the
+  transaction sees fails with `PLEAT_ERR_LIMIT_EXCEEDED` and stages nothing.
 - A later request in the same transaction sees the staged values, as with `edit`.
-  Of two transactions, the one that commits last wins, key by key.
-- Pleat keeps them in `data/plugins/<id>.json` and writes the file whole, through
-  another file that takes its place. All windows share one storage for each
-  plugin. A file that Pleat cannot read is not written over: each request
-  fails with `PLEAT_ERR_INTERNAL`, and the log says so once.
+  What a failed `service_call` staged goes with its other effects (8.8).
+- All windows share one storage for each plugin. At the commit, Pleat merges the
+  staged keys into what the storage has then, in one step. Of two transactions on
+  one key, the later commit wins. If the result is over the limit, the transaction
+  fails as when a document changed meanwhile (8.8), with
+  `PLEAT_ERR_LIMIT_EXCEEDED`.
+- Pleat keeps the values in `data/plugins/plugin-<id>.json` and writes the file
+  whole, through another file that takes its place. The prefix keeps an identifier
+  such as `con` from naming a device on Windows. Pleat reads only a regular file
+  there, and follows no link. If it cannot read the file, it does not write over it:
+  each request fails with `PLEAT_ERR_INTERNAL`, and the log says so once.
 - If a write fails, the values stay for this process, and Pleat tells the user.
 - Pleat never deletes the file. A disabled plugin finds its values again.
 
@@ -47,7 +55,7 @@ samples, the templates and the test plugins.
 
 A window has a workspace: the folders that the user opened in it (plan increment
 12n). A plugin with `workspace.read` can read those that the user opened himself,
-and never one that only a provider named (11.9).
+and never one that only a provider named (11.9), also not after a restart.
 
 | Kind | Value | Input | Result | Capability |
 | --- | --- | --- | --- | --- |
@@ -56,31 +64,43 @@ and never one that only a provider named (11.9).
 | `file_read` | 0x020D | `{"root": <handle>, "path": <relative path>, "offset": <integer>, "length": <integer>}` | The bytes of the file, not JSON | `workspace.read` |
 
 - `workspace_roots` lists only the folders that the plugin can read, in the order
-  of the workspace. `path` is null if it is not valid UTF-8. A handle is stale when
-  the folder leaves the workspace or the plugin loses its grant. The host event
-  `pleat.workspace.changed`, with the payload `{}`, tells of a change to each
-  subscriber.
-- A relative path has the separator `/` on each system, no empty component and no
-  `.` or `..`. The empty path is the folder itself. On Windows a component also
-  has no `\` and no `:`. Anything else fails with `PLEAT_ERR_INVALID_ARGUMENT`.
-- `kind` is `"file"`, `"folder"`, `"link"` or `"other"`. Entries are in byte
-  order of their names. `after` continues after a name, and `more` says that there
-  are others: one answer has at most 4,096 entries and fits one message. `skipped`
-  counts the names in this answer that are not valid UTF-8, which JSON cannot hold.
-- **Links.** Pleat opens each component of a path without following a link, so a
-  request never leaves the folder, also when a folder is replaced meanwhile. A
-  path with a link in it fails with `PLEAT_ERR_DENIED`. A junction or another
-  reparse point of Windows is a link.
-- `file_read` gives at most the bytes that exist and that fit one message, and none
-  at or after the end. Only a regular file can be read: a pipe or a device fails
-  with `PLEAT_ERR_INVALID_ARGUMENT`, without waiting for it.
+  of the workspace. `path` is null if it is not valid UTF-8, and `name` then has
+  U+FFFD for each wrong part. The host event `pleat.workspace.changed`, with the
+  payload `{}`, tells each subscriber of a change.
+- A handle is for one plugin instance in one window. It is stale when the folder
+  leaves the workspace or the plugin loses its grant, also between two requests of
+  one call.
+- A relative path is at most 32,768 bytes long. It has the separator `/` on each
+  system, no empty component, no `.` or `..` and no U+0000. The empty path is the
+  folder itself. On Windows a component also has no `\` and no `:`, does not end with
+  a dot or a space, and is not the name of a device, such as `con` or `nul.txt`.
+  Anything else fails with `PLEAT_ERR_INVALID_ARGUMENT`.
+- `kind` is `"file"`, `"folder"`, `"link"` or `"other"`. `size` is 0 for all but a
+  file. Entries are in byte order of their names. JSON cannot hold a name that is
+  not valid UTF-8: such names are in no answer, and `skipped` is how many the folder
+  has. `after` is a name, and the answer begins after it in this order, also when no
+  entry has that name any more. `more` says that there are others. One answer has at
+  most 4,096 entries and fits one message.
+- **Links.** Pleat opens the folder once, when the user opens it, and each component
+  of a path from there without following a link. So a request never leaves the
+  folder, also when something is replaced meanwhile. A path with a link in it fails
+  with `PLEAT_ERR_DENIED`. A junction or another reparse point of Windows that
+  points elsewhere is a link. The folder itself can be a link that the user chose.
+- `offset` and `length` are 0 or more. `file_read` gives at most the bytes that exist
+  and that fit one message, and none for a `length` of 0 or at or after the end. Only
+  a regular file can be read: a pipe or a device fails with
+  `PLEAT_ERR_INVALID_ARGUMENT`, without waiting for it.
 - What does not exist fails with `PLEAT_ERR_NOT_FOUND`, and what the system refuses
   with `PLEAT_ERR_DENIED`. `error_get` has the reason of the system.
 - A file on disk can differ from its open document. A plugin that wants the text of
   the active document asks for it with `text_read`.
-- These requests can wait for a disk. A plugin asks for one folder at a time in an
-  interactive call, and does longer work in a job. While a job runs, Pleat checks
-  its cancellation before each request and after each 1 MB.
+- **Cancellation.** While a job runs, the user can stop it without the plugin: the
+  title of its panel then has the button "Stop", which `Escape` in the panel also
+  runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
+  the cancellation before each request, between the entries of a folder and after
+  each 64 KiB of a file, and the plugin polls `is_cancelled` at least once for each
+  64 KiB that it works on. A system call that hangs, as on a network drive, can end
+  later: Pleat shows the job as stopped at once and drops what it still gives.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
@@ -92,15 +112,26 @@ and never one that only a provider named (11.9).
 | `document_select` | 0x020F | `{"document": <handle>, "revision": <integer>, "start": <integer>, "end": <integer>}` | `{}` | `document.read` | Selects the range after the commit |
 
 - Only a call that the user started can do this: `command` and `action` (section
-  4). In another invocation it fails with `PLEAT_ERR_DENIED`, so no plugin takes
-  the keyboard away by itself. One call can have one of the two, once.
+  4). Another invocation, and a `service` that such a call asks for something, fails
+  with `PLEAT_ERR_DENIED`, so no plugin takes the keyboard away by itself. One
+  transaction can have one of the two requests, once; another one fails with
+  `PLEAT_ERR_INVALID_ARGUMENT`.
 - `document_open` shows the tab of the file or opens one, in the window of the call,
-  as when the user chooses the file. The keyboard goes to the text.
+  as when the user chooses the file. The keyboard goes to the text. Pleat opens the
+  file as `file_read` does, before the commit, and the document gets its text from
+  that opened file. So nothing that takes the place of the file meanwhile is read. If
+  the folder has left the workspace, nothing opens.
 - `line` counts from 1, and 0 leaves the caret where it is. `column` counts bytes
   in the line from 0, and `length` is the length of the selection in bytes. Pleat
   lowers each to what exists and to a character boundary, because the text may
   have changed. If `line` is 0, the two others are 0 too.
-- If the file cannot be opened, the user sees the reason. The plugin does not.
+- If the text cannot be shown, the user sees the reason. The plugin does not.
+- `document_select` is for the document of the call, whose handle the call got.
+  `start <= end`, both within the text and on character boundaries, or it fails with
+  `PLEAT_ERR_INVALID_ARGUMENT`. `revision` is the one that the call sees, or it fails
+  with `PLEAT_ERR_STALE_REVISION`. The conditions 3 and 4 of 8.8 hold for that
+  document as for one that a staged tree names: if the user changed it meanwhile, the
+  transaction fails.
 
 ## 4. Buttons and an input line
 
@@ -112,15 +143,28 @@ a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
 | Button | 9 | Action number, from 1 | empty | Any but a button or an input line, at least one |
 | Input line | 10 | Action number, from 1 | The text that it starts with, without a line break | None |
 
-- An action number is unique in its tree.
+- An action number is 1 to 65,535 and unique in its tree. A tree has at most 16
+  input lines. No button or input line stands in a button, at any depth.
+- **Into a panel and out of it.** The command of the user that opens a panel (`F4`,
+  the palette or its shortcut) gives it the keyboard, on its first button or input
+  line. If the panel is open without the keyboard, the same command gives it the
+  keyboard, and if it has it, closes the panel. `Escape` gives the keyboard back to
+  the text, after a running job has stopped; the panel stays open. A plugin cannot
+  do any of this.
 - `Down` and `Up`, or `Tab` and `Shift+Tab`, go to the next and the previous button
-  or input line of the surface. `Enter` and a click run a button. The focused one has the outline of
-  DESIGN.md, and it stays in view.
-- After a new tree, the focus stays on the same action number, or goes to the
-  nearest one before it.
-- The text of an input line belongs to the user. A new tree keeps it, unless the
-  input line has another `text` than in the tree before: then it has that one.
+  or input line of the panel, and stop at the last and the first one. `Enter` and a
+  click run a button. The focused one has the outline of DESIGN.md, and it stays in
+  view.
+- After a new tree, a panel that has the keyboard keeps it on the control of the same
+  kind with the same action number. Without one, the keyboard is on the panel itself,
+  where typing does nothing, and the next arrow key goes to a control. A new tree
+  never moves the keyboard into a panel.
+- The text of an input line belongs to the user. It is one line of at most 4,096
+  bytes: more is not taken. A new tree with the same input line keeps it, unless the
+  node has another `text` than in the tree before: then it has that one. An input
+  line that a tree does not have is forgotten.
 - Input methods, selection and clipboard work in it as in the palette.
+- Pleat draws the title of a panel, and it always names the plugin.
 
 A new invocation tells the plugin:
 
@@ -135,14 +179,17 @@ A new invocation tells the plugin:
 
 - `kind` is `"press"` for a button, and `"submit"` for `Enter` in an input line.
   There is none for each typed character in 0.3.
-- `texts` has the text of each input line of the surface, by its action number.
-- An action of a tree that is not the shown one any more is not sent.
+- `texts` has the text of each input line of the surface. Each key is its action
+  number in decimal digits without a leading zero.
+- An action belongs to the tree that was shown when the user did it. If that tree,
+  the surface or the window is gone before the call begins, it is dropped.
 - The call can do what a `command` can. Its answer is normally a
   `surface_update`.
 - A new trigger is not needed: the plugin made the tree, so it runs.
 
 `register` of a `panel` gets the optional key `side`: `"left"` or `"right"`, which
-is the default. A panel on the left stands below the document list.
+is the default, and the optional key `shortcut`, as for a command: it runs the
+command that opens the panel. A panel on the left stands below the document list.
 
 ## 5. Text styles and paragraphs
 
@@ -167,12 +214,23 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
 - The text nodes of a paragraph follow each other in one text, which wraps at the
   width of the paragraph and has the direction of its first strong character. A
   line break in a text node is a break in the paragraph.
+- An image has no place in a paragraph. A plugin ends the paragraph before it and
+  begins another one after it, so an image in a line of Markdown is a block.
 - Outside a paragraph, each text node is a block of its own, as before.
 
-## Changes in the limits
+## 6. Changes of rules in v1.md
 
-- A plugin has at most 1,000,000 bytes of private storage.
-- `folder_read` has at most 4,096 entries in one answer.
+- Validation (3.4): step 9 allows the bits of `flags` that this document gives a node
+  kind. The `flags` of the header stay 0. Pleat checks the API version of a plugin
+  before it runs any of its code (section 2), so no record of a plugin for 0.2 is read
+  by these rules, and the ABI version stays 1. `pleat_abi.h` gets the new constants.
+- File types (11.3): two plugins that give one file the same language are no
+  conflict, so there is no diagnostic. `markdown` and `syntax-highlight` both know
+  Markdown files, and each works without the other.
+- Transactions (8.8): `storage_set`, `document_open` and `document_select` are
+  staged, and a nested step that fails takes its own with it.
+- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
+  input lines in one tree; 4,096 bytes in one input line.
 
 ## Not in 0.3
 
@@ -189,10 +247,18 @@ bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
 ## Checks
 
 - Golden payloads: a tree with each new node kind and flag, one with a button in a
-  button, one with an unknown flag, and the JSON of each request.
+  button at some depth, one with an unknown flag, and the JSON of each request. The
+  first is refused by the rules of 0.2.
 - The conformance plugins in Rust and C11 use each request and node in WASM and in
   native form (AC-012, AC-016), and the fixture of AC-014 tries each one without
   its grant.
 - The fuzz targets of render trees and of JSON input get the new forms.
+- Storage: two windows that fill it together, a value exactly at the limit, a failed
+  service call, a link and a broken file in its place.
+- Input: a tree that puts an input line where a button had the keyboard, an action
+  whose tree is gone, and a text that is too long.
+- Cancellation within 250 ms while a folder is listed, a file is read and the plugin
+  computes.
 - Paths: `..`, absolute paths, a drive, a link, a junction, a folder that is
-  replaced by a link while it is read, a pipe and a name that is not UTF-8.
+  replaced by a link while it is read and before `document_open` reads it, a device
+  name of Windows, a pipe and a name that is not UTF-8.

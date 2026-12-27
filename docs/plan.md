@@ -703,25 +703,40 @@ Depends on: 12h, 12i2
 - **12n1: a window has folders.** The command "Open folder…" (`pleat.open-folder`) asks for a folder and adds it to the window, and "Close folder" takes one away. The document list shows the folders under the documents. They come back with the session. Pleat remembers each folder that the user opened this way.
 - **12n2: workspaces of a provider.** "Open workspace…" lists the workspaces of all providers in the palette, with the provider beside each. The chosen one takes the place of the folders of the window; the documents stay. "Save workspace…" takes a title in the palette and saves the folders of the window with a provider; if the window has a workspace, it is saved under its name again. Without a provider the two commands are not in the palette.
 
-Tests first: the round trip of the file, one that is broken and one of another version. As smoke cases: a folder comes back after a restart; a workspace with a known and an unknown folder asks once for the unknown one, not again after a restart, and again for the same path from another provider; "Leave out" opens the rest; a folder that is gone is shown as missing; before the answer, Pleat does not touch the unknown path (`strace` in the container).
+Tests first: the round trip of the file, also with a path that is not UTF-8, one that is broken and one of another version. The provider of the smoke cases is a test plugin with a fixed list, one of whose folders is gone. As smoke cases: a folder comes back after a restart; a workspace with a known and an unknown folder asks once for the unknown one, not again after a restart, and again for the same path from another provider; "Leave out" opens the rest; a folder that is gone is shown as missing; before the answer, Pleat does not touch the unknown path (`strace` in the container).
 
 Decided here:
 
 - A provider only names a folder (decision 3 of plugin API 0.2). If the user opened exactly this path himself before, it opens at once and plugins with `workspace.read` can read it. Otherwise a dialog shows the path and the provider. After "Show" the folder is in the list, without access for plugins, until the user opens it with "Open folder…". So a workspace file from somebody else gives no plugin a file.
-- The dialog has all unknown folders of the workspace at once, each on its own line, with "Show", "Leave out" and "Cancel". It starts on "Leave out".
+- What a workspace may read is kept with the folder, also in the session: a folder that came back as "shown" is not readable after a restart either.
+- Pleat trusts the path that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does, and only a program that already writes to his files can do it for him. A plugin cannot.
+- The dialog has all unknown folders of the workspace at once, with "Show", "Leave out" and "Cancel". It starts on "Leave out". Each path is whole, on lines of its own with a number, and the list scrolls. A control character and a character that changes the direction of text stand as their code. The dialog names the plugin by its identifier, not only by the title that it gave itself.
 - Pleat compares a path byte by byte and follows no link before it is confirmed.
 
 The file `data/folders.toml`, next to `session.toml` and written the same way:
 
 ```toml
 version = 1
-opened = ["/home/user/notes"] # by the user, the one used last at the end
 
-[confirmed] # what the user said "Show" to, for each provider
-"pleat.workspace.workspaces" = ["/srv/shared"]
+[[opened]] # by the user, the one used last at the end
+path = "/home/user/notes" # or path_bytes, as for a tab
+
+[[shown]] # what the user said "Show" to
+provider = "pleat.workspace.workspaces"
+path = "/srv/shared"
 ```
 
-It has at most 1,000 folders for each list; the oldest goes. In `session.toml`, a window gets the optional keys `folders` (paths, as for a tab), and `workspace`: `{ provider, id, title }`. A version of Pleat without them ignores them, so `version` stays 1.
+Each of the two lists has at most 1,000 folders; the oldest goes, and Pleat asks again. If the file is broken or has another version, nothing is known, and it is kept as `folders.toml.old`.
+
+In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1:
+
+```toml
+workspace = { provider = "pleat.workspace.workspaces", id = "home", title = "Home" }
+
+[[windows.folders]]
+path = "/home/user/notes"
+opened = true # by the user; else only shown
+```
 
 Not in 12n: a tree of the files, which is the plugin `file-explorer` (13); a workspace that also has its documents and panes, as the session of the window has them.
 Needs OK: the two additions to stored files above.
@@ -784,16 +799,21 @@ Depends on: 11, 12
 | --- | --- | --- |
 | 13a | See Rust, Markdown, TOML and JSON in colors with the plugin `syntax-highlight` (AC-046) | 12k |
 | 13b | Read a Markdown document as a preview and in the split view (AC-033); text styles and paragraphs of API 0.3 | 12l |
-| 13c | Keep workspaces with the plugin `workspace`; private storage of API 0.3 | 12n |
-| 13d | Go through the folders of a workspace and open a file with `file-explorer` (AC-028); folders, buttons and opening of API 0.3 | 12n, 13c |
-| 13e | Search a document or a workspace, plain or with a regular expression, and go to a result (AC-032a, the rest of AC-039a); files and the input line of API 0.3 | 13d |
+| 13c | Keep workspaces with the plugin `workspace`; private storage of API 0.3 | 12n, 13b |
+| 13d | Go through the folders of a workspace and open a file with `file-explorer` (AC-028); folders, buttons and opening of API 0.3 | 12m, 13c |
+| 13e | Search a document or a workspace, plain or with a regular expression, and go to a result (AC-032a, the rest of AC-039a); files, the input line and "Stop" of API 0.3 | 12j, 13d |
+
+13b raises the API version to 0.3 for all samples, templates and test plugins. The later slices add their parts to 0.3, which is open until 13e, since no Pleat is released.
 
 The plugins are crates in `plugins/`, members of the workspace, that use only the SDK. All five are WASM modules: the sandbox costs speed, and 13e measures whether `search` stays usable with it on the fixture of AC-032a.
+
+What 13e has to do within the limits: one job works on at most 4 MB of files and then spawns the next one, so 100 MB are about 25 jobs of 1,000,000,000 units each. The plugin keeps each result as numbers (file, line, column, length), 1,000,000 of them at most, and says so when there are more. The panel shows a page of 200 in the order of R-032a, with buttons for the next and the previous page; the test goes through all pages. A line that two reads share is searched whole. A line over 1 MB and a file that is not UTF-8 are named as not searched.
 
 #### 13a. Colors for four languages (AC-046, R-046)
 Depends on: 12k
 Evidence first: pinned fixtures for each language: the tokens of a file, the same after each of a series of edits, and the same for each part of the file that the shell can ask for. As a smoke case: a Rust file has colors, an edit changes them, and with the plugin off the saved bytes are the same.
-Work: the plugin `pleat.syntax-highlight`: its file types for `rs`, `md`, `markdown`, `toml` and `json`, one highlighter for each language, written by hand and without a dependency. A part of a file needs the state at its start, such as an open comment, so the plugin keeps the state at the start of some lines for the shown revision, and goes on from the nearest one.
+Work: the plugin `pleat.syntax-highlight`: its file types for `rs`, `md`, `markdown`, `toml` and `json`, one highlighter for each language, written by hand and without a dependency. The plugin keeps no state between two calls. For each part it reads up to 64 KiB before it and begins at a line that is outside of every comment and string, such as an item of Rust at the edge of the file. So the colors depend on the text alone, an edit leaves no wrong ones behind, and a jump to the end of a long file costs the same as a small one. Of one part, 128 KiB get colors, so that a line without an end stays under the fuel of a call.
+A limit of this: inside a comment or a string that is longer than 64 KiB, the colors are a guess.
 Not in 13a: a grammar that a user can add; colors inside the code blocks of Markdown.
 Needs OK: none.
 
