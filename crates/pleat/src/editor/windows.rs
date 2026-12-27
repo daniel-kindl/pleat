@@ -47,11 +47,15 @@ pub fn window_states(cx: &App) -> Vec<WindowState> {
     shells.map(|shell| shell.state(cx)).collect()
 }
 
-/// The window that the user used last, of those that are open.
+/// The window that the user used last, of those that are open. One that shows
+/// only a file as it is on disk does not count: a document that the user opened
+/// in a Compare window can be closed again.
 pub fn last_used(cx: &App) -> Option<WindowHandle<Shell>> {
-    let open = cx.windows();
+    let documents = documents(cx).into_iter();
+    let documents = documents.filter(|(_, editor)| !editor.read(cx).comparison);
+    let windows: Vec<_> = documents.map(|(window, _)| window).collect();
     let mut used = cx.try_global::<Used>()?.0.iter().rev();
-    used.find(|window| open.contains(window))?.downcast()
+    used.find(|window| windows.contains(window))?.downcast()
 }
 
 /// Notes a new document of `window`.

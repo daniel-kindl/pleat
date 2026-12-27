@@ -721,6 +721,15 @@ if [[ $compositor == X11 ]]; then
   launches=focus_first run_case launch-focus "$work/launch-focus.txt" "$work/launch-focus-expected.txt" "$here/../tests/smoke/launch-focus.script"
 fi
 
+# Nor is a Compare window the one used last after a document in it closed.
+printf 'base\n' >"$work/launch-compare.txt"
+printf 'mine base\n' >"$work/launch-compare-expected.txt"
+launch_beside() {
+  wait_for_signal "$1" ready
+  launch_again 0 "$work/second-launch-other.txt"
+}
+launches=launch_beside run_case launch-compare "$work/launch-compare.txt" "$work/launch-compare-expected.txt" "$here/../tests/smoke/launch-compare.script"
+
 # Edits of a crash are not recovered into a second buffer of a file that
 # another window has open.
 printf 'first\n' >"$work/recover-open.txt"
