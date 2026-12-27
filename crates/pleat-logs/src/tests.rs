@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::{Field, Level, Limits, Log, WATCHED};
+use super::{Crash, Field, Level, Limits, Log, WATCHED};
 
 const DAY: Duration = Duration::from_hours(24);
 const LIMITS: Limits = Limits {
@@ -271,4 +271,50 @@ fn without_a_folder_there_is_nothing_to_delete() {
     let log = folder.log(LIMITS);
     log.prune(at(0)).unwrap_or_else(|error| panic!("{error}"));
     assert!(!folder.0.exists());
+}
+
+#[test]
+fn a_crash_leaves_a_report_and_an_entry() {
+    let folder = Folder::new("crash");
+    let log = folder.log(WIDE);
+    let now = SystemTime::now();
+    let crash = Crash::constant("1.2.3");
+    let path = log
+        .crash(now, &crash, "a call")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert!(text.ends_with("\n\na call\n"), "{text}");
+    let names = folder.names();
+    assert_eq!(names.len(), 2);
+    assert_eq!(path, folder.0.join(&names[0]));
+    let entry = std::fs::read_to_string(folder.0.join(&names[1]));
+    let entry = entry.unwrap_or_else(|error| panic!("{error}"));
+    assert!(entry.contains(&format!(
+        "\"level\":\"error\",\"message\":\"Pleat crashed\",\"report\":\"{}\"",
+        names[0]
+    )));
+
+    // The thread that crashed had the log.
+    let held = log.state();
+    let next = now + Duration::from_secs(1);
+    let path = log.crash(next, &crash, "a call");
+    drop(held);
+    assert!(path.is_ok_and(|path| path.exists()));
+    assert_eq!(folder.names().len(), 3);
+}
+
+#[test]
+fn an_old_report_goes_as_a_log_does() {
+    let folder = Folder::new("old-crash");
+    let now = SystemTime::now();
+    let (old, new) = (
+        "crash-20200101T000000Z-1.txt",
+        "crash-20200102T000000Z-1.txt",
+    );
+    folder.add(old, now, DAY * 2);
+    folder.add(new, now, DAY / 2);
+    folder.add("crash-notes.txt", now, DAY * 2);
+    let pruned = folder.log(LIMITS).prune(now);
+    assert!(pruned.is_ok());
+    assert_eq!(folder.names(), [new, "crash-notes.txt"]);
 }

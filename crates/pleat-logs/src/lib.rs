@@ -6,6 +6,7 @@
 //! So a message is a constant, and a [`Field`] has no kind for free text, such
 //! as an error of a plugin, which can quote what the plugin read.
 
+mod crash;
 mod time;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+pub use crash::Crash;
 use serde_json::Value;
 
 /// The same entry is written once in this time.
@@ -144,7 +146,17 @@ impl Log {
         message: &'static str,
         fields: &[(&'static str, Field<'_>)],
     ) -> io::Result<()> {
-        let mut state = self.state();
+        self.write_to(&mut self.state(), now, level, message, fields)
+    }
+
+    fn write_to(
+        &self,
+        state: &mut State,
+        now: SystemTime,
+        level: Level,
+        message: &'static str,
+        fields: &[(&'static str, Field<'_>)],
+    ) -> io::Result<()> {
         let mut said = format!("\"level\":\"{}\"", level.name());
         // Writing to a string does not fail.
         let _ = write!(said, ",\"message\":{}", Value::from(message));
@@ -163,7 +175,7 @@ impl Log {
             let _ = write!(line, ",\"left_out\":{left_out}");
         }
         line.push_str("}\n");
-        self.append(&mut state, now, line.as_bytes())
+        self.append(state, now, line.as_bytes())
     }
 
     fn append(&self, state: &mut State, now: SystemTime, line: &[u8]) -> io::Result<()> {
@@ -198,7 +210,7 @@ impl Log {
     }
 
     /// Deletes the files that are too old or too many, the oldest first. The
-    /// file in use stays, and so does each file that is not a log of Pleat.
+    /// file in use stays, and so does each file that Pleat did not write.
     ///
     /// # Errors
     /// The folder cannot be read, or a file cannot be deleted. The other files
@@ -217,7 +229,8 @@ impl Log {
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(name) = name.to_str().filter(|name| is_log(name)) else {
+            let is_own = |name: &&str| is_log(name) || crash::is_report(name);
+            let Some(name) = name.to_str().filter(is_own) else {
                 continue;
             };
             if state.file.as_ref().is_some_and(|file| file.name == name) {
@@ -284,9 +297,12 @@ impl State {
     }
 }
 
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// Whether a [`Log`] gave a file this name.
 fn is_log(name: &str) -> bool {
-    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let parts = name
         .strip_prefix("pleat-")
         .and_then(|name| name.strip_suffix(".jsonl"));

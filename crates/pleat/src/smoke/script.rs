@@ -137,6 +137,8 @@
 //! - `crash`: ends the process at once, as a crash or a kill does, and before
 //!   the window opens if it is the first step: no cleanup runs. It may be
 //!   the last step in place of `close`.
+//! - `panic`: ends the process with a panic whose message has the text. It may
+//!   be the last step in place of `close`.
 //!
 //! Empty lines and lines that start with `#` are ignored.
 
@@ -221,6 +223,8 @@ pub enum Step {
     ExpectClosed,
     Quit,
     Crash,
+    /// See the module.
+    Panic,
 }
 
 impl fmt::Display for Step {
@@ -303,6 +307,7 @@ impl fmt::Display for Step {
             Self::ExpectClosed => write!(formatter, "expect-closed"),
             Self::Quit => write!(formatter, "quit"),
             Self::Crash => write!(formatter, "crash"),
+            Self::Panic => write!(formatter, "panic"),
         }
     }
 }
@@ -420,7 +425,8 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
     if !steps.last().is_some_and(is_end) {
         return Err(ParseError {
             line: last_line,
-            message: "the script must end with close, expect-closed, quit or crash".to_owned(),
+            message: "the script must end with close, expect-closed, quit, crash or panic"
+                .to_owned(),
         });
     }
     Ok(steps)
@@ -430,7 +436,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, ParseError> {
 const fn is_end(step: &Step) -> bool {
     matches!(
         step,
-        Step::Close | Step::ExpectClosed | Step::Quit | Step::Crash
+        Step::Close | Step::ExpectClosed | Step::Quit | Step::Crash | Step::Panic
     )
 }
 
@@ -519,6 +525,7 @@ fn bare_step(text: &str) -> Option<Step> {
         "expect-closed" => Step::ExpectClosed,
         "quit" => Step::Quit,
         "crash" => Step::Crash,
+        "panic" => Step::Panic,
         _ => return None,
     })
 }
@@ -656,12 +663,12 @@ mod tests {
             (
                 "key a\n",
                 1,
-                "the script must end with close, expect-closed, quit or crash",
+                "the script must end with close, expect-closed, quit, crash or panic",
             ),
             (
                 "",
                 0,
-                "the script must end with close, expect-closed, quit or crash",
+                "the script must end with close, expect-closed, quit, crash or panic",
             ),
             ("crash\nclose", 2, "a step after crash"),
             ("quit\nclose", 2, "a step after quit"),

@@ -149,7 +149,11 @@ These wait for the next start, and the window names them:
 
 ## Logs
 
-What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each entry. The entries name files, plugins and kinds of errors. They have no text of a document, of the clipboard or of a setting. Pleat sends them nowhere. A change of `logs.days` or `logs.size` applies within an hour.
+What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each entry. The entries name files, plugins and kinds of errors. They have no text of a document, of the clipboard or of a setting. Pleat sends them nowhere.
+
+When Pleat crashes, it writes a report there, `crash-<time>-<process>.txt`: the version, the system, the place in the source and the calls that led there. The message of the crash is in it only if it is a constant of the source, since another one can quote a document. A crash inside a native plugin, or one that the system forces, leaves no report.
+
+A change of `logs.days` or `logs.size` applies within an hour.
 
 ## Keys
 
@@ -163,8 +167,8 @@ What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each 
 | `editor.undo_budget` | whole number of MB, 1 to 4096 | `64` | The most memory for the undo history of one document. The oldest changes go first. |
 | `ui.theme` | `"pleat-dark"`, `"pleat-light"` or the name of a theme file or of a plugin's theme | `"pleat-dark"` | The colors of the windows. |
 | `recovery.cap` | whole number of MB, 1 to 65536 | `256` | The most disk space for the checkpoints of unsaved edits. |
-| `logs.days` | whole number of days, 1 to 365 | `7` | How long Pleat keeps its logs. |
-| `logs.size` | whole number of MB, 1 to 1000 | `25` | The most disk space for the logs. The oldest go first. |
+| `logs.days` | whole number of days, 1 to 365 | `7` | How long Pleat keeps its logs and crash reports. |
+| `logs.size` | whole number of MB, 1 to 1000 | `25` | The most disk space for the logs and the crash reports. The oldest go first. |
 | `trust.policy` | `"digest"` or `"signed"` | `"digest"` | What makes a plugin trusted: the SHA-256 in its table, or a signature of a publisher. |
 | `trust.publishers` | list of public keys of minisign | `[]` | The publishers whose signature counts with the policy `"signed"`. |
 | `plugins."<id>".mode` | `"disabled"`, `"eager"` or `"lazy"` | `"lazy"` | When it starts: never, with each window, or when something needs it. |

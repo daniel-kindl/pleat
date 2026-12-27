@@ -333,7 +333,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectCheckpoints(_)
         | Step::Blur
         | Step::SlowClose(_)
-        | Step::Crash => return perform_recovery_step(run, step, window, cx),
+        | Step::Crash
+        | Step::Panic => return perform_recovery_step(run, step, window, cx),
         Step::WriteFile(_)
         | Step::DeleteFile
         | Step::WaitForStatus(_)
@@ -648,8 +649,12 @@ fn perform_recovery_step(
             .editor(cx)
             .read(cx)
             .hold_recovery(Duration::from_millis(*milliseconds)),
-        Step::Crash => {
-            crash();
+        Step::Crash => crash(),
+        Step::Panic => {
+            // As a wrong slice does, the message quotes the document.
+            let text = run.editor(cx).read(cx).text();
+            eprintln!("smoke: crashing on purpose");
+            let _ = &text[..=text.len()];
         }
         _ => return Ok(wait(run, step, cx)),
     }

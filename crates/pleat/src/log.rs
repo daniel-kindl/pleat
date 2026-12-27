@@ -2,13 +2,15 @@
 //! has the full text of what went wrong. The log has the same without what a
 //! plugin, a document or a setting can put in such a text.
 
+use std::backtrace::Backtrace;
+use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use gpui::App;
 use pleat_config::Settings;
-use pleat_logs::{Level, Limits, Log};
+use pleat_logs::{Crash, Level, Limits, Log};
 use pleat_plugins::{Diagnostic, PluginError};
 
 pub use pleat_logs::Field;
@@ -30,9 +32,32 @@ pub fn start() {
         Ok(folder) => {
             let limits = limits(&Settings::default());
             LOG.get_or_init(|| Log::new(folder, std::process::id(), limits));
+            report_panics();
         }
         Err(error) => eprintln!("pleat: there is no log: {error}"),
     }
+}
+
+/// Writes a report of a panic (plan increment 14b), which ends the process.
+/// Standard error has the message, which the report leaves out.
+fn report_panics() {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        print(info);
+        let Some(log) = LOG.get() else {
+            return;
+        };
+        let thread = std::thread::current();
+        let crash = Crash::new(info, env!("CARGO_PKG_VERSION"), thread.name());
+        // A release has no names of functions, only addresses. Where the system
+        // put the program differs in each process, and where `main` is tells.
+        let main: fn() -> ExitCode = crate::main;
+        let calls = format!("main: {main:p}\n{:#}", Backtrace::force_capture());
+        match log.crash(SystemTime::now(), &crash, &calls) {
+            Ok(report) => eprintln!("pleat: a report of the crash is in {}", report.display()),
+            Err(error) => eprintln!("pleat: cannot write a report of the crash: {error}"),
+        }
+    }));
 }
 
 /// The user wants this much of the logs. The next look applies it.
