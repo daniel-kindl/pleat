@@ -34,6 +34,14 @@ struct Asked {
     tokens: Rc<[SharedString]>,
 }
 
+/// A question that another one replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cancelled {
+    tag: u64,
+    /// The host and the document that it was for.
+    of: (u64, u64),
+}
+
 /// The language of a document, which the plugins of the window decide.
 struct Known {
     /// The name of the file; none for an untitled document.
@@ -68,6 +76,9 @@ pub(super) struct Colors {
     /// The text changed since the last answer.
     is_edited: bool,
     asked: Option<Asked>,
+    /// The cancelled questions that did not end yet. One can still stop its
+    /// plugin.
+    cancelled: Vec<Cancelled>,
     /// The last part that a highlighter was asked for, for the smoke driver.
     last_range: Range<usize>,
     /// The plugin of the highlighter runs something else.
@@ -191,11 +202,37 @@ impl Colors {
         })
     }
 
+    /// Forgets what the highlighter was asked, and returns the tag of it.
+    fn cancel(&mut self, host: u64) -> Option<u64> {
+        let Asked { tag, text, .. } = self.asked.take()?;
+        self.cancelled.retain(|old| old.of.0 == host);
+        self.cancelled.push(Cancelled {
+            tag,
+            of: (host, text.0),
+        });
+        Some(tag)
+    }
+
+    /// Follows the ends of cancelled questions. Their colors are of no use, but
+    /// one that stopped the plugin counts as any other.
+    fn end_cancelled(&mut self, answers: &[Highlighted]) {
+        for answer in answers {
+            let place = self.cancelled.iter().position(|old| old.tag == answer.tag);
+            let Some(old) = place.map(|place| self.cancelled.swap_remove(place)) else {
+                continue;
+            };
+            if matches!(&answer.result, Some(Err(error)) if error.stopped_plugin()) {
+                self.given_up = Some(old.of);
+            }
+        }
+    }
+
     /// Forgets all but the language.
     fn clear(&mut self) {
         *self = Self {
             known: self.known.take(),
             given_up: self.given_up,
+            cancelled: std::mem::take(&mut self.cancelled),
             ..Self::default()
         };
     }
@@ -306,7 +343,7 @@ impl Editor {
         };
         let id = cx.entity_id();
         let is_read_only = self.is_read_only();
-        let old = self.colors.asked.take().map(|asked| asked.tag);
+        let old = self.colors.cancel(offer.host);
         let started = self.tools.update(cx, |tools, cx| {
             let asked = (highlighter.as_str(), language.as_str());
             let is_open = tools.shows(id) && !is_read_only;
@@ -391,6 +428,7 @@ impl Editor {
     /// plugins may be free now.
     pub(super) fn take_colors(&mut self, answers: &[Highlighted], cx: &mut Context<Self>) {
         self.colors.waits = false;
+        self.colors.end_cancelled(answers);
         let asked = &mut self.colors.asked;
         let is_own = |tag| asked.as_ref().is_some_and(|asked| asked.tag == tag);
         let Some(answer) = answers.iter().find(|answer| is_own(answer.tag)) else {
@@ -448,7 +486,7 @@ mod tests {
     use std::ops::Range;
 
     use gpui::SharedString;
-    use pleat_plugins::StyledRange;
+    use pleat_plugins::{Highlighted, PluginError, StyledRange};
 
     use super::{Asked, Colors, contains};
 
@@ -584,6 +622,32 @@ mod tests {
         assert_eq!(colors.wanted(4..6, 2..8), Some(4..6));
         colors.waits = true;
         assert_eq!(colors.wanted(4..6, 2..8), None);
+    }
+
+    #[test]
+    fn a_cancelled_question_that_stops_the_plugin_counts() {
+        let trap = || Some(Err(PluginError::Trap("out of fuel".to_owned())));
+        let refused = || Some(Err(PluginError::ViewClosed));
+        for (end, given_up) in [(trap(), Some((5, 1))), (refused(), None), (None, None)] {
+            let mut colors = Colors::default();
+            colors.follow((1, 0), 9, 0);
+            colors.asked = Some(asked(&colors, 0..9));
+            colors.follow((1, 1), 10, 1);
+            assert_eq!(colors.cancel(5), Some(0));
+            // Nothing else is asked while the plugin is busy with it.
+            assert!(colors.asked.is_none());
+            let answer = |tag, result| Highlighted { tag, result };
+            colors.end_cancelled(&[answer(9, trap()), answer(0, end)]);
+            assert_eq!(colors.given_up, given_up);
+            assert_eq!(colors.cancelled, []);
+        }
+        // Those of an old host never end.
+        let mut colors = Colors::default();
+        for host in [5, 5, 6] {
+            colors.asked = Some(asked(&colors, 0..9));
+            colors.cancel(host);
+        }
+        assert_eq!(colors.cancelled.len(), 1);
     }
 
     #[test]

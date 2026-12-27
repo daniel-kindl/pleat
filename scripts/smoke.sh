@@ -1266,7 +1266,9 @@ mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.regi
 # The colors of a highlighter (plan increment 12k, R-035, AC-035).
 printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"
 printf 'plugin "other"\n' >"$work/colors-other.pic"
-awk 'BEGIN { for (i = 0; i < 100000; i++) printf "plugin %06d\n", i }' >"$work/colors-large.pic"
+# 8,192 bytes before a line is the middle of an "e" with an accent, where the
+# highlighter cannot begin to read.
+LC_ALL=C awk 'BEGIN { for (i = 0; i < 100000; i++) printf "plugin %04d\303\251\n", i % 10000 }' >"$work/colors-large.pic"
 for name in colors colors-large; do
   cp "$work/$name.pic" "$work/$name-expected.pic"
   plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.pic" "$work/$name-expected.pic" "$here/../tests/smoke/$name.script"
