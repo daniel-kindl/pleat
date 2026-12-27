@@ -1061,6 +1061,12 @@ Work: `scripts/size-gate.sh` takes an archive too and counts the files in it. CI
 Verification: the tests above on Linux and Windows; CI of the first pull request after it, which has a baseline.
 Needs OK: none.
 
+#### 15f. The evidence (AC-044, the libraries of AC-001)
+Depends on: 15d
+In two parts. 15f1: the rows of increment 15 in `docs/evidence.md`; `scripts/check-linkage.sh` allows only the libraries of R-003 and DLLs of Windows 11; a test finds a direct dependency without a rationale. 15f2, after 15e: `cargo mutants` on the kernel and the plugin host, and the row of each criterion that is still open.
+Verification: the linkage check fails on a program that needs another library; the test names a dependency without a row.
+Needs OK: none.
+
 ## AC map
 
 An AC is checked in full in the listed increment. Some get partial checks earlier (noted) and some need later UI to complete: AC-008 IME and bidi E2E, AC-013 startup instrumentation, AC-017 live theme, AC-022 and AC-025 UI checks and AC-045 full release build complete once 12 and 13 exist.

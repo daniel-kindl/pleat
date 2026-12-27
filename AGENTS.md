@@ -29,7 +29,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   the WASM modules in C, and the Rust target `wasm32-unknown-unknown`, which
   `rust-toolchain.toml` names. The linker for WASM comes with the toolchain.
 - Release build (R-045): `cargo build --workspace --release --locked`
-- Linkage check: `scripts/check-linkage.sh target/release/pleat`
+- Linkage check, also of the needed libraries: `scripts/check-linkage.sh target/release/pleat`
 - Portable archive (R-001, AC-045): `scripts/package.sh <folder>`, then
   `scripts/smoke-archive.sh <archive>` on a display, as for the smoke suite.
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`, and
