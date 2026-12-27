@@ -127,6 +127,13 @@ fn markdown() {
         "⟨c >⟩ ⟨c >⟩ ⟨k ## quote⟩\n⟨c >⟩ text",
         "⟨l ```rust⟩\n⟨l # no title⟩\n⟨l ~~~⟩\n⟨l ```⟩\n⟨k # title⟩",
         "⟨l ~~~~⟩\n⟨l ~~~⟩\n⟨l ~~~~~⟩\ntext",
+        // Code in an item, whose line begins after the mark.
+        "⟨k -⟩⟨l  ```rust⟩\n⟨l   # code⟩\n⟨l   ```⟩\n⟨k # title⟩",
+        "⟨k 1.⟩ ⟨k -⟩⟨l  ~~~⟩\n⟨l a⟩\n⟨l ~~~⟩\n⟨k -⟩ ⟨k # title⟩\n⟨k -⟩ ⟨c ***⟩",
+        // A quote in code is code, and code in a quote ends with it.
+        "⟨l ```⟩\n⟨l > ```⟩\n⟨l a⟩\n⟨l ```⟩\n⟨k # title⟩",
+        "⟨l > ```⟩\n⟨l > > ```⟩\n⟨l > a⟩\n⟨l > ```⟩\n⟨c >⟩ ⟨k # title⟩",
+        "⟨k -⟩⟨l  > ~~~⟩\n⟨l   > a⟩\n⟨k # title⟩\ntext",
         "a ⟨c <!-- b\n# c\n-->⟩ ⟨l `d`⟩\n⟨k # e⟩\nf",
         "⟨l ```⟩\n⟨l open⟩",
         "``` a ` b\ntext",
