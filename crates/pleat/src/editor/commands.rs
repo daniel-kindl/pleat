@@ -25,6 +25,12 @@ pub struct Command {
     pub action: fn() -> Box<dyn Action>,
 }
 
+/// The identifiers of the commands on the selection of the document.
+pub const UNDO: &str = "pleat.undo";
+pub const REDO: &str = "pleat.redo";
+pub const SELECT_ALL: &str = "pleat.select-all";
+pub const COPY: &str = "pleat.copy";
+pub const CUT: &str = "pleat.cut";
 /// The identifier of the palette's own command, which also works in the palette.
 pub const PALETTE: &str = "pleat.palette";
 
@@ -47,31 +53,31 @@ pub const COMMANDS: &[Command] = &[
         action: || Box::new(ShowPalette),
     },
     Command {
-        id: "pleat.undo",
+        id: UNDO,
         title: command::UNDO,
         keys: &["ctrl+z"],
         action: || Box::new(Undo),
     },
     Command {
-        id: "pleat.redo",
+        id: REDO,
         title: command::REDO,
         keys: &["ctrl+shift+z", "ctrl+y"],
         action: || Box::new(Redo),
     },
     Command {
-        id: "pleat.select-all",
+        id: SELECT_ALL,
         title: command::SELECT_ALL,
         keys: &["ctrl+a"],
         action: || Box::new(SelectAll),
     },
     Command {
-        id: "pleat.copy",
+        id: COPY,
         title: command::COPY,
         keys: &["ctrl+c"],
         action: || Box::new(Copy),
     },
     Command {
-        id: "pleat.cut",
+        id: CUT,
         title: command::CUT,
         keys: &["ctrl+x"],
         action: || Box::new(Cut),
@@ -293,6 +299,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, None),
         // The query of the palette is no document.
         KeyBinding::new("ctrl-v", Paste, Some("Palette")),
+        KeyBinding::new("ctrl-v", Paste, Some("InputLine")),
         KeyBinding::new("tab", Down, Some("Panel")),
         KeyBinding::new("shift-tab", Up, Some("Panel")),
         KeyBinding::new("tab", Right, Some("Dialog")),

@@ -6,10 +6,12 @@
 //! surfaces (12m) and the views of a renderer (12l) are drawn in the same way.
 
 mod controls;
+mod input;
 mod pictures;
 mod texts;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -22,8 +24,9 @@ pub(super) use pictures::Folders;
 use pictures::{Pictures, Shown};
 use pleat_config::Token;
 use pleat_images::Space;
-use pleat_plugins::{ImageFolder, Node, NodeKind, Side, Surface, Tree};
+use pleat_plugins::{Did, ImageFolder, Node, NodeKind, Side, Surface, Tree};
 
+use super::text_line::TextLine;
 use crate::log;
 use crate::smoke;
 use crate::strings;
@@ -218,30 +221,36 @@ impl Panel {
         self.controls.focus.is_focused(window)
     }
 
-    /// Whether there is a button for the keyboard. None as long as its plugin
+    /// Whether there is a button or an input line for the keyboard. None as long as its plugin
     /// has not answered.
     pub(super) fn has_buttons(&self) -> Option<bool> {
         let has_answered = self.tree.is_some() || self.problem.is_some();
         has_answered.then(|| self.controls.has_any())
     }
 
-    /// The keyboard comes in: it is on the first button.
+    /// The keyboard comes in: it is on the first button or input line.
     pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
         self.controls.enter();
         cx.notify();
     }
 
-    /// The keyboard goes to the next button or the previous one.
-    pub(super) fn step(&mut self, is_forward: bool, cx: &mut Context<Self>) {
+    /// The keyboard goes to the next button or input line, or the previous one.
+    pub(super) fn step(&mut self, is_forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_line(window);
         self.controls.step(is_forward);
         cx.notify();
     }
 
-    /// The button that the keyboard is on, with the tree that has it, if the
+    /// What Enter does where the keyboard is, with the tree that has it, if the
     /// last frame showed that tree.
-    pub(super) fn chosen(&self) -> Option<(u16, Tree)> {
-        let action = self.controls.chosen()?;
-        self.tree.clone().map(|tree| (action, tree))
+    pub(super) fn chosen(&self) -> Option<(Did, Tree)> {
+        let did = self.controls.chosen()?;
+        self.tree.clone().map(|tree| (did, tree))
+    }
+
+    /// The texts of the input lines, by their action numbers.
+    pub(super) fn texts(&self) -> BTreeMap<u16, String> {
+        self.controls.texts()
     }
 
     /// The tree that it shows.
@@ -249,9 +258,14 @@ impl Panel {
         self.tree.as_ref()
     }
 
-    /// The texts in the button that the keyboard is on, for the smoke driver.
+    /// The texts in the button or the input line that the keyboard is on, for the
+    /// smoke driver.
     pub(super) fn chosen_text(&self) -> Option<String> {
-        let (action, tree) = self.chosen()?;
+        let (did, tree) = self.chosen()?;
+        let action = match did {
+            Did::Press(action) => action,
+            Did::Submit(action) => return self.controls.line(action).map(TextLine::text),
+        };
         let mut inside: Vec<bool> = Vec::with_capacity(tree.nodes.len());
         let mut texts = Vec::new();
         for node in &tree.nodes {
@@ -411,6 +425,7 @@ impl Panel {
                     self.paragraph(&texts[index], &look)
                 }
                 NodeKind::Button(action) => self.button(action, inside, window, cx),
+                NodeKind::Input(action) => self.input(action, (style, line), window, cx),
                 _ => self.node(nodes, node, inside, (style, line)),
             };
             let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
@@ -444,7 +459,7 @@ impl Panel {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let is_chosen = self.has_keyboard(window) && self.controls.is_on(action);
+        let is_chosen = self.has_keyboard(window) && self.controls.is_on(Did::Press(action));
         let outline = if is_chosen {
             color(Token::Accent, cx).into()
         } else {
@@ -454,7 +469,7 @@ impl Panel {
         let click = cx.listener(move |panel, _: &ClickEvent, _, cx| {
             // Another tree may have come since the frame that the user saw.
             if panel.controls.shown() == shown {
-                panel.controls.choose(action);
+                panel.controls.choose(Did::Press(action));
                 cx.emit(Clicked(action));
                 cx.notify();
             }
@@ -468,6 +483,13 @@ impl Panel {
             .border_color(outline)
             .on_click(click)
             .children(inside);
+        let place = is_chosen.then(|| self.kept_in_view(cx));
+        div().min_w_0().relative().child(button).children(place)
+    }
+
+    /// Lies over the button or the input line that the keyboard is on, and scrolls
+    /// to it when the keyboard has moved.
+    fn kept_in_view(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let follows = Rc::clone(&self.controls.follows);
         let (scroll, panel) = (self.scroll.clone(), cx.weak_entity());
         let place = canvas(
@@ -492,8 +514,7 @@ impl Panel {
                 }
             },
         );
-        let place = is_chosen.then(|| place.absolute().top_0().left_0().size_full());
-        div().min_w_0().relative().child(button).children(place)
+        place.absolute().top_0().left_0().size_full()
     }
 
     /// The size of a text without another one.
@@ -541,7 +562,9 @@ impl Panel {
             NodeKind::Column | NodeKind::Table(_) => column(),
             NodeKind::Row => div().flex().flex_row().min_w_0().gap(px(8.)),
             NodeKind::TableRow => div().flex().flex_row().min_w_0(),
-            NodeKind::Text(_) | NodeKind::Paragraph | NodeKind::Button(_) => div(),
+            NodeKind::Text(_) | NodeKind::Paragraph | NodeKind::Button(_) | NodeKind::Input(_) => {
+                div()
+            }
             NodeKind::LeftBorder(width) => {
                 // At most 16, as the host has checked.
                 let width = f32::from(u8::try_from(width).unwrap_or(u8::MAX));
