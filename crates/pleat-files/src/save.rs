@@ -39,14 +39,33 @@ enum Required {
     KnownOrGone(Known),
     /// Exactly as known.
     Known(Known),
+    /// The same as [`Self::KnownOrGone`], and no link: Pleat made the file.
+    Own(Known),
 }
 
 impl Required {
+    /// The file that a save to `path` replaces.
+    fn target(self, path: &Path) -> io::Result<PathBuf> {
+        if !matches!(self, Self::Own(_)) {
+            return resolve(path);
+        }
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if !metadata.is_file() => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                strings::NOT_A_REGULAR_FILE,
+            )),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(path.to_path_buf()),
+        }
+    }
+
     /// Whether the file at `target` is as required.
     fn is_met(self, target: &Path) -> io::Result<bool> {
         Ok(match self {
             Self::Nothing => true,
-            Self::KnownOrGone(known) => change(known, Stamp::at(target)?) != Change::Changed,
+            Self::KnownOrGone(known) | Self::Own(known) => {
+                change(known, Stamp::at(target)?) != Change::Changed
+            }
             Self::Known(known) => change(known, Stamp::at(target)?) == Change::None,
         })
     }
@@ -106,6 +125,20 @@ pub fn save_unattended(path: &Path, bytes: &[u8], expected: Known) -> io::Result
     })
 }
 
+/// [`save_checked`] for a file that nobody but Pleat makes: nothing else that is
+/// at `path`, also a link, is followed or replaced.
+///
+/// The limit of [`save_checked`] holds here too: what someone else puts there in
+/// the instant between the last look and the rename is replaced, but not
+/// followed.
+///
+/// # Errors
+///
+/// As [`save_checked`], and when there is something else than a regular file.
+pub fn save_own(path: &Path, bytes: &[u8], expected: Known) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Required::Own(expected), &mut |_| Ok(()))
+}
+
 /// [`save`] for a file only this user may read, even when it is new: a
 /// recovery checkpoint, which holds a document's text. Without `private`,
 /// a new file gets the folder's default permissions.
@@ -134,6 +167,17 @@ pub(crate) fn save_checked_with(
     save_steps(path, bytes, false, Required::KnownOrGone(expected), hook)
 }
 
+/// [`save_own`], calling `hook` after each step.
+#[cfg(test)]
+pub(crate) fn save_own_with(
+    path: &Path,
+    bytes: &[u8],
+    expected: Known,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> io::Result<Stamp> {
+    save_steps(path, bytes, false, Required::Own(expected), hook)
+}
+
 /// [`save_unattended`], calling `hook` after each step.
 #[cfg(test)]
 pub(crate) fn save_unattended_with(
@@ -152,7 +196,7 @@ fn save_steps(
     required: Required,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> io::Result<Stamp> {
-    let target = resolve(path)?;
+    let target = required.target(path)?;
     let existing = open_existing(&target)?;
     let existed = existing.is_some();
     if private && existed {
@@ -182,7 +226,7 @@ fn save_steps(
             }
             // A link pointed elsewhere meanwhile: the save would go to the
             // file it pointed to, no longer the path's.
-            if resolve(path).ok().as_deref() != Some(target.as_path()) {
+            if required.target(path).ok().as_deref() != Some(target.as_path()) {
                 return Err(crate::external::changed_on_disk());
             }
             // Windows moves only a file nobody holds. Its file ids carry a

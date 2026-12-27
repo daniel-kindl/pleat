@@ -652,6 +652,8 @@ fn a_text_has_one_size() {
     let style = TextStyle::BOLD.and(TextStyle::heading(2));
     assert_eq!((style.level(), TextStyle::BOLD.level()), (Some(2), None));
     assert!(style.has(TextStyle::BOLD) && !style.has(TextStyle::ITALIC));
+    let has = |level| TextStyle::heading(3).has(TextStyle::heading(level));
+    assert_eq!([1, 2, 3].map(has), [false, false, true]);
     let other = style.and(TextStyle::heading(5));
     assert_eq!((other.level(), other.has(TextStyle::BOLD)), (Some(5), true));
     assert_eq!(other.and(TextStyle::ITALIC).level(), Some(5));
