@@ -19,6 +19,7 @@ use super::{
     ShowPalette, Up, quarantine,
 };
 use crate::log;
+use crate::strings;
 use crate::theme::color;
 
 const WIDTH: Pixels = px(560.);
@@ -91,7 +92,7 @@ fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
     let transforms = transforms.map(|t| plugin(&t.id, &t.title, Run::Transform(t.id.clone())));
     let surfaces = host.map_or_default(PluginHost::surfaces).into_iter();
     let surfaces = surfaces.map(|surface| {
-        let title = format!("Show or hide {}", surface.title);
+        let title = strings::command::show_surface(&surface.title);
         plugin(&surface.id, &title, Run::Panel(surface.id.clone()))
     });
     let disabled = host.map_or_default(PluginHost::quarantined).into_iter();
@@ -99,7 +100,7 @@ fn entries(host: Option<&PluginHost>, shortcuts: &Shortcuts) -> Vec<Entry> {
         let (id, name) = (id.to_owned(), name.to_owned());
         plugin(
             &id.clone(),
-            &format!("Enable {name}"),
+            &strings::command::enable(&name),
             Run::Enable { id, name },
         )
     });
@@ -351,7 +352,12 @@ impl Palette {
             .track_scroll(&self.scroll)
             .children(lines)
             .when(none, |list| {
-                list.child(div().px(px(16.)).py(px(4.)).child("No command matches"))
+                list.child(
+                    div()
+                        .px(px(16.))
+                        .py(px(4.))
+                        .child(strings::NO_COMMAND_MATCHES),
+                )
             })
     }
 }

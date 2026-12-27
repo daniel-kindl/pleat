@@ -1,6 +1,7 @@
 //! Whether plugins run in this process (plan increment 10d, spec R-022): not
 //! in safe mode, and not while Pleat offers it after two failed starts.
 
+use crate::strings;
 use gpui::{App, Global};
 
 /// The same in all windows.
@@ -37,7 +38,7 @@ impl Plugins {
         let notice = match self {
             // The offer has a banner.
             Self::On | Self::Offered => return None,
-            Self::Off => "Safe mode: plugins are off",
+            Self::Off => strings::SAFE_MODE,
         };
         Some(notice.to_owned())
     }

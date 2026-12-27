@@ -16,19 +16,20 @@ use pleat_config::Token;
 use super::Shell;
 use crate::editor::files::{SavedAs, Saving};
 use crate::editor::{Dismiss, Down, Left, Newline, Right, Up};
+use crate::strings::{self, button};
 use crate::theme::color;
 
 const WIDTH: Pixels = px(440.);
 
 /// The answers in the order of the buttons. The last one is a cancel.
 const CLOSE: &[(Answer, &str)] = &[
-    (Answer::Save, "Save"),
-    (Answer::GiveUp, "Don't save"),
-    (Answer::Cancel, "Cancel"),
+    (Answer::Save, button::SAVE),
+    (Answer::GiveUp, button::DO_NOT_SAVE),
+    (Answer::Cancel, button::CANCEL),
 ];
 const RELOAD: &[(Answer, &str)] = &[
-    (Answer::Reload, "Discard and reload"),
-    (Answer::Cancel, "Cancel"),
+    (Answer::Reload, button::DISCARD_AND_RELOAD),
+    (Answer::Cancel, button::CANCEL),
 ];
 
 /// More than any question has.
@@ -132,8 +133,8 @@ impl Shell {
         let name = editor.read(cx).name();
         // The keyboard starts on the answer that loses nothing.
         let (text, selected) = match then {
-            Then::CloseTab | Then::CloseWindow(_) => (format!("Save the edits of {name}?"), 0),
-            Then::Reload => (format!("Discard the edits of {name} and reload it?"), 1),
+            Then::CloseTab | Then::CloseWindow(_) => (strings::save_edits(&name), 0),
+            Then::Reload => (strings::discard_edits_and_reload(&name), 1),
         };
         self.question = Some(Question {
             number: self.asked,
@@ -205,7 +206,7 @@ impl Shell {
             SavedAs::No => {}
             SavedAs::Canceled => {
                 let name = self.editor().read(cx).name();
-                self.report(format!("Not closed: {name} is not saved"), cx);
+                self.report(strings::not_closed(&name), cx);
             }
         }
     }

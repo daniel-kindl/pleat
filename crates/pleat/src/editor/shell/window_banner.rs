@@ -9,6 +9,7 @@ use super::Shell;
 use crate::editor::banner::{Button, element};
 use crate::editor::quarantine;
 use crate::editor::safe_mode::{self, Plugins};
+use crate::strings::{self, button};
 
 struct Banner {
     text: String,
@@ -53,10 +54,18 @@ fn offer() -> Banner {
         act: Act::Choose(plugins),
     };
     Banner {
-        text: "Pleat failed to start twice, so plugins are off".to_owned(),
+        text: strings::FAILED_TO_START_TWICE.to_owned(),
         choices: vec![
-            choice("Use safe mode", "pleat.keep-plugins-off", Plugins::Off),
-            choice("Turn plugins on", "pleat.turn-plugins-on", Plugins::On),
+            choice(
+                button::USE_SAFE_MODE,
+                "pleat.keep-plugins-off",
+                Plugins::Off,
+            ),
+            choice(
+                button::TURN_PLUGINS_ON,
+                "pleat.turn-plugins-on",
+                Plugins::On,
+            ),
         ],
     }
 }
@@ -69,16 +78,16 @@ fn disabled(id: &str, name: &str) -> Banner {
     };
     let (id, name) = (id.to_owned(), name.to_owned());
     Banner {
-        text: format!("{name} is off because it failed 3 times in 10 minutes"),
+        text: strings::off_because_it_failed(&name),
         choices: vec![
             choice(
-                "Enable",
+                button::ENABLE,
                 Act::Enable {
                     id: id.clone(),
                     name,
                 },
             ),
-            choice("Close", Act::Close(id)),
+            choice(button::CLOSE, Act::Close(id)),
         ],
     }
 }
@@ -87,7 +96,7 @@ fn unsaved(text: String) -> Banner {
     Banner {
         text,
         choices: vec![Choice {
-            title: "Close",
+            title: button::CLOSE,
             command: None,
             act: Act::Read,
         }],
@@ -116,7 +125,7 @@ impl Shell {
         let mut choices = self.banners(cx).into_iter().flat_map(|b| b.choices);
         match choices.find(|choice| matches!(choice.act, Act::Close(_) | Act::Read)) {
             Some(choice) => choice.act.run(cx),
-            None => self.report("There is no banner of a plugin to close".to_owned(), cx),
+            None => self.report(strings::NO_BANNER_TO_CLOSE.to_owned(), cx),
         }
     }
 

@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use crate::strings;
 use pleat_plugins::Metrics;
 
 /// A profile that runs.
@@ -53,23 +54,22 @@ fn profile<'a>(
     texts: Texts,
     plugins: impl Iterator<Item = (&'a str, Metrics)>,
 ) -> String {
-    let mut report = format!("Profile of {:.1} s\n\n", took.as_secs_f64());
+    let mut report = strings::profile_of(&took.as_secs_f64()) + "\n\n";
     let average = texts.time.checked_div(texts.count).unwrap_or_default();
     // Writing to a string does not fail.
-    let _ = writeln!(report, "texts drawn: {}", texts.count);
+    let _ = writeln!(report, "{}", strings::texts_drawn(&texts.count));
     if texts.count > 0 {
         let _ = writeln!(
             report,
-            "time of a text: {} on average, the longest {}",
-            milliseconds(average),
-            milliseconds(texts.longest)
+            "{}",
+            strings::time_of_a_text(&milliseconds(average), &milliseconds(texts.longest))
         );
     }
     let mut used = plugins
         .filter(|(_, metrics)| metrics.starts + metrics.calls > 0)
         .peekable();
     if used.peek().is_none() {
-        report.push_str("\nNo plugin ran\n");
+        let _ = writeln!(report, "\n{}", strings::NO_PLUGIN_RAN);
     }
     for (id, metrics) in used {
         describe(&mut report, id, &metrics);
@@ -79,10 +79,10 @@ fn profile<'a>(
 
 /// The document with the metrics of the plugins since the window has them.
 pub(super) fn metrics<'a>(plugins: impl Iterator<Item = (&'a str, Metrics)>) -> String {
-    let mut report = "Metrics of the plugins of this window\n".to_owned();
+    let mut report = strings::METRICS.to_owned() + "\n";
     let mut plugins = plugins.peekable();
     if plugins.peek().is_none() {
-        report.push_str("\nNo plugin is installed or on\n");
+        let _ = writeln!(report, "\n{}", strings::NO_PLUGIN);
     }
     for (id, metrics) in plugins {
         describe(&mut report, id, &metrics);
@@ -93,42 +93,41 @@ pub(super) fn metrics<'a>(plugins: impl Iterator<Item = (&'a str, Metrics)>) -> 
 fn describe(report: &mut String, id: &str, metrics: &Metrics) {
     let _ = writeln!(report, "\n{id}");
     if metrics.starts + metrics.calls == 0 {
-        report.push_str("  not started\n");
+        let _ = writeln!(report, "  {}", strings::NOT_STARTED);
         return;
     }
     if metrics.starts > 0 {
         let activation = milliseconds(metrics.activation);
         let _ = writeln!(
             report,
-            "  starts: {}, the last took {activation}",
-            metrics.starts
+            "  {}",
+            strings::starts(&metrics.starts, &activation)
         );
     }
     let _ = writeln!(
         report,
-        "  calls: {}, {} failed",
-        metrics.calls, metrics.failed
+        "  {}",
+        strings::calls(&metrics.calls, &metrics.failed)
     );
     if metrics.calls > 0 {
         let (all, longest) = (milliseconds(metrics.time), milliseconds(metrics.longest));
-        let _ = writeln!(report, "  time: {all}, the longest call {longest}");
+        let _ = writeln!(report, "  {}", strings::time_of_calls(&all, &longest));
     }
     if let Some(fuel) = metrics.fuel {
-        let _ = writeln!(report, "  fuel: {fuel}");
+        let _ = writeln!(report, "  {}", strings::fuel(&fuel));
     }
     if let Some(memory) = metrics.memory {
         // As the settings count.
         let _ = writeln!(
             report,
-            "  memory: {}.{} MB",
-            memory / 1_000_000,
-            memory / 100_000 % 10
+            "  {}",
+            strings::memory(&(memory / 1_000_000), &(memory / 100_000 % 10))
         );
     }
 }
 
 fn milliseconds(time: Duration) -> String {
-    format!("{:.1} ms", time.as_secs_f64() * 1_000.)
+    strings::milliseconds(&(time.as_secs_f64() * 1_000.))
 }
 
 #[cfg(test)]

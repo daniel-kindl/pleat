@@ -10,6 +10,7 @@ use pleat_kernel::Buffer;
 use super::document::format_name;
 use super::{Editor, Plugins, plugin_folder};
 use crate::config::Config;
+use crate::strings;
 use crate::theme::color;
 
 const SEPARATOR: &str = "  ·  ";
@@ -86,13 +87,13 @@ impl Editor {
     fn facts(&self) -> Vec<SharedString> {
         let (line, column) = position(&self.buffer);
         let mut facts = vec![
-            format!("Line {line}, column {column}").into(),
+            strings::place_of_caret(&line, &column).into(),
             format_name(self.target.format()).into(),
         ];
         facts.extend(line_ending(&self.buffer).map(SharedString::from));
         facts.extend(self.language().map(|language| language.to_owned().into()));
         if self.is_read_only() {
-            facts.push("read-only".into());
+            facts.push(strings::READ_ONLY.into());
         }
         facts
     }

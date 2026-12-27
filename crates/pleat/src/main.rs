@@ -1,8 +1,8 @@
 //! Pleat desktop text editor.
 //!
 //! Feasibility prototype (spec R-048, plan increment 4a): one window with a
-//! text view over the kernel. Usage: [`USAGE`]; `docs/configuration.md` lists the
-//! keys. Under the benchmark harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks
+//! text view over the kernel. Usage: [`strings::USAGE`];
+//! `docs/configuration.md` lists the keys. Under the benchmark harness (`PLEAT_BENCH_EVENTS`), the benchmark hooks
 //! of [`bench`] run. One
 //! process runs per installation: a later launch hands its file to it
 //! ([`launch`]).
@@ -18,6 +18,7 @@ mod log;
 mod save_target;
 mod smoke;
 mod startup;
+mod strings;
 mod synthetic;
 mod theme;
 
@@ -35,8 +36,6 @@ use editor::{Document, Plugins};
 use log::Field;
 use pleat_config::Settings;
 use startup::Startup;
-
-const USAGE: &str = "pleat [--safe-mode] [--set KEY=VALUE]... [FILE]";
 
 fn main() -> ExitCode {
     let code = run();
@@ -62,7 +61,7 @@ fn run() -> ExitCode {
     } = match arguments(words) {
         Ok(arguments) => arguments,
         Err(error) => {
-            eprintln!("pleat: {error}\nusage: {USAGE}");
+            eprintln!("pleat: {error}\nusage: {}", strings::USAGE);
             return ExitCode::from(2);
         }
     };
@@ -188,17 +187,17 @@ fn arguments(mut words: impl Iterator<Item = OsString>) -> Result<Arguments, Str
         if word == "--safe-mode" {
             arguments.safe_mode = true;
         } else if word == "--set" {
-            let setting = words.next().ok_or("--set has no setting")?;
+            let setting = words.next().ok_or(strings::NO_SETTING)?;
             let setting = setting
                 .into_string()
-                .map_err(|setting| format!("--set: `{}` is not UTF-8", setting.display()))?;
+                .map_err(|setting| strings::setting_not_utf_8(&setting.display()))?;
             // Whether it is valid does not depend on the other settings.
             Settings::default()
                 .set(&setting)
-                .map_err(|error| format!("--set: {error}"))?;
+                .map_err(|error| strings::wrong_setting(&error))?;
             arguments.settings.push(setting);
         } else if arguments.file.replace(PathBuf::from(word)).is_some() {
-            return Err("more than one file".to_owned());
+            return Err(strings::MORE_THAN_ONE_FILE.to_owned());
         }
     }
     Ok(arguments)

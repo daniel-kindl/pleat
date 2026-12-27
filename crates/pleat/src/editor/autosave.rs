@@ -17,6 +17,7 @@ use pleat_files::autosave::Autosave;
 use super::Editor;
 use super::document::format_name;
 use crate::save_target::SaveError;
+use crate::strings;
 
 /// The autosave state of the editor's document.
 #[derive(Default)]
@@ -136,7 +137,7 @@ impl Editor {
         match result {
             Ok(()) => {
                 let format = format_name(self.target.format());
-                self.saved(format!("Autosaved {name} as {format}"), window, cx);
+                self.saved(strings::autosaved(&name, &format), window, cx);
             }
             Err(SaveError::Conflict) => {
                 // Shows the conflict or the deleted file, with its choices.
@@ -158,7 +159,7 @@ impl Editor {
 
 /// Says that the file `name` was not autosaved, and why (AC-009).
 fn failure(name: &str, reason: &dyn Display) -> String {
-    format!("Cannot autosave {name}: {reason}")
+    strings::cannot_autosave(&name, reason)
 }
 
 #[cfg(test)]

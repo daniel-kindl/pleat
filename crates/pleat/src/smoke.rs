@@ -165,6 +165,12 @@ fn pass_at_the_end(run: &Rc<Run>, cx: &App) {
     .detach();
 }
 
+/// A text that only the smoke driver reads. The lint of the texts for the user
+/// (`strings/lint.rs`) leaves it out.
+pub fn note(text: impl Into<String>) -> String {
+    text.into()
+}
+
 /// Ends the process as a crash does. A script whose first step is `crash`
 /// does it before the window opens.
 pub fn crash() -> ! {

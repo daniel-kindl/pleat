@@ -12,6 +12,7 @@ use pleat_config::{Reading, Settings, read, read_values};
 use pleat_plugins::{Values, is_identifier};
 
 use crate::log::{self, Field};
+use crate::strings;
 
 /// Names another file than the one of the installation: see
 /// [`crate::data::installed`].
@@ -100,7 +101,7 @@ fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
         }
         Err(error) => {
             broken = true;
-            file.push(format!("cannot read it: {error}"));
+            file.push(strings::cannot_read_it(&error));
         }
     }
     let warnings = flags.iter().filter_map(|flag| {
@@ -108,7 +109,7 @@ fn read_with_flags(bytes: io::Result<Vec<u8>>, flags: &[String]) -> Read {
         let (Ok(Some(warning)) | Err(warning)) = settings.set(flag) else {
             return None;
         };
-        Some(format!("--set: {warning}"))
+        Some(strings::wrong_setting(&warning))
     });
     let flags = warnings.collect();
     Read {
@@ -130,7 +131,7 @@ fn read_plugin(bytes: io::Result<Vec<u8>>) -> PluginRead {
     let values = match &bytes {
         Ok(bytes) => read_values(bytes)
             .map_err(|problems| problems.iter().map(ToString::to_string).collect()),
-        Err(error) => Err(vec![format!("cannot read it: {error}")]),
+        Err(error) => Err(vec![strings::cannot_read_it(&error)]),
     };
     PluginRead {
         held: bytes.into(),
@@ -171,7 +172,9 @@ impl PluginConfig {
                 problems.first().map(|first| {
                     let more = more(problems.len());
                     let id = &self.id;
-                    format!("Warning: {PLUGINS}/{id}.toml, {first}{more}; {consequence}")
+                    strings::warning(&format!(
+                        "{PLUGINS}/{id}.toml, {first}{more}; {consequence}"
+                    ))
                 })
             }
         };
@@ -192,7 +195,7 @@ impl Config {
                 config.plugins = PluginConfig::of(ids, &folder);
                 for plugin in &mut config.plugins {
                     let read = read_plugin(read_file(&plugin.path));
-                    plugin.follow(read, "no setting of the file holds");
+                    plugin.follow(read, strings::NO_SETTING_HOLDS);
                 }
                 config
             }
@@ -217,7 +220,7 @@ impl Config {
             settings: read.settings.clone(),
             ..Self::default()
         };
-        config.say(&read, "; no setting of the file holds");
+        config.say(&read, strings::NO_SETTING_HOLDS);
         config
     }
 
@@ -232,7 +235,7 @@ impl Config {
         if !read.broken {
             (self.settings, self.waiting) = self.settings.reloaded(&read.settings);
         }
-        self.say(&read, "; the settings before it hold");
+        self.say(&read, strings::SETTINGS_BEFORE_HOLD);
     }
 
     /// Keeps for the windows what is wrong, and writes all of it to standard
@@ -243,13 +246,18 @@ impl Config {
         let mut notices = Vec::new();
         if let Some(first) = read.file.first() {
             let more = more(read.file.len());
-            let consequence = if read.broken { consequence } else { "" };
-            notices.push(format!("Warning: {name}, {first}{more}{consequence}"));
+            let consequence = if read.broken {
+                format!("; {consequence}")
+            } else {
+                String::new()
+            };
+            let problem = format!("{name}, {first}{more}{consequence}");
+            notices.push(strings::warning(&problem));
         }
-        notices.extend(read.flags.iter().map(|flag| format!("Warning: {flag}")));
+        notices.extend(read.flags.iter().map(|flag| strings::warning(flag)));
         if !self.waiting.is_empty() {
             let waiting = self.waiting.join(", ");
-            notices.push(format!("Restart Pleat to apply: {waiting}"));
+            notices.push(strings::restart_to_apply(&waiting));
         }
         for problem in &read.file {
             eprintln!("pleat: {}, {problem}", path.display());
@@ -346,7 +354,7 @@ fn follow_plugins(reads: Vec<PluginRead>, cx: &mut App) {
     let mut plugins = cx.global::<Config>().plugins.clone();
     let mut news = false;
     for (plugin, read) in plugins.iter_mut().zip(reads) {
-        news |= plugin.follow(read, "the settings before it hold");
+        news |= plugin.follow(read, strings::SETTINGS_BEFORE_HOLD);
     }
     if news {
         // This tells the windows.
@@ -368,7 +376,7 @@ pub fn log_problems(file: &Path, count: usize) {
 /// Counts the problems after the first one of `count`.
 pub fn more(count: usize) -> String {
     if count > 1 {
-        format!(" (and {} more)", count - 1)
+        strings::more(&(count - 1))
     } else {
         String::new()
     }

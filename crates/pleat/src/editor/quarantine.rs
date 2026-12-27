@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::strings;
 use gpui::{App, Global};
 use pleat_plugins::Quarantine;
 
@@ -48,8 +49,8 @@ pub fn enable(id: &str, name: &str, cx: &mut App) {
         // The banner says it, and not each call of a plugin after it. The next
         // plugin that is disabled writes the whole record.
         quarantine.saved();
-        let file = file.display();
-        format!("{name} is off again after a restart: cannot write {file}: {error}")
+        let error = strings::cannot_write_file(&file.display(), &error);
+        strings::off_again_after_restart(&name, &error)
     });
     let shown = cx.default_global::<Shown>();
     shown.closed.remove(id);
@@ -87,9 +88,10 @@ pub fn shared(cx: &mut App) -> Result<Quarantine, String> {
         return Ok(shared.quarantine.clone());
     }
     let file = crate::data::path(FILE_ENV, "quarantine.toml")
-        .map_err(|error| format!("Plugins are off: {error}"))?;
+        .map_err(|error| strings::plugins_are_off_because(&error))?;
     let quarantine = read(&file)
-        .map_err(|error| format!("Plugins are off: cannot read {}: {error}", file.display()))?;
+        .map_err(|error| strings::cannot_read_file(&file.display(), &error))
+        .map_err(|error| strings::plugins_are_off_because(&error))?;
     cx.set_global(Shared {
         quarantine: quarantine.clone(),
         file,
@@ -102,7 +104,7 @@ pub fn save(cx: &App) -> Result<(), String> {
     let Some(Shared { quarantine, file }) = cx.try_global() else {
         return Ok(());
     };
-    write(file, quarantine).map_err(|error| format!("cannot write {}: {error}", file.display()))
+    write(file, quarantine).map_err(|error| strings::cannot_write_file(&file.display(), &error))
 }
 
 fn read(file: &Path) -> Result<Quarantine, String> {

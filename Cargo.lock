@@ -3850,6 +3850,7 @@ dependencies = [
  "pleat-logs",
  "pleat-plugins",
  "pleat-workers",
+ "proc-macro2",
  "unicode-bidi",
  "unicode-segmentation",
 ]

@@ -59,6 +59,7 @@ use text::{Layout, TextElement, floor_to_line, line_to_f32};
 use view::{DocumentView, TEXT_MARGIN};
 use window_tools::WindowTools;
 
+use crate::strings;
 pub use commands::bind_keys;
 pub use document::{Document, load, read_file};
 pub use panel::PaintedText;
@@ -261,7 +262,7 @@ impl Editor {
     ) -> Self {
         Self {
             comparison: true,
-            status: "Read-only: the file as it is on disk now".into(),
+            status: strings::COMPARISON_OPENED.into(),
             ..Self::new(document, Some(path), Recovery::none(), tools, cx)
         }
     }
@@ -314,14 +315,14 @@ impl Editor {
     /// The document's name in messages: its file, or "untitled".
     fn document_name(&self) -> String {
         self.target.path().map_or_else(
-            || "the untitled document".to_owned(),
+            || strings::THE_UNTITLED_DOCUMENT.to_owned(),
             |path| path.display().to_string(),
         )
     }
 
     /// The window title: the name of the document and of the program.
     pub fn title(&self) -> String {
-        format!("{} - pleat", self.name())
+        strings::window_title(&self.name())
     }
 
     /// The file name, or "untitled".
@@ -330,9 +331,9 @@ impl Editor {
             .target
             .path()
             .and_then(Path::file_name)
-            .map_or_else(|| "untitled".into(), |name| name.to_string_lossy());
+            .map_or_else(|| strings::UNTITLED.into(), |name| name.to_string_lossy());
         if self.comparison {
-            format!("{name} on disk")
+            strings::on_disk(&name)
         } else {
             name.into_owned()
         }

@@ -12,6 +12,7 @@ use pleat_plugins::{ImageFolder, Node, NodeKind};
 use pleat_workers::Workers;
 
 use super::{Panel, one_line};
+use crate::strings;
 
 /// The most different images that a panel shows.
 const MOST_PICTURES: usize = 64;
@@ -104,7 +105,8 @@ impl Pictures {
                         decoder.spawn(move |_| load_one(&folder, &path, space))
                     });
                     let picture = job.result().await;
-                    let picture = picture.unwrap_or_else(|| Err("cannot be loaded".to_owned()));
+                    let picture =
+                        picture.unwrap_or_else(|| Err(strings::IMAGE_NOT_LOADED.to_owned()));
                     let taken = panel.update(cx, |panel, cx| {
                         let shown = &mut panel.pictures.shown;
                         let later = &wanted[index + 1..];
@@ -175,7 +177,7 @@ fn put(
                 }
                 Shown::Picture(Arc::new(RenderImage::new(vec![frame])), width, height)
             } else {
-                Shown::Text(failure(&name.1, "too large with the other images"))
+                Shown::Text(failure(&name.1, strings::IMAGE_TOO_LARGE))
             }
         }
     };
@@ -194,12 +196,12 @@ fn begin(nodes: &[Node], folders: &Folders) -> (HashMap<Name, Shown>, Vec<(Name,
             ImageFolder::Document => &folders.document,
         };
         let text = if wanted.len() == MOST_PICTURES {
-            failure(&name.1, "too many images")
+            failure(&name.1, strings::TOO_MANY_IMAGES)
         } else if let Some(folder) = folder {
             wanted.push((name.clone(), folder.clone()));
             loading(&name.1)
         } else {
-            failure(&name.1, "the document has no folder yet")
+            failure(&name.1, strings::NO_FOLDER_FOR_IMAGES)
         };
         shown.insert(name, Shown::Text(text));
     }
@@ -223,13 +225,13 @@ fn names(nodes: &[Node]) -> Vec<Name> {
 /// Loads the image in the folder, with a decoder that is Pleat itself.
 fn load_one(folder: &Path, path: &str, space: Space) -> Result<Picture, String> {
     let program = std::env::current_exe();
-    let program = program.map_err(|error| format!("cannot find the program: {error}"))?;
+    let program = program.map_err(|error| strings::cannot_find_program(&error))?;
     load(&program, folder, path, space)
 }
 
 /// What to show in the place of an image until it is there.
 fn loading(path: &str) -> SharedString {
-    format!("Loading {}", one_line(path)).into()
+    strings::loading_image(&one_line(path)).into()
 }
 
 /// What to show in the place of the image. Both parts may have a text of the

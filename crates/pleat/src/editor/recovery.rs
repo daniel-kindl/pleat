@@ -19,6 +19,7 @@ use super::banner::{self, Banner};
 use super::windows::documents;
 use super::{DiscardRecovery, Editor, Recover};
 use crate::log::{self, Field};
+use crate::strings;
 
 /// Names the store's folder in place of `data/recovery` in the installation
 /// directory, for the smoke suite and the benchmark harness, whose runs must
@@ -206,7 +207,7 @@ impl Recovery {
     fn open(with_offers: bool, cap: u64) -> Self {
         let root = match crate::data::path(DIRECTORY_ENV, "recovery") {
             Ok(root) => root,
-            Err(error) => return Self::off(format!("Recovery is off: {error}")),
+            Err(error) => return Self::off(strings::recovery_is_off(&error)),
         };
         match Store::open(&root, cap) {
             Ok(store) => {
@@ -227,8 +228,8 @@ impl Recovery {
                     .map(|orphan| {
                         let name = match orphan.path() {
                             Ok(Some(path)) => path.display().to_string(),
-                            Ok(None) => "an untitled document".to_owned(),
-                            Err(_) => "a document".to_owned(),
+                            Ok(None) => strings::AN_UNTITLED_DOCUMENT.to_owned(),
+                            Err(_) => strings::A_DOCUMENT.to_owned(),
                         };
                         (orphan, name)
                     })
@@ -240,10 +241,10 @@ impl Recovery {
                     ..Self::off(String::new())
                 }
             }
-            Err(error) => Self::off(format!(
-                "Recovery is off: cannot use {}: {error}",
-                root.display()
-            )),
+            Err(error) => Self::off(strings::recovery_is_off(&strings::cannot_use(
+                &root.display(),
+                &error,
+            ))),
         }
     }
 
@@ -291,12 +292,10 @@ fn warning_after(
     let reason = match outcome {
         Ok(Outcome::Written) => return WarningChange::Clear,
         Ok(Outcome::Stale) => return WarningChange::Keep,
-        Ok(Outcome::Skipped(_)) => format!("the recovery storage is full ({} MB)", cap / 1_000_000),
-        Err(error) => format!("cannot write a recovery checkpoint: {error}"),
+        Ok(Outcome::Skipped(_)) => strings::recovery_storage_is_full(&(cap / 1_000_000)),
+        Err(error) => strings::cannot_write_checkpoint(error),
     };
-    WarningChange::Set(format!(
-        "Warning: {reason}; the latest edits of {name} are not protected"
-    ))
+    WarningChange::Set(strings::warning(&strings::not_protected(&reason, &name)))
 }
 
 /// What F9 got from the first offer.
@@ -335,8 +334,8 @@ fn deleted_needs_new_document(saved: Option<u64>, revision: u64) -> bool {
 
 fn discard_status(result: &io::Result<()>) -> String {
     match result {
-        Ok(()) => "Discarded the edits".to_owned(),
-        Err(error) => format!("Cannot discard the edits: {error}; they are still offered"),
+        Ok(()) => strings::DISCARDED.to_owned(),
+        Err(error) => strings::cannot_discard(error),
     }
 }
 
@@ -589,41 +588,29 @@ impl Editor {
     /// session, so the edits stay protected and take no second copy's space.
     pub(super) fn recover(&mut self, _: &Recover, window: &mut Window, cx: &mut Context<Self>) {
         if self.recovery.offers.is_empty() {
-            self.report(
-                "F9 recovers edits of an earlier session: there are none".to_owned(),
-                cx,
-            );
+            self.report(strings::NOTHING_TO_RECOVER.to_owned(), cx);
             return;
         }
         if self.has_edits_to_lose() {
-            self.report("Save or undo the edits before recovering".to_owned(), cx);
+            self.report(strings::SAVE_OR_UNDO_BEFORE_RECOVERING.to_owned(), cx);
             return;
         }
         if let Ok(Some(path)) = self.recovery.offers[0].0.path()
             && let Some(place) = Self::open_elsewhere(&path, window, cx)
         {
             // A second buffer of the file could overwrite the first.
-            self.report(
-                format!(
-                    "Cannot recover: {} is open in {place}. Close it first",
-                    path.display()
-                ),
-                cx,
-            );
+            self.report(strings::cannot_recover_open(&path.display(), &place), cx);
             return;
         }
         let (orphan, checkpoint) = match take_offer(&mut self.recovery.offers) {
             Taken::Recovered(orphan, checkpoint) => (orphan, checkpoint),
             Taken::Gone => {
-                self.report(
-                    "The edits are gone: another Pleat recovered or discarded them".to_owned(),
-                    cx,
-                );
+                self.report(strings::EDITS_ARE_GONE.to_owned(), cx);
                 return;
             }
             Taken::Failed(error) => {
                 log::error("cannot recover the edits", &[("error", Field::Io(&error))]);
-                self.report(format!("Cannot recover the edits: {error}"), cx);
+                self.report(strings::cannot_recover(&error), cx);
                 return;
             }
         };
@@ -635,7 +622,7 @@ impl Editor {
         self.show_buffer(buffer, None, window, cx);
         self.in_step(window, cx);
         let name = self.document_name();
-        self.status = format!("Recovered the edits of {name}: save to keep them").into();
+        self.status = strings::recovered(&name).into();
         let Some(store) = self.recovery.store.clone() else {
             return;
         };
@@ -667,10 +654,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.recovery.offers.is_empty() {
-            self.report(
-                "Shift+F9 discards edits of an earlier session: there are none".to_owned(),
-                cx,
-            );
+            self.report(strings::NOTHING_TO_DISCARD.to_owned(), cx);
             return;
         }
         let Some(store) = self.recovery.store.clone() else {
@@ -685,7 +669,7 @@ impl Editor {
                 .as_ref()
                 .map_or(Ok(()), |store| store.discard(&orphan))
         });
-        self.status = "Discarding the edits".into();
+        self.status = strings::DISCARDING.into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = discard.await;
@@ -710,7 +694,7 @@ impl Editor {
     pub(super) fn recovery_banner(&self) -> Option<Banner> {
         let (_, name) = self.recovery.offers.first()?;
         Some(Banner {
-            text: format!("Unsaved edits of {name} from an earlier session"),
+            text: strings::unsaved_edits(name),
             choices: banner::RECOVERY,
         })
     }

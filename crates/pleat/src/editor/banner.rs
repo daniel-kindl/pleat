@@ -13,6 +13,8 @@ use super::{
     CompareWithDisk, DiscardRecovery, Dismiss, Editor, Overwrite, Recover, ReloadFromDisk, Save,
     SaveAs, SaveAsUtf8,
 };
+use crate::smoke;
+use crate::strings::button;
 use crate::theme::color;
 
 /// The least width of the text beside its choices, in logical pixels.
@@ -32,32 +34,32 @@ pub(super) struct Choice {
 }
 
 const COMPARE: Choice = Choice {
-    title: "Compare",
+    title: button::COMPARE,
     command: Some("pleat.compare-with-disk"),
     run: |editor, window, cx| editor.compare_with_disk(&CompareWithDisk, window, cx),
 };
 const RELOAD: Choice = Choice {
-    title: "Reload",
+    title: button::RELOAD,
     command: Some("pleat.reload-from-disk"),
     run: |editor, window, cx| editor.reload_from_disk(&ReloadFromDisk, window, cx),
 };
 const SAVE_AS: Choice = Choice {
-    title: "Save as",
+    title: button::SAVE_AS,
     command: Some("pleat.save-as"),
     run: |editor, window, cx| editor.save_as(&SaveAs, window, cx),
 };
 const OVERWRITE: Choice = Choice {
-    title: "Overwrite",
+    title: button::OVERWRITE,
     command: Some("pleat.overwrite"),
     run: |editor, window, cx| editor.overwrite(&Overwrite, window, cx),
 };
 const SAVE: Choice = Choice {
-    title: "Save",
+    title: button::SAVE,
     command: Some("pleat.save"),
     run: |editor, window, cx| editor.save(&Save, window, cx),
 };
 const TRY_AGAIN: Choice = Choice {
-    title: "Try again",
+    title: button::TRY_AGAIN,
     ..SAVE
 };
 
@@ -67,24 +69,24 @@ pub(super) const DELETED: &[Choice] = &[SAVE, SAVE_AS];
 const NOT_SAVED: &[Choice] = &[TRY_AGAIN, SAVE_AS];
 const NOT_ENCODED: &[Choice] = &[
     Choice {
-        title: "Save as UTF-8",
+        title: button::SAVE_AS_UTF_8,
         command: Some("pleat.save-as-utf-8"),
         run: |editor, window, cx| editor.save_as_utf8(&SaveAsUtf8, window, cx),
     },
     Choice {
-        title: "Cancel",
+        title: button::CANCEL,
         command: None,
         run: |editor, window, cx| editor.dismiss(&Dismiss, window, cx),
     },
 ];
 pub(super) const RECOVERY: &[Choice] = &[
     Choice {
-        title: "Recover",
+        title: button::RECOVER,
         command: Some("pleat.recover"),
         run: |editor, window, cx| editor.recover(&Recover, window, cx),
     },
     Choice {
-        title: "Discard",
+        title: button::DISCARD,
         command: Some("pleat.discard-recovery"),
         run: |editor, window, cx| editor.discard_recovery(&DiscardRecovery, window, cx),
     },
@@ -127,7 +129,7 @@ impl Drawn {
     /// with its shortcut. An error if the last frame did not draw them so.
     pub(super) fn describe(&self, banners: &[Described]) -> Result<String, String> {
         if self.banners.len() != banners.len() {
-            return Err("the last frame has other banners".to_owned());
+            return Err(smoke::note("the last frame has other banners"));
         }
         let mut lines = Vec::new();
         for (index, (text, choices)) in banners.iter().enumerate() {
@@ -140,7 +142,9 @@ impl Drawn {
                     && button.bottom() <= place.bottom()
             };
             if buttons.len() != choices.len() || !buttons.iter().all(inside) {
-                return Err(format!("a button of {text:?} is not in its banner"));
+                return Err(smoke::note(format!(
+                    "a button of {text:?} is not in its banner"
+                )));
             }
             let choices = choices.iter();
             let choices =
@@ -265,7 +269,7 @@ impl Editor {
     fn choice_keys(&self, choice: &Choice, cx: &App) -> String {
         let shortcuts = &self.tools.read(cx).shortcuts;
         choice.command.map_or_else(
-            || "Esc".to_owned(),
+            || button::ESCAPE.to_owned(),
             |command| shortcuts.of(command).map_or_default(Shortcut::label),
         )
     }
@@ -310,10 +314,12 @@ impl Editor {
     /// its shortcut. An error if the last frame did not draw them in their place.
     pub fn drawn_banner_text(&self, cx: &App) -> Result<String, String> {
         let drawn = self.drawn_banners.borrow();
-        let text = self.text_bounds().ok_or("the text is not laid out yet")?;
+        let text = self
+            .text_bounds()
+            .ok_or_else(|| smoke::note("the text is not laid out yet"))?;
         let banners = &drawn.banners;
         if banners.iter().any(|banner| banner.bottom() > text.top()) {
-            return Err("a banner is over the text".to_owned());
+            return Err(smoke::note("a banner is over the text"));
         }
         let banners = self.banners().into_iter().map(|banner| {
             let choices = banner.choices.iter();

@@ -22,6 +22,8 @@ use pleat_images::Space;
 use pleat_plugins::{ImageFolder, Node, NodeKind, Surface, Tree};
 
 use crate::log;
+use crate::smoke;
+use crate::strings;
 use crate::theme::{color, named};
 
 /// The width of the panels in logical pixels.
@@ -51,19 +53,9 @@ const MOST_LEVELS: usize = 64;
 const MOST_NODES: usize = 4096;
 const MOST_TEXT: usize = 64 * 1024;
 
-/// What the panel shows in place of a tree that is over a limit.
-const TOO_LARGE: &str = "This panel is too large to show";
-const VIEW_TOO_LARGE: &str = "This document is too large for a view";
-
 /// The most characters of a panel's title that the window draws: the text
 /// comes from the plugin and may be as long as a message.
 const MOST_TITLE: usize = 80;
-
-/// What it shows beside the title of a tree that is older than the text.
-const OUTDATED: &str = "(out of date)";
-
-/// What it shows before the first tree.
-const EMPTY: &str = "Rendering\u{2026}";
 
 /// A text that a frame painted. An image has its path and its size.
 #[derive(Clone, Debug)]
@@ -268,7 +260,7 @@ impl Panel {
                             Ok(()) => {
                                 let width = whole(bounds.size.width.round());
                                 let height = whole(bounds.size.height.round());
-                                let text = format!("{path} {width}x{height}");
+                                let text = smoke::note(format!("{path} {width}x{height}"));
                                 note(&painted, text.into(), bounds, window);
                             }
                             Err(error) => {
@@ -446,15 +438,20 @@ impl Render for Panel {
             .text_size(px(13.))
             .bg(color(Token::Surface, cx))
             .child(self.text(self.title.clone()).min_w_0().truncate())
-            .children(
-                self.outdated
-                    .then(|| self.text(OUTDATED.into()).flex_none().whitespace_nowrap()),
-            );
+            .children(self.outdated.then(|| {
+                self.text(strings::OUTDATED.into())
+                    .flex_none()
+                    .whitespace_nowrap()
+            }));
         let too_large = match self.purpose {
-            Purpose::Panel => TOO_LARGE,
-            Purpose::Document => VIEW_TOO_LARGE,
+            Purpose::Panel => strings::PANEL_TOO_LARGE,
+            Purpose::Document => strings::DOCUMENT_TOO_LARGE,
         };
-        let empty = if self.problem.is_some() { "" } else { EMPTY };
+        let empty = if self.problem.is_some() {
+            ""
+        } else {
+            strings::RENDERING
+        };
         let content = match &self.tree {
             Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, cx),
             Some(_) => self.text(too_large.into()).into_any_element(),
