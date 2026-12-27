@@ -445,7 +445,7 @@ mod tests {
     fn an_action_names_its_node_and_has_the_texts() {
         let read = |kind: &str, action: &str, document: &str| {
             let json = format!(
-                r#"{{"surface":"0000000100000005","action":{action},"kind":"{kind}","document":{document},"revision":7,"texts":{{"1":"a\\n","65535":""}}}}"#
+                r#"{{"surface":"0000000100000005","action":{action},"kind":"{kind}","document":{document},"revision":7,"texts":{{"1":"a\n","65535":""}}}}"#
             );
             Action::read(json.as_bytes())
         };
