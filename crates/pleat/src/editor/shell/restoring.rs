@@ -1,7 +1,10 @@
 //! A window as the session keeps it, and one that comes back from it (plan
 //! increment 12i, R-029).
 
+use std::collections::HashSet;
+
 use gpui::{App, Context, Window, WindowBounds, prelude::*};
+use pleat_files::external::canonical;
 
 use super::{Folder, Layout, Shell};
 use crate::config::Config;
@@ -21,6 +24,8 @@ impl Shell {
         shell.folders = folders.map(Folder::new).collect();
         shell.workspace = state.workspace;
         shell.look_for_folders(window, cx);
+        // The window is not known yet, so nobody else finds its tabs.
+        let mut files = HashSet::new();
         let mut panes = Vec::new();
         // The pane with the focus, counted in the ones that come back.
         let mut focus = 0;
@@ -29,7 +34,8 @@ impl Shell {
             let mut shown = 0;
             for (place, tab) in pane.tabs.into_iter().enumerate() {
                 // A file has one tab, whatever its spelling.
-                if document_showing(&tab.path, None, cx).is_some() {
+                let is_first = files.insert(canonical(&tab.path));
+                if !is_first || document_showing(&tab.path, None, cx).is_some() {
                     continue;
                 }
                 if place == pane.shown {
