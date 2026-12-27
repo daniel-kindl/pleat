@@ -12,14 +12,17 @@ use crate::walk::{Next, Walk};
 /// The bytes of one step: the plugin asks after each one whether it is cancelled.
 const PART: u64 = 65_536;
 
-/// The most results of one step.
-const HITS: usize = 1_000;
+/// What a step costs at most: a small part of the time that Pleat waits for a job which
+/// it cancels.
+const STEP: usize = 100_000;
+
+/// The most bytes of a file: the results have an offset of 32 bits.
+const MOST_FILE: u64 = u32::MAX as u64;
 
 /// The most problems that the panel names.
 const MOST_PROBLEMS: usize = 50;
 
-/// What a result and a request cost, as the bytes that take as long to search.
-const COST_OF_HIT: usize = 128;
+/// What a request costs.
 const COST_OF_REQUEST: usize = 4_096;
 
 /// Where a search is.
@@ -150,19 +153,18 @@ impl Search {
         }
     }
 
-    /// Does the next step of a job that began with `all` and has `left`. Returns what
-    /// it cost, at least as much as `left` if the rest is for another job.
+    /// Does the next step. Returns what it cost.
     ///
     /// # Errors
     ///
     /// Only that the call was cancelled. The search can go on then.
-    pub fn step(&mut self, host: &Host, left: usize, all: usize) -> Result<usize, Error> {
+    pub fn step(&mut self, host: &Host) -> Result<usize, Error> {
         if self.matcher.is_none() {
             match Matcher::new(&self.query) {
                 Ok(matcher) => {
                     self.matcher = Some(matcher);
-                    // A large expression takes much of the fuel.
-                    return Ok(left);
+                    // A large expression takes much of the fuel of a job.
+                    return Ok(usize::MAX);
                 }
                 Err(problem) => {
                     self.end(State::Failed(problem));
@@ -174,17 +176,16 @@ impl Search {
             return if reads.is_searched {
                 self.read(host)
             } else {
-                Ok(self.find(left, all))
+                Ok(self.find())
             };
         }
         match self.walk.step() {
             None => self.end(State::Done),
             Some(Next::File { root, path, size }) => {
-                if u32::try_from(size).is_ok() {
+                if size <= MOST_FILE {
                     self.reads = Some(Reads::new(Source::File { root, path }, size));
                 } else {
-                    let path = self.path(root, &path);
-                    self.problem(&format!("{path}: larger than 4 GB"));
+                    self.too_large(root, &path);
                 }
             }
             Some(Next::Folder { root, path, after }) => {
@@ -194,6 +195,7 @@ impl Search {
         Ok(COST_OF_REQUEST)
     }
 
+    #[inline(never)]
     fn read_folder(
         &mut self,
         host: &Host,
@@ -222,6 +224,7 @@ impl Search {
     }
 
     /// Reads the next part of a text.
+    #[inline(never)]
     fn read(&mut self, host: &Host) -> Result<usize, Error> {
         let Some(reads) = &mut self.reads else {
             return Ok(0);
@@ -231,9 +234,9 @@ impl Search {
             (Source::File { root, path }, _) => {
                 let bytes = host.read_file(*root, path, offset, PART);
                 bytes.map(|bytes| {
-                    // A short part is the last one.
+                    // Only a short part is the last one: the file may have grown.
                     let is_last = (bytes.len() as u64) < PART;
-                    let left = reads.size.saturating_sub(end);
+                    let left = reads.size.saturating_sub(end).max(1);
                     (bytes, if is_last { 0 } else { left })
                 })
             }
@@ -261,6 +264,13 @@ impl Search {
             }
         };
         reads.offset += bytes.len() as u64;
+        if reads.offset > MOST_FILE {
+            self.results.forget();
+            if let Some(Source::File { root, path }) = self.reads.take().map(|reads| reads.source) {
+                self.too_large(root, &path);
+            }
+            return Ok(COST_OF_REQUEST);
+        }
         let left = usize::try_from(left).unwrap_or(usize::MAX);
         reads.is_read = left == 0;
         reads.is_searched = false;
@@ -275,36 +285,37 @@ impl Search {
         Ok(COST_OF_REQUEST + bytes.len())
     }
 
+    fn too_large(&mut self, root: u64, path: &str) {
+        let path = self.path(root, path);
+        self.problem(&format!("{path}: larger than 4 GB"));
+    }
+
     /// Searches what was read. Returns what it cost.
-    fn find(&mut self, left: usize, all: usize) -> usize {
+    #[inline(never)]
+    fn find(&mut self) -> usize {
         let (Some(reads), Some(matcher)) = (&mut self.reads, &mut self.matcher) else {
             return 0;
         };
-        let before = self.results.found();
-        matcher.left = left;
+        matcher.left = STEP;
         let mut has_room = true;
         let results = &mut self.results;
-        reads.is_searched = reads.lines.search(matcher, HITS, all, |hit| {
+        reads.is_searched = reads.lines.search(matcher, |hit| {
             has_room = results.push(hit);
             has_room
         });
         let ends = reads.is_searched && reads.is_read;
-        let is_cut = !reads.is_searched;
-        let slow = left - matcher.left;
-        let hits = self.results.found() - before;
+        let costs = STEP - matcher.left;
         if !has_room {
             self.end(State::Full);
         } else if ends {
             self.end_text();
         }
-        if is_cut && hits < HITS {
-            // The next line costs more than what is left.
-            return left;
-        }
-        hits * COST_OF_HIT + slow
+        // Also a step that found nothing to do ends some time.
+        costs + 1
     }
 
     /// The text was searched to its end.
+    #[inline(never)]
     fn end_text(&mut self) {
         let Some(reads) = self.reads.take() else {
             return;
@@ -316,11 +327,6 @@ impl Search {
         for line in &reads.lines.too_long {
             self.problem(&format!("{place}: line {line} is longer than 16 MB"));
         }
-        for line in &reads.lines.too_slow {
-            self.problem(&format!(
-                "{place}: line {line} is too long for this expression"
-            ));
-        }
         self.results.end(reads.source);
         if self.results.is_full() {
             self.end(State::Full);
@@ -330,6 +336,7 @@ impl Search {
     }
 
     /// The text cannot be read, or not any more.
+    #[inline(never)]
     fn leave(&mut self, error: &Error) {
         self.results.forget();
         match self.reads.take().map(|reads| reads.source) {

@@ -888,8 +888,10 @@ Decided here:
 7. A search in folders reads the disk, so edits that are not saved are not in it. A result opens the file at the place that it had on the disk.
 8. The panel shows columns as the status line of Pleat does.
 
+9. A lazy automaton of `regex-automata` finds the lines that have a match, and an own simulation of the same expression finds the places in them. Both count what they do and can stop at each byte, so each expression can search each line, and "Stop" keeps the results. A test compares the simulation with the one of the library.
+
 Not in 13e: replacing, a history of searches, and results that follow edits: another text needs another search.
-Limits: an expression that needs the slow engine does not search a line that is too long for one job, and the panel names each such line. An expression that is larger than 1 MB when it is compiled is refused.
+Limits: an expression that is larger than 1 MB when it is compiled is refused. The time for a line with a match grows with the length of the line and with the size of the expression, so one like `a{1000}` takes hours in a line of 16 MB. The user can stop it at any time.
 
 Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
 

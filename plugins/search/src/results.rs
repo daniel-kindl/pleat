@@ -44,21 +44,17 @@ impl Results {
         self.known
     }
 
-    /// How many there are with those of the source that is searched now.
-    pub const fn found(&self) -> usize {
-        self.count
-    }
-
     pub const fn files(&self) -> usize {
         self.sources.len()
     }
 
-    /// Whether nothing more fits.
+    /// Whether no more files with a result fit.
     pub const fn is_full(&self) -> bool {
-        self.count >= MOST_HITS || self.paths >= MOST_PATHS
+        self.paths >= MOST_PATHS
     }
 
-    /// Adds a result, unless there are too many. Says whether more fit.
+    /// Adds a result, unless there are too many: then it says false.
+    #[inline(never)]
     pub fn push(&mut self, hit: Hit) -> bool {
         if self.count >= MOST_HITS {
             return false;
@@ -70,7 +66,7 @@ impl Results {
             block.push(hit);
             self.count += 1;
         }
-        self.count < MOST_HITS
+        true
     }
 
     /// The results since the last time are those of `source`.
@@ -137,10 +133,10 @@ mod tests {
         for line in 0..BLOCK * 2 {
             results.push(hit(line));
         }
-        assert_eq!(results.found(), 3 * BLOCK + 4);
+        assert_eq!(results.count, 3 * BLOCK + 4);
         assert_eq!(results.get(BLOCK + 4), None);
         results.forget();
-        assert_eq!((results.found(), results.files()), (BLOCK + 4, 3));
+        assert_eq!((results.count, results.files()), (BLOCK + 4, 3));
         for (number, path, line) in [
             (0, "a", 0),
             (2, "a", 2),
@@ -160,10 +156,10 @@ mod tests {
     #[test]
     fn a_million_results_fit() {
         let mut results = Results::default();
-        assert!((1..MOST_HITS).all(|line| results.push(hit(line))));
+        assert!((0..MOST_HITS).all(|line| results.push(hit(line))));
+        // Only one more says that there are too many.
         assert!(!results.push(hit(0)));
-        assert!(!results.push(hit(0)));
-        assert_eq!(results.found(), MOST_HITS);
-        assert!(results.is_full());
+        assert_eq!(results.count, MOST_HITS);
+        assert!(!results.is_full());
     }
 }

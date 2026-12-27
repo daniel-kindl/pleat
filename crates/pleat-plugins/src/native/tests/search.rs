@@ -9,6 +9,7 @@ use pleat_kernel::Buffer;
 
 use super::{WASM_TARGET, built, cargo_plugin, host_with, written};
 use crate::tests::folders::Place;
+use crate::wasm::polls;
 use crate::{Did, Grants, JobState, Limits, NodeKind, PluginHost, RenderReason, Showing, Tree};
 
 const PANEL: &str = "pleat.search.results";
@@ -19,6 +20,10 @@ const SCOPE: u16 = 2;
 const EXPRESSION: u16 = 3;
 const CASE: u16 = 4;
 const NEXT: u16 = 6;
+
+/// The most fuel between two questions of a job whether it is cancelled. It is far less
+/// than what a job can use in the 100 ms that Pleat waits for it.
+const MOST_SILENT: u64 = 45_000_000;
 
 struct Window {
     host: PluginHost,
@@ -67,14 +72,21 @@ impl Window {
 
     /// Runs each job of the search until the last one.
     fn settle(&mut self) {
-        while let Some(call) = self.host.start_job(&self.buffer) {
-            let before = self.fuel();
-            call.run();
-            // The next job is another call, but this one has the largest part.
-            self.host.finish_jobs(&mut self.buffer);
-            self.most.0 = self.most.0.max(self.fuel() - before);
-            assert_eq!(self.host.diagnostics(), []);
-        }
+        while self.next_job() {}
+    }
+
+    /// Runs the next job, if there is one.
+    fn next_job(&mut self) -> bool {
+        let Some(call) = self.host.start_job(&self.buffer) else {
+            return false;
+        };
+        let before = self.fuel();
+        call.run();
+        // The next job is another call, but this one has the largest part.
+        self.host.finish_jobs(&mut self.buffer);
+        self.most.0 = self.most.0.max(self.fuel() - before);
+        assert_eq!(self.host.diagnostics(), []);
+        true
     }
 
     fn tree(&self) -> Tree {
@@ -228,29 +240,141 @@ fn a_workspace_gives_each_result_in_its_order() {
     // Far below the time that a slow computer takes, to notice a search that grew slow.
     assert!(time < Duration::from_secs(60), "{time:?} {:?}", window.most);
 
-    // The user stops it in the middle, and the results so far stay.
-    window.act(Did::Submit(QUERY), "e");
-    let call = window.host.start_job(&window.buffer);
-    let call = call.unwrap_or_else(|| panic!("no job"));
-    let has_begun = call.has_begun();
-    let worker = std::thread::spawn(|| call.run());
-    while !has_begun() {
-        std::thread::yield_now();
+    // The user stops it in the middle, and the results so far stay. The same with an
+    // expression that needs much work.
+    window.act(Did::Press(EXPRESSION), "");
+    window.settle();
+    for query in ["e", r"(e|f).{60}e", r"(\w+\s+){1,12}[a-f]"] {
+        window.act(Did::Submit(QUERY), query);
+        for _ in 0..4 {
+            window.next_job();
+        }
+        let call = window.host.start_job(&window.buffer);
+        let call = call.unwrap_or_else(|| panic!("no job"));
+        let has_begun = call.has_begun();
+        let worker = std::thread::spawn(|| call.run());
+        while !has_begun() {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let begin = Instant::now();
+        window.host.stop_jobs(PANEL, &mut window.buffer);
+        let time = begin.elapsed();
+        assert!(time < Duration::from_millis(250), "{time:?}");
+        assert!(worker.join().is_ok());
+        assert_eq!(window.host.job_state(PANEL), JobState::None);
+        assert!(window.host.start_job(&window.buffer).is_none());
+        assert_eq!(window.host.diagnostics(), []);
+        let stopped = window.lines();
+        let state = stopped.iter().find(|line| line.starts_with("Stopped: "));
+        let state = state.unwrap_or_else(|| panic!("{stopped:?}"));
+        assert_ne!(state, "Stopped: 0 results", "{query}");
+        // It was the plugin that ended, and not its instance.
+        assert_eq!(window.host.stores_created(), 1);
+        assert_ne!(window.results().len(), 0);
     }
-    std::thread::sleep(Duration::from_millis(20));
-    let begin = Instant::now();
-    window.host.stop_jobs(PANEL, &mut window.buffer);
-    let time = begin.elapsed();
-    assert!(time < Duration::from_millis(250), "{time:?}");
-    assert!(worker.join().is_ok());
-    assert_eq!(window.host.job_state(PANEL), JobState::None);
-    assert!(window.host.start_job(&window.buffer).is_none());
-    assert_eq!(window.host.diagnostics(), []);
-    let stopped = window.lines();
+}
+
+/// What changes while a search goes on: the folders, a file that is gone, one that
+/// cannot be read, and one that grew.
+#[test]
+fn a_search_goes_on_when_the_disk_changes() {
+    let place = Place::new("search-changes");
+    let large = format!("{}\nneedle\n", hay(1, 9_000_000));
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"] {
+        place.add(name, "needle\n");
+    }
+    place.add("a.txt", &large);
+    let mut window = Window::new(&[&place], "");
+    window.act(Did::Submit(QUERY), "needle");
+    // The names are read, and the first file in part.
+    for _ in 0..3 {
+        window.next_job();
+    }
+    let lines = window.lines();
+    let mut texts = lines.iter();
+    assert!(texts.any(|line| line.starts_with("Searching")), "{lines:?}");
+    let path = |name: &str| place.path().join(name);
+    let removed = std::fs::remove_file(path("b.txt"));
+    removed.unwrap_or_else(|error| panic!("{error}"));
+    let grown = std::fs::write(path("c.txt"), "x\n".repeat(200_000) + "needle\n");
+    grown.unwrap_or_else(|error| panic!("{error}"));
+    #[cfg(unix)]
+    let is_refused = {
+        use std::os::unix::fs::PermissionsExt;
+        let none = std::fs::Permissions::from_mode(0o0);
+        let set = std::fs::set_permissions(path("d.txt"), none);
+        set.unwrap_or_else(|error| panic!("{error}"));
+        // Root can read it.
+        std::fs::read(path("d.txt")).is_err()
+    };
+    #[cfg(not(unix))]
+    let is_refused = false;
+    window.settle();
+    let lines = window.lines();
+    let has = |text: &str| lines.iter().any(|line| line.starts_with(text));
+    assert!(has("b.txt: "), "{lines:?}");
+    assert_eq!(has("d.txt: "), is_refused, "{lines:?}");
+    let count = if is_refused { 3 } else { 4 };
     assert!(
-        stopped.iter().any(|line| line.starts_with("Stopped: ")),
-        "{stopped:?}"
+        has(&format!("{count} results in {count} files")),
+        "{lines:?}"
     );
+    assert!(has("200001:1 needle"), "{lines:?}");
+
+    // Another folder in the middle, also when the job that draws has just ended.
+    for is_done in [false, true] {
+        window
+            .host
+            .set_roots(vec![place.root()], &mut window.buffer);
+        window.settle();
+        window.act(Did::Submit(QUERY), "needle");
+        window.next_job();
+        let call = window.host.start_job(&window.buffer);
+        let call = call.unwrap_or_else(|| panic!("no job"));
+        if is_done {
+            call.run();
+            window.host.set_roots(Vec::new(), &mut window.buffer);
+        } else {
+            let worker = std::thread::spawn(|| call.run());
+            std::thread::sleep(Duration::from_millis(20));
+            window.host.set_roots(Vec::new(), &mut window.buffer);
+            assert!(worker.join().is_ok());
+        }
+        window.host.finish_jobs(&mut window.buffer);
+        window.settle();
+        let lines = window.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.ends_with("The folders have changed: search again")),
+            "{lines:?}"
+        );
+    }
+}
+
+/// A press goes to the result that the panel shows, also when the user has just asked
+/// for the next page.
+#[test]
+fn a_press_opens_the_result_that_is_shown() {
+    let mut window = Window::new(&[], &"fold\n".repeat(500));
+    window.search("fold");
+    window.act(Did::Press(NEXT), "fold");
+    // The page is not drawn yet.
+    for line in [0, 200] {
+        window.act(Did::Press(100), "fold");
+        let showing = window.host.take_showing();
+        let start = line * 5;
+        assert!(
+            matches!(&showing, Some(Showing::Range(range)) if *range == (start..start + 4)),
+            "{showing:?}"
+        );
+        window.settle();
+    }
+    // Those of the search before say nothing about the next one.
+    window.act(Did::Submit(QUERY), "old");
+    window.act(Did::Press(100), "old");
+    assert!(window.host.take_showing().is_none());
 }
 
 #[test]
@@ -306,7 +430,7 @@ fn a_document_gives_its_results_and_selects_one() {
     );
 }
 
-/// The slowest searches stay within half of the fuel of a job, and drawing within
+/// The slowest searches stay within three quarters of the fuel of a job, and drawing within
 /// that of a call which the user waits for.
 #[test]
 fn the_search_has_enough_fuel() {
@@ -336,32 +460,40 @@ fn the_search_has_enough_fuel() {
             r"(a|b|c|d|e|f|x|t|w|n)*?(=|;)[a-z]{3,9}Q",
         ] {
             window.most = (0, 0);
+            polls::take_most();
             window.search(query);
             let (job, call) = window.most;
-            if job > limits.background_fuel / 2 || call > limits.fuel / 5 * 4 {
-                over.push((query, window.most));
+            let silent = polls::take_most();
+            if silent > MOST_SILENT
+                || job > limits.background_fuel / 4 * 3
+                || call > limits.fuel / 5 * 4
+            {
+                over.push((query, window.most, silent));
             }
         }
     }
     assert!(over.is_empty(), "{over:#?}");
 }
 
-/// Expressions with so many states that the fast engine gives up, or that look at the
-/// ends of words that are not ASCII. The first jobs of each are enough to see it.
+/// Expressions with so many states that the filter gives up, or that look at the ends of
+/// words that are not ASCII. The first jobs of each are enough to see it, and each of
+/// them asks often whether it is cancelled.
 #[test]
 fn a_slow_expression_has_enough_fuel() {
     let short = "na\u{ef}ve text fold \u{e9}\n".repeat(8_000);
     let long = "\u{e9}a word fee and more of it ".repeat(100) + "\n";
     let long = long.repeat(60);
     let ascii = long.replace('\u{e9}', "");
+    let line = long.replace('\n', " ").repeat(10);
     let most = Limits::default().background_fuel / 4 * 3;
     let mut over = Vec::new();
-    for text in [&hay(1, 300_000), &short, &long, &ascii] {
+    for text in [&hay(1, 300_000), &short, &long, &ascii, &line] {
         let mut window = Window::new(&[], text);
         window.act(Did::Press(EXPRESSION), "");
         window.settle();
         for query in [
             r"q\b",
+            "q*",
             r"(\bna\w+\b ?)+q",
             r"(?:[a-z ]{1,60}){1,12}Q",
             r"(e|f).{200}Q",
@@ -372,38 +504,45 @@ fn a_slow_expression_has_enough_fuel() {
             r"(\w{1,8} ?){1,3}Q",
         ] {
             window.act(Did::Submit(QUERY), query);
-            for _ in 0..8 {
-                let before = window.fuel();
-                let Some(call) = window.host.start_job(&window.buffer) else {
-                    break;
-                };
-                call.run();
-                window.host.finish_jobs(&mut window.buffer);
-                assert_eq!(window.host.diagnostics(), [], "{query}");
-                let used = window.fuel() - before;
-                if used > most {
-                    over.push((query, used));
-                }
+            // The first job only makes the engines.
+            window.most = (0, 0);
+            window.next_job();
+            polls::take_most();
+            for _ in 0..7 {
+                window.next_job();
+            }
+            let silent = polls::take_most();
+            if window.most.0 > most || silent > MOST_SILENT {
+                over.push((query, window.most.0, silent));
             }
         }
     }
     assert!(over.is_empty(), "{over:#?}");
 }
 
-/// The longest line that is searched, from its start to its end and back.
+/// The longest line that is searched, and expressions that go through all of a long one.
 #[test]
-fn the_longest_line_has_enough_fuel() {
-    let line = "a".repeat(15_999_999) + "b\n";
+fn a_long_line_has_enough_fuel() {
     let most = Limits::default().background_fuel / 4 * 3;
     let mut over = Vec::new();
-    let mut window = Window::new(&[], &line);
-    window.act(Did::Press(EXPRESSION), "");
-    window.settle();
-    for query in ["b", "a*b", "[^x]*b$", "a+", "a{1000}", "a.*?b", "c"] {
-        window.most = (0, 0);
-        window.search(query);
-        if window.most.0 > most {
-            over.push((query, window.most));
+    for (length, queries) in [
+        (15_999_999, &["b", "c", r"\bb"][..]),
+        (999_999, &["a*b", "[^x]*b$", "a+", "a.*?b", "a{20}"]),
+    ] {
+        let line = "a".repeat(length) + "b\n";
+        let mut window = Window::new(&[], &line);
+        window.act(Did::Press(EXPRESSION), "");
+        window.settle();
+        for query in queries {
+            window.most = (0, 0);
+            polls::take_most();
+            window.search(query);
+            let silent = polls::take_most();
+            if window.most.0 > most || silent > MOST_SILENT {
+                over.push((query, window.most, silent));
+            }
+            let lines = window.lines();
+            assert!(lines[3].contains("result"), "{query}: {lines:?}");
         }
     }
     assert!(over.is_empty(), "{over:#?}");

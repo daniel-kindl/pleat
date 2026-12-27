@@ -2,14 +2,21 @@
 //!
 //! A line ends as in Pleat: with a line feed, a carriage return, or both. A match
 //! never goes over the end of a line. A line that several parts share is looked at as
-//! a whole, and the search can stop between two matches and go on later.
+//! a whole, and the search can stop at each byte and go on later.
 
 use memchr::{memchr2, memrchr};
 
-use crate::matcher::{Costs, Matcher};
+use crate::matcher::{Found, Later, Matcher, take};
 
 /// The most bytes of a line that is searched (`docs/plan.md`, increment 13).
 pub const MOST_LINE: usize = 16_000_000;
+
+/// How many bytes are counted at once, and how many cost as much as one step.
+const PART: usize = 65_536;
+const BYTES_FOR_ONE: usize = 8;
+/// What a line and a match cost, however short they are.
+const COST_OF_LINE: usize = 4;
+const COST_OF_HIT: usize = 16;
 
 /// The byte order mark, which is no part of the text.
 const MARK: &[u8] = b"\xef\xbb\xbf";
@@ -52,8 +59,6 @@ pub struct Lines {
     skips: bool,
     /// The lines that were too long.
     pub too_long: Vec<usize>,
-    /// Those that were too long for this expression alone.
-    pub too_slow: Vec<usize>,
 }
 
 /// The first place from here on whose line can have a match.
@@ -70,13 +75,90 @@ enum Candidate {
 struct Place {
     /// The start of the line in `kept`.
     start: usize,
+    /// How many bytes from there on have no line end.
+    looked: usize,
     /// Where it ends, and where the next one starts.
     ends: Option<(usize, usize)>,
     candidate: Candidate,
+    /// Whether the line was looked at alone and can have a match.
+    is_checked: bool,
     /// Where in the line the search goes on.
     from: usize,
-    /// The start of the last match, and the units of UTF-16 before it.
-    last: (usize, usize),
+    /// The match whose place is counted.
+    found: Found,
+    /// The units of UTF-16 in the first bytes of the line, and how many bytes.
+    units: usize,
+    counted: usize,
+}
+
+impl Place {
+    /// Where the line ends, and where the next one starts.
+    #[inline(never)]
+    fn ends(&mut self, matcher: &mut Matcher, text: &[u8]) -> Result<(usize, usize), Later> {
+        while self.ends.is_none() {
+            if matcher.left == 0 {
+                return Err(Later);
+            }
+            let from = self.start + self.looked;
+            let part = &text[from..text.len().min(from + PART)];
+            take(&mut matcher.left, COST_OF_LINE);
+            if let Some(end) = memchr2(b'\n', b'\r', part).map(|end| from + end) {
+                let is_pair = text[end] == b'\r' && text.get(end + 1) == Some(&b'\n');
+                self.ends = Some((end, end + 1 + usize::from(is_pair)));
+            } else if from + part.len() == text.len() {
+                self.ends = Some((text.len(), text.len()));
+            } else {
+                self.looked += part.len();
+                take(&mut matcher.left, part.len() / BYTES_FOR_ONE);
+            }
+        }
+        Ok(self.ends.unwrap_or_default())
+    }
+
+    /// Whether the line, which ends before `next`, can have a match.
+    #[inline(never)]
+    fn is_candidate(
+        &mut self,
+        matcher: &mut Matcher,
+        text: &[u8],
+        next: usize,
+    ) -> Result<bool, Later> {
+        if matches!(self.candidate, Candidate::Unknown) {
+            let found = matcher.candidate(text, self.start)?;
+            self.candidate = found.map_or(Candidate::Nowhere, Candidate::At);
+        }
+        let is_here = matches!(self.candidate, Candidate::At(place) if place < next);
+        if is_here && !self.is_checked {
+            let end = self.ends.map_or(next, |(end, _)| end);
+            if !matcher.can_match(&text[self.start..end])? {
+                self.candidate = Candidate::Unknown;
+                return Ok(false);
+            }
+            self.is_checked = true;
+        }
+        Ok(is_here)
+    }
+
+    /// The next match in this line, once the units before it are counted.
+    #[inline(never)]
+    fn next(&mut self, matcher: &mut Matcher, line: &[u8]) -> Result<Found, Later> {
+        if self.found.is_none() {
+            self.found = matcher.next(line, self.from)?;
+        }
+        let Some((from, _)) = self.found else {
+            return Ok(None);
+        };
+        while self.counted < from {
+            if matcher.left == 0 {
+                return Err(Later);
+            }
+            let end = from.min(self.counted + PART);
+            self.units += units(&line[self.counted..end]);
+            take(&mut matcher.left, (end - self.counted) / BYTES_FOR_ONE + 1);
+            self.counted = end;
+        }
+        Ok(self.found)
+    }
 }
 
 impl Lines {
@@ -132,68 +214,50 @@ impl Lines {
         Ok(())
     }
 
-    /// Finds the matches in the whole lines, at most about `most` of them. Returns
-    /// whether that were all. `hit` says whether it takes more.
-    ///
-    /// It also stops before a line that costs more than what is left. A line that
-    /// costs more than `most_costs` is left out.
-    pub fn search(
-        &mut self,
-        matcher: &mut Matcher,
-        mut most: usize,
-        most_costs: usize,
-        mut hit: impl FnMut(Hit) -> bool,
-    ) -> bool {
+    /// Finds the matches in the whole lines. Returns whether that were all: false if
+    /// the matcher has nothing left and this has to go on later. `hit` says whether it
+    /// takes more.
+    #[inline(never)]
+    pub fn search(&mut self, matcher: &mut Matcher, mut hit: impl FnMut(Hit) -> bool) -> bool {
         let number = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
         let text = &self.kept[..self.whole];
         while self.at.start < text.len() {
             let at = &mut self.at;
             let start = at.start;
-            let (end, next) = *at.ends.get_or_insert_with(|| line_end(text, start));
+            let Ok((end, next)) = at.ends(matcher, text) else {
+                return false;
+            };
             if end - start > MOST_LINE {
                 self.too_long.push(self.line + 1);
                 at.candidate = Candidate::Unknown;
-            } else if match at.candidate {
-                Candidate::At(place) => place < next,
-                Candidate::Nowhere => false,
-                Candidate::Unknown => {
-                    let Ok(found) = matcher.candidate(text, start) else {
-                        return false;
-                    };
-                    at.candidate = found.map_or(Candidate::Nowhere, Candidate::At);
-                    found.is_some_and(|place| place < next)
-                }
-            } {
+            } else {
                 let content = &text[start..end];
-                loop {
-                    let (from, to) = match matcher.next(content, at.from) {
-                        Ok(Some(found)) => found,
-                        Ok(None) => break,
-                        Err(Costs(costs)) if costs > most_costs => {
-                            self.too_slow.push(self.line + 1);
+                match at.is_candidate(matcher, text, next) {
+                    Ok(true) => loop {
+                        let Ok(found) = at.next(matcher, content) else {
+                            return false;
+                        };
+                        let Some((from, to)) = found else {
+                            at.candidate = Candidate::Unknown;
                             break;
+                        };
+                        take(&mut matcher.left, COST_OF_HIT);
+                        at.from = to;
+                        at.found = None;
+                        let takes_more = hit(Hit {
+                            offset: number(self.offset + start + from),
+                            line: number(self.line + 1),
+                            column: number(from),
+                            shown: number(at.units + 1),
+                            length: number(to - from),
+                        });
+                        if !takes_more {
+                            return true;
                         }
-                        Err(_) => return false,
-                    };
-                    if most == 0 {
-                        return false;
-                    }
-                    most -= 1;
-                    let units = at.last.1 + units(&content[at.last.0..from]);
-                    at.last = (from, units);
-                    at.from = to;
-                    let takes_more = hit(Hit {
-                        offset: number(self.offset + start + from),
-                        line: number(self.line + 1),
-                        column: number(from),
-                        shown: number(units + 1),
-                        length: number(to - from),
-                    });
-                    if !takes_more {
-                        return true;
-                    }
+                    },
+                    Ok(false) => {}
+                    Err(Later) => return false,
                 }
-                at.candidate = Candidate::Unknown;
             }
             self.line += usize::from(end < next);
             self.at = Place {
@@ -231,15 +295,6 @@ impl Lines {
     }
 }
 
-/// Where the line at `start` ends, and where the next one starts.
-fn line_end(text: &[u8], start: usize) -> (usize, usize) {
-    let Some(end) = memchr2(b'\n', b'\r', &text[start..]).map(|end| start + end) else {
-        return (text.len(), text.len());
-    };
-    let is_pair = text[end] == b'\r' && text.get(end + 1) == Some(&b'\n');
-    (end, end + 1 + usize::from(is_pair))
-}
-
 /// How many units of UTF-16 this text has: one for each character, and one more for
 /// one of four bytes.
 fn units(text: &[u8]) -> usize {
@@ -261,8 +316,8 @@ mod tests {
         Matcher::new(&query).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// What is found in parts of this size.
-    fn found(expression: &str, text: &[u8], size: usize) -> Vec<Hit> {
+    /// What is found in parts of this size, when a job does so much.
+    fn found(expression: &str, text: &[u8], size: usize, left_of_job: usize) -> Vec<Hit> {
         let mut matcher = matcher(expression);
         let mut lines = Lines::default();
         let mut hits = Vec::new();
@@ -270,46 +325,27 @@ mod tests {
         for part in text.chunks(size) {
             left -= part.len();
             assert_eq!(lines.feed(part, left), Ok(()));
-            // One match at a time, each in a new job.
-            while !lines.search(&mut matcher, 1, usize::MAX, |hit| {
+            let mut jobs = 0;
+            while !lines.search(&mut matcher, |hit| {
                 hits.push(hit);
                 true
             }) {
-                matcher.left = usize::MAX;
+                matcher.left = left_of_job;
+                jobs += 1;
+                assert!(jobs < 1_000_000, "{expression} does not end");
             }
         }
         hits
     }
 
-    /// The same, when every line is a long one and a job goes over few bytes.
-    fn found_far(expression: &str, text: &[u8], most: usize) -> Vec<Hit> {
-        let mut matcher = matcher(expression);
-        matcher.long = 0;
-        let mut lines = Lines::default();
-        assert_eq!(lines.feed(text, 0), Ok(()));
-        let mut hits = Vec::new();
-        for _ in 0..100_000 {
-            // For the search of the first line, which cannot stop.
-            matcher.left = 64 + text.len() / 4 + most;
-            let is_all = lines.search(&mut matcher, usize::MAX, usize::MAX, |hit| {
-                hits.push(hit);
-                true
-            });
-            if is_all {
-                return hits;
-            }
-        }
-        panic!("{expression} does not end");
-    }
-
     /// The line, the column and the length of each.
     fn places(expression: &str, text: &str) -> Vec<(u32, u32, u32)> {
-        let whole = found(expression, text.as_bytes(), text.len());
+        let whole = found(expression, text.as_bytes(), text.len(), usize::MAX);
         for size in 1..=text.len().min(9) {
-            let parts = found(expression, text.as_bytes(), size);
-            assert_eq!(parts, whole, "{expression} in {size}");
-            let far = found_far(expression, text.as_bytes(), size);
-            assert_eq!(far, whole, "{expression}, {size} at once");
+            for left in [1, 5, usize::MAX] {
+                let parts = found(expression, text.as_bytes(), size, left);
+                assert_eq!(parts, whole, "{expression} in {size} with {left}");
+            }
         }
         for hit in &whole {
             let offset = hit.offset as usize;
@@ -342,7 +378,7 @@ mod tests {
     #[test]
     fn a_column_counts_as_pleat_shows_it() {
         let text = "\u{feff}\u{1f600}\u{e9}a a";
-        let hits = found("a", text.as_bytes(), text.len());
+        let hits = found("a", text.as_bytes(), text.len(), 1);
         let columns: Vec<_> = hits
             .iter()
             .map(|hit| (hit.offset, hit.column, hit.shown))
@@ -361,40 +397,15 @@ mod tests {
         ] {
             let mut lines = Lines::default();
             assert_eq!(lines.feed(parts[0], parts[1].len()), Ok(()));
-            assert!(lines.search(&mut matcher, 9, usize::MAX, |_| true));
+            assert!(lines.search(&mut matcher, |_| true));
             assert_eq!(lines.feed(parts[1], 0), expected);
         }
     }
 
-    /// What costs too much waits until there is room, or is named if there never is.
-    /// All that the fast engine can do goes on.
+    /// The filter finds the same lines as the exact engine alone, also when it has to
+    /// give up in the middle, or cannot read a line.
     #[test]
-    fn a_line_that_costs_too_much_is_named_and_the_others_are_searched() {
-        let end = "\u{e9} b\n";
-        let large = "a".repeat(1_000) + end;
-        let text = format!("{large}{end}{}{end}", large.replace('\u{e9}', ""));
-        let mut matcher = matcher(r"\bb");
-        let mut search = |left, most_costs| {
-            let mut lines = Lines::default();
-            assert_eq!(lines.feed(text.as_bytes(), 0), Ok(()));
-            let mut found = Vec::new();
-            matcher.left = left;
-            let all = lines.search(&mut matcher, 9, most_costs, |hit| {
-                found.push(hit.line);
-                true
-            });
-            (all, found, lines.too_slow, matcher.left < left)
-        };
-        let all = vec![1, 2, 3, 4];
-        assert_eq!(search(1_000_000, 1_000_000), (true, all, vec![], true));
-        assert_eq!(search(20_000, 20_000), (true, vec![2, 3, 4], vec![1], true));
-        assert_eq!(search(20_000, 1_000_000), (false, vec![], vec![], false));
-    }
-
-    /// Both engines find the same, also for an expression with too many states for the
-    /// fast one.
-    #[test]
-    fn the_slow_engine_finds_the_same() {
+    fn the_filter_leaves_out_no_line() {
         let mut state = 1_u32;
         let text: String = (0..60_000)
             .map(|index| {
@@ -403,41 +414,58 @@ mod tests {
                 char::from(if index % 101 == 0 { b'\n' } else { letter })
             })
             .collect();
+        let text = text.replace("gg\n", "gg \u{e9} fx\n");
         let mut expected = Vec::new();
         for (line, text) in text.split('\n').enumerate() {
+            let characters: Vec<char> = text.chars().collect();
             let mut from = 0;
             // The first `e` or `f` with an `x` 14 characters after it.
-            while let Some(start) = (from..text.len().saturating_sub(14)).find(|at| {
-                matches!(text.as_bytes()[*at], b'e' | b'f') && text.as_bytes()[at + 14] == b'x'
-            }) {
-                expected.push((line + 1, start));
+            while let Some(start) = (from..characters.len().saturating_sub(14))
+                .find(|at| matches!(characters[*at], 'e' | 'f') && characters[at + 14] == 'x')
+            {
+                let column: usize = characters[..start].iter().map(|c| c.len_utf8()).sum();
+                expected.push((line + 1, column));
                 from = start + 15;
             }
         }
         assert!(expected.len() > 100, "{}", expected.len());
-        let found = found(r"(e|f).{13}x", text.as_bytes(), text.len());
-        let found: Vec<_> = found
-            .iter()
-            .map(|hit| (hit.line as usize, hit.column as usize))
-            .collect();
-        assert_eq!(found, expected);
-        // The slow one alone finds them too.
-        let text = text.as_bytes();
-        let mut slow = matcher(r"(e|f).{13}x");
-        slow.give_up();
-        slow.left = usize::MAX;
-        let mut lines = Lines::default();
-        assert_eq!(lines.feed(text, 0), Ok(()));
-        let mut found = Vec::new();
-        assert!(lines.search(&mut slow, usize::MAX, usize::MAX, |hit| {
-            found.push((hit.line as usize, hit.column as usize));
-            true
-        }));
-        assert_eq!(found, expected);
-        // The fast engine gives up when it has to go through all of the text.
-        let mut matcher = matcher(r"(e|f).{13}Q");
-        assert_eq!(matcher.candidate(text, 0), Ok(Some(0)));
-        assert_eq!(matcher.left, 0);
+        for expression in [r"(e|f).{13}x", r"(e|f).{13}x|\bQ"] {
+            for left in [10_000, usize::MAX] {
+                let found = found(expression, text.as_bytes(), text.len(), left);
+                let found = found
+                    .iter()
+                    .map(|hit| (hit.line as usize, hit.column as usize));
+                assert_eq!(found.collect::<Vec<_>>(), expected);
+            }
+        }
+        let ends = text.matches(" \u{e9} fx\n").count();
+        let found = found(r"\bfx\b", text.as_bytes(), 4_096, 100);
+        assert!(ends > 10 && found.len() == ends, "{ends} {}", found.len());
+    }
+
+    /// A long line with many matches costs what its bytes cost, not its length for each
+    /// match (a job once found only one).
+    #[test]
+    fn a_long_line_takes_few_jobs() {
+        let line = "ab ".repeat(400_000);
+        for (expression, count) in [("ab", 400_000), ("q*", 0), (r"\d*", 0), (r"ab\b", 400_000)] {
+            let mut matcher = matcher(expression);
+            let mut lines = Lines::default();
+            assert_eq!(lines.feed(line.as_bytes(), 0), Ok(()));
+            let (mut jobs, mut hits) = (0, 0);
+            loop {
+                matcher.left = 4_000_000;
+                jobs += 1;
+                if lines.search(&mut matcher, |_| {
+                    hits += 1;
+                    true
+                }) {
+                    break;
+                }
+            }
+            assert_eq!(hits, count, "{expression}");
+            assert!(jobs <= 6, "{expression}: {jobs}");
+        }
     }
 
     #[test]
@@ -459,7 +487,7 @@ mod tests {
             for part in text.chunks(MOST_LINE / 4 + 1) {
                 left -= part.len();
                 assert_eq!(lines.feed(part, left), Ok(()));
-                let all = lines.search(&mut matcher, 9, usize::MAX, |hit| {
+                let all = lines.search(&mut matcher, |hit| {
                     hits.push((hit.line, hit.column, hit.length as usize));
                     true
                 });
