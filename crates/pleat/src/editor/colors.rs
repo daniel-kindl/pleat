@@ -332,7 +332,9 @@ impl Editor {
         let Some(range) = self.wanted_colors() else {
             return;
         };
-        let old = self.colors.cancel(offer.host);
+        let known = self.colors.known.as_ref();
+        let host = known.map_or(0, |known| known.offer.host);
+        let old = self.colors.cancel(host);
         let Some(Known {
             language: Some(language),
             highlighter: Some((highlighter, tokens)),
