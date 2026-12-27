@@ -168,7 +168,7 @@ pub(crate) fn save_checked_with(
 }
 
 /// [`save_own`], calling `hook` after each step.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn save_own_with(
     path: &Path,
     bytes: &[u8],
