@@ -37,22 +37,41 @@ fn marked(text: &str, spans: &Spans) -> String {
     marked + &text[at..]
 }
 
-/// Compares the text without the brackets in `expected` with its spans.
-fn check(language: Language, expected: &str) {
+/// The text without the brackets in `expected`, and the spans that they say.
+fn pinned(expected: &str) -> (String, Spans) {
     let mut text = String::new();
+    let mut spans = Spans::new();
     let mut rest = expected;
     while let Some((before, after)) = rest.split_once('⟨') {
         text += before;
+        let style = match after.as_bytes()[0] {
+            b'k' => Style::Keyword,
+            b't' => Style::Type,
+            b'l' => Style::Literal,
+            _ => Style::Comment,
+        };
         // The letter and the space.
-        rest = &after[2..];
-        let Some((inside, after)) = rest.split_once('⟩') else {
+        let Some((inside, after)) = after[2..].split_once('⟩') else {
             panic!("{expected}");
         };
+        let start = text.len();
         text += inside;
+        spans.push((start..text.len(), style));
         rest = after;
     }
-    text += rest;
-    assert_eq!(marked(&text, &spans(language, &text)), expected);
+    (text + rest, spans)
+}
+
+/// All that end a line in the editor.
+const LINE_BREAKS: [&str; 3] = ["\n", "\r", "\r\n"];
+
+/// Compares the spans of a text with those in `expected`, with each line break.
+fn check(language: Language, expected: &str) {
+    for line_break in LINE_BREAKS {
+        let expected = expected.replace('\n', line_break);
+        let (text, _) = pinned(&expected);
+        assert_eq!(marked(&text, &spans(language, &text)), expected);
+    }
 }
 
 #[test]
@@ -65,7 +84,7 @@ fn rust() {
         "⟨l r\"\\\"⟩ ⟨l r#\"a \" b\"#⟩ ⟨l br##\"x\"# y\"##⟩ r#type r#fn",
         "⟨k const⟩ MAX_SIZE: ⟨t usize⟩ = ⟨t Self⟩x; ⟨k Self⟩::MAX; ⟨k true⟩ println!()",
         "'outer: ⟨k loop⟩ { ⟨k break⟩ 'outer; } ⟨l '\\⟩",
-        "\u{e9}t\u{e9} ⟨t \u{c9}t\u{e9}⟩ 😀 ⟨l \"😀\"⟩ ⟨c // \u{e9}\r⟩\nx",
+        "\u{e9}t\u{e9} ⟨t \u{c9}t\u{e9}⟩ 😀 ⟨l \"😀\"⟩ ⟨c // \u{e9}⟩\nx",
         "⟨c /* open⟩",
         "⟨l r#\"open\"⟩",
     ] {
@@ -83,6 +102,7 @@ fn toml() {
         "⟨t t⟩ = ⟨l 2026-12-27T10:20:30.5Z⟩\n⟨t u⟩ = ⟨l 10:20:30⟩",
         "⟨t s⟩ = ⟨l \"\"\"\na \"b\" \\\"\"\" c\n[no]\n\"\"\"\"⟩\n⟨t t⟩ = ⟨l '''\\'''⟩",
         "⟨t 1⟩.⟨t 2⟩ = ⟨l 3.4⟩\n⟨t a⟩ = [\n⟨l 1.5⟩, ⟨l 2⟩]\n⟨t b⟩.⟨t 1⟩ = ⟨l 2⟩",
+        "⟨t 1⟩ . ⟨t name⟩ = ⟨l 2⟩\n⟨t 1⟩. ⟨t \"a\"⟩\t.\t⟨t 2⟩ . ⟨t 3⟩ = ⟨l 1.⟩",
         "⟨t e⟩ = ⟨l \"\"⟩\n⟨t f⟩ = ⟨l \"open⟩\n⟨t g⟩ = ⟨l 1⟩",
     ] {
         check(Language::Toml, expected);
@@ -107,7 +127,7 @@ fn markdown() {
         "⟨c >⟩ ⟨c >⟩ ⟨k ## quote⟩\n⟨c >⟩ text",
         "⟨l ```rust⟩\n⟨l # no title⟩\n⟨l ~~~⟩\n⟨l ```⟩\n⟨k # title⟩",
         "⟨l ~~~~⟩\n⟨l ~~~⟩\n⟨l ~~~~~⟩\ntext",
-        "a ⟨c <!-- b\n# c\n-->⟩ ⟨l `d`⟩\n⟨k # e⟩\r\nf",
+        "a ⟨c <!-- b\n# c\n-->⟩ ⟨l `d`⟩\n⟨k # e⟩\nf",
         "⟨l ```⟩\n⟨l open⟩",
         "``` a ` b\ntext",
         "a<[b](⟨t c⟩) 1<⟨l `d`⟩",
@@ -238,6 +258,133 @@ fn a_part_has_the_colors_of_the_whole() {
                 let end = text.floor_char_boundary(at + random.below(9));
                 text.replace_range(at..end, random.piece());
                 kept.retain(|(_, seen, _)| *seen <= at);
+            }
+        }
+    }
+}
+
+/// Texts before and after an edit: the language, the text, what the edit takes
+/// away and puts there, and the text after it. `…` is a long part whose colors
+/// nobody compares, so what follows it is asked for from a mark.
+const EDITS: [(Language, &str, &str, &str, &str); 12] = [
+    (
+        Language::Rust,
+        "fn a() {…⟨k let⟩ b = ⟨l 1⟩; ⟨c // c⟩\n⟨k let⟩ d;",
+        "fn",
+        "/* fn",
+        "/* fn a() {…⟨c let b = 1; // c\nlet d;⟩",
+    ),
+    (
+        Language::Rust,
+        "/*…⟨c */⟩ ⟨k fn⟩ b",
+        "*/",
+        "* /",
+        "/*…⟨c * / fn b⟩",
+    ),
+    (
+        Language::Rust,
+        "…⟨k let⟩ b = ⟨l \"c\"⟩;\n⟨k let⟩ d;",
+        "c\"",
+        "c",
+        "…⟨k let⟩ b = ⟨l \"c;\nlet d;⟩",
+    ),
+    (
+        Language::Rust,
+        "…⟨c // b let c⟩",
+        " let",
+        "\nlet",
+        "…⟨c // b⟩\n⟨k let⟩ c",
+    ),
+    (
+        Language::Toml,
+        "b = '''…⟨l '''⟩\n⟨k [c]⟩",
+        "'''\n[",
+        "''\n[",
+        "b = '''…⟨l ''\n[c]⟩",
+    ),
+    (
+        Language::Toml,
+        "…⟨t b⟩ = ⟨l 1⟩ ⟨c # c⟩\n⟨t d⟩ = ⟨k true⟩",
+        "# c\n",
+        "# c ",
+        "…⟨t b⟩ = ⟨l 1⟩ ⟨c # c d = true⟩",
+    ),
+    (
+        Language::Toml,
+        "…⟨t 1⟩ . ⟨t name⟩ = ⟨l 2⟩",
+        ". ",
+        "= ",
+        "…⟨t 1⟩ = ⟨t name⟩ = ⟨l 2⟩",
+    ),
+    (
+        Language::Json,
+        "…⟨t \"b\"⟩: ⟨l \"c\"⟩, ⟨k true⟩",
+        ":",
+        ",",
+        "…⟨l \"b\"⟩, ⟨l \"c\"⟩, ⟨k true⟩",
+    ),
+    (
+        Language::Json,
+        "…⟨t \"b\"⟩: ⟨l 1⟩,\n⟨k null⟩",
+        "b\"",
+        "b",
+        "…⟨l \"b: 1,⟩\n⟨k null⟩",
+    ),
+    (
+        Language::Markdown,
+        "```\n…⟨l ```⟩\n⟨k # b⟩",
+        "```\n#",
+        "``\n#",
+        "```\n…⟨l ``⟩\n⟨l # b⟩",
+    ),
+    (
+        Language::Markdown,
+        "…⟨k # b⟩\n⟨k -⟩ ⟨l `c`⟩",
+        "# ",
+        "#",
+        "…#b\n⟨k -⟩ ⟨l `c`⟩",
+    ),
+    (
+        Language::Markdown,
+        "b…⟨k # c⟩\n⟨l `d`⟩",
+        "b",
+        "<!--",
+        "<!--…⟨c # c\n`d`⟩",
+    ),
+];
+
+/// AC-046: the colors are the pinned ones before an edit, after it and after its
+/// undo, though Pleat asks for the changed part alone, from the marks that the
+/// edit left.
+#[test]
+fn an_edit_gives_the_pinned_colors() {
+    for line_break in LINE_BREAKS {
+        // It leaves nothing open and ends with a line.
+        let long = format!("a,{line_break}").repeat(20_000);
+        let full = |text: &str| text.replace('\n', line_break).replace('…', &long);
+        for (language, before, old, new, after) in EDITS {
+            let [before, old, new, after] = [before, old, new, after].map(full);
+            let (mut text, _) = pinned(&before);
+            assert_eq!(text.matches(&old).count(), 1, "{old}");
+            let at = text.find(&old).unwrap_or_default();
+            let mut kept = Marks::new();
+            for (expected, from, to) in [
+                (&before, &old, &new),
+                (&after, &new, &old),
+                (&before, &old, &new),
+            ] {
+                let (expected, colors) = pinned(expected);
+                assert_eq!(text, expected);
+                let start = text.find(&long).unwrap_or_default() + long.len();
+                let found = ask(language, &text, &(start..text.len()), &mut kept);
+                assert!(kept.iter().any(|(mark, ..)| *mark > 0));
+                let found = &styles(text.len(), &found)[start..];
+                let colors = &styles(text.len(), &colors)[start..];
+                assert_eq!(found, colors, "{language:?} {from:?} {to:?}");
+                text.replace_range(at..at + from.len(), to);
+                kept.retain(|(_, seen, _)| *seen <= at);
+                // Only an edit in front of the long part leaves no mark.
+                assert_eq!(kept.is_empty(), at < start, "{language:?} {from:?}");
             }
         }
     }
