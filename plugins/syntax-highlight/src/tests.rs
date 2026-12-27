@@ -112,7 +112,7 @@ fn long(language: Language) -> String {
         Language::Toml => "# one\n[two]\nthree = \"\"\"\nfour = 5\n\"\"\"\nsix = [\n  7,\n]\n",
         Language::Json => "{\"one\": [2, true,\n\"three\"]}\n",
     };
-    piece.repeat(200_000 / piece.len())
+    piece.repeat(400_000 / piece.len())
 }
 
 /// AC-046: a part has the colors that it has in the whole text.
@@ -123,7 +123,7 @@ fn a_part_has_the_colors_of_the_whole() {
         let text = long(language);
         let whole = language.spans(&text);
         // Each place of one piece of the text, far from its beginning.
-        for asked in 150_000..150_200 {
+        for asked in 350_000..350_200 {
             let from = asked - before;
             let end = asked + 3_000;
             let spans = part(language, &text[from..end], false, asked - from);

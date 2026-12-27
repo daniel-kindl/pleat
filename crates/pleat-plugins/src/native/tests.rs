@@ -352,8 +352,8 @@ fn the_bundled_highlighter_has_enough_fuel() {
         ("json", "{\"a\": [1, true, \"b\"]},\n"),
         ("json", "[1,"),
     ] {
-        let mut buffer = Buffer::from_text(&piece.repeat(300_000 / piece.len()));
-        let part = 100_000..buffer.len();
+        let mut buffer = Buffer::from_text(&piece.repeat(500_000 / piece.len()));
+        let part = 300_000..buffer.len();
         let found = host.highlight("pleat.syntax-highlight.colors", language, part, &mut buffer);
         let found = found.unwrap_or_else(|error| panic!("{language} {piece:?}: {error}"));
         assert!(

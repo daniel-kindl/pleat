@@ -23,11 +23,11 @@ plugin!(Syntax, include_str!("../plugin.json"));
 const HIGHLIGHTER: &str = "pleat.syntax-highlight.colors";
 
 /// How much text before a part the plugin reads to know what is open there.
-/// In a longer comment or string, the colors are a guess.
-const BEFORE: u64 = 65_536;
+/// Further on in a file, the place where it begins is a guess.
+const BEFORE: u64 = 262_144;
 /// How much of a part gets colors, so that a line without an end costs less
 /// than the fuel of a call.
-const MOST: u64 = 131_072;
+const MOST: u64 = 65_536;
 
 /// What a part of the text is. The number is the place in [`STYLES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
