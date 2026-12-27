@@ -124,6 +124,15 @@ impl Files {
         }
     }
 
+    /// The user stopped the reading: a folder that shows nothing yet closes.
+    pub fn stop(&mut self) {
+        self.open
+            .retain(|_, open| !open.waits || !open.entries.is_empty());
+        for open in self.open.values_mut() {
+            open.waits = false;
+        }
+    }
+
     /// The open folders that have to be read.
     pub fn waiting(&self) -> Vec<Place> {
         let waiting = self.open.iter().filter(|(_, open)| open.waits);
@@ -414,6 +423,17 @@ mod tests {
         assert_eq!(left, ["", "into"]);
         files.toggle(place(1, ""));
         assert!(files.open.is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_was_not_read_closes_when_the_user_stops() {
+        let mut files = opened();
+        files.read_again();
+        files.toggle(place(1, "in"));
+        files.stop();
+        assert_eq!(files.waiting(), []);
+        let left: Vec<_> = files.open.keys().map(|place| &*place.path).collect();
+        assert_eq!(left, [""]);
     }
 
     #[test]

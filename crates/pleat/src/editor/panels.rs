@@ -6,6 +6,7 @@
 //! show the document stays as it is when that changes.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Context, Div, Entity, Pixels, SharedString, StyleRefinement, Window, canvas, div,
@@ -14,7 +15,8 @@ use gpui::{
 use pleat_config::Token;
 use pleat_kernel::Buffer;
 use pleat_plugins::{
-    Did, PluginError, RenderReason, RenderTarget, Rendered, Side, Surface, SurfaceKind, Tree,
+    Did, JobState, PluginError, RenderReason, RenderTarget, Rendered, Side, Surface, SurfaceKind,
+    Tree,
 };
 
 use super::commands::{COPY, CUT, REDO, SELECT_ALL, SHOW_PANEL, UNDO};
@@ -43,7 +45,13 @@ struct Open {
     bounds: Option<Bounds<Pixels>>,
     /// The user opened it, and it gets the keyboard if it has a button.
     is_offered: bool,
+    /// Since when its plugin has a job.
+    busy_since: Option<Instant>,
 }
+
+/// How long a plugin works before its panel says so. Most jobs are shorter, and the
+/// title would only flicker.
+const SHORT: Duration = Duration::from_millis(200);
 
 /// What the host had of a surface when it was last looked at.
 #[derive(Debug, Default)]
@@ -334,6 +342,57 @@ impl Editor {
         }
     }
 
+    /// Stops the jobs of the plugin of the panel `id`.
+    pub(super) fn stop_jobs(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_in_host(
+            id,
+            |host, id, buffer| {
+                host.stop_jobs(id, buffer);
+                Ok(())
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Escape: stops the jobs that the title of the panel `id` names, or else gives
+    /// the keyboard back to the text.
+    fn leave_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.tools.read(cx).panels.get(id);
+        if open.is_some_and(|open| open.panel.read(cx).has_stop()) {
+            self.stop_jobs(id, window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// Says in each panel what the jobs of its plugin do, once they take longer.
+    fn mark_jobs(&self, cx: &mut Context<Self>) {
+        let mut asks_again = false;
+        self.tools.update(cx, |tools, cx| {
+            let Some(host) = &tools.plugins else {
+                return;
+            };
+            for open in &mut tools.panels.open {
+                let mut jobs = host.job_state(&open.id);
+                if jobs == JobState::None {
+                    open.busy_since = None;
+                } else if open.busy_since.get_or_insert_with(Instant::now).elapsed() < SHORT {
+                    asks_again = true;
+                    jobs = JobState::None;
+                }
+                open.panel.update(cx, |panel, cx| panel.show_jobs(jobs, cx));
+            }
+        });
+        if asks_again {
+            cx.spawn(async move |editor, cx| {
+                cx.background_executor().timer(SHORT).await;
+                editor.update(cx, |editor, cx| editor.mark_panels(cx)).ok();
+            })
+            .detach();
+        }
+    }
+
     fn act_in(
         &mut self,
         id: &str,
@@ -368,7 +427,7 @@ impl Editor {
             cx.subscribe(&panel, move |_, _, clicked: &Clicked, cx| {
                 cx.emit(Pressed {
                     panel: pressed.clone(),
-                    action: clicked.0,
+                    what: *clicked,
                 });
             })
             .detach();
@@ -381,6 +440,7 @@ impl Editor {
             known: Known::default(),
             bounds: None,
             is_offered: true,
+            busy_since: None,
         };
         self.tools.update(cx, |tools, _| {
             tools.panels.hidden.clear();
@@ -494,6 +554,7 @@ impl Editor {
             let panel = open.panel.clone();
             panel.update(cx, |panel, cx| panel.mark(outdated, problem, cx));
         }
+        self.mark_jobs(cx);
     }
 
     /// The last frame drew the panel `id` at `bounds`: asks its plugin for the
@@ -656,8 +717,8 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> Div {
-        let panel = open_panel.read(cx);
         type Act = fn(&mut Editor, &str, &mut Window, &mut Context<Editor>);
+        let panel = open_panel.read(cx);
         let on = |act: Act| {
             let (editor, id) = (editor.clone(), id.to_owned());
             move |window: &mut Window, cx: &mut App| {
@@ -667,7 +728,7 @@ impl Editor {
         let down = on(|editor, id, window, cx| editor.step_in_panel(id, true, window, cx));
         let up = on(|editor, id, window, cx| editor.step_in_panel(id, false, window, cx));
         let enter = on(Self::press_chosen);
-        let leave = on(|editor, _, window, cx| window.focus(&editor.focus_handle, cx));
+        let leave = on(Self::leave_panel);
         let takes_keyboard = panel.has_buttons() != Some(false) || panel.has_keyboard(window);
         let area = if panel.is_on_line() {
             in_line(open_panel)

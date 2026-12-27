@@ -197,6 +197,7 @@ pub mod reason {
         NO_OUTPUT = "this call has no output";
         output_too_long(limit) = "the output is longer than {limit} bytes";
         message_too_long(limit) = "the message is longer than {limit} bytes";
+        READS_HANG = "other reads of files wait for the system, as for a drive that is gone";
         CALL_CANCELLED = "the call was cancelled";
         no_log_level(level) = "there is no log level {level}";
         input_too_long(limit) = "the input of a request is longer than {limit} bytes";

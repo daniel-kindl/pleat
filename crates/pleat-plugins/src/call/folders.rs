@@ -53,6 +53,7 @@ impl Call {
         fields.end()?;
         let folder = self.folder(root)?;
         let path = relative(&path)?;
+        let _reads = self.reading.begin()?;
         let mut stop = None;
         let listing = folder.list(&path, after.as_deref(), MAX_FOLDER_ENTRIES, || {
             stop = self
@@ -108,6 +109,7 @@ impl Call {
         let (offset, length) = (fields.count("offset")?, fields.count("length")?);
         fields.end()?;
         self.charge(FUEL_PER_ITEM)?;
+        let _reads = self.reading.begin()?;
         let mut file = self.folder(root)?.open_file(&path).map_err(refusal)?;
         let length = length.min(self.message_limit);
         let mut stop = None;
@@ -156,6 +158,7 @@ impl Call {
         }
         self.charge(FUEL_PER_ITEM)?;
         let folder = self.folder(root)?;
+        let _reads = self.reading.begin()?;
         // Now, so nothing that takes its place later is shown.
         let file = folder.open_file(&path).map_err(refusal)?;
         self.transaction.showing = Some(Showing::File(Opening {

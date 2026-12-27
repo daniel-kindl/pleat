@@ -228,6 +228,8 @@ texts! {
     NO_WORKSPACE_MATCHES = "No workspace matches";
     RENDERING = "Rendering…";
     OUTDATED = "(out of date)";
+    STOP = "Stop";
+    STOPPING = "Stopping…";
     PANEL_TOO_LARGE = "This panel is too large to show";
     DOCUMENT_TOO_LARGE = "This document is too large for a view";
     NO_PANEL_OPENED = "No panel opened";

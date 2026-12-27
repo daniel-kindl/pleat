@@ -161,6 +161,7 @@ impl Call {
             handle,
             name,
             params,
+            is_stopped: false,
         };
         self.transaction.jobs.push((self.plugin, job));
         Ok(format!(r#"{{"job":"{handle:016x}"}}"#).into_bytes())

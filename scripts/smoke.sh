@@ -1431,11 +1431,11 @@ remove_place() {
 mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render launches=remove_place \
   run_case plugin-opens "$work/opens/text.txt" "$work/opens/text.txt" "$here/../tests/smoke/plugin-opens.script"
 
-# A panel with an input line (plan increment 13e).
+# A panel with an input line and jobs that the user stops (plan increment 13e).
 printf 'ask = true\n' >"$work/config/plugins/example.spaces.toml"
 printf 'text\n' >"$work/input.txt"
 printf 'atext\n' >"$work/input-expected.txt"
-mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render \
+mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render,jobs.spawn \
   run_case plugin-input "$work/input.txt" "$work/input-expected.txt" "$here/../tests/smoke/plugin-input.script"
 
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,

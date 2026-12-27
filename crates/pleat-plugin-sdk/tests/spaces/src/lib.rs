@@ -2,11 +2,11 @@
 //! workspaces. Each has a workspace whose folders stand in the setting `roots`,
 //! one on each line, and the ones that the user saved since the plugin started. And
 //! a panel on the left with more buttons than fit (13d). With the setting `ask`,
-//! another one has an input line (13e).
+//! another one has an input line and a button for work without an end (13e).
 
 use pleat_plugin_sdk::{
-    Action, Error, Host, Node, Plugin, Render, Setting, Side, Status, TextPlace, View, Workspace,
-    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
+    Action, Error, FinishedJob, Host, Job, Node, Plugin, Render, Setting, Side, Status, TextPlace,
+    View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
 plugin!(Spaces, include_str!("../wasm.json"));
@@ -26,10 +26,11 @@ fn keys(line: &str, numbers: impl Iterator<Item = u16>) -> Node {
     Node::column([Node::text(line)].into_iter().chain(buttons).collect())
 }
 
-/// The panel with an input line and a button.
+/// The panel with an input line and two buttons.
 fn ask(answer: &str) -> Node {
     let go = Node::button(2, vec![Node::text("Go")]);
-    Node::column(vec![Node::text(answer), Node::input(1, "start"), go])
+    let work = Node::button(3, vec![Node::text("Work")]);
+    Node::column(vec![Node::text(answer), Node::input(1, "start"), go, work])
 }
 
 struct Spaces {
@@ -78,6 +79,9 @@ impl Plugin for Spaces {
     fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
         if self.ask == Some(action.surface) {
             let text = action.texts.get(&1).map_or("", String::as_str);
+            if action.action == 3 {
+                host.spawn_job("example.spaces.work", "{}")?;
+            }
             let answer = format!("{:?} {}: {text}", action.kind, action.action);
             return host.update_surface(action.surface, None, &ask(&answer));
         }
@@ -94,6 +98,23 @@ impl Plugin for Spaces {
         let line = format!("pressed {} {has_document}", action.action);
         let last = if action.action == KEYS { 2 } else { KEYS };
         host.update_surface(self.keys, None, &keys(&line, 1..=last))
+    }
+
+    fn job(&mut self, host: &Host, _: &Job) -> Result<String, Error> {
+        for _ in 0..100_000 {
+            if host.is_cancelled() {
+                return Err(Error::new(Status::Cancelled, String::new()));
+            }
+        }
+        Ok("{}".to_owned())
+    }
+
+    /// Another job follows, as in a long search, until the user stops it.
+    fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
+        match self.ask {
+            Some(panel) if job.is_stopped => host.update_surface(panel, None, &ask("stopped")),
+            _ => host.spawn_job("example.spaces.work", "{}").map(drop),
+        }
     }
 
     fn workspace(&mut self, host: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {

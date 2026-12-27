@@ -30,21 +30,14 @@ In [v1.md](v1.md), section 11.11.
 
 `workspace_roots`, `folder_read` and `file_read` are in [v1.md](v1.md), section 11.12.
 
-- **Cancellation.** While a job runs, the user can stop it without the plugin: the
-  title of its panel then has the button "Stop", which `Escape` in the panel also
-  runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
-  the cancellation before each request, between the entries of a folder and after
-  each 64 KiB of a file, and the plugin polls `is_cancelled` at least once for each
-  64 KiB that it works on.
-  - A job of a WASM plugin that has not ended after 250 ms loses its instance, as
-    after a trap, but no failure is counted. The next call gets a new instance, so
-    calls into one instance never overlap (8.7).
-  - A native plugin cannot be interrupted. Its next call waits for the job, and the
-    panel says so.
-  - No program can end a read that hangs in the system, as on a network drive. Its
-    thread ends with it, and no other request follows. At most 2 such threads exist in
-    the process. While there are 2, `folder_read`, `file_read` and `document_open` fail
-    with `PLEAT_ERR_INTERNAL`, so they take no thread of the pool for other work.
+- **Cancellation.** "Stop" in the title of a panel is in [v1.md](v1.md), section 11.7,
+  and reads that hang in section 11.12. Three points are not as in the reviewed proposal:
+  - The plugin hears with `"stopped": true` that the user stopped a job. Without it, a
+    plugin cannot tell this from a job that made room for another call, and would
+    begin it again.
+  - A WASM plugin has 100 ms to return, as before each other call of the user, instead
+    of 250 ms.
+  - Several reads that began before the second one hung can hang too.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 

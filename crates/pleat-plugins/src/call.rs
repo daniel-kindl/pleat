@@ -9,6 +9,7 @@ mod document;
 mod folders;
 mod marks;
 mod messages;
+mod reading;
 mod register;
 mod settings;
 mod storage;
@@ -40,6 +41,7 @@ use transaction::own;
 pub use document::Document;
 pub use marks::{Highlighting, Mark};
 pub use messages::{check_wrapped, wrapped_room};
+pub use reading::Reading;
 pub use settings::MAX_VALUE_DEPTH;
 pub use transaction::{Event, ServiceCall, StagedJob, Transaction};
 
@@ -156,6 +158,8 @@ pub struct Call {
     jobs: Vec<(u64, usize)>,
     /// Those of them that it cancelled.
     cancelled_jobs: CancelledJobs,
+    /// Whether it reads a file or a folder now.
+    reading: Reading,
     api: &'static Api,
     /// The deprecated requests it made.
     deprecated: Vec<&'static Deprecation>,
@@ -254,6 +258,7 @@ impl Call {
             cancelled: None,
             jobs: Vec::new(),
             cancelled_jobs: CancelledJobs::default(),
+            reading: Reading::default(),
             api: &API,
             deprecated: Vec::new(),
         }
@@ -410,6 +415,11 @@ impl Call {
     /// this call never returns.
     pub fn cancelled_jobs(&self) -> CancelledJobs {
         self.cancelled_jobs.clone()
+    }
+
+    /// Whether it reads a file or a folder, also if it never returns.
+    pub fn reading(&self) -> Reading {
+        self.reading.clone()
     }
 
     /// The fuel that it may use of `limits`.

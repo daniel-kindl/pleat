@@ -94,7 +94,7 @@ pub use diagnostics::{Diagnostic, PluginError, Problem};
 pub use file_types::FilePattern;
 pub use grants::Grants;
 pub use graph::{DependencyProblem, Unavailable};
-pub use jobs::{Highlighted, JobCall, RenderTarget, Rendered};
+pub use jobs::{Highlighted, JobCall, JobState, RenderTarget, Rendered};
 pub use limits::{Limit, Limits};
 pub use manifest::{
     Command, Dependency, FileType, Highlighter, Kind, Manifest, Renderer, Service, Transform,

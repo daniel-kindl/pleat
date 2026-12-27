@@ -284,6 +284,8 @@ pub struct ServiceCall {
     pub method: String,
     /// A JSON object, as the plugin wrote it.
     pub params: String,
+    /// Whether the user stopped it.
+    pub is_stopped: bool,
 }
 
 impl ServiceCall {

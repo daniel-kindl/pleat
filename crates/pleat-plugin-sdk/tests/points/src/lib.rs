@@ -312,7 +312,8 @@ impl Plugin for Points {
     }
 
     fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
-        host.update_surface(self.log, None, &Node::text(format!("{:?}", job.result)))
+        let text = format!("{:?} {}", job.result, job.is_stopped);
+        host.update_surface(self.log, None, &Node::text(text))
     }
 
     fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {

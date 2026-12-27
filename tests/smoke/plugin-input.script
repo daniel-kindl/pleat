@@ -52,6 +52,26 @@ key ctrl-c
 key f5
 key ctrl-v
 expect-button 1start2atext
+# Work goes on after another action of the user, until Escape stops it.
+key down
+key down
+expect-button Work
+key enter
+wait-for-panel Ask | Stop | Press 3
+key up
+key enter
+wait-for-panel Ask | Stop | Press 2
+key escape
+wait-for-panel Ask | stopped
+expect-button Go
+# So does a click.
+key down
+key enter
+wait-for-panel Ask | Stop
+click-panel Stop
+wait-for-panel Ask | stopped
+key escape
+expect-no-button
 key ctrl-s
 expect-status Saved
 close

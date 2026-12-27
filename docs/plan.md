@@ -873,6 +873,18 @@ Decided here:
 Not in 13d: a tree that follows changes on the disk (a folder that is closed and opened is read again), and making, renaming or removing files.
 Needs OK: none.
 
+#### 13e. Search (AC-032a, R-032, R-032a)
+Depends on: 12j, 13d
+Parts: 13e1 the requests `file_read` and `document_select`; 13e2 the input line of a panel; 13e3 "Stop" in the title of a panel; 13e4 the plugin `search`.
+Evidence first: in the host, each rule of sections 7.8 and 11.7 to 11.14 of `docs/abi/v1.md` for them, and golden payloads of an input line and of each wrong one. As a smoke case: an input line with the keyboard alone, its text for the plugin, and work without an end that the user stops with `Escape` and with the mouse. For 13e4: AC-032a on its fixture.
+Decided here:
+
+1. The text of an input line belongs to the user: it stays when the plugin draws a tree, unless the plugin gives the line another start.
+2. Undo and the other commands on the selection of the document do nothing in an input line. It has no undo and no selection of its own.
+3. "Stop" shows after 200 ms, since most jobs are shorter. `Escape` stops the work only while the title says "Stop"; otherwise it gives the keyboard back to the text.
+
+Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
+
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.

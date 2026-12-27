@@ -24,7 +24,7 @@ pub(super) use pictures::Folders;
 use pictures::{Pictures, Shown};
 use pleat_config::Token;
 use pleat_images::Space;
-use pleat_plugins::{Did, ImageFolder, Node, NodeKind, Side, Surface, Tree};
+use pleat_plugins::{Did, ImageFolder, JobState, Node, NodeKind, Side, Surface, Tree};
 
 use super::text_line::TextLine;
 use crate::log;
@@ -129,13 +129,21 @@ pub struct Panel {
     /// Why there is no newer tree.
     problem: Option<SharedString>,
     side: Side,
+    /// What the jobs of its plugin do, as its title says.
+    jobs: JobState,
     controls: Controls,
     scroll: ScrollHandle,
     painted: Painted,
 }
 
-/// The user clicked the button with this action number.
-pub(super) struct Clicked(pub u16);
+/// What the user clicked.
+#[derive(Clone, Copy)]
+pub(super) enum Clicked {
+    /// The button with this action number.
+    Button(u16),
+    /// "Stop" in the title.
+    Stop,
+}
 
 impl EventEmitter<Clicked> for Panel {}
 
@@ -168,6 +176,7 @@ impl Panel {
             outdated: false,
             problem: None,
             side: Side::default(),
+            jobs: JobState::None,
             controls: Controls::new(focus),
             scroll: ScrollHandle::new(),
             painted: Painted::default(),
@@ -314,6 +323,36 @@ impl Panel {
             self.problem = problem;
             cx.notify();
         }
+    }
+
+    /// Says in the title what the jobs of its plugin do.
+    pub(super) fn show_jobs(&mut self, jobs: JobState, cx: &mut Context<Self>) {
+        if self.jobs != jobs {
+            self.jobs = jobs;
+            cx.notify();
+        }
+    }
+
+    /// Whether its title has the button "Stop".
+    pub(super) fn has_stop(&self) -> bool {
+        self.jobs == JobState::Working
+    }
+
+    /// The end of the title: "Stop", or that the jobs end.
+    fn stop(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let text = match self.jobs {
+            JobState::None => return None,
+            JobState::Working => strings::STOP,
+            JobState::Stopping => strings::STOPPING,
+        };
+        let text = self.text(text.into()).flex_none().whitespace_nowrap();
+        let text = text.ml_auto();
+        if !self.has_stop() {
+            return Some(text.into_any_element());
+        }
+        let click = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Clicked::Stop));
+        let button = text.id("stop").text_color(color(Token::Accent, cx));
+        Some(button.on_click(click).into_any_element())
     }
 
     /// Scrolls down by this much, or up, as far as there is something.
@@ -470,7 +509,7 @@ impl Panel {
             // Another tree may have come since the frame that the user saw.
             if panel.controls.shown() == shown {
                 panel.controls.choose(Did::Press(action));
-                cx.emit(Clicked(action));
+                cx.emit(Clicked::Button(action));
                 cx.notify();
             }
         });
@@ -687,7 +726,8 @@ impl Render for Panel {
                 self.text(strings::OUTDATED.into())
                     .flex_none()
                     .whitespace_nowrap()
-            }));
+            }))
+            .children(self.stop(cx));
         let too_large = match self.purpose {
             Purpose::Panel => strings::PANEL_TOO_LARGE,
             Purpose::Document => strings::DOCUMENT_TOO_LARGE,

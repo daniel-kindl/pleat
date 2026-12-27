@@ -4,7 +4,7 @@
 //! A press of a folder only says that it is open. A job reads it and draws the
 //! panel, because a folder can be large or on a slow drive, and a press has little
 //! fuel. Pleat stops the job when the user presses again, and then another one
-//! does the rest.
+//! does the rest. With "Stop", the user ends it for good.
 
 mod files;
 
@@ -110,6 +110,9 @@ impl Plugin for Explorer {
         if self.job == Some(job.job) {
             self.job = None;
             if job.result == Err(Status::Cancelled) {
+                if job.is_stopped {
+                    self.files.stop();
+                }
                 return self.show(host);
             }
         }

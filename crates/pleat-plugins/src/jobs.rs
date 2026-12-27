@@ -18,7 +18,9 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{Refusal, Status, invoke};
 use pleat_strings::plugins as strings;
 
-use crate::call::{Call, CancelledJobs, Document, Mark, StagedJob, Transaction, check_wrapped};
+use crate::call::{
+    Call, CancelledJobs, Document, Mark, Reading, StagedJob, Transaction, check_wrapped,
+};
 use crate::metrics::{self, Used};
 use crate::running::refuse_edits;
 use crate::runtime::{Function, Program, Stop};
@@ -67,6 +69,18 @@ enum Work {
     Job(StagedJob),
     Highlight(Asked),
     Render(AskedTree),
+}
+
+/// What the jobs of a plugin do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JobState {
+    /// There is none.
+    #[default]
+    None,
+    /// One runs or waits.
+    Working,
+    /// The user stopped them. One is native code, which nothing ends but itself.
+    Stopping,
 }
 
 /// What a plugin renders beside the user.
@@ -130,6 +144,8 @@ struct Slot {
     cancelled: Arc<AtomicBool>,
     /// What the call cancels, also if it never returns.
     cancelled_jobs: CancelledJobs,
+    /// Whether the call reads a file or a folder now.
+    reading: Reading,
 }
 
 enum State {
@@ -206,7 +222,11 @@ impl Slot {
             State::Waiting(program, _) => TakenBack::Unused(program),
             State::Ended(ended) => TakenBack::Ended(ended),
             State::Dropped(program) => TakenBack::Lost(Some(program)),
-            State::Running | State::Gone => TakenBack::Lost(None),
+            State::Running => {
+                self.reading.give_up();
+                TakenBack::Lost(None)
+            }
+            State::Gone => TakenBack::Lost(None),
         }
     }
 }
@@ -356,8 +376,13 @@ impl Jobs {
             End::Output(output) => (0, String::from_utf8_lossy(output)),
             End::Failed(status) => (*status, "{}".into()),
         };
+        let stopped = if job.is_stopped {
+            r#""stopped":true,"#
+        } else {
+            ""
+        };
         let payload = format!(
-            r#"{{"job":"{:016x}","status":{status},"output":{output}}}"#,
+            r#"{{"job":"{:016x}",{stopped}"status":{status},"output":{output}}}"#,
             job.handle
         );
         self.due.push_back(from_pleat(plugin, FINISHED, &payload));
@@ -501,13 +526,14 @@ impl PluginHost {
             Work::Highlight(_) => invoke::HIGHLIGHT,
             Work::Render(_) => invoke::RENDER,
         };
-        let cancelled_jobs = call.cancelled_jobs();
+        let (cancelled_jobs, reading) = (call.cancelled_jobs(), call.reading());
         let slot = Arc::new(Slot {
             function: Function::Invoke(kind),
             state: Mutex::new(State::Waiting(program, Box::new(call))),
             ended: Condvar::new(),
             cancelled,
             cancelled_jobs,
+            reading,
         });
         self.jobs.running.push(Running {
             plugin,
@@ -627,6 +653,63 @@ impl PluginHost {
         }
     }
 
+    /// The plugin of the panel or surface `id`, if it runs.
+    fn owner_of(&self, id: &str) -> Option<usize> {
+        let has = |active: &Active| active.surfaces.iter().any(|surface| surface.id == id);
+        let mut plugins = self.plugins.iter();
+        plugins.position(|plugin| plugin.active().is_some_and(has))
+    }
+
+    /// What the jobs of the plugin of the panel or surface `id` do.
+    #[must_use]
+    pub fn job_state(&self, id: &str) -> JobState {
+        let Some(index) = self.owner_of(id) else {
+            return JobState::None;
+        };
+        let mut running = self.jobs.running.iter();
+        let running = running.find_map(|running| match &running.work {
+            Work::Job(job) if running.plugin == index => Some(job.is_stopped),
+            _ => None,
+        });
+        match running {
+            Some(true) => JobState::Stopping,
+            Some(false) => JobState::Working,
+            None if self.jobs.queued.iter().any(|(owner, _)| *owner == index) => JobState::Working,
+            None => JobState::None,
+        }
+    }
+
+    /// Stops the jobs of the plugin of the panel or surface `id` for the user. The
+    /// plugin hears that, with the other events that wait. It waits a moment for a
+    /// WASM plugin, whose job then ends in any case, and never for a native one.
+    pub fn stop_jobs(&mut self, id: &str, buffer: &mut Buffer) {
+        if let Some(index) = self.owner_of(id) {
+            let is_wasm = self.plugins[index].manifest.kind == Kind::Wasm;
+            let mut running = self.jobs.running.iter_mut();
+            let own = running.find(|running| running.plugin == index);
+            if let Some((job, slot)) = own.and_then(|running| match &mut running.work {
+                Work::Job(job) => Some((job, &running.slot)),
+                Work::Highlight(_) | Work::Render(_) => None,
+            }) {
+                job.is_stopped = true;
+                slot.cancelled.store(true, Ordering::Relaxed);
+                if is_wasm {
+                    self.take_back(index);
+                }
+            }
+            let queued = self.jobs.queued.iter_mut();
+            let own = queued.filter(|(owner, _)| *owner == index);
+            let handles: Vec<_> = own
+                .map(|(_, job)| {
+                    job.is_stopped = true;
+                    job.handle
+                })
+                .collect();
+            self.cancel_queued(index, &handles);
+        }
+        self.finish_jobs(buffer);
+    }
+
     /// Follows the new grants of a plugin: a job that runs has the old ones.
     pub(crate) fn follow_grants(&mut self, index: usize) {
         self.take_back(index);
@@ -676,7 +759,10 @@ impl PluginHost {
         self.put_back(plugin, program, &mut transaction, &result);
         let is_open = closed == self.jobs.closed;
         match work {
-            Work::Job(job) => self.end_job(plugin, &job, transaction, result, is_open, buffer),
+            Work::Job(job) => {
+                let buffer = buffer.filter(|_| !job.is_stopped);
+                self.end_job(plugin, &job, transaction, result, is_open, buffer);
+            }
             Work::Highlight(asked) => {
                 // The answer to a question that nobody asks any more.
                 let is_cancelled = slot.cancelled.load(Ordering::Relaxed);

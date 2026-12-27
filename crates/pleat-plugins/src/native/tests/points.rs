@@ -13,10 +13,10 @@ use crate::tests::folders::Place;
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    Appearance, Color, Did, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
-    PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Showing, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace,
-    TextStyle, Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent,
+    Appearance, Color, Did, FileType, Highlighter, Highlights, ImageFolder, JobState, Mark, Mode,
+    NodeKind, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason,
+    Renderer, Settings, Showing, Side, Status, Storages, Stored, StoredValues, SurfaceKind,
+    TextPlace, TextStyle, Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent,
     WorkspaceProvider,
 };
 
@@ -78,6 +78,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file.clone(), kind);
         runs_a_job(&mut host(file.clone(), &[]), kind);
+        stops_a_job(&mut host(file.clone(), &[]), kind);
         loses_a_job(&mut host(file, &[]), kind);
     }
 }
@@ -597,6 +598,32 @@ fn runs_a_job(host: &mut PluginHost, kind: &str) {
     let (_, text) = shown(host).unwrap_or_default();
     let start = r#"Ok("{\"name\":\"example.points.job\",\"params\":{\"document\":\""#;
     assert!(text.starts_with(start), "{kind}: {text}");
+}
+
+/// Pleat does not wait for native code, and says that it goes on.
+fn stops_a_job(host: &mut PluginHost, kind: &str) {
+    let mut buffer = abc();
+    let ran = host.run_command("example.points.short", &mut buffer);
+    assert_eq!(ran, Ok(()), "{kind}");
+    let call = host.start_job(&buffer);
+    let call = call.unwrap_or_else(|| panic!("{kind}: no job"));
+    let panel = host.surfaces().first().map(|surface| surface.id.clone());
+    let panel = panel.unwrap_or_default();
+    assert_eq!(host.job_state(&panel), JobState::Working, "{kind}");
+    host.stop_jobs(&panel, &mut buffer);
+    let state = if kind == "native" {
+        JobState::Stopping
+    } else {
+        JobState::None
+    };
+    assert_eq!(host.job_state(&panel), state, "{kind}");
+    std::thread::spawn(|| call.run())
+        .join()
+        .unwrap_or_else(|_| panic!("{kind}: the job panicked"));
+    host.finish_jobs(&mut buffer);
+    assert_eq!(host.job_state(&panel), JobState::None, "{kind}");
+    let (_, text) = shown(host).unwrap_or_default();
+    assert_eq!(text, "Err(Cancelled) true", "{kind}");
 }
 
 /// The host panicked in the call of a job. That ends a native plugin.

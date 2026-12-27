@@ -60,6 +60,9 @@ pub struct FinishedJob {
     /// [`Status::Cancelled`], [`Status::StaleRevision`] if it changed a text
     /// that has another revision now, or another status.
     pub result: Result<String, Status>,
+    /// Whether the user stopped it, so the plugin does not begin it again. Pleat
+    /// also cancels a job to run another call of the plugin.
+    pub is_stopped: bool,
 }
 
 impl FinishedJob {
@@ -84,6 +87,7 @@ impl FinishedJob {
         Ok(Some(Self {
             job: fields.handle("job")?,
             result,
+            is_stopped: fields.has("stopped") && fields.raw("stopped")? == "true",
         }))
     }
 }
@@ -417,8 +421,7 @@ mod tests {
     #[test]
     fn the_end_of_a_job_is_its_output_or_a_status() {
         let read = |name: &str, status: &str| {
-            let payload =
-                format!(r#"{{"job":"00000000000000ff","status":{status},"output":{{"n":1}}}}"#);
+            let payload = format!(r#"{{"job":"00000000000000ff",{status},"output":{{"n":1}}}}"#);
             FinishedJob::of(&Event {
                 name: name.to_owned(),
                 payload,
@@ -427,17 +430,22 @@ mod tests {
         };
         let name = "pleat.job.finished";
         for (status, result) in [
-            ("0", Ok(r#"{"n":1}"#.to_owned())),
-            ("-12", Err(Status::Cancelled)),
-            ("-9999", Err(Status::PluginFailed)),
+            (r#""status":0"#, Ok(r#"{"n":1}"#.to_owned())),
+            (r#""status":-12"#, Err(Status::Cancelled)),
+            (r#""stopped":true,"status":-12"#, Err(Status::Cancelled)),
+            (r#""status":-9999"#, Err(Status::PluginFailed)),
         ] {
-            assert_eq!(
-                read(name, status),
-                Ok(Some(FinishedJob { job: 255, result }))
-            );
+            let job = FinishedJob {
+                job: 255,
+                result,
+                is_stopped: status.contains("stopped"),
+            };
+            assert_eq!(read(name, status), Ok(Some(job)));
         }
-        assert_eq!(read("example.other.event", "0"), Ok(None));
-        let error = read(name, "\"\"").err().map(|error| error.status());
+        assert_eq!(read("example.other.event", r#""status":0"#), Ok(None));
+        let error = read(name, r#""status":"""#)
+            .err()
+            .map(|error| error.status());
         assert_eq!(error, Some(Status::BadJson));
     }
 
