@@ -4,10 +4,13 @@
 //! An editor borrows them for a call, and they never read an editor: GPUI
 //! refuses to read an entity while it is updated.
 
+use std::ops::Range;
+
 use gpui::{App, Context, Entity, EntityId, EventEmitter};
 use pleat_kernel::Buffer;
-use pleat_plugins::PluginHost;
+use pleat_plugins::{JobCall, PluginError, PluginHost};
 
+use super::colors::Offer;
 use super::panel::Panel;
 use super::quarantine;
 use super::shortcuts::Shortcuts;
@@ -29,6 +32,10 @@ pub struct WindowTools {
     pub(super) has_list: bool,
     /// The document that the window shows, the only one that the plugins see.
     shown: Option<EntityId>,
+    /// Counts the hosts that the window has dropped.
+    dropped_hosts: u64,
+    /// Counts the questions to highlighters.
+    questions: u64,
 }
 
 /// A background job of a plugin of the window has ended.
@@ -83,19 +90,58 @@ impl WindowTools {
             return;
         };
         while let Some(call) = host.start_job(buffer) {
-            let job = work::pool(cx).spawn(move |_| call.run());
-            // The host cancels it, also when it stops.
-            cx.spawn(async move |tools, cx| {
-                job.result().await;
-                tools.update(cx, |_, cx| cx.emit(JobEnded)).ok();
-            })
-            .detach();
+            Self::run(call, cx);
         }
+    }
+
+    fn run(call: JobCall, cx: &mut Context<Self>) {
+        let job = work::pool(cx).spawn(move |_| call.run());
+        // The host cancels it, also when it stops.
+        cx.spawn(async move |tools, cx| {
+            job.result().await;
+            tools.update(cx, |_, cx| cx.emit(JobEnded)).ok();
+        })
+        .detach();
+    }
+
+    /// Asks a highlighter for the part `range` of `buffer`, on the pool, and
+    /// cancels its answer to the question `old`. Returns the tag of the answer,
+    /// which comes with a [`JobEnded`].
+    pub(super) fn start_highlight(
+        &mut self,
+        highlighter: (&str, &str),
+        range: Range<usize>,
+        old: Option<u64>,
+        is_open: bool,
+        buffer: &Buffer,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, PluginError> {
+        // Without a host nobody asks.
+        let host = self.plugins.as_mut().ok_or(PluginError::Busy)?;
+        if let Some(old) = old {
+            host.cancel_highlight(old);
+        }
+        self.questions += 1;
+        let tag = self.questions;
+        let call = host.start_highlight(highlighter, range, tag, is_open, buffer)?;
+        Self::run(call, cx);
+        Ok(tag)
+    }
+
+    /// What the plugins have for the languages now.
+    pub(super) fn offer(&self) -> Option<Offer> {
+        let host = self.plugins.as_ref()?;
+        Some(Offer {
+            host: self.dropped_hosts,
+            file_types: host.file_types().len(),
+            highlighters: host.highlighters().len(),
+        })
     }
 
     /// Stops the plugins of the window and their panel, for a new host.
     pub(super) fn drop_plugins(&mut self, cx: &App) {
         self.panel = None;
+        self.dropped_hosts += 1;
         self.stop_plugins(cx);
     }
 

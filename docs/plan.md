@@ -655,6 +655,19 @@ Not in 12j: services in a job, whose provider may be in use on the thread of the
 Verification: tests of the pool; smoke cases on X11, Wayland and Windows; the benchmark on the reference machine by the owner, in 15.
 Needs OK: none.
 
+#### 12k. Colors in the text (AC-035)
+Depends on: 12e, 12j
+
+Tests first. In the host, without a window: a highlighter answers on another thread, with the revision that it saw; a question that nobody asks any more is cancelled; a plugin that runs something else is busy; a highlighter that fails is reported once. In the editor, without a window: after each of 2,000 random edits and scrolls, the visible part has the colors that a highlight of the whole text gives (the differential test of AC-035); after an edit only the visible lines are asked for, and after a scroll at most as many lines more above and below; an answer for an older text is dropped. As smoke cases: `colors`, where a quote in the first line changes the colors of all lines after it, with a second document and Save As to a name without a language; `colors-large`, an edit in 100,000 lines.
+
+Work: `PluginHost::start_highlight`, on the pool of 12j; the name of the file gives the language by the file types of the plugins (11f1), which the status line shows; the highlighter with the lowest identifier for that language; its styles are tokens of the theme, and one that the theme does not have gives the color of the text. Until the answer comes, the old colors stay and move with the edit.
+
+Decided here: a plugin has one call at a time, so its highlighter waits for its job, and a command waits for its highlighter, at most as long as its interactive fuel lasts. A highlighter that traps or uses up a limit is not asked again for that document, so a bad one does not disable its plugin by itself.
+
+Not in 12k: a highlighter that calls a service, which is refused as in a job (12j2); a highlighter for real languages, which comes with the plugin syntax-highlight of 13; a choice of the language by the user.
+Verification: smoke cases on X11, Wayland and Windows; the tests above.
+Needs OK: none.
+
 ### 13. Bundled plugins (R-028, R-032a, R-033, R-046)
 Depends on: 11, 12
 Work: file-explorer, workspace, search, markdown, syntax-highlight. The five plugins can be built in parallel.

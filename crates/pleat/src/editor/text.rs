@@ -3,9 +3,9 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, LayoutId,
-    PaintQuad, Pixels, Point, Rgba, ShapedLine, Style, TextRun, Window, fill, point, prelude::*,
-    px, relative, size,
+    App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
+    LayoutId, PaintQuad, Pixels, Point, Rgba, ShapedLine, Style, TextRun, Window, fill, point,
+    prelude::*, px, relative, size,
 };
 use pleat_config::Token;
 use pleat_kernel::Selection;
@@ -35,7 +35,11 @@ pub struct LaidOutLine {
     pub painted: bool,
     /// The byte range of the line without its line break.
     pub range: Range<usize>,
+    /// The parts with a color of their own, from the line's start.
+    pub colors: Vec<(Range<usize>, Rgba)>,
     shaped: ShapedLine,
+    /// The bytes that [`shaping_text`] put before the text.
+    prefix: usize,
     /// Where each offset of the line is drawn, relative to `origin`.
     pub geometry: LineGeometry,
     pub origin: Point<Pixels>,
@@ -104,26 +108,17 @@ impl Element for TextElement {
 
         // Shape the visible lines first: the sideways scroll depends on the
         // caret's position and the line widths.
-        let mut shaped_lines = Vec::new();
-        for (row, line) in (top..buffer.line_count()).take(rows).enumerate() {
-            let Some(range) = buffer.line_range(line) else {
-                break;
-            };
-            let text = buffer.slice(range.clone()).unwrap_or_default();
-            let (shaped, geometry) = shape_line(&text, &style, font_size, window);
-            shaped_lines.push((row, line, range, shaped, geometry));
-        }
+        let lines = top..buffer.line_count().min(top + rows);
+        let shaped_lines = shape_lines(editor, lines, &style, font_size, window, cx);
         let caret_width = px(2.);
         let view_width = bounds.size.width - caret_width;
         let caret_x = shaped_lines
             .iter()
-            .find(|(_, line, ..)| caret_line == Some(*line))
-            .map(|(_, _, range, _, geometry)| {
-                alignment(view_width, geometry) + geometry.caret_x(selection.head() - range.start)
-            });
+            .find(|row| caret_line == Some(row.line))
+            .map(|row| row.caret_x(selection.head(), view_width));
         let widest = shaped_lines
             .iter()
-            .map(|(_, _, _, shaped, _)| shaped.width)
+            .map(|row| row.shaped.width)
             .fold(px(0.), Pixels::max);
         let scroll_x = horizontal_scroll(
             editor.scroll_x,
@@ -136,15 +131,16 @@ impl Element for TextElement {
         let mut selection_quads = Vec::new();
         let mut marked_quads = Vec::new();
         let mut caret = None;
-        for (row, line, range, shaped, geometry) in shaped_lines {
+        for (row, mut line) in shaped_lines.into_iter().enumerate() {
             let origin = point(
-                bounds.left() - scroll_x + alignment(view_width, &geometry),
+                bounds.left() - scroll_x + alignment(view_width, &line.geometry),
                 bounds.top() + line_height * line_to_f32(row) - offset_y,
             );
+            line.origin = origin;
             let selected = selection_on_line(
-                &geometry,
-                shaped.width,
-                &range,
+                &line.geometry,
+                line.shaped.width,
+                &line.range,
                 selection,
                 origin,
                 line_height,
@@ -154,32 +150,21 @@ impl Element for TextElement {
             selection_quads.extend(selected.into_iter().map(|bounds| fill(bounds, ground)));
             if let Some(marked) = &editor.marked_range {
                 marked_quads.extend(marked_quads_for_line(
-                    &geometry,
-                    &range,
+                    &line.geometry,
+                    &line.range,
                     marked,
                     origin,
                     line_height,
                     color(Token::Text, cx),
                 ));
             }
-            if caret_line == Some(line) {
-                let x = geometry.caret_x(selection.head() - range.start);
-                caret = Some(fill(
-                    Bounds::new(
-                        point(origin.x + x, origin.y),
-                        size(caret_width, line_height),
-                    ),
-                    color(Token::Accent, cx),
-                ));
+            if caret_line == Some(line.line) {
+                let x = line.geometry.caret_x(selection.head() - line.range.start);
+                let place = point(origin.x + x, origin.y);
+                let bounds = Bounds::new(place, size(caret_width, line_height));
+                caret = Some(fill(bounds, color(Token::Accent, cx)));
             }
-            lines.push(LaidOutLine {
-                line,
-                painted: false,
-                range,
-                shaped,
-                geometry,
-                origin,
-            });
+            lines.push(line);
         }
         Prepainted {
             layout: Layout {
@@ -225,6 +210,7 @@ impl Element for TextElement {
                 marked_pieces: 0,
             },
         );
+        let plain = window.text_style().color;
         layout.caret = window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for quad in prepainted.selection.drain(..) {
                 window.paint_quad(quad);
@@ -232,14 +218,7 @@ impl Element for TextElement {
             }
             for line in &mut layout.lines {
                 line.painted = true;
-                if let Err(error) = line.shaped.paint(
-                    line.origin,
-                    layout.line_height,
-                    gpui::TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                ) {
+                if let Err(error) = line.paint(layout.line_height, plain, window) {
                     line.painted = false;
                     eprintln!("pleat: cannot paint a line: {error:#}");
                 }
@@ -260,7 +239,7 @@ impl Element for TextElement {
         let viewport = window.viewport_size();
         // This paint ends up in the window's next frame.
         let frame = window.frames_drawn() + 1;
-        self.editor.update(cx, |editor, _| {
+        self.editor.update(cx, |editor, cx| {
             let key = editor.content_key();
             if editor.painted_content.0 != key {
                 editor.painted_content = (key, frame);
@@ -270,18 +249,98 @@ impl Element for TextElement {
             editor.scroll_x = scroll_x;
             editor.follow_caret_x = false;
             editor.paint_count += 1;
+            editor.complete_colors(window, cx);
         });
     }
 }
 
+impl LaidOutLine {
+    /// Where the caret at `head` is in a view of this width.
+    fn caret_x(&self, head: usize, view_width: Pixels) -> Pixels {
+        alignment(view_width, &self.geometry) + self.geometry.caret_x(head - self.range.start)
+    }
+
+    /// Paints the glyphs, each in its own color. GPUI gives the glyphs of a run
+    /// the colors in the order of the text, so in a right-to-left run all of
+    /// them would get the last one.
+    fn paint(&self, line_height: Pixels, plain: Hsla, window: &mut Window) -> gpui::Result<()> {
+        let line = &self.shaped;
+        let above = (line_height - line.ascent - line.descent) / 2.;
+        let baseline = point(px(0.), above + line.ascent);
+        let seen = window.content_mask().bounds;
+        window.paint_layer(|window| {
+            for run in &line.runs {
+                let size = window
+                    .text_system()
+                    .bounding_box(run.font_id, line.font_size)
+                    .size;
+                for glyph in &run.glyphs {
+                    let origin = self.origin + point(glyph.position.x, px(0.));
+                    if !(Bounds { origin, size }).intersects(&seen) {
+                        continue;
+                    }
+                    let origin = origin + baseline + point(px(0.), glyph.position.y);
+                    if glyph.is_emoji {
+                        window.paint_emoji(origin, run.font_id, glyph.id, line.font_size)?;
+                    } else {
+                        let index = glyph.index.checked_sub(self.prefix);
+                        let color = index.and_then(|index| color_at(&self.colors, index));
+                        let color = color.map_or(plain, Into::into);
+                        window.paint_glyph(origin, run.font_id, glyph.id, line.font_size, color)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// The color at the byte `index` of a line, of `colors` in their order. `None`
+/// for a part without one.
+fn color_at(colors: &[(Range<usize>, Rgba)], index: usize) -> Option<Rgba> {
+    let next = colors.partition_point(|(part, _)| part.end <= index);
+    let (part, color) = colors.get(next)?;
+    part.contains(&index).then_some(*color)
+}
+
+/// Shapes these `lines` of the text, with the colors that it has.
+fn shape_lines(
+    editor: &Editor,
+    lines: Range<usize>,
+    style: &gpui::TextStyle,
+    font_size: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Vec<LaidOutLine> {
+    let shape = |line| {
+        let range = editor.buffer.line_range(line)?;
+        let text = editor.buffer.slice(range.clone()).unwrap_or_default();
+        let colors = editor.colors_of(range.clone(), cx);
+        let (shaped, prefix, geometry) = shape_line(&text, style, font_size, window);
+        Some(LaidOutLine {
+            line,
+            painted: false,
+            // The frame gives it a place.
+            origin: Point::default(),
+            range,
+            colors,
+            shaped,
+            prefix,
+            geometry,
+        })
+    };
+    lines.map_while(shape).collect()
+}
+
 /// Shapes one line's `text`, a right-to-left line inside an embedding
-/// ([`shaping_text`]), and maps its glyphs back to `text`.
+/// ([`shaping_text`]), and maps its glyphs back to `text`, which begins after
+/// the returned number of bytes.
 fn shape_line(
     text: &str,
     style: &gpui::TextStyle,
     font_size: Pixels,
     window: &Window,
-) -> (ShapedLine, LineGeometry) {
+) -> (ShapedLine, usize, LineGeometry) {
     let (shaping, prefix) = shaping_text(text);
     let runs = [text_run(shaping.len(), style)];
     let shaped = window
@@ -297,7 +356,7 @@ fn shape_line(
         })
     });
     let geometry = LineGeometry::new(text, glyphs, shaped.width);
-    (shaped, geometry)
+    (shaped, prefix, geometry)
 }
 
 /// The boxes that show the part of `selection` on one line, whose text
@@ -447,7 +506,22 @@ pub fn line_to_f32(line: usize) -> f32 {
 mod tests {
     use gpui::px;
 
-    use super::horizontal_scroll;
+    use super::{color_at, horizontal_scroll};
+
+    #[test]
+    fn each_glyph_has_its_own_color_in_any_order() {
+        let (red, blue) = (gpui::rgb(0x00ff_0000), gpui::rgb(0x0000_00ff));
+        // Three letters of two bytes, of which the first two have a color.
+        let colors = [(0..2, red), (2..4, blue)];
+        let of = |indices: [usize; 3]| indices.map(|index| color_at(&colors, index));
+        assert_eq!(of([0, 2, 4]), [Some(red), Some(blue), None]);
+        // As a right-to-left run has them.
+        assert_eq!(of([4, 2, 0]), [None, Some(blue), Some(red)]);
+        // A part that an edit moved to the middle of the first letter.
+        assert_eq!(color_at(&[(1..4, red)], 0), None);
+        assert_eq!(color_at(&[(1..4, red)], 2), Some(red));
+        assert_eq!(color_at(&[], 0), None);
+    }
 
     #[test]
     fn sideways_scroll_follows_the_caret_by_the_least_distance() {

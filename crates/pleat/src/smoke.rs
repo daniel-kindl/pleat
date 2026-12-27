@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -35,6 +36,9 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// image may take.
 const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What the run does now, for the watchdog.
+static STEP: Mutex<String> = Mutex::new(String::new());
+
 /// The result of a smoke run: the checked compositor on success.
 pub type Outcome = Rc<RefCell<Option<Result<String, String>>>>;
 
@@ -50,7 +54,9 @@ pub fn load(path: &Path) -> Result<Vec<Step>, String> {
 pub fn start_watchdog() {
     std::thread::spawn(|| {
         std::thread::sleep(TIMEOUT);
-        eprintln!("smoke: FAIL: timed out after {} s", TIMEOUT.as_secs());
+        let step = STEP.lock().unwrap_or_else(PoisonError::into_inner);
+        let seconds = TIMEOUT.as_secs();
+        eprintln!("smoke: FAIL: timed out after {seconds} s at {step}");
         std::process::exit(3);
     });
 }
@@ -121,6 +127,8 @@ fn schedule(run: Rc<Run>, index: usize, window: &Window) {
         let Some(step) = run.steps.get(index) else {
             return;
         };
+        *STEP.lock().unwrap_or_else(PoisonError::into_inner) =
+            format!("step {} ({step})", index + 1);
         if run.steps.get(index + 1) == Some(&Step::ExpectClosed) {
             pass_at_the_end(&run, cx);
         }
@@ -343,6 +351,8 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPaletteKeys(_)
         | Step::ExpectColor(_)
         | Step::ExpectPanelColor(_)
+        | Step::WaitForColor(_)
+        | Step::ExpectAskedInView
         | Step::ExpectMarkedPieces(_)
         | Step::ExpectNoPalette
         | Step::Signal(_) => {
@@ -794,6 +804,23 @@ fn perform_window_step(
             let mut painted = painted.iter();
             let shown = painted.find(|shown| shown.text == text);
             is_color(shown.ok_or("the panel does not show it")?.color, expected)?;
+        }
+        Step::WaitForColor(expected) => {
+            let (expected, text) = expected.split_once(' ').ok_or("no text")?;
+            let painted = run.editor(cx).read(cx).painted_color(text, cx);
+            if painted.is_none_or(|color| is_color(color, expected).is_err()) {
+                return Ok(Flow::Again);
+            }
+        }
+        Step::ExpectAskedInView => {
+            let lines = run.editor(cx).read(cx).colored_lines();
+            let (asked, shown, rows) = lines.ok_or("no text was painted")?;
+            // A frame lays out one line more at both ends.
+            if asked != shown || shown > rows + 2 {
+                return Err(format!(
+                    "{asked} lines were asked for, {shown} of them are shown, and {rows} fit"
+                ));
+            }
         }
         Step::ExpectPaletteKeys(keys) => {
             let palette = run.editor(cx).read(cx).palette();

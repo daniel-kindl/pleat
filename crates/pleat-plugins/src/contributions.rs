@@ -252,6 +252,26 @@ impl PluginHost {
             active.highlighters.iter().any(|h| h.id == id)
         })?;
         self.begin();
+        let (index, input, transaction) = self.highlight_call(id, language, range, true, buffer)?;
+        let revision = buffer.revision();
+        let result = self.invoke(index, invoke::HIGHLIGHT, input, transaction, buffer);
+        let result = result.map(|reply| reply.spans);
+        self.stop_quarantined();
+        result.map(|spans| Highlights { revision, spans })
+    }
+
+    /// The plugin of a highlighter, with the input and the transaction of a
+    /// call for `range`. Unless the text `is_open`, its handle holds for this
+    /// call alone. This is no action of the user, who may only type: a plugin
+    /// that did not start anew does not try again.
+    pub(crate) fn highlight_call(
+        &mut self,
+        id: &str,
+        language: &str,
+        range: Range<usize>,
+        is_open: bool,
+        buffer: &Buffer,
+    ) -> Result<(usize, Vec<u8>, Transaction), PluginError> {
         self.settle();
         let handles = &self.handles;
         let mut plugins = self.plugins.iter_mut().enumerate();
@@ -277,7 +297,11 @@ impl PluginHost {
             offset
         };
         let start = place(range.start);
-        let handle = *active.document.get_or_insert_with(|| handles.next());
+        let handle = if is_open {
+            *active.document.get_or_insert_with(|| handles.next())
+        } else {
+            handles.next()
+        };
         let document = Document::new(handle, buffer);
         let input = HighlightRequest {
             document: handle,
@@ -287,12 +311,7 @@ impl PluginHost {
             highlighter: id,
             language,
         };
-        let input = input.write();
-        let revision = buffer.revision();
         let transaction = Transaction::on(document).with_styles(styles);
-        let result = self.invoke(index, invoke::HIGHLIGHT, input, transaction, buffer);
-        let result = result.map(|reply| reply.spans);
-        self.stop_quarantined();
-        result.map(|spans| Highlights { revision, spans })
+        Ok((index, input.write(), transaction))
     }
 }

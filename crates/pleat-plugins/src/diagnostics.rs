@@ -82,7 +82,8 @@ impl PluginError {
     /// Whether the host stopped the plugin: it trapped or used up a limit,
     /// also with its output. That counts towards quarantine and makes a WASM
     /// plugin start anew, unlike an error that it returned.
-    pub(crate) const fn stopped_plugin(&self) -> bool {
+    #[must_use]
+    pub const fn stopped_plugin(&self) -> bool {
         matches!(self, Self::Trap(_) | Self::Limit(_))
     }
 }
@@ -196,6 +197,8 @@ pub enum Problem {
     Service(String, PluginError),
     /// Its background job with this name failed.
     Job(String, PluginError),
+    /// Its highlighter with this identifier failed. Said once for each reason.
+    Highlight(String, PluginError),
     /// Its background job with this name did not end when it was cancelled, so
     /// the plugin starts anew, or no thread ran it to its end.
     JobLost(String),
@@ -272,6 +275,9 @@ impl fmt::Display for Problem {
             }
             Self::Job(name, error) => {
                 write!(formatter, "the job {name:?} of the plugin failed: {error}")
+            }
+            Self::Highlight(id, error) => {
+                write!(formatter, "the highlighter {id:?} failed: {error}")
             }
             Self::JobLost(name) => write!(
                 formatter,

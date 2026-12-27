@@ -44,7 +44,7 @@ whole criterion is checked.
 | AC-031 | Initial | visual and configuration tests | PASS: 1 s after a token of a theme file is saved, the window and the open panel of a plugin have the new color, also of a token that the plugin adds, without a call of the plugin. The same for another `ui.theme`, and for the theme of a plugin | plan increments 12e1 and 12e2 | `cargo test -p pleat-config theme`; `cargo test -p pleat theme`; smoke cases theme and theme-plugin |
 | AC-032a | Initial | search integration and resource tests | NOT RUN | | |
 | AC-033 | Initial | Markdown E2E and network audit | NOT RUN | | |
-| AC-035 | Foundation | differential and resource tests | NOT RUN | | |
+| AC-035 | Foundation | differential and resource tests | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 12k): the colors of the visible part after each of 2,000 random edits and scrolls equal those of the whole text; a one-line edit in 100,000 lines asks the highlighter for the visible lines alone, and no more than those are laid out (smoke case `colors-large`). Left: renderers of documents (12l) | plan increment 12k | `cargo test -p pleat colors`; `scripts/smoke.sh` |
 | AC-036 | Initial | concurrency and performance tests | NOT RUN: the whole criterion is not checked yet. Checked so far (plan increment 12j1): a synthetic 500 ms render job begins again with each of 100 typed characters, and only the result for the last text is shown; with 20 jobs that no edit cancels, no stale result is shown (smoke cases `render-cancelled` and `render-stale`). Left: `keystroke_during_render_p95` on the reference machine (15) | | |
 | AC-038a | Foundation | signing tests | NOT RUN | | |
 | AC-039a | Initial | accessibility E2E and lint | NOT RUN | | |

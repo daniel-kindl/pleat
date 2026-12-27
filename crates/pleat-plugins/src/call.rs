@@ -99,8 +99,10 @@ pub struct Call {
     deactivating: bool,
     /// Gives handles to what it creates.
     handles: Handles,
-    /// The job that it runs, if it does, and whether that is cancelled.
-    job: Option<(u64, Arc<AtomicBool>)>,
+    /// The job that it runs, if it does.
+    job: Option<u64>,
+    /// Whether it is cancelled, for a call beside the user.
+    cancelled: Option<Arc<AtomicBool>>,
     /// The jobs of the plugin that wait, each with its bytes.
     jobs: Vec<(u64, usize)>,
     /// Those of them that it cancelled.
@@ -194,6 +196,7 @@ impl Call {
             deactivating: false,
             handles: Handles::default(),
             job: None,
+            cancelled: None,
             jobs: Vec::new(),
             cancelled_jobs: CancelledJobs::default(),
             api: &API,
@@ -317,9 +320,15 @@ impl Call {
         self
     }
 
-    /// The same call for the job `handle`, until `cancelled`.
-    pub fn for_job(mut self, handle: u64, cancelled: Arc<AtomicBool>) -> Self {
-        self.job = Some((handle, cancelled));
+    /// The same call for the job `handle`.
+    pub const fn for_job(mut self, handle: u64) -> Self {
+        self.job = Some(handle);
+        self
+    }
+
+    /// The same call on another thread than the windows', until `cancelled`.
+    pub fn beside(mut self, cancelled: Arc<AtomicBool>) -> Self {
+        self.cancelled = Some(cancelled);
         self
     }
 
@@ -511,10 +520,10 @@ impl Call {
     }
 
     fn cancelled(&self) -> Answer<()> {
-        match &self.job {
-            Some((_, cancelled)) if cancelled.load(Ordering::Relaxed) => Err(Refusal::new(
+        match &self.cancelled {
+            Some(cancelled) if cancelled.load(Ordering::Relaxed) => Err(Refusal::new(
                 Status::Cancelled,
-                "the job was cancelled".to_owned(),
+                "the call was cancelled".to_owned(),
             )),
             _ => Ok(()),
         }

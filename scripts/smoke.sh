@@ -1263,6 +1263,17 @@ printf 'a\nb\n' >"$work/plugin-job.txt"
 printf '2 lines\nxa\nb\n' >"$work/plugin-job-expected.txt"
 mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case plugin-job "$work/plugin-job.txt" "$work/plugin-job-expected.txt" "$here/../tests/smoke/plugin-job.script"
 
+# The colors of a highlighter (plan increment 12k, R-035, AC-035).
+printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"
+printf 'plugin "other"\n' >"$work/colors-other.pic"
+# 8,192 bytes before a line is the middle of an "e" with an accent, where the
+# highlighter cannot begin to read.
+LC_ALL=C awk 'BEGIN { for (i = 0; i < 100000; i++) printf "plugin %04d\303\251\n", i % 10000 }' >"$work/colors-large.pic"
+for name in colors colors-large; do
+  cp "$work/$name.pic" "$work/$name-expected.pic"
+  plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.pic" "$work/$name-expected.pic" "$here/../tests/smoke/$name.script"
+done
+
 # A plugin that runs out of fuel fails alone: the text stays and typing goes
 # on (plan increment 10a, R-014).
 awk 'BEGIN { for (i = 0; i < 250000; i++) printf "abcdefg\n" }' >"$work/plugin-limit.txt"
