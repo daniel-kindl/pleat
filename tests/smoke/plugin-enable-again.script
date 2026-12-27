@@ -1,0 +1,28 @@
+# A plugin that the user enables with the command in the palette starts with no
+# failures counted: it is off again only after three more (plan increment 12h3,
+# R-022). scripts/smoke.sh opens `abc` with a plugin that always traps. The file
+# of the disabled plugins is read-only, and the banner says what that means.
+
+key ctrl-shift-p
+type enable upper
+expect-palette Enable Upper case
+key enter
+expect-no-palette
+expect-window-banner Upper case is off again after a restart: cannot write
+click-window-banner Close
+expect-no-window-banner
+key ctrl-shift-p
+type enable upper
+expect-palette-not Enable Upper case
+key escape
+key shift-end
+run example.upper.run
+expect-status example.upper.run failed: the plugin trapped
+expect-status-not disabled
+run example.upper.run
+expect-status-not disabled
+expect-no-window-banner
+run example.upper.run
+expect-status . It is now disabled
+expect-window-banner Upper case is off because it failed 3 times in 10 minutes | Enable | Close
+close

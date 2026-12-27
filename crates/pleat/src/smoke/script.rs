@@ -31,6 +31,9 @@
 //! - `click-banner <pane> <choice>`, `click-banner-twice <pane> <choice>`: clicks a
 //!   choice in a banner of this pane, or clicks it twice before the window draws a
 //!   frame again.
+//! - `expect-window-banner <text>`, `expect-no-window-banner`: the banners over all
+//!   panes contain this, in the same form, or there are none.
+//! - `click-window-banner <choice>`: clicks a choice in one of them.
 //! - `expect-dialog <question> | [<answer>] | <answer>`: the window asks this, with
 //!   brackets around the answer that the keyboard is on.
 //! - `expect-no-dialog`: the window asks nothing.

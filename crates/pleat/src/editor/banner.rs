@@ -1,6 +1,7 @@
 //! The banners of a document (plan increment 12h2, R-011): what the user has to
 //! decide about it, between its tabs and its text. A banner stays until its
-//! cause is gone, also in a pane without the focus.
+//! cause is gone, also in a pane without the focus. The ones of the window
+//! (`window_banner.rs`) look the same.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -103,9 +104,131 @@ pub(super) type SharedDrawn = Rc<RefCell<Drawn>>;
 
 impl Drawn {
     /// Whether this is the first press since the frame.
-    fn press(&mut self) -> bool {
+    pub(super) fn press(&mut self) -> bool {
         !std::mem::replace(&mut self.pressed, true)
     }
+
+    /// The next frame draws so many banners.
+    pub(super) fn expect(&mut self, banners: usize) {
+        *self = Self {
+            banners: Vec::new(),
+            choices: vec![Vec::new(); banners],
+            pressed: false,
+        };
+    }
+
+    /// Notes where the banners are, which are the first of `children`.
+    pub(super) fn note(&mut self, mut children: Vec<Bounds<Pixels>>) {
+        children.truncate(self.choices.len());
+        self.banners = children;
+    }
+
+    /// The banners as the smoke driver reads them: the text, then each choice
+    /// with its shortcut. An error if the last frame did not draw them so.
+    pub(super) fn describe(&self, banners: &[Described]) -> Result<String, String> {
+        if self.banners.len() != banners.len() {
+            return Err("the last frame has other banners".to_owned());
+        }
+        let mut lines = Vec::new();
+        for (index, (text, choices)) in banners.iter().enumerate() {
+            let place = self.banners[index];
+            let buttons = &self.choices[index];
+            let inside = |button: &Bounds<Pixels>| {
+                button.left() >= place.left()
+                    && button.right() <= place.right()
+                    && button.top() >= place.top()
+                    && button.bottom() <= place.bottom()
+            };
+            if buttons.len() != choices.len() || !buttons.iter().all(inside) {
+                return Err(format!("a button of {text:?} is not in its banner"));
+            }
+            let choices = choices.iter();
+            let choices =
+                choices.map(|(title, keys)| format!("{title} {keys}").trim_end().to_owned());
+            let parts: Vec<_> = [text.clone()].into_iter().chain(choices).collect();
+            lines.push(parts.join(" | "));
+        }
+        Ok(lines.join(" || "))
+    }
+
+    /// Where the first button with this title is; `titles` are those of each
+    /// banner.
+    pub(super) fn button(&self, titles: &[Vec<&str>], title: &str) -> Option<Bounds<Pixels>> {
+        let mut found = titles.iter().enumerate().filter_map(|(index, titles)| {
+            let place = titles.iter().position(|other| *other == title)?;
+            self.choices.get(index)?.get(place).copied()
+        });
+        found.next()
+    }
+}
+
+/// The text of a banner, and the title and the shortcut of each choice.
+pub(super) type Described = (String, Vec<(&'static str, String)>);
+
+type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub(super) struct Button {
+    pub title: &'static str,
+    /// Empty without a shortcut.
+    pub keys: String,
+    pub press: Press,
+}
+
+/// The banner at `index`, which notes where its buttons are.
+pub(super) fn element(
+    index: usize,
+    text: &str,
+    buttons: Vec<Button>,
+    drawn: &SharedDrawn,
+    cx: &App,
+) -> Div {
+    let buttons = buttons.into_iter().enumerate().map(|(place, button)| {
+        let muted = color(Token::Muted, cx);
+        let keys = (!button.keys.is_empty()).then(|| div().text_color(muted).child(button.keys));
+        div()
+            .id(("choice", index * 8 + place))
+            .flex()
+            .flex_none()
+            .gap(px(8.))
+            .px(px(8.))
+            .bg(color(Token::Background, cx))
+            .border_1()
+            .border_color(color(Token::Line, cx))
+            .rounded(px(4.))
+            .child(button.title)
+            .children(keys)
+            .on_click(button.press)
+    });
+    let drawn = Rc::clone(drawn);
+    div()
+        .flex_none()
+        .w_full()
+        .px(px(12.))
+        .py(px(4.))
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(16.))
+        .gap_y(px(4.))
+        .bg(color(Token::Surface, cx))
+        .border_l_4()
+        .border_color(color(Token::Warning, cx))
+        .text_color(color(Token::Text, cx))
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .child(div().flex_1().min_w(px(TEXT_LEAST)).child(text.to_owned()))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(8.))
+                .on_children_prepainted(move |bounds, _, _| {
+                    drawn.borrow_mut().choices[index] = bounds;
+                })
+                .children(buttons.collect::<Vec<_>>()),
+        )
 }
 
 impl Editor {
@@ -149,19 +272,14 @@ impl Editor {
 
     pub(super) fn banner_elements(&self, cx: &Context<Self>) -> Vec<Div> {
         let banners = self.banners();
-        *self.drawn_banners.borrow_mut() = Drawn {
-            banners: Vec::new(),
-            choices: vec![Vec::new(); banners.len()],
-            pressed: false,
-        };
+        self.drawn_banners.borrow_mut().expect(banners.len());
         let banners = banners.into_iter().enumerate();
         let banners = banners.map(|(index, banner)| self.banner_element(index, &banner, cx));
         banners.collect()
     }
 
     fn banner_element(&self, index: usize, banner: &Banner, cx: &Context<Self>) -> Div {
-        let choices = banner.choices.iter().enumerate();
-        let choices = choices.map(|(place, choice)| {
+        let buttons = banner.choices.iter().map(|choice| {
             let (text, run) = (banner.text.clone(), choice.run);
             let press = cx.listener(move |editor, _: &ClickEvent, window, cx| {
                 let first = editor.drawn_banners.borrow_mut().press();
@@ -173,66 +291,19 @@ impl Editor {
                     run(editor, window, cx);
                 }
             });
-            div()
-                .id(("choice", index * 8 + place))
-                .flex()
-                .flex_none()
-                .gap(px(8.))
-                .px(px(8.))
-                .bg(color(Token::Background, cx))
-                .border_1()
-                .border_color(color(Token::Line, cx))
-                .rounded(px(4.))
-                .child(choice.title)
-                .child(
-                    div()
-                        .text_color(color(Token::Muted, cx))
-                        .child(self.choice_keys(choice, cx)),
-                )
-                .on_click(press)
+            Button {
+                title: choice.title,
+                keys: self.choice_keys(choice, cx),
+                press: Box::new(press),
+            }
         });
-        let drawn = Rc::clone(&self.drawn_banners);
-        div()
-            .flex_none()
-            .w_full()
-            .px(px(12.))
-            .py(px(4.))
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(16.))
-            .gap_y(px(4.))
-            .bg(color(Token::Surface, cx))
-            .border_l_4()
-            .border_color(color(Token::Warning, cx))
-            .text_color(color(Token::Text, cx))
-            .text_size(px(13.))
-            .line_height(px(20.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(TEXT_LEAST))
-                    .child(banner.text.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .on_children_prepainted(move |bounds, _, _| {
-                        drawn.borrow_mut().choices[index] = bounds;
-                    })
-                    .children(choices.collect::<Vec<_>>()),
-            )
-    }
-
-    /// Notes where the banners are, which are the first of `children`.
-    pub(super) fn note_banners(drawn: &SharedDrawn, mut children: Vec<Bounds<Pixels>>) {
-        let mut drawn = drawn.borrow_mut();
-        children.truncate(drawn.choices.len());
-        drawn.banners = children;
+        element(
+            index,
+            &banner.text,
+            buttons.collect(),
+            &self.drawn_banners,
+            cx,
+        )
     }
 
     /// How high the text and the banners over it are: as high as the panel of a
@@ -246,53 +317,26 @@ impl Editor {
     /// The banners as the smoke driver reads them: the text, then each choice with
     /// its shortcut. An error if the last frame did not draw them in their place.
     pub fn drawn_banner_text(&self, cx: &App) -> Result<String, String> {
-        let banners = self.banners();
         let drawn = self.drawn_banners.borrow();
         let text = self.text_bounds().ok_or("the text is not laid out yet")?;
-        if drawn.banners.len() != banners.len() {
-            return Err("the last frame has other banners".to_owned());
-        }
-        if drawn
-            .banners
-            .iter()
-            .any(|banner| banner.bottom() > text.top())
-        {
+        let banners = &drawn.banners;
+        if banners.iter().any(|banner| banner.bottom() > text.top()) {
             return Err("a banner is over the text".to_owned());
         }
-        let mut lines = Vec::new();
-        for (index, banner) in banners.iter().enumerate() {
-            let place = drawn.banners[index];
-            let buttons = &drawn.choices[index];
-            let inside = |button: &Bounds<Pixels>| {
-                button.left() >= place.left()
-                    && button.right() <= place.right()
-                    && button.top() >= place.top()
-                    && button.bottom() <= place.bottom()
-            };
-            if buttons.len() != banner.choices.len() || !buttons.iter().all(inside) {
-                return Err(format!(
-                    "a button of {:?} is not in its banner",
-                    banner.text
-                ));
-            }
+        let banners = self.banners().into_iter().map(|banner| {
             let choices = banner.choices.iter();
-            let choices =
-                choices.map(|choice| format!("{} {}", choice.title, self.choice_keys(choice, cx)));
-            let parts: Vec<_> = [banner.text.clone()].into_iter().chain(choices).collect();
-            lines.push(parts.join(" | "));
-        }
-        Ok(lines.join(" || "))
+            let choices = choices.map(|choice| (choice.title, self.choice_keys(choice, cx)));
+            (banner.text, choices.collect())
+        });
+        drawn.describe(&banners.collect::<Vec<_>>())
     }
 
     /// Where the last frame drew the first button with this title.
     pub fn drawn_choice(&self, title: &str) -> Option<Bounds<Pixels>> {
+        let titles = self.banners().into_iter();
+        let titles = titles.map(|banner| banner.choices.iter().map(|c| c.title).collect());
         let drawn = self.drawn_banners.borrow();
-        let banners = self.banners();
-        let mut found = banners.iter().enumerate().filter_map(|(index, banner)| {
-            let place = banner.choices.iter().position(|c| c.title == title)?;
-            drawn.choices.get(index)?.get(place).copied()
-        });
-        found.next()
+        drawn.button(&titles.collect::<Vec<_>>(), title)
     }
 }
 

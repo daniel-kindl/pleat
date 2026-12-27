@@ -8,8 +8,7 @@ use crate::running::MAX_EVENT_CALLS;
 use crate::{DependencyProblem, Digest, Distrust, FilePattern, Limit, ViewMode};
 
 /// What the user reads about a plugin in quarantine.
-const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes. \
-     To enable it, close Pleat and remove it from data/quarantine.toml";
+const QUARANTINED: &str = "the plugin is disabled because it failed 3 times in 10 minutes";
 
 /// Why a plugin could not load or run. Its call changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

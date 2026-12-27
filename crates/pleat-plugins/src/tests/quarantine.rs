@@ -106,6 +106,65 @@ fn quarantine_holds_after_a_restart_until_the_file_changes() {
     assert_eq!(enabled.run_command(RUN, &mut abc()), Ok(()));
 }
 
+const NONE: [(&str, &str); 0] = [];
+
+#[test]
+fn an_enabled_plugin_runs_in_a_new_host_with_no_failures_counted() {
+    let trap = [module(ACTIVATE, TRAP)];
+    let quarantine = Quarantine::default();
+    let mut first = host(&trap, &quarantine);
+    assert_eq!(first.quarantined(), NONE);
+    for _ in 0..3 {
+        failure(&mut first, RUN);
+    }
+    let disabled = first.quarantined();
+    assert_eq!(disabled.len(), 1);
+    assert_eq!(disabled[0].0, "example.upper");
+    quarantine.saved();
+
+    quarantine.enable("example.upper");
+    let text = quarantine.unsaved().unwrap_or_default();
+    assert!(text.ends_with("\nplugins = []\n"), "{text}");
+    let mut second = host(&trap, &quarantine);
+    assert_eq!(second.quarantined(), NONE);
+    for _ in 0..2 {
+        assert!(matches!(failure(&mut second, RUN), PluginError::Trap(_)));
+        assert_eq!(second.quarantined(), NONE);
+    }
+    failure(&mut second, RUN);
+    assert_eq!(second.quarantined().len(), 1);
+
+    // Two failures and then Enable: none of them counts.
+    quarantine.enable("example.upper");
+    let mut third = host(&trap, &quarantine);
+    failure(&mut third, RUN);
+    failure(&mut third, RUN);
+    quarantine.enable("example.upper");
+    failure(&mut third, RUN);
+    assert_eq!(third.quarantined(), NONE);
+}
+
+#[test]
+fn only_plugins_that_would_run_are_named_as_disabled() {
+    let files = [module(ACTIVATE, TRAP)];
+    let record = Quarantine::parse("plugins = [\"example.upper\", \"example.gone\"]");
+    let record = record.unwrap_or_else(|error| panic!("{error}"));
+    let host = |mode| {
+        let settings = trusted(&files, move |_| mode);
+        PluginHost::new(named_files(&files), &Policy::Digest, &record, settings)
+    };
+    let ids = |host: &PluginHost| host.quarantined().len();
+    assert_eq!(ids(&host(Mode::Lazy)), 1);
+    assert_eq!(ids(&host(Mode::Disabled)), 0);
+    let unnamed = PluginHost::new(named_files(&files), &Policy::Digest, &record, |_| None);
+    assert_eq!(ids(&unnamed), 0);
+    // Neither of two files with one identifier runs.
+    let twice = [files[0].clone(), files[0].clone()];
+    let settings = trusted(&twice, |_| Mode::Lazy);
+    let twice = PluginHost::new(named_files(&twice), &Policy::Digest, &record, settings);
+    assert_eq!(ids(&twice), 0);
+}
+
 #[test]
 fn only_failures_within_ten_minutes_count() {
     // Whether a third failure this long after the second one, which comes

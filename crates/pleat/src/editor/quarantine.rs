@@ -1,6 +1,7 @@
 //! The file of the plugins that Pleat disabled because they failed too often
 //! (plan increment 10c, spec R-022). All windows share what it says.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,65 @@ struct Shared {
 }
 
 impl Global for Shared {}
+
+/// The user enabled a plugin: each window starts its plugins anew.
+pub struct Enabled;
+
+impl Global for Enabled {}
+
+/// What the banners of all windows say.
+#[derive(Default)]
+struct Shown {
+    /// The disabled plugins whose banner the user closed.
+    closed: BTreeSet<String>,
+    /// Why the file does not say that a plugin is enabled.
+    unsaved: Option<String>,
+}
+
+impl Global for Shown {}
+
+/// Lets the plugin `id`, which the user knows as `name`, run again in all
+/// windows, from now on.
+pub fn enable(id: &str, name: &str, cx: &mut App) {
+    let Some(Shared { quarantine, file }) = cx.try_global() else {
+        return;
+    };
+    quarantine.enable(id);
+    let unsaved = write(file, quarantine).err().map(|error| {
+        // The banner says it, and not each call of a plugin after it. The next
+        // plugin that is disabled writes the whole record.
+        quarantine.saved();
+        let file = file.display();
+        format!("{name} is off again after a restart: cannot write {file}: {error}")
+    });
+    let shown = cx.default_global::<Shown>();
+    shown.closed.remove(id);
+    shown.unsaved = unsaved;
+    cx.set_global(Enabled);
+    cx.refresh_windows();
+}
+
+/// Closes the banner of the disabled plugin `id` in all windows.
+pub fn close(id: String, cx: &mut App) {
+    cx.default_global::<Shown>().closed.insert(id);
+    cx.refresh_windows();
+}
+
+/// Why the file does not say that a plugin is enabled, until the user has read
+/// it.
+pub fn unsaved(cx: &App) -> Option<String> {
+    cx.try_global::<Shown>()?.unsaved.clone()
+}
+
+pub fn read_unsaved(cx: &mut App) {
+    cx.default_global::<Shown>().unsaved = None;
+    cx.refresh_windows();
+}
+
+pub fn is_closed(id: &str, cx: &App) -> bool {
+    let shown = cx.try_global::<Shown>();
+    shown.is_some_and(|shown| shown.closed.contains(id))
+}
 
 /// The record of this Pleat, read from the file on first use. A file that
 /// cannot be read is tried again on the next use, and never written.
