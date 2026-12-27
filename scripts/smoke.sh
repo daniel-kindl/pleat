@@ -1432,6 +1432,7 @@ mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render la
   run_case plugin-opens "$work/opens/text.txt" "$work/opens/text.txt" "$here/../tests/smoke/plugin-opens.script"
 
 # A panel with an input line (plan increment 13e).
+mkdir -p "$work/config/plugins"
 printf 'ask = true\n' >"$work/config/plugins/example.spaces.toml"
 printf 'text\n' >"$work/input.txt"
 printf 'atext\n' >"$work/input-expected.txt"
@@ -1444,6 +1445,7 @@ if [[ $compositor != Wayland || -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
     grants=workspace.read,workspace.write,ui.render \
     run_case plugin-input-paste "$work/input-paste.txt" "$work/input-paste-expected.txt" "$here/../tests/smoke/plugin-input-paste.script"
 fi
+rm -r "$work/config"
 
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
 # AC-017).
