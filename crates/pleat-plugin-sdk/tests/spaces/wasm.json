@@ -6,6 +6,8 @@
   "abi": 1,
   "kind": "wasm",
   "capabilities": [
+    "document.read",
+    "document.edit",
     "workspace.read",
     "workspace.write",
     "ui.render",
