@@ -107,22 +107,20 @@ impl Editor {
     }
 
     /// Whether a line of the text is `expected`, but for the spaces around it.
-    /// Each number of the line can be `#` there.
+    /// There, `#` is a number.
     pub fn has_line(&self, expected: &str) -> bool {
-        let without_numbers = |line: &str| {
-            let mut plain = String::new();
-            for letter in line.chars() {
-                if !letter.is_ascii_digit() {
-                    plain.push(letter);
-                } else if !plain.ends_with('#') {
-                    plain.push('#');
-                }
+        let is_expected = |line: &str| {
+            let mut parts = expected.split('#');
+            let mut rest = parts.next().and_then(|part| line.strip_prefix(part));
+            for part in parts {
+                rest = rest.and_then(|rest| {
+                    let after = rest.trim_start_matches(|letter: char| letter.is_ascii_digit());
+                    (after != rest).then_some(after)?.strip_prefix(part)
+                });
             }
-            plain
+            rest == Some("")
         };
-        let text = self.buffer.text();
-        let mut lines = text.lines().map(str::trim);
-        lines.any(|line| line == expected || without_numbers(line) == expected)
+        self.buffer.text().lines().map(str::trim).any(is_expected)
     }
 
     /// Identifies what the view shows: the document and its revision. Each

@@ -8,7 +8,7 @@ key enter
 expect-tabs metrics.txt | [untitled]
 expect-start Metrics of the plugins of this window
 expect-text example.pictures
-expect-text starts: #, the last took #.# ms
+expect-text starts: 1, the last took #.# ms
 expect-text memory: #.# MB
 expect-text-not s3cr3t
 expect-unmodified
