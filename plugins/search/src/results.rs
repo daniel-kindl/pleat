@@ -53,12 +53,12 @@ impl Results {
         self.sources.len()
     }
 
-    /// Whether nothing more fits.
+    /// Whether no more files with a result fit.
     pub const fn is_full(&self) -> bool {
-        self.count >= MOST_HITS || self.paths >= MOST_PATHS
+        self.paths >= MOST_PATHS
     }
 
-    /// Adds a result, unless there are too many. Says whether more fit.
+    /// Adds a result, unless there are too many: then it says false.
     pub fn push(&mut self, hit: Hit) -> bool {
         if self.count >= MOST_HITS {
             return false;
@@ -70,7 +70,7 @@ impl Results {
             block.push(hit);
             self.count += 1;
         }
-        self.count < MOST_HITS
+        true
     }
 
     /// The results since the last time are those of `source`.
@@ -160,10 +160,10 @@ mod tests {
     #[test]
     fn a_million_results_fit() {
         let mut results = Results::default();
-        assert!((1..MOST_HITS).all(|line| results.push(hit(line))));
-        assert!(!results.push(hit(0)));
+        assert!((0..MOST_HITS).all(|line| results.push(hit(line))));
+        // Only one more says that there are too many.
         assert!(!results.push(hit(0)));
         assert_eq!(results.found(), MOST_HITS);
-        assert!(results.is_full());
+        assert!(!results.is_full());
     }
 }

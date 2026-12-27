@@ -5,6 +5,8 @@
 //! panel, and then the next one goes on. Pleat stops a job when the user does
 //! something with the panel, and the search goes on where it was. Only "Stop" ends it.
 
+mod exact;
+mod filter;
 mod lines;
 mod matcher;
 mod panel;
@@ -26,8 +28,8 @@ plugin!(Finder, include_str!("../plugin.json"));
 /// The event that says that there are other folders.
 const CHANGED: &str = "pleat.workspace.changed";
 
-/// What one job does, as the bytes that take as long to search. The slowest expression
-/// of the tests takes half of the fuel with it.
+/// What one job does, as [`Matcher::left`](matcher::Matcher::left) counts it. The slowest
+/// expression of the tests takes less than three quarters of the fuel with it.
 const WORK: usize = 4_000_000;
 
 /// The bytes of a line that a result shows before the match, and all of them.
@@ -43,10 +45,14 @@ struct Finder {
     search: Option<Search>,
     /// The first result on the page.
     first: usize,
+    /// The first result on the page that the panel shows now, if it shows this search.
+    drawn: Option<usize>,
     /// The lines of the results on the page, as far as they were read.
     texts: Vec<String>,
     /// The job that searches and draws, until it has ended.
     job: Option<u64>,
+    /// Something changed after that job began to draw, so another one has to.
+    again: bool,
 }
 
 impl Finder {
@@ -54,6 +60,8 @@ impl Finder {
     fn show(&mut self, host: &Host) -> Result<(), Error> {
         if self.job.is_none() {
             self.job = Some(host.spawn_job("pleat.search.go-on", "{}")?);
+        } else {
+            self.again = true;
         }
         Ok(())
     }
@@ -62,8 +70,10 @@ impl Finder {
         panel::draw(self.options, self.search.as_ref(), self.first, &self.texts)
     }
 
-    fn draw(&self, host: &Host) -> Result<(), Error> {
-        host.update_surface(self.panel, None, &self.tree())
+    fn draw(&mut self, host: &Host) -> Result<(), Error> {
+        host.update_surface(self.panel, None, &self.tree())?;
+        self.drawn = Some(self.first);
+        Ok(())
     }
 
     /// Without a choice of the user, the folders if there are any.
@@ -88,6 +98,7 @@ impl Finder {
             text,
         };
         self.go_to(0);
+        self.drawn = None;
         self.search = if query.text.is_empty() {
             None
         } else {
@@ -126,11 +137,11 @@ impl Finder {
     /// Shows the text of a result.
     fn open(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
         let index = usize::from(action.action.saturating_sub(panel::FIRST));
-        let search = self.search.as_ref();
-        let Some(search) = search else {
+        // The user pressed what the panel shows, which may be the page before.
+        let (Some(search), Some(first)) = (&self.search, self.drawn) else {
             return Ok(());
         };
-        let Some((source, hit)) = search.results.get(self.first + index) else {
+        let Some((source, hit)) = search.results.get(first + index) else {
             return Ok(());
         };
         match source {
@@ -228,12 +239,15 @@ impl Plugin for Finder {
             search: None,
             first: 0,
             texts: Vec::new(),
+            drawn: None,
             job: None,
+            again: false,
         })
     }
 
     fn render(&mut self, host: &Host, _: &Render) -> Result<Node, Error> {
         self.follow_folders(host)?;
+        self.drawn = Some(self.first);
         Ok(self.tree())
     }
 
@@ -284,7 +298,7 @@ impl Plugin for Finder {
         if let Some(search) = &mut self.search {
             let mut left = WORK;
             while search.runs() && left > 0 {
-                left = left.saturating_sub(search.step(host, left, WORK)?);
+                left = left.saturating_sub(search.step(host)?);
                 if host.is_cancelled() {
                     return Err(Error::new(Status::Cancelled, String::new()));
                 }
@@ -300,6 +314,7 @@ impl Plugin for Finder {
             return Ok(());
         }
         self.job = None;
+        let again = std::mem::take(&mut self.again);
         if job.is_stopped {
             if let Some(search) = &mut self.search {
                 search.end(State::Stopped);
@@ -307,7 +322,7 @@ impl Plugin for Finder {
             return self.draw(host);
         }
         match job.result {
-            Ok(_) if self.search.as_ref().is_some_and(Search::runs) => self.show(host),
+            Ok(_) if again || self.search.as_ref().is_some_and(Search::runs) => self.show(host),
             Ok(_) => Ok(()),
             Err(Status::Cancelled) => self.show(host),
             Err(status) => {
