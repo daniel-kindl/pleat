@@ -1,0 +1,14 @@
+# The user opened none of the folders that the provider names. The suite then looks
+# for them in the calls of the system (plan increment 12n2, R-016).
+
+key ctrl-shift-p
+type open workspace
+key enter
+expect-palette Team | Team
+key enter
+wait 1000
+expect-dialog @PLUGIN@ 1. @NOTES@ 2. @SHARED@ 3. @GONE@ | Show | [Leave out] | Cancel
+key escape
+expect-no-dialog
+close-window
+expect-closed

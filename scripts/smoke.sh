@@ -161,7 +161,7 @@ plugin_table() {
 # alone=yes starts pleat without the input. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
 # [config=<text>] [beside=yes] [flags=<arguments>] [plugins=<folder>] [table=no] [mode=<mode>] [digest=<sha256>] [plugin=<file>] [trusted=true] [grants=<names>]
-# [logged=<line>] [session=<file>] [folders=<file>] [data=<folder>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
+# [logged=<line>] [trace=<file>] [session=<file>] [folders=<file>] [data=<folder>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
@@ -207,6 +207,9 @@ run_case() {
   fi
   if [[ -n ${data:-} ]]; then
     launch=(env PLEAT_PLUGIN_DATA="$(native_path "$data")" "${launch[@]}")
+  fi
+  if [[ -n ${trace:-} ]]; then
+    launch=("${launch[@]}" strace -f -qq -s 4096 -e trace=%file -o "$trace")
   fi
   local open=("$input")
   [[ -z ${alone:-} ]] || open=()
@@ -1240,12 +1243,29 @@ workspace_case() {
   local script
   script=$(<"$here/../tests/smoke/$1.script")
   script=${script//@PLUGIN@/The plugin example.spaces names folders that you have not opened before. Show them?}
+  script=${script//@NOTES@/"$(native_path "$work/session/notes")"}
   script=${script//@SHARED@/"$(native_path "$work/session/shared")"}
   script=${script//@GONE@/"$(native_path "$work/session/gone")"}
   printf '%s\n' "$script" >"$work/$1.steps"
   mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render folders=$work/session/known.toml \
     session=$work/session/workspace.toml run_case "$1" "$work/session/one.txt" "$work/session-expected.txt" "$work/$1.steps"
 }
+# Before the answer, Pleat does not touch a folder that the user does not know.
+if command -v strace >/dev/null; then
+  trace=$work/session/trace workspace_case workspace-untouched
+  rm -f "$work/session/known.toml" "$work/session/workspace.toml"
+  # The start of Pleat names the file too.
+  if ! grep -v execve "$work/session/trace" | grep -F "$work/session/one.txt\"" >/dev/null; then
+    echo "smoke: FAIL (workspace-untouched): the trace has no files" >&2
+    exit 1
+  fi
+  if grep -E "$work/session/(notes|shared|gone)[/\"]" "$work/session/trace"; then
+    echo "smoke: FAIL (workspace-untouched): pleat looked at a folder before the answer" >&2
+    exit 1
+  fi
+else
+  echo "smoke: skipped (workspace-untouched): no strace"
+fi
 workspace_case workspace-open
 alone=yes workspace_case workspace-again
 # The bundled plugin workspace keeps workspaces after Pleat closes (plan

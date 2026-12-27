@@ -20,7 +20,9 @@ use crate::theme::color;
 pub(super) struct Folder {
     pub state: FolderState,
     /// None before the first look.
-    look: Option<Look>,
+    found: Option<Look>,
+    /// The number of that look, or of the last one before the window had it.
+    look: u64,
 }
 
 /// What Pleat found at the path of a folder.
@@ -53,21 +55,40 @@ impl Look {
 }
 
 impl Folder {
-    pub const fn new(state: FolderState) -> Self {
-        Self { state, look: None }
+    /// A folder that the window gets after `looks` looks. None of these is news of
+    /// it: the window may have had the same folder before.
+    pub const fn new(state: FolderState, looks: u64) -> Self {
+        Self {
+            state,
+            found: None,
+            look: looks,
+        }
+    }
+
+    /// Takes what the look with a number found, and says whether that is another
+    /// thing than before. One that began earlier can end later, and says nothing
+    /// new then.
+    fn take(&mut self, look: u64, found: Look) -> bool {
+        if look <= self.look {
+            return false;
+        }
+        self.look = look;
+        let is_same = self.found.as_ref().is_some_and(|old| old.is_same(&found));
+        self.found = Some(found);
+        !is_same
     }
 
     fn is_missing(&self) -> bool {
-        self.look.as_ref().is_some_and(|look| look.is_missing)
+        self.found.as_ref().is_some_and(|look| look.is_missing)
     }
 
     /// What the plugins may read. Nothing of a folder that only a provider of
     /// workspaces named.
     fn root(&self) -> Option<Root> {
-        let look = self.look.as_ref().filter(|_| self.state.opened)?;
+        let found = self.found.as_ref().filter(|_| self.state.opened)?;
         Some(Root {
             path: self.state.path.clone(),
-            folder: look.folder.clone(),
+            folder: found.folder.clone(),
         })
     }
 }
@@ -123,7 +144,7 @@ impl Shell {
         session::opened(&path, cx);
         let known = self.folders.iter().position(|f| f.state.path == path);
         let index = known.unwrap_or(self.folders.len());
-        let folder = Folder::new(FolderState { path, opened: true });
+        let folder = Folder::new(FolderState { path, opened: true }, self.looks.get());
         if known.is_some() {
             self.folders[index] = folder;
         } else {
@@ -184,7 +205,7 @@ impl Shell {
         for folder in &mut folders {
             let mut old = self.folders.iter();
             let old = old.find(|old| old.state == folder.state);
-            folder.look = old.and_then(|old| old.look.clone());
+            folder.found = old.and_then(|old| old.found.clone());
         }
         self.folders = folders;
         self.give_folders(window, cx);
@@ -206,13 +227,15 @@ impl Shell {
     /// Finds out which folders are there. A drive of the network can take long.
     pub(super) fn look_for_folders(&self, window: &Window, cx: &Context<Self>) {
         let folders = self.folders.iter().map(|folder| {
-            let before = folder.look.as_ref().and_then(|look| look.folder.clone());
+            let before = folder.found.as_ref().and_then(|look| look.folder.clone());
             (folder.state.clone(), before)
         });
         let folders: Vec<_> = folders.collect();
         if folders.is_empty() {
             return;
         }
+        let number = self.looks.get() + 1;
+        self.looks.set(number);
         let looks = cx.background_executor().spawn(async move {
             let looks = folders.into_iter().map(|(state, before)| {
                 let look = Look::at(&state, before);
@@ -227,11 +250,9 @@ impl Shell {
                 for (state, look) in looks {
                     let mut folders = shell.folders.iter_mut();
                     // The user can have changed them meanwhile.
-                    let Some(folder) = folders.find(|folder| folder.state == state) else {
-                        continue;
-                    };
-                    let old = folder.look.replace(look.clone());
-                    is_changed |= !old.is_some_and(|old| old.is_same(&look));
+                    if let Some(folder) = folders.find(|folder| folder.state == state) {
+                        is_changed |= folder.take(number, look);
+                    }
                 }
                 if is_changed {
                     shell.give_folders(window, cx);
@@ -327,6 +348,47 @@ impl Label {
             name: name.to_string_lossy().into_owned().into(),
             folder: path.parent().map(Path::to_path_buf),
             edited: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{Folder, Look};
+    use crate::session::FolderState;
+
+    fn folder(path: &str) -> Folder {
+        let path = path.into();
+        Folder::new(FolderState { path, opened: true }, 1)
+    }
+
+    #[test]
+    fn an_older_look_that_ends_later_says_nothing() {
+        let mut folder = folder("/a");
+        let missing = |is_missing| Look {
+            is_missing,
+            folder: None,
+        };
+        // It began before the window had the folder.
+        assert!(!folder.take(1, missing(true)) && !folder.is_missing());
+        assert!(folder.take(3, missing(true)));
+        assert!(!folder.take(2, missing(false)) && folder.is_missing());
+        assert!(folder.take(4, missing(false)) && !folder.is_missing());
+        // The same again.
+        assert!(!folder.take(5, missing(false)));
+    }
+
+    /// Two spellings that name one place on every system are one folder of the window.
+    #[test]
+    fn a_folder_has_one_line_for_spellings_of_one_place() {
+        for (other, is_same) in [("/a/./b", true), ("/a//b/", true), ("/a/c/../b", false)] {
+            assert_eq!(
+                folder("/a/b").state.path == Path::new(other),
+                is_same,
+                "{other}"
+            );
         }
     }
 }
