@@ -462,7 +462,7 @@ impl Editor {
         if self.refuse_read_only(cx) {
             return;
         }
-        self.buffer.insert("\n");
+        self.buffer.insert(status::new_line(&self.buffer));
         self.text_changed(window, cx);
     }
 
