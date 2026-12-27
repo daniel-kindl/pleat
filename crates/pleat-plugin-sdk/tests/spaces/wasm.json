@@ -5,6 +5,12 @@
   "api": "0.3",
   "abi": 1,
   "kind": "wasm",
-  "capabilities": ["workspace.read", "workspace.write", "ui.render", "jobs.spawn"],
+  "capabilities": [
+    "workspace.read",
+    "workspace.write",
+    "ui.render",
+    "jobs.spawn",
+    "commands.register"
+  ],
   "activation": []
 }
