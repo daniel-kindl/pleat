@@ -3,89 +3,126 @@
 
 use std::collections::BTreeMap;
 
-use crate::cursor::Cursor;
-use crate::{Spans, Style};
+use crate::Style;
+use crate::cursor::{Cursor, WINDOW};
+use crate::state::{Open, State};
 
-/// A fence with a language opens a block of code; a bare one can also close it.
-pub fn is_outside(line: &str) -> bool {
-    fence(line).is_some_and(|(_, _, info)| !info.is_empty())
+/// How much of a line says what kind of line it is.
+const LINE: usize = 1_024;
+/// How far a step goes in a line. Each part of the line sees at least the rest
+/// of [`WINDOW`] after it.
+const INLINE: usize = WINDOW / 2;
+
+pub fn step(state: &mut State, cursor: &mut Cursor) {
+    let start = cursor.at();
+    if state.open == Open::Comment {
+        comment(state, cursor);
+        cursor.note(start, Style::Comment);
+        return;
+    }
+    if cursor.peek(0) == b'\n' {
+        cursor.skip(1);
+        state.in_line = false;
+        if state.open == Open::Title {
+            *state = State::default();
+        }
+        return;
+    }
+    let is_new = !std::mem::replace(&mut state.in_line, true);
+    match state.open {
+        Open::Fence => {
+            let line = Line::at(cursor);
+            let ends = |(mark, count, info): (u8, u32, &str)| {
+                mark == state.quote && count >= state.count && info.is_empty()
+            };
+            // Longer lines are no fence.
+            if is_new && line.is_whole && fence(line.content).is_some_and(ends) {
+                *state = state.closed();
+            }
+            rest_of_line(cursor, start, Style::Literal);
+        }
+        Open::Title => rest_of_line(cursor, start, Style::Keyword),
+        _ if is_new => block(state, cursor),
+        _ => inline(state, cursor),
+    }
+}
+
+/// Goes on to the end of the line, and notes all of it.
+fn rest_of_line(cursor: &mut Cursor, start: usize, style: Style) {
+    let line = cursor.take_while(|byte| byte != b'\n');
+    let end = cursor.at() - (line.len() - line.trim_end_matches('\r').len());
+    cursor.note_range(start..end, style);
+}
+
+/// The beginning of a line.
+struct Line<'a> {
+    /// How long the marks of the quotes around it are, with the blanks.
+    quoted: usize,
+    /// What follows, up to [`LINE`] bytes.
+    content: &'a str,
+    /// The line ends there.
+    is_whole: bool,
+}
+
+impl<'a> Line<'a> {
+    fn at(cursor: &Cursor<'a>) -> Self {
+        let rest = cursor.rest();
+        let content = rest.trim_start_matches([' ', '>']);
+        let quoted = rest.len() - content.len();
+        let near = &content[..content.floor_char_boundary(LINE)];
+        let end = near.find('\n');
+        let is_whole = end.is_some() || near.len() == content.len() && !cursor.is_cut();
+        let content = end.map_or(near, |end| &near[..end]);
+        Self {
+            quoted,
+            content: content.trim_end_matches('\r'),
+            is_whole,
+        }
+    }
 }
 
 /// The mark of a fence, how often it is there, and what follows.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
+fn fence(line: &str) -> Option<(u8, u32, &str)> {
     let line = line.trim();
     let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let info = line.trim_start_matches(mark);
-    let count = line.len() - info.len();
+    let count = u32::try_from(line.len() - info.len()).ok()?;
+    let mark = u8::try_from(mark).ok()?;
     // Three marks and another one in the line are code in a text.
-    (count >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, count, info.trim()))
+    (count >= 3 && !(mark == b'`' && info.contains('`'))).then_some((mark, count, info.trim()))
 }
 
-pub fn spans(text: &str) -> Spans {
-    let mut cursor = Cursor::new(text);
-    let mut open: Option<(char, usize)> = None;
-    while !cursor.is_at_end() {
-        let start = cursor.at();
-        let rest = cursor.rest();
-        let line = rest.split('\n').next().unwrap_or(rest);
-        let line = line.trim_end_matches('\r');
-        if let Some((mark, count)) = open {
-            cursor.note_range(start..start + line.len(), Style::Literal);
-            let closes = |found: (char, usize, &str)| {
-                found.0 == mark && found.1 >= count && found.2.is_empty()
-            };
-            if fence(unquoted(line)).is_some_and(closes) {
-                open = None;
-            }
-            cursor.skip_line();
-        } else if let Some((mark, count, _)) = fence(unquoted(line)) {
-            open = Some((mark, count));
-            cursor.note_range(start..start + line.len(), Style::Literal);
-            cursor.skip_line();
-        } else {
-            block(&mut cursor, line);
-        }
-        // The line break, unless a comment went on after it.
-        if cursor.peek(0) == b'\n' {
-            cursor.skip(1);
-        }
-    }
-    cursor.spans()
-}
-
-/// The line without the marks of the quotes around it.
-fn unquoted(line: &str) -> &str {
-    line.trim_start_matches([' ', '>'])
-}
-
-/// A line that is no code.
-fn block(cursor: &mut Cursor, line: &str) {
-    cursor.take_while(|byte| byte == b' ');
-    while cursor.peek(0) == b'>' {
-        let start = cursor.at();
-        cursor.skip(1);
-        cursor.note(start, Style::Comment);
-        cursor.take_while(|byte| byte == b' ');
-    }
+/// The beginning of a line that is no code.
+fn block(state: &mut State, cursor: &mut Cursor) {
     let start = cursor.at();
-    let content = unquoted(line);
-    let level = content.len() - content.trim_start_matches('#').len();
-    let after = content[level..].chars().next();
+    let line = Line::at(cursor);
+    if let Some((mark, count, _)) = fence(line.content) {
+        state.open = Open::Fence;
+        state.quote = mark;
+        state.count = count;
+        rest_of_line(cursor, start, Style::Literal);
+        return;
+    }
+    let content = start + line.quoted;
+    while cursor.at() < content {
+        cursor.take_while(|byte| byte == b' ');
+        let mark = cursor.at();
+        cursor.take_while(|byte| byte == b'>');
+        cursor.note(mark, Style::Comment);
+    }
+    let level = line.content.len() - line.content.trim_start_matches('#').len();
+    let after = line.content[level..].chars().next();
     if (1..=6).contains(&level) && after.is_none_or(char::is_whitespace) {
-        cursor.note_range(start..start + content.trim_end().len(), Style::Keyword);
-        cursor.skip_line();
-        return;
-    }
-    if is_rule(content) {
-        cursor.note_range(start..start + content.trim_end().len(), Style::Comment);
-        cursor.skip_line();
-        return;
-    }
-    if let Some(length) = list_mark(content) {
+        state.open = Open::Title;
+        rest_of_line(cursor, content, Style::Keyword);
+    } else if line.is_whole && is_rule(line.content) {
+        rest_of_line(cursor, content, Style::Comment);
+    } else if let Some(length) = list_mark(line.content) {
         cursor.skip(length);
-        cursor.note(start, Style::Keyword);
+        cursor.note(content, Style::Keyword);
+    } else if line.quoted == 0 {
+        inline(state, cursor);
     }
-    inline(cursor);
 }
 
 /// A line between two parts: `---`, `***` or `___`, also with spaces.
@@ -117,9 +154,9 @@ fn list_mark(line: &str) -> Option<usize> {
     (is_mark && after.is_none_or(char::is_whitespace)).then_some(digits + 1)
 }
 
-/// The marks of code in a line, found once: a line can be very long.
+/// The marks of code in a line, found once: a step can see many.
 struct Marks {
-    /// Where the line ends.
+    /// Where the line ends, or what the step sees of it.
     end: usize,
     /// Where the marks of each length begin.
     starts: BTreeMap<usize, Vec<usize>>,
@@ -155,13 +192,17 @@ impl Marks {
 }
 
 /// The text of a line: code, comments and the addresses of links.
-fn inline(cursor: &mut Cursor) {
-    let mut marks = Marks::after(cursor);
-    while cursor.at() < marks.end {
+fn inline(state: &mut State, cursor: &mut Cursor) {
+    let stop = cursor.at() + INLINE;
+    let mut marks = None;
+    while cursor.at() < stop && !cursor.is_at_end() && cursor.peek(0) != b'\n' {
         let start = cursor.at();
         match cursor.peek(0) {
-            b'\\' if start + 1 < marks.end => cursor.skip(2),
+            b'\\' if cursor.peek(1) != b'\n' => cursor.skip(2),
             b'`' => {
+                // Those of another line are of no use after a comment.
+                marks.take_if(|marks: &mut Marks| marks.end < start);
+                let marks = marks.get_or_insert_with(|| Marks::after(cursor));
                 let count = cursor.take_while(|byte| byte == b'`').len();
                 if let Some(end) = marks.end_of_code(cursor.at(), count) {
                     cursor.skip(end - cursor.at());
@@ -170,10 +211,11 @@ fn inline(cursor: &mut Cursor) {
             }
             b'<' if cursor.rest().starts_with("<!--") => {
                 cursor.skip(4);
-                cursor.skip_past("-->");
+                state.open = Open::Comment;
+                comment(state, cursor);
                 cursor.note(start, Style::Comment);
-                if cursor.at() > marks.end {
-                    marks = Marks::after(cursor);
+                if state.open == Open::Comment {
+                    return;
                 }
             }
             b'<' => {
@@ -187,7 +229,7 @@ fn inline(cursor: &mut Cursor) {
             }
             b']' if cursor.peek(1) == b'(' => {
                 cursor.skip(2);
-                skip_address(cursor, marks.end);
+                skip_address(cursor);
                 cursor.note(start + 2, Style::Type);
             }
             _ => cursor.skip(1),
@@ -195,11 +237,25 @@ fn inline(cursor: &mut Cursor) {
     }
 }
 
-/// Goes on to the bracket that ends the address of a link, or to `end`.
-fn skip_address(cursor: &mut Cursor, end: usize) {
+/// A comment, from after its first mark. It can go on over several lines.
+fn comment(state: &mut State, cursor: &mut Cursor) {
+    while !cursor.must_stop(3) {
+        if cursor.peek(0) == b'-' && cursor.peek(1) == b'-' && cursor.peek(2) == b'>' {
+            cursor.skip(3);
+            *state = state.closed();
+            return;
+        }
+        cursor.skip(1);
+    }
+}
+
+/// Goes on to the bracket that ends the address of a link, or to the end of the
+/// line.
+fn skip_address(cursor: &mut Cursor) {
     let mut depth = 0_usize;
-    while cursor.at() < end {
+    while !cursor.is_at_end() {
         match cursor.peek(0) {
+            b'\n' => return,
             b'(' => depth += 1,
             b')' if depth == 0 => return,
             b')' => depth -= 1,

@@ -25,6 +25,10 @@ const MAX_HASHES: usize = 255;
 
 pub fn step(state: &mut State, cursor: &mut Cursor) {
     let start = cursor.at();
+    let style = match state.open {
+        Open::Comment | Open::LineComment => Style::Comment,
+        _ => Style::Literal,
+    };
     match state.open {
         Open::Comment => comment(state, cursor),
         Open::LineComment => line_comment(state, cursor),
@@ -32,8 +36,7 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
         Open::LongText => raw_text(state, cursor),
         _ => return code(state, cursor),
     }
-    let is_comment = matches!(state.open, Open::Comment | Open::LineComment);
-    cursor.note(start, if is_comment { Style::Comment } else { Style::Literal });
+    cursor.note(start, style);
 }
 
 fn code(state: &mut State, cursor: &mut Cursor) {

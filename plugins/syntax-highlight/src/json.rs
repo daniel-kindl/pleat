@@ -16,11 +16,11 @@ pub fn step(state: &mut State, cursor: &mut Cursor) {
     match cursor.peek(0) {
         b'"' => {
             cursor.skip(1);
-            if !cursor.skip_string(b'"', true, true) {
+            let has_ended = cursor.skip_string(b'"', true, true);
+            if !has_ended {
                 state.open = Open::Text;
             }
-            // Of a string that is longer than a step, nobody knows it.
-            let is_key = cursor.rest().trim_start().starts_with(':');
+            let is_key = has_ended && cursor.rest().trim_start().starts_with(':');
             let style = if is_key { Style::Type } else { Style::Literal };
             cursor.note(start, style);
         }

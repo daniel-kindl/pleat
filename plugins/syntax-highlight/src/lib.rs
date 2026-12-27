@@ -1,33 +1,36 @@
 //! The bundled plugin that colors Rust, Markdown, TOML and JSON (spec R-046,
 //! plan increment 13a).
 //!
-//! It keeps nothing between two calls. For each part that Pleat asks for, it
-//! reads the text from a place before it where no comment or string can be
-//! open, so the colors depend on the text alone and an edit cannot leave wrong
-//! ones behind.
+//! It goes through a text in small steps. What a step does depends on a small
+//! state and on the text that it sees, so the plugin can go on at the beginning
+//! of any step. It leaves such places as marks (docs/abi/v1.md, section 11.10)
+//! and keeps nothing itself between two calls.
 
 use std::ops::Range;
 
 use pleat_plugin_sdk::{
-    Error, FileType, HighlightRequest, HighlightSpan, Host, Plugin, Range as Part, plugin,
+    Error, FileType, HighlightRequest, HighlightSpan, Host, Mark, Plugin, Range as Part, plugin,
 };
 
 mod cursor;
 mod json;
 mod markdown;
 mod rust;
+mod state;
 mod toml;
+
+use cursor::{Cursor, WINDOW};
+use state::State;
 
 plugin!(Syntax, include_str!("../plugin.json"));
 
 const HIGHLIGHTER: &str = "pleat.syntax-highlight.colors";
 
-/// How much text before a part the plugin reads to know what is open there.
-/// Further on in a file, the place where it begins is a guess.
-const BEFORE: u64 = 262_144;
-/// How much of a part gets colors, so that a line without an end costs less
-/// than the fuel of a call.
-const MOST: u64 = 65_536;
+/// How much text one call goes through, at most, so that the fuel is enough:
+/// the longest part that Pleat asks for, 64 KiB, and two steps before it.
+const MOST: usize = 65_536 + 2 * WINDOW;
+/// How far two marks are from each other. Pleat keeps no closer ones.
+const SPACING: usize = 16_384;
 
 /// What a part of the text is. The number is the place in [`STYLES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,55 +70,79 @@ impl Language {
             .map(|(language, ..)| *language)
     }
 
-    fn spans(self, text: &str) -> Spans {
+    /// Goes on by at least one character.
+    fn step(self, state: &mut State, cursor: &mut Cursor) {
+        cursor.begin_step();
         match self {
-            Self::Rust => rust::spans(text),
-            Self::Markdown => markdown::spans(text),
-            Self::Toml => toml::spans(text),
-            Self::Json => json::spans(text),
-        }
-    }
-
-    /// Whether `line` begins outside of every comment and string, as far as one
-    /// can tell without the lines before it.
-    fn is_outside(self, line: &str) -> bool {
-        match self {
-            Self::Rust => rust::is_outside(line),
-            Self::Markdown => markdown::is_outside(line),
-            Self::Toml => toml::is_outside(line),
-            // No string goes on in the next line.
-            Self::Json => true,
+            Self::Rust => rust::step(state, cursor),
+            Self::Markdown => markdown::step(state, cursor),
+            Self::Toml => toml::step(state, cursor),
+            Self::Json => json::step(state, cursor),
         }
     }
 }
 
-/// Where to begin in `before`, the text that ends at the part to color and
-/// does not begin with the document: at the first line that is outside of
-/// every comment and string, else at the first whole line.
-fn begin(language: Language, before: &str) -> usize {
-    let Some(first) = before.find('\n').map(|end| end + 1) else {
-        return 0;
-    };
-    let mut at = first;
-    for line in before[first..].split_inclusive('\n') {
-        if language.is_outside(line) {
-            return at;
-        }
-        at += line.len();
-    }
-    first
+/// What one call finds. Each place counts from the beginning of its text.
+#[derive(Default)]
+struct Found {
+    spans: Spans,
+    /// Where a call can go on, and the state there.
+    marks: Vec<(usize, State)>,
+    /// The part is too far away. The last mark is as near as this call got.
+    again: bool,
 }
 
-/// The spans of `text` from `asked` on; what is before it says what is open
-/// there. `is_whole` says that the document begins with `text`.
-fn part(language: Language, text: &str, is_whole: bool, asked: usize) -> Spans {
-    let begin = match text.get(..asked) {
-        Some(before) if !is_whole => begin(language, before),
-        _ => 0,
+/// How much a call reads from the place where it begins, for `part`.
+fn needed(part: &Range<usize>) -> usize {
+    part.end.min(MOST) + WINDOW
+}
+
+/// Goes through `text`, which begins with `state`, to the colors of `part`.
+/// `is_last` says that the document ends with the text.
+fn find(
+    language: Language,
+    mut state: State,
+    text: &str,
+    is_last: bool,
+    part: &Range<usize>,
+) -> Found {
+    let again = part.end > MOST;
+    let end = if again {
+        part.start.min(MOST)
+    } else {
+        part.end
     };
-    let spans = language.spans(&text[begin..]).into_iter();
-    let spans = spans.map(|(range, style)| (begin + range.start..begin + range.end, style));
-    spans.filter(|(range, _)| range.end > asked).collect()
+    let mut cursor = Cursor::new(text, is_last);
+    let mut marks = Vec::new();
+    let mut last = (0, state);
+    while cursor.at() < end.min(text.len()) {
+        language.step(&mut state, &mut cursor);
+        let at = cursor.at();
+        if at <= end {
+            last = (at, state);
+        }
+        if at <= part.start {
+            // Nobody asked for these.
+            cursor.spans.clear();
+        }
+        let before = marks.last().map_or(0, |(at, _)| *at);
+        if at <= end && at - before >= SPACING {
+            marks.push(last);
+        }
+    }
+    let mut spans = cursor.spans;
+    if again {
+        spans.clear();
+        if marks.last() != Some(&last) {
+            marks.push(last);
+        }
+    }
+    spans.retain(|(range, _)| range.end > part.start && range.start < part.end);
+    Found {
+        spans,
+        marks,
+        again,
+    }
 }
 
 struct Syntax;
@@ -145,6 +172,13 @@ impl Plugin for Syntax {
         let Some(language) = Language::named(request.language) else {
             return Ok(Vec::new());
         };
+        let resumed = host.resume_highlight()?;
+        let state = resumed.state.as_deref().and_then(State::read);
+        // Without a state that it knows, it begins anew.
+        let begin = state.map_or(0, |_| resumed.offset);
+        let state = state.unwrap_or_default();
+        let inside = |offset: u64| usize::try_from(offset - begin).unwrap_or(usize::MAX);
+        let part = inside(request.start)..inside(request.end);
         let read = |start, end| {
             host.read_text(Part {
                 document: request.document,
@@ -153,22 +187,29 @@ impl Plugin for Syntax {
                 end,
             })
         };
-        let end = request.end.min(request.start + MOST);
-        // A part has to begin with a character, which has at most 4 bytes.
-        let from = request.start.saturating_sub(BEFORE);
-        let mut text = read(from, end);
-        for next in from + 1..=(from + 3).min(request.start) {
-            if text.is_ok() {
-                break;
-            }
-            text = read(next, end);
-        }
-        let text = text?;
-        let asked = usize::try_from(request.start - text.start).unwrap_or(usize::MAX);
-        let spans = part(language, &text.text, text.start == 0, asked).into_iter();
+        let wanted = begin + needed(&part) as u64;
+        let text = read(begin, wanted)?;
+        // It can also end before a character that `wanted` cuts.
+        let is_last = text.end() < wanted && read(text.end(), text.end() + 4)?.text.is_empty();
+        let found = find(language, state, &text.text, is_last, &part);
+
+        let states: Vec<_> = found.marks.iter().map(|(_, state)| state.write()).collect();
+        let marks = found
+            .marks
+            .iter()
+            .zip(&states)
+            .map(|((at, _), state)| Mark {
+                offset: begin + *at as u64,
+                // The step before it saw no more than this, and whether a character
+                // ends there.
+                seen: begin + (*at + WINDOW + 1) as u64,
+                state,
+            });
+        host.keep_marks(&marks.collect::<Vec<_>>(), found.again)?;
+        let spans = found.spans.into_iter();
         let spans = spans.map(|(range, style)| HighlightSpan {
-            start: text.start + range.start as u64,
-            end: text.start + range.end as u64,
+            start: begin + range.start as u64,
+            end: begin + range.end as u64,
             style: style as u32,
         });
         Ok(spans.collect())

@@ -2,7 +2,7 @@
   "id": "pleat.syntax-highlight",
   "name": "Syntax highlighting",
   "version": "0.0.0",
-  "api": "0.2",
+  "api": "0.3",
   "abi": 1,
   "kind": "wasm",
   "capabilities": ["document.read"],

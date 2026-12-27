@@ -37,11 +37,11 @@ pub struct State {
     /// How many comments are open, or how many `#` or marks of a fence end what
     /// is open.
     pub count: u32,
-    /// The quote or the mark of a fence that ends what is open.
+    /// The quote, or the character of a fence, that ends what is open.
     pub quote: u8,
     /// How many arrays and tables are open.
     pub depth: u32,
-    /// The place is not at the beginning of a line.
+    /// The place is not at the beginning of a line, for TOML and Markdown.
     pub in_line: bool,
 }
 

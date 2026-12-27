@@ -1,27 +1,46 @@
-//! Goes through a short piece of a text and notes its parts.
+//! Goes through a text in steps and notes its parts.
 
 use std::ops::Range;
 
 use crate::{Spans, Style};
 
-/// A place in the piece that one step sees. Each move goes over whole
-/// characters.
+/// How much of the text a step sees from where it begins, so that no step
+/// takes long. What the whole of it does not end is taken for something
+/// simpler: a string for a value, though a colon follows somewhere.
+pub const WINDOW: usize = 4_096;
+
+/// A place in the text. Each move goes over whole characters and stays in what
+/// the step sees.
 pub struct Cursor<'a> {
-    piece: &'a str,
-    /// The text goes on after the piece.
-    is_cut: bool,
+    text: &'a str,
+    /// The document ends with the text.
+    is_last: bool,
     at: usize,
-    spans: Spans,
+    /// Where the step began, and the end of what it sees.
+    step: Range<usize>,
+    pub spans: Spans,
 }
 
 impl<'a> Cursor<'a> {
-    pub const fn new(piece: &'a str, is_cut: bool) -> Self {
+    pub const fn new(text: &'a str, is_last: bool) -> Self {
         Self {
-            piece,
-            is_cut,
+            text,
+            is_last,
             at: 0,
+            step: 0..0,
             spans: Vec::new(),
         }
+    }
+
+    /// Begins a step here. What it sees depends on the text after this place
+    /// alone.
+    pub fn begin_step(&mut self) {
+        self.step = self.at..self.text.floor_char_boundary(self.at + WINDOW);
+    }
+
+    /// Whether the text goes on after what the step sees.
+    pub const fn is_cut(&self) -> bool {
+        !self.is_last || self.step.end < self.text.len()
     }
 
     pub const fn at(&self) -> usize {
@@ -29,30 +48,31 @@ impl<'a> Cursor<'a> {
     }
 
     pub fn rest(&self) -> &'a str {
-        &self.piece[self.at..]
+        &self.text[self.at..self.step.end]
     }
 
     /// The byte `ahead` of this place; 0 after the end.
     pub fn peek(&self, ahead: usize) -> u8 {
-        let byte = self.piece.as_bytes().get(self.at + ahead);
-        byte.copied().unwrap_or(0)
+        let at = self.at + ahead;
+        let byte = self.text.as_bytes().get(at);
+        byte.filter(|_| at < self.step.end).copied().unwrap_or(0)
     }
 
     pub const fn is_at_end(&self) -> bool {
-        self.at >= self.piece.len()
+        self.at >= self.step.end
     }
 
-    /// Whether the step has to end before a mark of `length` bytes that the
-    /// piece may have cut. The next step sees all of it.
+    /// Whether the step has to end before a mark of `length` bytes that it may
+    /// see a part of. The next step sees all of it.
     pub const fn must_stop(&self, length: usize) -> bool {
-        let left = self.piece.len() - self.at;
-        left == 0 || self.is_cut && left < length && self.at > 0
+        let left = self.step.end - self.at;
+        left == 0 || left < length && self.is_cut() && self.at > self.step.start
     }
 
     /// Goes on by `bytes`, or to the end of the character that is there.
     pub fn skip(&mut self, bytes: usize) {
-        self.at = (self.at + bytes).min(self.piece.len());
-        while !self.piece.is_char_boundary(self.at) {
+        self.at = (self.at + bytes).min(self.step.end);
+        while !self.text.is_char_boundary(self.at) {
             self.at += 1;
         }
     }
@@ -104,9 +124,5 @@ impl<'a> Cursor<'a> {
         if !range.is_empty() {
             self.spans.push((range, style));
         }
-    }
-
-    pub fn spans(self) -> Spans {
-        self.spans
     }
 }

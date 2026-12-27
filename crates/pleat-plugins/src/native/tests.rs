@@ -342,24 +342,31 @@ fn the_bundled_highlighter_has_enough_fuel() {
     let backticks: String = (1..80).map(|count| "`".repeat(count) + " ").collect();
     for (language, piece) in [
         ("rust", "a.b(1,'c',\"d\")/**/;\n"),
-        ("rust", "'"),
+        ("rust", "1'"),
         ("rust", "/*"),
+        ("rust", "br#\""),
         ("markdown", "- `a` [b](c) <d>\n"),
         ("markdown", "[a](b)<"),
         ("markdown", &backticks),
+        ("markdown", "`<!---->"),
+        ("markdown", "> "),
         ("toml", "a.b = [1.5, \"c\", 'd'] # e\n"),
         ("toml", "1.5, "),
+        ("toml", "1.1=''"),
+        ("toml", "a\""),
         ("json", "{\"a\": [1, true, \"b\"]},\n"),
         ("json", "[1,"),
     ] {
         let mut buffer = Buffer::from_text(&piece.repeat(500_000 / piece.len()));
-        let part = 300_000..buffer.len();
-        let found = host.highlight("pleat.syntax-highlight.colors", language, part, &mut buffer);
-        let found = found.unwrap_or_else(|error| panic!("{language} {piece:?}: {error}"));
-        assert!(
-            !found.spans.is_empty() || piece == "'",
-            "{language} {piece:?}"
-        );
+        // All that a call can have to color, and as much without colors.
+        for (part, again) in [(8_192..73_728, false), (300_000..365_536, true)] {
+            let id = "pleat.syntax-highlight.colors";
+            let found = host.highlight(id, language, part, &mut buffer);
+            let found = found.unwrap_or_else(|error| panic!("{language} {piece:?}: {error}"));
+            assert_eq!(found.again, again, "{language} {piece:?}");
+            assert_eq!(found.spans.is_empty(), again, "{language} {piece:?}");
+            assert!(!found.marks.is_empty(), "{language} {piece:?}");
+        }
     }
 }
 
