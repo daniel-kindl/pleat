@@ -698,6 +698,7 @@ impl PluginHost {
         (is_open, buffer): (bool, Option<&mut Buffer>),
     ) {
         let is_wanted = buffer.is_some();
+        let returned = result.is_ok();
         let result = result.and_then(|_| {
             let Some(buffer) = buffer else {
                 return Ok(None);
@@ -706,6 +707,7 @@ impl PluginHost {
             let committed = transaction.commit_later(is_open, buffer);
             committed.map(Some).map_err(PluginError::Commit)
         });
+        self.count_refused(plugin, returned, &result);
         let ended = match result {
             Ok(None) => None,
             Ok(Some(())) => {
@@ -742,6 +744,7 @@ impl PluginHost {
     ) {
         let mut answer = asked.cancelled();
         let is_wanted = buffer.is_some();
+        let returned = result.is_ok();
         let result = result.and_then(|_| {
             let Some(buffer) = buffer else {
                 return Ok(None);
@@ -751,6 +754,7 @@ impl PluginHost {
                 .map_err(PluginError::Commit)?;
             Ok(Some(std::mem::take(&mut transaction.spans)))
         });
+        self.count_refused(plugin, returned, &result);
         answer.result = match result {
             Ok(None) => None,
             Ok(Some(spans)) => {
@@ -779,10 +783,12 @@ impl PluginHost {
         buffer: Option<&mut Buffer>,
     ) {
         let limit = self.plugins[plugin].limits.message;
+        let returned = result.is_ok();
         let result = result.and_then(|output| {
             check_wrapped(&output, limit).map_err(PluginError::Output)?;
             Ok(output)
         });
+        self.count_refused(plugin, returned, &result);
         let end = match (result, buffer) {
             (result, None) => {
                 if let Err(error) = result
@@ -805,6 +811,7 @@ impl PluginHost {
                 Err(refusal) => {
                     let status = refusal.status().code();
                     let error = PluginError::Commit(refusal);
+                    self.plugins[plugin].counters.refused();
                     self.report(plugin, Problem::Job(job.name.clone(), error));
                     End::Failed(status)
                 }

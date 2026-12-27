@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::call::Call;
 use crate::runtime::{Function, Program, Stop};
-use crate::{Kind, PluginHost};
+use crate::{Kind, PluginError, PluginHost};
 
 /// What the calls of one plugin used. A call has also the time of what it asked
 /// other plugins and the host for.
@@ -16,7 +16,7 @@ pub struct Metrics {
     pub activation: Duration,
     /// How many calls have returned. `activate` and `deactivate` are none.
     pub calls: u64,
-    /// How many of them failed.
+    /// How many of them failed, also because the host refused their effects.
     pub failed: u64,
     /// The time of all calls.
     pub time: Duration,
@@ -78,6 +78,11 @@ impl Counters {
             }
         });
     }
+
+    /// The host refused what a call that did not fail wants to do.
+    pub fn refused(&mut self) {
+        self.each(|metrics| metrics.failed += 1);
+    }
 }
 
 /// Runs a call, and says what it used.
@@ -97,6 +102,19 @@ pub fn measure(
 }
 
 impl PluginHost {
+    /// Counts a call that returned as failed if the host then refused its
+    /// effects.
+    pub(crate) fn count_refused<T>(
+        &mut self,
+        index: usize,
+        returned: bool,
+        result: &Result<T, PluginError>,
+    ) {
+        if returned && result.is_err() {
+            self.plugins[index].counters.refused();
+        }
+    }
+
     /// What each installed plugin used since this host was made, with its
     /// identifier.
     pub fn metrics(&self) -> impl Iterator<Item = (&str, Metrics)> {

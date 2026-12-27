@@ -123,10 +123,12 @@ impl PluginHost {
                 let (after, result) = self.enter(provider, invoke::SERVICE, input, transaction);
                 transaction = after;
                 transaction.change_handle(before);
+                let returned = result.is_ok();
                 let result = result.and_then(|output| match checked_output(&output) {
                     Ok(()) => Ok(output),
                     Err(refusal) => Err(PluginError::Output(refusal)),
                 });
+                self.count_refused(provider, returned, &result);
                 let answer = match result {
                     Ok(output) if output.len() <= limit => Ok(output),
                     Ok(_) => Err(Refusal::new(
