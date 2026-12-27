@@ -688,7 +688,7 @@ Tests first. In the host, without a window: a panel and a custom surface render 
 
 Work: `PluginHost::start_surface`, which shares the way of the views of 12l; a surface renders again when it has another size, when the document that it shows changes, and when its plugin started anew. The palette has `Show or hide <title>` for each panel and each custom surface of a plugin that runs. The command of the sample plugin that F4 ran goes.
 
-Decided here: panels and custom surfaces stand in one column on the right, with equal heights, in the order in which they were opened. `F4` hides all of them and shows them again; if none was open, it opens every panel, but no custom surface. A plugin that has not started has nothing to list: its command starts it. A failure stands in the panel and not only in the status line, as in a view.
+Decided here: panels and custom surfaces stand in one column on the right, with equal heights, in the order in which they were opened. `F4` hides all of them and shows them again; if none was open, it opens every panel, but no custom surface. No trigger of R-015 is for a panel, so a plugin that has only panels needs the mode `eager`; one that has not started has nothing to list. A document that is read-only leaves a surface that shows it empty, with the reason. A surface that stopped its plugin renders again only when the user opens it again. A failure stands in the panel and not only in the status line, as in a view.
 
 Not in 12m: another place or size for a panel; the open panels after a restart (12i); a panel that opens by itself.
 Verification: smoke cases on X11, Wayland and Windows; the tests above; screenshots.
