@@ -1,6 +1,6 @@
 use super::{
     Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, ImageFolder, Items,
-    NodeKind, Range, Record, RenderNode, RenderTree, Replacement, TextChunk, Transform,
+    NodeKind, Range, Record, RenderNode, RenderTree, Replacement, TextChunk, TextStyle, Transform,
 };
 use super::{edit_text_size, read_items, tree_text_size, write_batch};
 use crate::Status;
@@ -89,14 +89,34 @@ fn the_golden_records_read_back() {
         revision: 7,
         nodes: vec![
             node(NodeKind::Column, None, 0, ""),
-            node(NodeKind::Text, Some(0), 1, "Hello"),
+            node(NodeKind::Text(TextStyle::PLAIN), Some(0), 1, "Hello"),
             node(NodeKind::Table(1), Some(0), 0, ""),
             node(NodeKind::TableRow, Some(2), 0, ""),
             node(NodeKind::TableCell, Some(3), 0, ""),
-            node(NodeKind::Text, Some(4), 1, "cell"),
+            node(NodeKind::Text(TextStyle::PLAIN), Some(4), 1, "cell"),
         ],
     };
     assert_eq!(RenderTree::read(&golden!("render-tree")), Ok(tree));
+    let every = [
+        TextStyle::ITALIC,
+        TextStyle::STRUCK,
+        TextStyle::UNDERLINED,
+        TextStyle::MONOSPACED,
+    ];
+    let every = every.into_iter().fold(TextStyle::BOLD, TextStyle::and);
+    let tree = RenderTree {
+        surface: 0x0000_0001_0000_0005,
+        document: DOCUMENT,
+        revision: 7,
+        nodes: vec![
+            node(NodeKind::LeftBorder(3), None, 0, ""),
+            node(NodeKind::Paragraph, Some(0), 0, ""),
+            node(NodeKind::Text(TextStyle::heading(2)), Some(1), 0, "a "),
+            node(NodeKind::Text(every), Some(1), 1, "b"),
+        ],
+    };
+    assert_eq!(tree.write(), golden!("render-text"));
+    assert_eq!(RenderTree::read(&golden!("render-text")), Ok(tree));
 }
 
 #[test]
@@ -331,6 +351,14 @@ fn a_written_tree_keeps_the_values_of_its_nodes() {
         style: 3,
         text,
     };
+    let every = [
+        TextStyle::ITALIC,
+        TextStyle::STRUCK,
+        TextStyle::UNDERLINED,
+        TextStyle::MONOSPACED,
+        TextStyle::heading(1),
+    ];
+    let every = every.into_iter().fold(TextStyle::BOLD, TextStyle::and);
     let mut tree = RenderTree {
         surface: 5,
         document: DOCUMENT,
@@ -339,6 +367,10 @@ fn a_written_tree_keeps_the_values_of_its_nodes() {
             node(NodeKind::Border(16), None, ""),
             node(NodeKind::Row, Some(0), ""),
             node(NodeKind::Image(ImageFolder::Plugin), Some(1), "a/b.png"),
+            node(NodeKind::LeftBorder(3), Some(0), ""),
+            node(NodeKind::Paragraph, Some(3), ""),
+            node(NodeKind::Text(every), Some(4), "a"),
+            node(NodeKind::Text(TextStyle::heading(6)), Some(4), "b"),
             node(NodeKind::Image(ImageFolder::Document), Some(1), "c.svg"),
         ],
     };
@@ -377,7 +409,12 @@ fn the_malformed_golden_records_are_refused() {
 
 #[test]
 fn a_tree_that_breaks_a_rule_is_refused() {
-    for bytes in [golden!("bad-render-parent"), golden!("bad-root-row")] {
+    for bytes in [
+        golden!("bad-render-parent"),
+        golden!("bad-root-row"),
+        golden!("bad-render-flag"),
+        golden!("bad-empty-paragraph"),
+    ] {
         let expected = Some(Status::InvalidArgument);
         assert_eq!(status(RenderTree::read(&bytes)), expected);
     }
@@ -473,6 +510,17 @@ fn each_node_of_a_tree_is_checked() {
         (8, 1, "a.png", false),
         (8, 2, "a.png", false),
         (9, 0, "", false),
+        // A paragraph needs a text.
+        (11, 0, "", false),
+        // Flags of a text and of a border.
+        (0x001f_0003, 0, "a", true),
+        (0x0600_0003, 0, "a", true),
+        (0x0700_0003, 0, "a", false),
+        (0x0020_0003, 0, "a", false),
+        (0x0800_0003, 0, "a", false),
+        (0x0001_0004, 16, "", true),
+        (0x0001_0004, 17, "", false),
+        (0x0002_0004, 1, "", false),
         // A flag.
         (0x0001_0001, 0, "", false),
     ] {
@@ -509,6 +557,16 @@ fn each_node_of_a_tree_is_checked() {
             assert_eq!(reads(&nodes), good, "{child} in {parent}");
         }
     }
+    assert!(reads(&[(11, ROOT, 0, ""), (3, 0, 0, ""), (3, 0, 0, "a")]));
+    for child in [1, 2, 4, 5, 6, 7, 8, 11] {
+        let (value, text) = (values[child % 11], texts[child % 11]);
+        let child = u32::try_from(child).unwrap_or(0);
+        assert!(!reads(&[
+            (11, ROOT, 0, ""),
+            (3, 0, 0, ""),
+            (child, 0, value, text)
+        ]));
+    }
     // Two columns: two cells in each row, not three.
     let mut nodes = vec![
         (5, ROOT, 2, ""),
@@ -520,6 +578,18 @@ fn each_node_of_a_tree_is_checked() {
     assert!(reads(&nodes));
     nodes.push((7, 1, 0, ""));
     assert!(!reads(&nodes));
+}
+
+#[test]
+fn a_text_has_one_size() {
+    let style = TextStyle::BOLD.and(TextStyle::heading(2));
+    assert_eq!((style.level(), TextStyle::BOLD.level()), (Some(2), None));
+    assert!(style.has(TextStyle::BOLD) && !style.has(TextStyle::ITALIC));
+    let other = style.and(TextStyle::heading(5));
+    assert_eq!((other.level(), other.has(TextStyle::BOLD)), (Some(5), true));
+    assert_eq!(other.and(TextStyle::ITALIC).level(), Some(5));
+    let levels = [0, 1, 6, 7].map(|level| TextStyle::heading(level).level());
+    assert_eq!(levels, [Some(1), Some(1), Some(6), Some(6)]);
 }
 
 #[test]

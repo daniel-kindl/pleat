@@ -1,7 +1,7 @@
 //! What a plugin shows in a panel or a surface (`docs/abi/v1.md`, section
 //! 7.8), as nodes that hold their children.
 
-use pleat_plugin_api::{ImageFolder, NodeKind, RenderNode, RenderTree};
+use pleat_plugin_api::{ImageFolder, NodeKind, RenderNode, RenderTree, TextStyle};
 
 /// A part of a panel or a surface, with the parts inside it.
 ///
@@ -43,7 +43,27 @@ impl Node {
     /// A run of text.
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
-        Self::new(NodeKind::Text, text.into(), Vec::new())
+        Self::styled(text, TextStyle::PLAIN)
+    }
+
+    /// A run of text that looks like this.
+    #[must_use]
+    pub fn styled(text: impl Into<String>, style: TextStyle) -> Self {
+        Self::new(NodeKind::Text(style), text.into(), Vec::new())
+    }
+
+    /// One text that wraps as a whole. Its parts are texts, at least one, and
+    /// all have the size of the first one.
+    #[must_use]
+    pub const fn paragraph(texts: Vec<Self>) -> Self {
+        Self::new(NodeKind::Paragraph, String::new(), texts)
+    }
+
+    /// A line of `width` logical pixels, at most 16, on the left of nodes, as
+    /// beside a quote.
+    #[must_use]
+    pub const fn left_border(width: u32, children: Vec<Self>) -> Self {
+        Self::new(NodeKind::LeftBorder(width), String::new(), children)
     }
 
     /// A border of `width` logical pixels, at most 16, around nodes.
@@ -127,6 +147,10 @@ mod tests {
                 ],
             ),
             Node::image(ImageFolder::Document, "a/b.png"),
+            Node::left_border(
+                3,
+                vec![Node::paragraph(vec![Node::styled("c", TextStyle::BOLD)])],
+            ),
         ]);
         let bytes = root.write(5, Some((6, 7)));
         let tree = RenderTree::read(&bytes).unwrap_or_else(|error| panic!("{error}"));
@@ -140,13 +164,13 @@ mod tests {
             nodes,
             [
                 (NodeKind::Column, None, 0, ""),
-                (NodeKind::Text, Some(0), 2, "title"),
+                (NodeKind::Text(TextStyle::PLAIN), Some(0), 2, "title"),
                 (NodeKind::Table(2), Some(0), 0, ""),
                 (NodeKind::TableRow, Some(2), 0, ""),
                 (NodeKind::TableCell, Some(3), 0, ""),
-                (NodeKind::Text, Some(4), 0, "a"),
+                (NodeKind::Text(TextStyle::PLAIN), Some(4), 0, "a"),
                 (NodeKind::TableCell, Some(3), 0, ""),
-                (NodeKind::Text, Some(6), 0, "b"),
+                (NodeKind::Text(TextStyle::PLAIN), Some(6), 0, "b"),
                 (NodeKind::TableRow, Some(2), 0, ""),
                 (NodeKind::TableCell, Some(8), 0, ""),
                 (NodeKind::Border(1), Some(9), 0, ""),
@@ -157,6 +181,9 @@ mod tests {
                     0,
                     "a/b.png"
                 ),
+                (NodeKind::LeftBorder(3), Some(0), 0, ""),
+                (NodeKind::Paragraph, Some(13), 0, ""),
+                (NodeKind::Text(TextStyle::BOLD), Some(14), 0, "c"),
             ]
         );
         let alone = Node::text("a").write(5, None);

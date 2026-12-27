@@ -11,7 +11,8 @@ use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, RenderTarget, Settings, Status, Surface, SurfaceKind, Tree,
+    Quarantine, RenderReason, RenderTarget, Settings, Status, Surface, SurfaceKind, TextStyle,
+    Tree,
 };
 
 const UPPER: &str = "example.upper";
@@ -65,7 +66,7 @@ pub fn shown(revision: Option<u64>, text: &str) -> Tree {
     Tree {
         revision,
         nodes: vec![Node {
-            kind: NodeKind::Text,
+            kind: NodeKind::Text(TextStyle::PLAIN),
             parent: None,
             style: 0,
             text: text.to_owned(),
@@ -240,7 +241,7 @@ fn a_command_shows_a_tree_on_a_panel() {
         revision: None,
         nodes: vec![
             node(NodeKind::Column, None, 0, ""),
-            node(NodeKind::Text, Some(0), 1, "h\u{e9}"),
+            node(NodeKind::Text(TextStyle::PLAIN), Some(0), 1, "h\u{e9}"),
             node(NodeKind::Border(2), Some(0), 0, ""),
             node(NodeKind::Image(ImageFolder::Plugin), Some(2), 0, "a.png"),
             node(NodeKind::Table(1), Some(0), 0, ""),

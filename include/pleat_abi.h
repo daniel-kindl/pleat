@@ -207,12 +207,25 @@ typedef struct pleat_highlight {
 #define PLEAT_NODE_TABLE_ROW 6u
 #define PLEAT_NODE_TABLE_CELL 7u
 #define PLEAT_NODE_IMAGE 8u
+#define PLEAT_NODE_PARAGRAPH 11u
+
+/* The flags of a TEXT node. */
+#define PLEAT_TEXT_BOLD 0x0001u
+#define PLEAT_TEXT_ITALIC 0x0002u
+#define PLEAT_TEXT_STRUCK 0x0004u
+#define PLEAT_TEXT_UNDERLINED 0x0008u
+#define PLEAT_TEXT_MONOSPACED 0x0010u
+/* The size of a heading of this level, 1 to 6. */
+#define PLEAT_TEXT_HEADING(level) ((uint16_t)((level) << 8))
+
+/* The flag of a BORDER node that has only its left edge. */
+#define PLEAT_BORDER_LEFT 0x0001u
 
 #define PLEAT_NODE_NO_PARENT UINT32_MAX
 
 typedef struct pleat_render_node {
   uint16_t kind;   /* PLEAT_NODE_* */
-  uint16_t flags;  /* 0 in ABI version 1 */
+  uint16_t flags;  /* TEXT: PLEAT_TEXT_*; BORDER: PLEAT_BORDER_LEFT; or 0 */
   uint32_t parent; /* index of an earlier node, or PLEAT_NODE_NO_PARENT */
   uint32_t style;  /* index into the plugin's registered style names */
   uint32_t value;  /* kind-specific, see v1.md 7.8 (IMAGE: PLEAT_IMAGE_*) */

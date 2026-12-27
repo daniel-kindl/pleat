@@ -11,7 +11,7 @@ mod status;
 
 pub use record::{
     Command, Edit, EditResult, Highlight, HighlightRequest, HighlightSpan, ImageFolder, Items,
-    NodeKind, Range, Record, RenderNode, RenderTree, Replacement, TextChunk, Transform,
+    NodeKind, Range, Record, RenderNode, RenderTree, Replacement, TextChunk, TextStyle, Transform,
     edit_text_size, read_items, tree_text_size, write_batch,
 };
 pub use status::{Refusal, Status};

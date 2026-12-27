@@ -209,30 +209,7 @@ command that opens the panel. A panel on the left stands below the document list
 
 ## 5. Text styles and paragraphs
 
-`flags` of a text node (7.8), which had to be 0:
-
-| Bits | Meaning |
-| --- | --- |
-| 0 | Bold |
-| 1 | Italic |
-| 2 | Struck through |
-| 3 | Underlined |
-| 4 | Monospaced |
-| 8 to 10 | Size: 0 as the surface, 1 to 6 as a heading of that level |
-
-`flags` of a border node: bit 0 draws only its left edge, as for a quote. Each other
-bit, and `flags` of each other kind, stay 0. A size of 7 is not valid.
-
-| Kind | Value | `value` | `text` | Children |
-| --- | --- | --- | --- | --- |
-| Paragraph | 11 | 0 | empty | Text nodes only, at least one |
-
-- The text nodes of a paragraph follow each other in one text, which wraps at the
-  width of the paragraph and has the direction of its first strong character. A
-  line break in a text node is a break in the paragraph.
-- An image has no place in a paragraph. A plugin ends the paragraph before it and
-  begins another one after it, so an image in a line of Markdown is a block.
-- Outside a paragraph, each text node is a block of its own, as before.
+In [v1.md](v1.md), section 7.8.
 
 ## 6. Highlighting a long text in steps
 
