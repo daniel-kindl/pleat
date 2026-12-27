@@ -42,6 +42,8 @@ pub struct WindowTools {
     shown: Option<EntityId>,
     /// Counts the hosts that the window has dropped.
     dropped_hosts: u64,
+    /// How often the configuration of the plugins changed.
+    pub(super) configurations: u64,
     /// Counts the questions to highlighters.
     questions: u64,
 }
@@ -230,6 +232,7 @@ impl WindowTools {
         let host = self.plugins.as_ref()?;
         Some(Offer {
             host: self.dropped_hosts,
+            configuration: self.configurations,
             file_types: host.file_types().len(),
             highlighters: host.highlighters().len(),
         })
