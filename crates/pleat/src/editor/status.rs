@@ -10,6 +10,7 @@ use pleat_kernel::Buffer;
 use super::document::format_name;
 use super::{Editor, Plugins, plugin_folder};
 use crate::config::Config;
+use crate::startup::ReadOnly;
 use crate::strings;
 use crate::theme::color;
 
@@ -100,8 +101,16 @@ impl Editor {
 
     fn message(&self, cx: &App) -> String {
         let tools = self.tools.read(cx);
+        let is_installation_read_only = cx
+            .try_global::<ReadOnly>()
+            .is_some_and(|read_only| read_only.0);
         let notices = [
-            self.recovery_notice(),
+            // It says more than that recovery is off.
+            if is_installation_read_only {
+                Some(strings::READ_ONLY_INSTALLATION.to_owned())
+            } else {
+                self.recovery_notice()
+            },
             Plugins::now(cx).notice(),
             Config::notice(cx),
             crate::theme::notice(cx),

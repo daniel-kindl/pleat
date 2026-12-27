@@ -106,8 +106,9 @@ pub struct Installed {
     pub host: PluginHost,
     /// The files that cannot be read.
     pub unreadable: Vec<String>,
-    /// The tables of `pleat.toml` without a plugin. The cause may be one that
-    /// cannot be read or that the host refused.
+    /// The plugins with a table in `pleat.toml` and no file. The cause may be
+    /// one that cannot be read or that the host refused, which is said then.
+    /// Alone it is no problem: the user may delete a plugin (R-002).
     pub missing: Vec<String>,
 }
 
@@ -126,7 +127,7 @@ pub fn installed(files: &Files, settings: &Settings, quarantine: &Quarantine) ->
     let installed = installed.into_inner();
     for (id, plugin) in &settings.plugins {
         if plugin.mode != Mode::Disabled && !installed.contains(id) {
-            missing.push(strings::no_plugin_for_table(id, &NAME));
+            missing.push(id.clone());
         }
     }
     Installed {
@@ -282,13 +283,12 @@ mod tests {
     }
 
     #[test]
-    fn a_table_without_a_plugin_is_said() {
+    fn a_table_without_a_plugin_is_named_unless_it_is_disabled() {
         let mut settings = pleat_config::Settings::default();
         for flag in ["plugins.a.mode=eager", "plugins.b.mode=disabled"] {
             assert_eq!(settings.set(flag), Ok(None));
         }
         let missing = installed(&Files::default(), &settings, &Quarantine::default()).missing;
-        assert_eq!(missing.len(), 1);
-        assert!(missing[0].starts_with("a: "), "{missing:?}");
+        assert_eq!(missing, ["a"]);
     }
 }

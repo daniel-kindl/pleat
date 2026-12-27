@@ -36,6 +36,8 @@ pub enum Level {
     Error,
     /// Pleat goes on without something.
     Warning,
+    /// Nothing is wrong, but it explains what the user sees.
+    Info,
 }
 
 impl Level {
@@ -43,6 +45,7 @@ impl Level {
         match self {
             Self::Error => "error",
             Self::Warning => "warning",
+            Self::Info => "info",
         }
     }
 }

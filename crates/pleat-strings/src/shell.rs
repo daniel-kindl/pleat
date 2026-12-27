@@ -178,6 +178,7 @@ texts! {
 texts! {
     AN_UNTITLED_DOCUMENT = "an untitled document";
     A_DOCUMENT = "a document";
+    READ_ONLY_INSTALLATION = "Pleat cannot write to its folder, so it keeps no settings changes, session, unsaved edits, plugin data, logs, disabled plugins or count of failed starts";
     recovery_is_off(error) = "Recovery is off: {error}";
     cannot_use(folder, error) = "cannot use {folder}: {error}";
     recovery_storage_is_full(megabytes) = "the recovery storage is full ({megabytes} MB)";
@@ -206,8 +207,6 @@ texts! {
     cannot_read_plugin(file, error) = "cannot read {file}: {error}; restart Pleat to try again";
     restart_for_new_files(folder, names) =
         "Restart Pleat to use the new files in `{folder}`: {names}";
-    no_plugin_for_table(plugin, folder) =
-        "{plugin}: pleat.toml has a table for it, but no plugin in `{folder}` has this identifier";
     PLUGIN_DID_NOT_RUN = "The plugin did not run";
     command_failed(command, error) = "{command} failed: {error}";
     a_plugin_failed(state) = "A plugin failed{state}";

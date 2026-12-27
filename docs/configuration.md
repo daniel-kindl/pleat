@@ -31,7 +31,7 @@ For a plugin without a table, the window shows the identifier and the SHA-256 th
 
 With `trust.policy = "signed"`, the file needs a signature of one of `trust.publishers`, made with [minisign](https://jedisct1.github.io/minisign/), next to it: `<file>.minisig`. A native plugin also needs its `digest` and `native_trusted = true`.
 
-Copy a plugin into the folder while Pleat is closed.
+Copy a plugin into the folder while Pleat is closed. To remove one, close Pleat and delete its file. Its table can stay.
 
 ## Themes
 

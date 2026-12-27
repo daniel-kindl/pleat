@@ -25,7 +25,14 @@ pub struct Startup {
     /// None when it could not be written.
     file: Option<PathBuf>,
     failed_before: u64,
+    is_read_only: bool,
 }
+
+/// Whether Pleat can write no file of its own (R-001).
+#[derive(Clone, Copy, Debug)]
+pub struct ReadOnly(pub bool);
+
+impl gpui::Global for ReadOnly {}
 
 impl Startup {
     /// Counts this start. Pleat starts without the count if that fails, as in
@@ -38,6 +45,10 @@ impl Startup {
             Self {
                 file: None,
                 failed_before: 0,
+                is_read_only: matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ),
             }
         })
     }
@@ -52,6 +63,7 @@ impl Startup {
         Ok(Self {
             file: Some(file),
             failed_before,
+            is_read_only: false,
         })
     }
 
@@ -59,6 +71,11 @@ impl Startup {
     /// offers safe mode.
     pub const fn offers_safe_mode(&self) -> bool {
         self.failed_before >= FAILURES
+    }
+
+    /// Whether the folder of Pleat refused this first file of the process.
+    pub const fn read_only(&self) -> ReadOnly {
+        ReadOnly(self.is_read_only)
     }
 
     /// The window is there.
