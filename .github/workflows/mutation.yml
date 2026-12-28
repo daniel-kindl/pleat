@@ -64,16 +64,26 @@ jobs:
         run: |
           ulimit -v 10000000
           status=0
+          # Most of the time goes into the tests that build plugins. So the
+          # others come first, and all of them for what those did not find.
           cargo mutants --in-place --package "$PACKAGE" --shard "$SHARD" \
-            --sharding round-robin --output "$RUNNER_TEMP" || status=$?
-          cd "$RUNNER_TEMP/mutants.out"
+            --sharding round-robin --output "$RUNNER_TEMP/fast" \
+            -- --lib --tests -- --skip native::tests || status=$?
+          results="$RUNNER_TEMP/fast/mutants.out"
+          if ((status == 2)); then
+            # The second run skips what the first list names as found.
+            mkdir -p "$RUNNER_TEMP/all/mutants.out"
+            cargo mutants --list --package "$PACKAGE" |
+              grep -vxFf "$results/missed.txt" >"$RUNNER_TEMP/all/mutants.out/caught.txt"
+            status=0
+            cargo mutants --in-place --package "$PACKAGE" --iterate \
+              --output "$RUNNER_TEMP/all" || status=$?
+            results="$RUNNER_TEMP/all/mutants.out"
+          fi
           {
             echo "### $PACKAGE $SHARD"
-            for result in caught unviable timeout missed; do
-              echo "$result: $(wc -l <"$result.txt")"
-            done
             echo '```'
-            cat missed.txt
+            cat "$results/missed.txt"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           ((status == 0 || status == 3))
