@@ -1,0 +1,82 @@
+name: fuzz
+
+# R-021, AC-021: one hour of fuzzing for each entry point of the plugin ABI,
+# under AddressSanitizer (scripts/fuzz.sh). By hand, since it takes a day of
+# computing, and on a pull request that changes the run.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/fuzz.yml, fuzz/**, scripts/fuzz.sh]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # AddressSanitizer needs a nightly toolchain. Only this run uses it.
+  RUSTUP_TOOLCHAIN: nightly-2026-12-10
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      # The other workflows need machines too.
+      max-parallel: 9
+      matrix:
+        target:
+          - records
+          - manifest
+          - host_wasm:input_read
+          - host_wasm:output_write
+          - host_wasm:error_set
+          - host_wasm:error_get
+          - host_wasm:is_cancelled
+          - host_wasm:log
+          - host_wasm:request
+          - host_wasm:result_read
+          - host_native:input_read
+          - host_native:output_write
+          - host_native:error_set
+          - host_native:error_get
+          - host_native:is_cancelled
+          - host_native:log
+          - host_native:request
+          - host_native:result_read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --component rust-src,rustfmt,clippy
+          rustc --version
+          cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Check the format and the lints
+        if: ${{ matrix.target == 'records' }}
+        working-directory: fuzz
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings -W clippy::pedantic
+
+      - name: Fuzz for one hour
+        env:
+          TARGET: ${{ matrix.target }}
+        run: scripts/fuzz.sh "$TARGET" 3600
+
+      - name: Keep the input of a finding
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ strategy.job-index }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore
