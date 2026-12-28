@@ -4,7 +4,6 @@
 use gpui::{App, Context, Window, WindowBounds, prelude::*};
 
 use super::{Folder, Layout, Shell};
-use crate::config::Config;
 use crate::editor::{Document, Editor, Recovery};
 use crate::session::{self, PaneState, WindowState};
 
@@ -36,7 +35,7 @@ impl Shell {
             }
         }
         if panes.is_empty() {
-            let recovery = Recovery::start(Config::settings(cx).recovery_cap);
+            let recovery = Recovery::start(cx);
             let tools = shell.tools.clone();
             let editor = cx.new(|cx| Editor::new(Document::default(), None, recovery, tools, cx));
             shell.add(editor, window, cx);

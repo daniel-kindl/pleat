@@ -483,7 +483,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let recovery = Recovery::start(Config::settings(cx).recovery_cap);
+        let recovery = Recovery::start(cx);
         let tools = self.tools.clone();
         let editor = cx.new(|cx| {
             let is_file = path.is_some();

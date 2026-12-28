@@ -101,14 +101,9 @@ impl Editor {
 
     fn message(&self, cx: &App) -> String {
         let tools = self.tools.read(cx);
-        let is_installation_read_only = cx
-            .try_global::<ReadOnly>()
-            .is_some_and(|read_only| read_only.0);
         let notices = [
-            is_installation_read_only.then(|| strings::READ_ONLY_INSTALLATION.to_owned()),
-            // The one before says more than that recovery is off.
-            self.recovery_notice()
-                .filter(|_| !is_installation_read_only || self.has_recovery()),
+            ReadOnly::now(cx).then(|| strings::READ_ONLY_INSTALLATION.to_owned()),
+            self.recovery_notice(),
             Plugins::now(cx).notice(),
             Config::notice(cx),
             crate::theme::notice(cx),

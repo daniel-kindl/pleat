@@ -34,6 +34,12 @@ pub struct ReadOnly(pub bool);
 
 impl gpui::Global for ReadOnly {}
 
+impl ReadOnly {
+    pub fn now(cx: &gpui::App) -> bool {
+        cx.try_global::<Self>().is_some_and(|read_only| read_only.0)
+    }
+}
+
 impl Startup {
     /// Counts this start. Pleat starts without the count if that fails, as in
     /// a read-only installation.

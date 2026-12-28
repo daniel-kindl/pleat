@@ -20,6 +20,7 @@ use super::windows::{document_showing, documents};
 use super::{DiscardRecovery, Editor, Recover};
 use crate::config::Config;
 use crate::log::{self, Field};
+use crate::startup::ReadOnly;
 use crate::strings;
 
 /// Names the store's folder in place of `data/recovery` in the installation
@@ -193,10 +194,15 @@ pub struct Recovery {
 }
 
 impl Recovery {
-    /// Opens this installation's store. Without a store, editing works and a warning says that recovery is
-    /// off (spec R-001: a read-only installation). The store holds `cap` bytes
-    /// at most.
-    pub fn start(cap: u64) -> Self {
+    /// Opens this installation's store, which holds as many bytes as the settings
+    /// say. Without a store, editing works and a warning says that recovery is off.
+    /// A read-only installation has none (spec R-001).
+    pub fn start(cx: &App) -> Self {
+        // Every window says so (R-001).
+        if ReadOnly::now(cx) {
+            return Self::none();
+        }
+        let cap = Config::settings(cx).recovery_cap;
         let root = match crate::data::path(DIRECTORY_ENV, "recovery") {
             Ok(root) => root,
             Err(error) => return Self::off(strings::recovery_is_off(&error)),
@@ -606,7 +612,7 @@ impl Editor {
         }
         self.recovery = Recovery {
             offers: std::mem::take(&mut self.recovery.offers),
-            ..Recovery::start(Config::settings(cx).recovery_cap)
+            ..Recovery::start(cx)
         };
         self.close_recovery_at_the_end(cx);
     }
@@ -722,11 +728,6 @@ impl Editor {
     /// Why edits are not protected, for the status line.
     pub(super) fn recovery_notice(&self) -> Option<String> {
         self.recovery.warning.clone()
-    }
-
-    /// Whether this process has a place for unsaved edits.
-    pub(super) const fn has_recovery(&self) -> bool {
-        self.recovery.store.is_some()
     }
 
     /// The first edits that an earlier session left.
