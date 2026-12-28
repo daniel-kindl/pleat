@@ -91,6 +91,7 @@ fn run() -> ExitCode {
     let startup = Startup::begin();
     let is_safe = safe_mode || startup.offers_safe_mode();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
+    let read_only = startup.read_only();
     let startup = Rc::new(RefCell::new(Some(startup)));
     let bench = match bench::Bench::from_env(process_start) {
         Ok(bench) => bench,
@@ -136,6 +137,7 @@ fn run() -> ExitCode {
             editor::end_at_quit(cx);
             config::follow(config, cx);
             cx.set_global(plugins);
+            cx.set_global(read_only);
             cx.set_global(plugin_data);
             if let Some(folders) = folders {
                 folders.keep(cx);

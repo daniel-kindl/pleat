@@ -202,6 +202,11 @@ pub fn warning(message: &'static str, fields: Fields<'_>) {
     write(Level::Warning, message, fields);
 }
 
+/// Nothing is wrong, but it explains what the user sees.
+pub fn info(message: &'static str, fields: Fields<'_>) {
+    write(Level::Info, message, fields);
+}
+
 /// Something about a plugin.
 pub fn diagnostic(diagnostic: &Diagnostic) {
     let problem = &diagnostic.problem;

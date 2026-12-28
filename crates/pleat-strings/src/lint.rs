@@ -100,6 +100,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("log", "error"),
     ("log", "keep"),
     ("log", "warning"),
+    ("log", "info"),
     ("smoke", "note"),
 ];
 

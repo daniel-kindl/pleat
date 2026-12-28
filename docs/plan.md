@@ -1042,6 +1042,18 @@ Limit: the list can name a crate that only runs in the compiler, as a macro, or 
 Verification: the tests above on Linux and Windows.
 Needs OK: none.
 
+#### 15c. Without a plugin, and read-only (AC-002, AC-001 on Linux)
+Depends on: 15a
+Evidence first: `scripts/smoke-archive.sh` turns off, deletes and restores each bundled plugin and edits a document each time; it starts a read-only installation, which says so and saves a document; `strace` finds no write outside the installation and the document.
+Work:
+
+1. A plugin with a table in `pleat.toml` and no file is no warning any more: the log has one entry of the new level `info` for each start of Pleat. A file that cannot be read or was refused is still said in the window.
+2. If the folder of Pleat refuses new files, every window says what is not kept: settings changes, the session, unsaved edits, plugin data, logs, disabled plugins and the count of failed starts.
+
+Limits: the audit of the writes on Windows needs Process Monitor, so it is one of the runs of the owner (15g). The CI jobs of Fedora and Bazzite have no `strace` and run as root, so only the Ubuntu jobs do the audit and the read-only start.
+Verification: the tests above on X11 and Wayland, and the ones of the plugins on Windows too.
+Needs OK: none.
+
 ## AC map
 
 An AC is checked in full in the listed increment. Some get partial checks earlier (noted) and some need later UI to complete: AC-008 IME and bidi E2E, AC-013 startup instrumentation, AC-017 live theme, AC-022 and AC-025 UI checks and AC-045 full release build complete once 12 and 13 exist.

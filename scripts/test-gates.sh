@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for size-gate.sh, instruction-gate.sh, perf-exception.sh and check-lock.sh. Usage: scripts/test-gates.sh
+# Tests for size-gate.sh, instruction-gate.sh, perf-exception.sh, check-lock.sh
+# written-paths.sh and foreign-writes.sh. Usage: scripts/test-gates.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +28,67 @@ expect 0 "size: +5% passes" "$here/size-gate.sh" "$(sized b 1050)" "$(sized base
 expect 2 "size: +6% flags" "$here/size-gate.sh" "$(sized c 1060)" "$tmp/base"
 expect 1 "size: above ceiling" "$here/size-gate.sh" "$(sized d 20000001)"
 expect 1 "size: missing binary" "$here/size-gate.sh" "$tmp/missing"
+
+# written-paths.sh: what a trace of strace says that a program wrote.
+writes() {
+  local name="$1" want="$2" got
+  printf '%s\n' "$3" > "$tmp/trace"
+  got="$("$here/written-paths.sh" "$tmp/trace" | tr '\n' ' ')"
+  if [[ "$got" == "$want" ]]; then
+    echo "ok   writes: $name"
+  else
+    echo "FAIL writes: $name: $got, want $want"
+    failures=$((failures + 1))
+  fi
+}
+writes "a read" "" '7 openat(AT_FDCWD</w>, "/a", O_RDONLY|O_CLOEXEC) = 3</a>'
+writes "a failed write" "" '7 mkdir("/a", 0777) = -1 EEXIST (File exists)'
+writes "a new file" "/a /a " '7 openat(AT_FDCWD</w>, "/a", O_WRONLY|O_CREAT, 0666) = 3</a>'
+writes "a new file behind a link" "/b/c /a/c " '7 openat(AT_FDCWD</w>, "/a/c", O_WRONLY|O_CREAT, 0666) = 3</b/c>'
+writes "both paths" "/in /out " '7 rename("/in", "/out") = 0'
+for call in rmdir creat chmod lchown utime utimes setxattr removexattr mknod truncate; do
+  writes "$call" "/a " "7 $call(\"/a\", 0) = 0"
+done
+for call in fchmodat fchownat unlinkat futimesat; do
+  writes "$call with a folder" "/f/a " "7 $call(5</f>, \"a\", 0) = 0"
+done
+writes "a file descriptor" "/a " '7 fchmod(5</a>, 0600) = 0'
+writes "times of a file descriptor" "/a " '7 utimensat(5</a>, NULL, [UTIME_NOW, UTIME_OMIT], 0) = 0'
+writes "attributes of a file descriptor" "/a " '7 fsetxattr(5</a>, "system.posix_acl_access", "\2\0", 28, 0) = 0'
+writes "attributes of a path" "/a " '7 setxattr("/a", "user.b", "c", 1, 0) = 0'
+writes "a socket with a file" "/a " '7 bind(5<socket:[1]>, {sa_family=AF_UNIX, sun_path="/a"}, 110) = 0'
+writes "a socket without a file" "" '7 bind(5<socket:[1]>, {sa_family=AF_UNIX, sun_path=@"a"}, 110) = 0'
+writes "an unknown call" "/a " '7 paint("/a") = 0'
+writes "calls of two threads" "/b " '7 mkdir("/a", 0777 <unfinished ...>
+8 mkdir("/b", 0777 <unfinished ...>
+7 <... mkdir resumed>) = -1 EEXIST (File exists)
+8 <... mkdir resumed>) = 0'
+writes "a call without an end" "/a " '7 rmdir("/a" <unfinished ...>'
+
+# foreign-writes.sh: what Pleat in /p may write, with the document /d/one.rs.
+foreign() {
+  local want="$1" name="$2" path
+  shift 2
+  {
+    echo '7 rename("/d/.pleat-7-0.pleat-save", "/d/one.rs") = 0'
+    for path in "$@"; do echo "7 mkdir(\"$path\", 0777) = 0"; done
+  } > "$tmp/trace"
+  expect "$want" "foreign: $name" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
+}
+foreign 0 "a save"
+foreign 0 "its own files, caches and devices" /p /p/data/a /home/.cache/fontconfig/a \
+  /home/.cache/mesa_shader_cache_db/a /dev/dri/card0
+for path in /d /d/two.rs /d/one.rs.bak /d/.pleat-recovery /d/sub/.pleat-7-0.pleat-save /pleat \
+  /p/../a /dev/shm/a /home/.cache/pleat /home/.config/fontconfig/a /tmp/a a; do
+  foreign 1 "$path" "$path"
+done
+{
+  echo '7 rename("/d/.pleat-7-0.pleat-save", "/d/one.rs") = 0'
+  echo '7 openat(AT_FDCWD</w>, "/p/data/log", O_WRONLY|O_CREAT, 0666) = 3</outside/log>'
+} > "$tmp/trace"
+expect 1 "foreign: a link out of its folder" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
+echo '7 mkdir("/p/data", 0777) = 0' > "$tmp/trace"
+expect 1 "foreign: no save" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
 
 # instruction-gate.sh, with a stub for cargo that acts as iai-callgrind: a
 # base run (--save-baseline=base) stores BASE_IR under --home; a head run with

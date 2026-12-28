@@ -145,11 +145,12 @@ impl Editor {
         host.set_storages(plugin_data::storages(cx));
         // None runs yet that could hear of them.
         host.set_roots(self.tools.read(cx).roots.clone(), &mut Buffer::new());
-        let absent = i64::try_from(problems.len() + missing.len()).unwrap_or(i64::MAX);
-        if absent > 0 {
-            let count = ("files", log::Field::Number(absent));
-            log::warning("files of plugins are missing or cannot be read", &[count]);
+        if !problems.is_empty() {
+            let files = i64::try_from(problems.len()).unwrap_or(i64::MAX);
+            let count = ("files", log::Field::Number(files));
+            log::warning("files of plugins cannot be read", &[count]);
         }
+        plugin_folder::log_missing(&missing, cx);
         let known = host.diagnostics().len();
         let revision = self.buffer.revision();
         if self.is_read_only() {
@@ -168,8 +169,6 @@ impl Editor {
                 problems.push(diagnostic.to_string());
             }
         }
-        // Last: a problem above may be why.
-        problems.extend(missing);
         self.put_host(host, cx);
         for problem in &problems {
             eprintln!("pleat: {problem}");

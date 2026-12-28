@@ -25,19 +25,38 @@ pub struct Startup {
     /// None when it could not be written.
     file: Option<PathBuf>,
     failed_before: u64,
+    is_read_only: bool,
+}
+
+/// Whether Pleat can write no file of its own (R-001).
+#[derive(Clone, Copy, Debug)]
+pub struct ReadOnly(pub bool);
+
+impl gpui::Global for ReadOnly {}
+
+impl ReadOnly {
+    pub fn now(cx: &gpui::App) -> bool {
+        cx.try_global::<Self>().is_some_and(|read_only| read_only.0)
+    }
 }
 
 impl Startup {
     /// Counts this start. Pleat starts without the count if that fails, as in
     /// a read-only installation.
     pub fn begin() -> Self {
-        let begun = crate::data::path(FILE_ENV, "startup").and_then(Self::begin_in);
-        begun.unwrap_or_else(|error| {
+        Self::begin_at(crate::data::path(FILE_ENV, "startup"))
+    }
+
+    fn begin_at(file: io::Result<PathBuf>) -> Self {
+        let folder = file.as_ref().ok().and_then(|file| file.parent());
+        let folder = folder.map(Path::to_owned);
+        file.and_then(Self::begin_in).unwrap_or_else(|error| {
             eprintln!("pleat: cannot count this start: {error}");
             log::warning("cannot count this start", &[("error", Field::Io(&error))]);
             Self {
                 file: None,
                 failed_before: 0,
+                is_read_only: folder.is_some_and(|data| is_read_only(&data)),
             }
         })
     }
@@ -46,12 +65,22 @@ impl Startup {
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        // One that a crash left can be writable in a folder that is not. A
+        // read-only installation counts nothing.
+        if file.exists() && file.parent().is_some_and(is_read_only) {
+            return Ok(Self {
+                file: None,
+                failed_before: 0,
+                is_read_only: true,
+            });
+        }
         let mut opened = OpenOptions::new().append(true).create(true).open(&file)?;
         let failed_before = opened.metadata()?.len();
         opened.write_all(b".")?;
         Ok(Self {
             file: Some(file),
             failed_before,
+            is_read_only: false,
         })
     }
 
@@ -61,10 +90,16 @@ impl Startup {
         self.failed_before >= FAILURES
     }
 
+    /// Whether the folder of Pleat and its `data/` refuse files, and not only the
+    /// one of this count.
+    pub const fn read_only(&self) -> ReadOnly {
+        ReadOnly(self.is_read_only)
+    }
+
     /// The window is there.
     pub fn ready(mut self) {
         if let Some(file) = self.file.take() {
-            report(&file, std::fs::remove_file(&file));
+            report(&file, clear(&file));
         }
     }
 
@@ -80,12 +115,43 @@ impl Drop for Startup {
             return;
         };
         let restored = if self.failed_before == 0 {
-            std::fs::remove_file(&file)
+            clear(&file)
         } else {
-            let opened = OpenOptions::new().write(true).open(&file);
-            opened.and_then(|opened| opened.set_len(self.failed_before))
+            set_count(&file, self.failed_before)
         };
         report(&file, restored);
+    }
+}
+
+/// Forgets the failed starts, also where the file cannot go.
+fn clear(file: &Path) -> io::Result<()> {
+    std::fs::remove_file(file).or_else(|_| set_count(file, 0))
+}
+
+fn set_count(file: &Path, count: u64) -> io::Result<()> {
+    let opened = OpenOptions::new().write(true).open(file)?;
+    opened.set_len(count)
+}
+
+/// Whether neither `data` nor the installation that it is in takes a file.
+fn is_read_only(data: &Path) -> bool {
+    data.ancestors().take(2).all(refuses_files)
+}
+
+/// Whether no new file can be in `folder`, as one try shows.
+fn refuses_files(folder: &Path) -> bool {
+    let probe = folder.join(format!("write-test-{}", std::process::id()));
+    let made = std::fs::create_dir_all(folder)
+        .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&probe));
+    match made {
+        Ok(_) => {
+            report(&probe, std::fs::remove_file(&probe));
+            false
+        }
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ),
     }
 }
 
@@ -156,6 +222,22 @@ mod tests {
             Some(2)
         );
         begin(&file).ready();
+        remove(&file);
+    }
+
+    #[test]
+    fn a_folder_that_takes_a_file_is_not_read_only() {
+        // The file of the count alone cannot be written.
+        let file = file("blocked");
+        std::fs::create_dir_all(&file).unwrap_or_else(|error| panic!("{error}"));
+        assert!(Startup::begin_in(file.clone()).is_err());
+        let folder = file.parent().unwrap_or(&file);
+        let start = Startup::begin_at(Ok(file.clone()));
+        assert!(start.file.is_none() && !start.read_only().0);
+        start.failed();
+        // The try left nothing.
+        assert_eq!(std::fs::read_dir(folder).map(Iterator::count).ok(), Some(1));
+        std::fs::remove_dir(&file).ok();
         remove(&file);
     }
 }

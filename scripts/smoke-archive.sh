@@ -2,7 +2,9 @@
 # Starts Pleat from its portable archive, as a user does: unpacked, with the
 # pleat.toml and the plugins that are in it and no other setting. Each bundled
 # plugin must do its work. Then the folder moves, and the settings, the session
-# and the workspace must be there (spec R-001, R-002; plan increment 15a).
+# and the workspace must be there (spec R-001, R-002; plan increment 15a). Last,
+# each bundled plugin is turned off, deleted and put back, and the installation
+# is read-only (15c).
 #
 # Usage: scripts/smoke-archive.sh <archive of scripts/package.sh>
 # Runs on the display of the environment, as scripts/smoke.sh does: wrap it in
@@ -64,9 +66,14 @@ if grep -q '^cc [0-9]' "$installation/THIRD-PARTY-NOTICES.txt"; then
   exit 1
 fi
 
+mkdir "$work/steps"
+# Words before the program.
+traced=()
+cp "$here"/../tests/smoke/archive-*.script "$work/steps/"
 # Starts the installation with one script and no other setting than that. A driven
 # run keeps its session, folders and data of plugins only in files that a variable
-# names: with keep=yes, they are the ones that Pleat has without a script.
+# names: with keep=yes, they are the ones that Pleat has without a script. With
+# logged=yes, the log may have problems.
 # Usage: start <case> [file]
 start() {
   local case=$1 status=0 kept=() data
@@ -78,28 +85,53 @@ start() {
   fi
   {
     printf 'compositor %s\n' "$compositor"
-    cat "$here/../tests/smoke/$case.script"
+    cat "$work/steps/$case.script"
   } >"$work/$case.script"
   # shellcheck disable=SC2046 # The names of variables are words.
   env $(env | sed -n 's/^\(PLEAT_[A-Z_]*\)=.*/-u \1/p') PLEAT_SMOKE_SCRIPT="$(native_path "$work/$case.script")" "${kept[@]}" \
-    timeout 180 "$installation/$program" "$@" >"$work/$case.log" 2>&1 || status=$?
+    timeout 180 "${traced[@]}" "$installation/$program" "$@" >"$work/$case.log" 2>&1 || status=$?
   cat "$work/$case.log"
   if ((status != 0)) || ! grep -q -x "smoke: passed ($compositor)" "$work/$case.log"; then
     echo "smoke-archive: FAIL ($case): status $status" >&2
     exit 1
   fi
-  if grep -s -E '"level":"(warning|error)"' "$installation"/logs/*.jsonl; then
+  if [[ ${logged:-} != yes ]] && grep -s -E '"level":"(warning|error)"' "$installation"/logs/*.jsonl; then
     echo "smoke-archive: FAIL ($case): the log has a problem" >&2
     exit 1
   fi
   echo "smoke: ok ($compositor, $case)"
 }
 
+# Runs a start and looks at every path that it writes, where strace is: only its
+# own files and the document that it saves. Usage: audited <document> <command>...
+audited() {
+  local document=$1
+  shift
+  # Git for Windows has another program of this name.
+  if [[ $program != pleat ]] || ! command -v strace >/dev/null; then
+    echo "smoke: skipped (writes): no strace for this system"
+    "$@"
+    return
+  fi
+  traced=(strace -f -qq -y -s 4096 -e "trace=%file,bind,fchmod,fchown,fsetxattr,fremovexattr" -o "$work/trace")
+  "$@"
+  traced=()
+  if ! "$here/foreign-writes.sh" "$work/trace" "$installation" "${XDG_CACHE_HOME:-${HOME:-}/.cache}" \
+    "$document" >&2; then
+    echo "smoke-archive: FAIL (writes): pleat wrote outside its folder" >&2
+    exit 1
+  fi
+}
+
 mkdir -p "$work/documents/notes"
 printf 'pub fn one() {}\n' >"$work/documents/one.rs"
 printf '# Two\n\nwords\n' >"$work/documents/two.md"
 printf 'hay needle\n' >"$work/documents/notes/a.txt"
-keep=yes start archive-first "$work/documents/one.rs"
+keep=yes audited "$work/documents/two.md" start archive-first "$work/documents/one.rs"
+if [[ -e $work/trace ]] && ! "$here/written-paths.sh" "$work/trace" | grep -F "$installation/data/" >/dev/null; then
+  echo "smoke-archive: FAIL (writes): the trace has not the files of Pleat" >&2
+  exit 1
+fi
 if [[ $(head -n 1 "$work/documents/two.md") != 'x# Two' ]]; then
   echo "smoke-archive: FAIL: the edit was not saved" >&2
   exit 1
@@ -110,3 +142,115 @@ mv "$installation" "$work/second/moved"
 installation=$work/second/moved
 printf '\n[ui]\ntheme = "pleat-light"\n' >>"$installation/pleat.toml"
 keep=yes start archive-moved
+
+# Runs steps on the file one.rs of a new folder, types there and saves. With
+# twice=yes, a second window opens before the end. Usage: edits <case> <steps>
+edits() {
+  local documents=$work/edits end=$'close-window\nexpect-closed'
+  [[ ${twice:-} != yes ]] || end=$'key ctrl-shift-n\nwait-for-windows 2\nwait-for-other-frame\nquit'
+  rm -rf "$documents"
+  mkdir "$documents"
+  printf 'pub fn one() {}\n' >"$documents/one.rs"
+  printf '# Two\n\nwords\n' >"$documents/two.md"
+  printf '%s\n' "$2" 'open one.rs' 'type x ' 'key ctrl-s' 'expect-status Saved' "$end" \
+    >"$work/steps/$1.script"
+  start "$1" "$documents/one.rs"
+  if [[ $(<"$documents/one.rs") != 'x pub fn one() {}' ]]; then
+    echo "smoke-archive: FAIL ($1): the edit was not saved" >&2
+    exit 1
+  fi
+}
+
+# How often the log has the one entry about a plugin without a file.
+said_to_be_gone() {
+  cat "$installation"/logs/*.jsonl 2>/dev/null |
+    grep -c '"level":"info","message":"a plugin of the settings has no file","plugin":"pleat\.'"$1"'"' || true
+}
+
+# Each plugin disabled, deleted and restored (AC-002): without it, its colors, view,
+# commands and panels are not there and the rest works.
+unpack "$work/plugins"
+installation=$work/plugins/$name
+for plugin in syntax-highlight markdown workspace file-explorer search; do
+  case $plugin in
+    syntax-highlight)
+      with='wait-for-color #e0a458 pub'
+      # Colors come after the first frame, so a plugin that runs gets time for them.
+      without=$'wait 2000\nwait-for-color #d9dce1 pub fn one() {}'
+      ;;
+    markdown)
+      with=$'open two.md\nkey ctrl-shift-v\nwait-for-view preview Markdown | Two | words'
+      without=$'open two.md\nkey ctrl-shift-v\nexpect-status The preview did not open\nexpect-no-view'
+      ;;
+    workspace)
+      with=$'key ctrl-shift-p\ntype save workspace\nexpect-palette Save workspace…\nkey escape'
+      without=$'key ctrl-shift-p\ntype workspace\nexpect-palette-not workspace\nkey escape'
+      ;;
+    file-explorer)
+      with=$'key ctrl-shift-e\nwait-for-panel Files\nkey escape'
+      without=$'expect-unbound ctrl-shift-e\nexpect-no-panel\nkey ctrl-shift-p\ntype files\nexpect-palette-not Show or hide Files\nkey escape'
+      ;;
+    search)
+      with=$'key ctrl-shift-f\nwait-for-panel In: this document\nkey escape'
+      without=$'expect-unbound ctrl-shift-f\nexpect-no-panel\nkey ctrl-shift-p\ntype search\nexpect-palette-not Show or hide Search\nkey escape'
+      ;;
+  esac
+  without=$'expect-status-not Warning\n'$without
+  cp "$installation/pleat.toml" "$work/pleat.toml"
+  sed "/^\[plugins\.\"pleat\.$plugin\"\]/,/^mode/s/^mode = .*/mode = \"disabled\"/" "$work/pleat.toml" >"$installation/pleat.toml"
+  if cmp -s "$work/pleat.toml" "$installation/pleat.toml"; then
+    echo "smoke-archive: FAIL: pleat.toml has no mode of $plugin" >&2
+    exit 1
+  fi
+  edits "$plugin-disabled" "$without"
+  cp "$work/pleat.toml" "$installation/pleat.toml"
+  mv "$installation/plugins/$plugin.wasm" "$work/"
+  # Each window looks for the plugins, and the log says it once.
+  twice=yes edits "$plugin-deleted" "$without"
+  if [[ $(said_to_be_gone "$plugin") != 1 ]]; then
+    echo "smoke-archive: FAIL: the log does not say once that $plugin has no file" >&2
+    cat "$installation"/logs/*.jsonl >&2
+    exit 1
+  fi
+  mv "$work/$plugin.wasm" "$installation/plugins/"
+  edits "$plugin-restored" "$with"
+done
+
+# A read-only installation says what it does not keep, still saves documents and
+# stays as it was (AC-001). Root may write everywhere, and so may the user of
+# Windows whatever the attributes of a folder say.
+unpack "$work/read-only"
+installation=$work/read-only/$name
+if [[ $program == pleat ]]; then
+  chmod -R a-w "$installation"
+  trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+fi
+if [[ $program == pleat && ! -w $installation ]]; then
+  keep=yes audited "$work/edits/one.rs" edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
+  if [[ $(cd "$installation" && find . -type f | LC_ALL=C sort | tr '\n' ' ') != "$expected" ]]; then
+    echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
+    exit 1
+  fi
+  # The count of failed starts and the folder for unsaved edits may still be written.
+  # They neither hide that nor offer safe mode, and stay as they were.
+  unpack "$work/left-count"
+  installation=$work/left-count/$name
+  mkdir -p "$installation/data/recovery"
+  printf ... >"$installation/data/startup"
+  chmod -R a-w "$installation"
+  chmod u+w "$installation/data/startup" "$installation/data/recovery"
+  touch -d 2020-01-01 "$installation/data/recovery"
+  edits left-count $'expect-status Pleat cannot write to its folder\nwait-for-color #e0a458 pub'
+  if [[ $(<"$installation/data/startup") != ... || $(date -r "$installation/data/recovery" +%Y) != 2020 ]]; then
+    echo "smoke-archive: FAIL (left-count): Pleat wrote to its folder" >&2
+    exit 1
+  fi
+  # Only data/ refuses files: the settings and the logs are kept.
+  unpack "$work/no-data"
+  installation=$work/no-data/$name
+  mkdir "$installation/data"
+  chmod a-w "$installation/data"
+  logged=yes edits no-data $'expect-status Recovery is off\nexpect-status-not Pleat cannot write to its folder'
+else
+  echo "smoke: skipped (read-only): this user can write everywhere"
+fi
