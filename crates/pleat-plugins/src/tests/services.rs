@@ -395,6 +395,20 @@ fn a_caller_sees_the_edit_of_its_provider() {
     assert_eq!((buffer.text().as_str(), buffer.revision()), ("xbc", 1));
 }
 
+/// `example.upper`, whose command says why the service did not answer.
+fn telling() -> Vec<u8> {
+    let mut asks = Code::default();
+    asks.command = asks.use_service(ECHO);
+    let tell = "(then (drop (call $error_get (local.get $call) (i32.const 8000)
+          (i32.const 4000) (i32.const 1000)))
+        (drop (call $error_set (local.get $call) (i32.const 8000)
+          (i32.load (i32.const 1000)))) (return (i32.const 1)))";
+    asks.command = asks
+        .command
+        .replace("(then (return (global.get $status)))", tell);
+    asks.build(UPPER)
+}
+
 #[test]
 fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
     let say = "(drop (call $error_set (local.get $call) (i32.const 2) (i32.const 5)))";
@@ -404,6 +418,11 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
             format!("{say} (return (i32.const -19))"),
             Some("point"),
             Some(failure),
+        ),
+        (
+            "(return (i32.const -19))".to_owned(),
+            Some("the plugin returned error -19"),
+            Some(failed(Status::Internal, "")),
         ),
         ("unreachable".to_owned(), None, None),
         // No output, and one that is no object.
@@ -466,16 +485,7 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
         assert_eq!(service, ECHO);
         assert!(error.is_none_or(|error| *got == error), "{got:?}");
 
-        let mut asks = Code::default();
-        asks.command = asks.use_service(ECHO);
-        let tell = "(then (drop (call $error_get (local.get $call) (i32.const 8000)
-              (i32.const 4000) (i32.const 1000)))
-            (drop (call $error_set (local.get $call) (i32.const 8000)
-              (i32.load (i32.const 1000)))) (return (i32.const 1)))";
-        asks.command = asks
-            .command
-            .replace("(then (return (global.get $status)))", tell);
-        let mut host = started(&[asks.build(UPPER), {
+        let mut host = started(&[telling(), {
             let mut code = providing(A);
             code.service.clone_from(&end);
             code.build(A)
@@ -666,6 +676,9 @@ fn a_provider_that_does_not_start_fails_the_call() {
     assert_eq!(host.run_command(RUN, &mut abc()), error);
     let start = Problem::Start(failed(Status::Internal, ""));
     assert_eq!(problems(&host), [(A, &start)]);
+    let mut host = lazy(&[telling(), waiting(A, "(return (i32.const -19))", "1.2.0")]);
+    let got = said(host.run_command(RUN, &mut abc()));
+    assert_eq!(got, "the plugin returned error -19");
     // It starts, but with another version than its manifest says.
     let mut host = lazy(&[caller(""), waiting(A, "", "3.0.0")]);
     assert_eq!(host.run_command(RUN, &mut abc()), error);

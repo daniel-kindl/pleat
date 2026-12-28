@@ -997,3 +997,37 @@ fn what_a_call_changes_costs_fuel_for_each_item() {
     let three = used(&|call| call.edit(&edit(1, &texts)));
     assert_eq!(three - one, 2 * 20);
 }
+
+#[test]
+fn a_subscription_costs_fuel_for_each_one_before_it() {
+    let mut call = call("abc");
+    call.subscribed = vec!["a.b".to_owned(); 2];
+    call.transaction.subscriptions = times("a.c".to_owned(), 3);
+    call.set_fuel(100);
+    let answer = call.event_subscribe(br#"{"event":"a.d"}"#);
+    assert_eq!(status(answer), None);
+    assert_eq!(call.fuel(), Some(100 - 5));
+}
+
+#[test]
+fn an_output_may_be_as_long_as_the_host_can_wrap() {
+    let output = br#"{"a":"b"}"#;
+    // What the host puts around it takes 4,096 bytes at most.
+    let checked = |room: usize| status(check_wrapped(output, 4_096 + room));
+    assert_eq!(checked(output.len()), None);
+    for room in [output.len() - 1, output.len() - 2] {
+        assert_eq!(checked(room), Some(Status::LimitExceeded));
+    }
+}
+
+#[test]
+fn values_may_fill_the_message_limit() {
+    let answer = |limit| {
+        let call = call("abc").with_message_limit(limit);
+        let key = "a".to_owned();
+        status(call.values_of("the input", b"{}", std::iter::once((&key, "1"))))
+    };
+    let length = r#"{"values":{"a":1}}"#.len();
+    assert_eq!(answer(length), None);
+    assert_eq!(answer(length - 1), Some(Status::LimitExceeded));
+}

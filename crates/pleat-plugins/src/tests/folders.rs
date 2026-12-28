@@ -573,3 +573,15 @@ fn a_folder_that_stays_missing_is_no_change() {
     assert!(roots.set(vec![missing()]));
     assert!(!roots.set(vec![missing()]));
 }
+
+#[test]
+fn a_list_of_the_folders_may_fill_the_message_limit() {
+    let place = Place::new("full");
+    let window = Window::new(vec![place.root()]);
+    let answer = |limit| ask(&mut window.call(0).with_message_limit(limit), ROOTS, "{}");
+    let roots = answer(1_000_000).unwrap_or_else(|status| panic!("{status:?}"));
+    assert!(answer(roots.len()).is_ok());
+    for limit in [roots.len() - 1, roots.len() - 2] {
+        assert_eq!(answer(limit), Err(Status::LimitExceeded));
+    }
+}

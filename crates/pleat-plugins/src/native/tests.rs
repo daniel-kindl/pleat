@@ -725,6 +725,8 @@ fn a_native_plugin_creates_no_engine() {
     assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
     assert_eq!(buffer.text(), "ABC");
     assert_eq!((host.engines_created(), host.stores_created()), (0, 0));
+    // It has the memory of Pleat, so there is no number for its own.
+    assert!(host.metrics().all(|(_, metrics)| metrics.memory.is_none()));
 }
 
 /// AC-012: the user sees which file is refused, and why.

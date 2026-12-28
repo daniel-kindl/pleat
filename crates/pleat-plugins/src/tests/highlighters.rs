@@ -795,3 +795,14 @@ fn a_command_waits_for_a_highlighter_that_takes_longer_than_a_job_may() {
     assert!(worker.join().is_ok());
     assert_eq!(host.stores_created(), 1);
 }
+
+#[test]
+fn a_highlighter_that_runs_beside_the_user_is_busy() {
+    let mut host = alone(&highlights(&answer(&[])));
+    let mut buffer = abc();
+    let call = host.start_highlight((SYNTAX, "rust"), 0..3, 1, true, None, &buffer);
+    let call = call.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(all(&mut host, &mut buffer), Err(PluginError::Busy));
+    call.run();
+    assert_eq!(answers(&mut host, &mut buffer).len(), 1);
+}

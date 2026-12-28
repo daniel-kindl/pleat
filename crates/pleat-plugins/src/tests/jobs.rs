@@ -795,6 +795,15 @@ fn due(host: &mut PluginHost) -> Vec<(usize, String)> {
     due
 }
 
+fn waiting_job(handle: u64) -> StagedJob {
+    StagedJob {
+        handle,
+        name: "n".to_owned(),
+        params: "{}".to_owned(),
+        is_stopped: false,
+    }
+}
+
 #[test]
 fn a_new_event_of_pleat_replaces_only_the_same_one_of_the_same_plugin() {
     let mut host = two_plugins();
@@ -813,20 +822,20 @@ fn a_plugin_that_stops_takes_only_its_own_events() {
     let mut host = two_plugins();
     host.jobs.notify(0, "a", "{}");
     host.jobs.notify(1, "a", "{}");
+    host.jobs
+        .spawn(vec![(0, waiting_job(1)), (1, waiting_job(2))]);
     host.cancel_jobs(0);
     assert_eq!(due(&mut host), [(1, "a".to_owned())]);
+    let left = [0, 1].map(|plugin| host.jobs.queued_of(plugin).len());
+    assert_eq!(left, [0, 1]);
 }
 
 #[test]
 fn a_plugin_cancels_only_the_job_that_it_names() {
     let mut host = two_plugins();
-    let job = |handle| StagedJob {
-        handle,
-        name: "n".to_owned(),
-        params: "{}".to_owned(),
-        is_stopped: false,
-    };
-    host.jobs.spawn(vec![(0, job(1)), (0, job(2)), (1, job(3))]);
+    let jobs = [(0, 1), (0, 2), (1, 3)];
+    let jobs = jobs.map(|(plugin, handle)| (plugin, waiting_job(handle)));
+    host.jobs.spawn(jobs.into());
     host.cancel_queued(0, &[2, 3]);
     let waiting = |plugin| {
         let jobs = host.jobs.queued_of(plugin).into_iter();

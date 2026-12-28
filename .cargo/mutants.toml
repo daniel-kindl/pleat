@@ -43,4 +43,13 @@ exclude_re = [
     # Only the text of `Debug` changes, which nothing reads.
     'replace <impl fmt::Debug for Quarantine>::fmt ',
     'replace <impl fmt::Debug for Storages>::fmt ',
+    'replace <impl fmt::Debug for PluginHost>::fmt ',
+    'replace <impl fmt::Debug for JobCall>::fmt ',
+    # The visitor takes every kind of value that JSON has, so nothing asks what
+    # it expects.
+    'replace <impl Visitor<.de> for Seed<._>>::expecting ',
+    # No file is as long as a length with that last byte says.
+    'section\.rs:\d+:\d+: replace > with >= in take_sized$',
+    # The end of the text comes after this, so it is too long either way.
+    'settings\.rs:\d+:29: replace > with >= in Call::values_of$',
 ]

@@ -500,3 +500,17 @@ fn a_question_may_fill_the_message_limit() {
     let refused = host.list_workspaces(SPACES, &mut abc());
     assert!(matches!(refused, Err(PluginError::Input(_))), "{refused:?}");
 }
+
+#[test]
+fn a_question_takes_the_plugin_back_from_what_has_not_begun() {
+    let mut code = answering(r#"{"workspaces":[]}"#);
+    let input = r#"{"point":"highlighter","id":"example.upper.syntax","languages":["rust"],"styles":["text"]}"#;
+    let register = code.request(REGISTER, input);
+    code.activate += &register;
+    let mut host = started(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let highlighter = ("example.upper.syntax", "rust");
+    let call = host.start_highlight(highlighter, 0..3, 1, true, None, &buffer);
+    assert!(call.is_ok());
+    assert_eq!(host.list_workspaces(SPACES, &mut buffer), Ok(Vec::new()));
+}
