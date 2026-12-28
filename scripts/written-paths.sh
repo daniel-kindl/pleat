@@ -19,7 +19,15 @@ awk '
     if (call !~ /^[a-z0-9_]+\(/ || call ~ /\) += -1 E[A-Z0-9]+ \([^"]*\)$/) return
     name = substr(call, 1, index(call, "(") - 1)
     if (name in reads) return
-    if (name ~ /^open(at2?)?$/ && call !~ /O_(WRONLY|RDWR|CREAT|TRUNC|TMPFILE)/) return
+    if (name ~ /^open(at2?)?$/) {
+      if (call !~ /O_(WRONLY|RDWR|CREAT|TRUNC|TMPFILE)/) return
+      # Where a link in the path has led.
+      if (match(call, /\) += [0-9]+<\/[^>]*>/)) {
+        token = substr(call, RSTART, RLENGTH - 1)
+        sub(/^[^<]*</, "", token)
+        print token
+      }
+    }
     # A socket has a file only with this.
     if (name == "bind" && call !~ /sun_path="/) return
     sub(/\) += [^"]*$/, "", call)

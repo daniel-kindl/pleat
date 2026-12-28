@@ -70,7 +70,8 @@ writes() {
 }
 writes "a read" "" '7 openat(AT_FDCWD</w>, "/a", O_RDONLY|O_CLOEXEC) = 3</a>'
 writes "a failed write" "" '7 mkdir("/a", 0777) = -1 EEXIST (File exists)'
-writes "a new file" "/a " '7 openat(AT_FDCWD</w>, "/a", O_WRONLY|O_CREAT, 0666) = 3</a>'
+writes "a new file" "/a /a " '7 openat(AT_FDCWD</w>, "/a", O_WRONLY|O_CREAT, 0666) = 3</a>'
+writes "a new file behind a link" "/b/c /a/c " '7 openat(AT_FDCWD</w>, "/a/c", O_WRONLY|O_CREAT, 0666) = 3</b/c>'
 writes "both paths" "/in /out " '7 rename("/in", "/out") = 0'
 for call in rmdir creat chmod lchown utime utimes setxattr removexattr mknod truncate; do
   writes "$call" "/a " "7 $call(\"/a\", 0) = 0"
@@ -108,6 +109,11 @@ for path in /d /d/two.rs /d/one.rs.bak /d/.pleat-recovery /d/sub/.pleat-7-0.plea
   /p/../a /dev/shm/a /home/.cache/pleat /home/.config/fontconfig/a /tmp/a a; do
   foreign 1 "$path" "$path"
 done
+{
+  echo '7 rename("/d/.pleat-7-0.pleat-save", "/d/one.rs") = 0'
+  echo '7 openat(AT_FDCWD</w>, "/p/data/log", O_WRONLY|O_CREAT, 0666) = 3</outside/log>'
+} > "$tmp/trace"
+expect 1 "foreign: a link out of its folder" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
 echo '7 mkdir("/p/data", 0777) = 0' > "$tmp/trace"
 expect 1 "foreign: no save" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
 

@@ -18,7 +18,7 @@ allowed() {
   shift
   case $path in
     */../* | */.. | /dev/shm*) return 1 ;;
-    "$installation" | "$installation"/* | /dev/* | /proc/self/*) return 0 ;;
+    "$installation" | "$installation"/* | /dev/* | /proc/self/* | /proc/[0-9]*) return 0 ;;
     "$cache" | "$cache"/fontconfig | "$cache"/fontconfig/* | "$cache"/mesa_shader_cache*) return 0 ;;
   esac
   for document in "$@"; do
