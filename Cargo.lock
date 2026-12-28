@@ -3872,6 +3872,7 @@ dependencies = [
 name = "pleat-config"
 version = "0.0.0"
 dependencies = [
+ "pleat-fixtures",
  "pleat-plugins",
  "pleat-strings",
  "serde_json",
@@ -3960,6 +3961,7 @@ dependencies = [
 name = "pleat-markdown"
 version = "0.0.0"
 dependencies = [
+ "pleat-fixtures",
  "pleat-plugin-sdk",
  "pulldown-cmark",
 ]
@@ -4010,6 +4012,7 @@ dependencies = [
  "minisign-verify",
  "object",
  "pleat-files",
+ "pleat-fixtures",
  "pleat-kernel",
  "pleat-native",
  "pleat-plugin-api",

@@ -644,4 +644,6 @@ impl Settings {
 }
 
 #[cfg(test)]
+mod damage_tests;
+#[cfg(test)]
 mod tests;

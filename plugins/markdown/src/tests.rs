@@ -1,3 +1,4 @@
+use pleat_fixtures::Damage;
 use pleat_plugin_sdk::{ImageFolder, Node, TextStyle};
 
 use crate::{links, tree};
@@ -315,4 +316,59 @@ fn a_line_that_is_longer_than_a_view_shows_its_beginning() {
     let tree = tree::draw(&source, false, || false);
     let (_, _, text) = size(&tree.unwrap_or_else(|| Node::text("")));
     assert!((59_000..=60_100).contains(&text), "{text} bytes");
+}
+
+/// AC-044: a view of any text stays within the limits of the window, and each
+/// address is a part of the text.
+#[test]
+fn damaged_texts_have_a_view_within_its_limits() {
+    let examples = examples(include_str!("../tests/commonmark-0.31.2.txt"));
+    let parts = [
+        "> ",
+        "- ",
+        "1. ",
+        "# ",
+        "```",
+        "~~~\n",
+        "|",
+        "|-|-|\n",
+        "[a](b)",
+        "![",
+        "](",
+        "**",
+        "_",
+        "~~",
+        "<!--",
+        "&amp;",
+        "[x] ",
+        "\t",
+        "\r\n",
+        "\0",
+        "\u{308}",
+        "www.a.b",
+        "https://a.b/(",
+        "a@b.c",
+    ];
+    for seed in 0..4_000 {
+        let mut damage = Damage::new(seed, &parts);
+        let count = 1 + damage.below(8);
+        let source: String = (0..count)
+            .map(|_| examples[damage.below(examples.len())].0.as_str())
+            .collect();
+        // Damage alone does not make a text that is deep.
+        let part = parts[damage.below(parts.len())];
+        let depth = damage.below(4) / 3 * damage.below(200);
+        let source = damage.text(&(part.repeat(depth) + &source));
+        let tree = tree::draw(&source, true, || false);
+        let (levels, nodes, text) = size(&tree.unwrap_or_else(|| panic!("seed {seed}: no view")));
+        assert!(levels <= 64, "seed {seed}: {levels} levels");
+        assert!(nodes <= 4_096, "seed {seed}: {nodes} nodes");
+        assert!(text <= 65_536, "seed {seed}: {text} bytes");
+        let mut end = 0;
+        for link in links::find(&source) {
+            assert!(link.start >= end && link.end > link.start, "seed {seed}");
+            assert!(source.get(link.clone()).is_some(), "seed {seed}: {link:?}");
+            end = link.end;
+        }
+    }
 }
