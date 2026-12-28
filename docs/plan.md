@@ -1029,7 +1029,7 @@ Depends on: 8, 13, 14
 
 The size gate comes after what makes the archive larger, since a larger archive then needs an exception with the OK of the owner.
 
-15g holds the wall-clock regression runs on the reference machine, the platform matrix with Windows 11 on the notebook of the owner, and the release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
+15g holds the wall-clock regression runs on the reference machine, the platform matrix with Windows 11 on the notebook of the owner, the audits there with Process Monitor (what Pleat writes, AC-001, and that no diagnostics case uses the network, AC-040), and the release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
 
 Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements, the Windows manual E2E and AC-001 portability run (dual boot), and the Windows 11 notebook smoke run; release itself is owner-only.
 

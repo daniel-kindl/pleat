@@ -41,7 +41,13 @@ if [[ ! -f $(dirname "$binary")/$native ]]; then
   exit 1
 fi
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'clean_up' EXIT
+# The folder that read_only changed, until writable changes it back.
+kept_read_only=''
+clean_up() {
+  [[ -z $kept_read_only ]] || writable "$kept_read_only"
+  rm -rf "$work"
+}
 
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) compositor=Windows ;;
@@ -95,6 +101,8 @@ PLEAT_CONFIG_FILE=$(native_path "$work/no-settings.toml")
 PLEAT_PLUGIN_FOLDER=$(native_path "$work/no-plugins")
 PLEAT_LOG_DIR=$(native_path "$work/logs")
 export PLEAT_CONFIG_FILE PLEAT_PLUGIN_FOLDER PLEAT_LOG_DIR
+# A credential that every run has at hand; the end of this script looks for it.
+export API_TOKEN=s3cr3t-token
 
 # Fails unless every recovery session in a store ended cleanly: after a
 # window closes, the next launch offers nothing, and no lock file is left.
@@ -161,7 +169,7 @@ plugin_table() {
 # alone=yes starts pleat without the input. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
 # [config=<text>] [beside=yes] [flags=<arguments>] [plugins=<folder>] [table=no] [mode=<mode>] [digest=<sha256>] [plugin=<file>] [trusted=true] [grants=<names>]
-# [logged=<line>] [trace=<file>] [session=<file>] [folders=<file>] [data=<folder>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
+# [logged=<line>] [trace=<file>] [calls=<calls>] [session=<file>] [folders=<file>] [data=<folder>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
@@ -209,7 +217,7 @@ run_case() {
     launch=(env PLEAT_PLUGIN_DATA="$(native_path "$data")" "${launch[@]}")
   fi
   if [[ -n ${trace:-} ]]; then
-    launch=("${launch[@]}" strace -f -qq -s 4096 -e trace=%file -o "$trace")
+    launch=("${launch[@]}" strace -f -qq -s 4096 -e "trace=${calls:-%file}" -o "$trace")
   fi
   local open=("$input")
   [[ -z ${alone:-} ]] || open=()
@@ -259,6 +267,66 @@ run_case() {
   fi
   check_closed "$recovery" "$name"
   echo "smoke: ok ($compositor, $name): saved bytes match"
+}
+
+# run_case, and Pleat and its processes open no socket but those of this
+# computer, such as the one of the display (AC-033, AC-040). Only where strace
+# is. Usage: without_network <the arguments of run_case>
+without_network() {
+  watch_network run_case "$@"
+}
+
+# The same for crash_run. Usage: watch_network <run_case or crash_run> <its
+# arguments>
+watch_network() {
+  local run=$1
+  shift
+  # Git for Windows has another program of this name.
+  if [[ $compositor == Windows ]] || ! command -v strace >/dev/null; then
+    echo "smoke: skipped (network of $1): no strace for this system"
+    "$run" "$@"
+    return
+  fi
+  trace=$work/$1.network calls=%network "$run" "$@"
+  if ! grep -q 'AF_UNIX' "$work/$1.network"; then
+    echo "smoke: FAIL ($1): the trace has no socket, so it proves nothing" >&2
+    exit 1
+  fi
+  if grep -E 'AF_(INET|INET6|PACKET)\b' "$work/$1.network"; then
+    echo "smoke: FAIL ($1): pleat used the network" >&2
+    exit 1
+  fi
+}
+
+# Makes a folder and what is in it read-only, or lets the user write again.
+# Windows has no mode for that, so a rule of the folder denies it, also to an
+# administrator. Usage: read_only <folder>, writable <folder>
+read_only() {
+  kept_read_only=$1
+  if [[ $compositor != Windows ]]; then
+    chmod -R a-w "$1"
+    return
+  fi
+  # Git Bash may write anywhere for an administrator, so another program tries:
+  # once before the rule, to show that it can, and once after.
+  local try
+  try="New-Item -ItemType File -Path '$(cygpath -w "$1")\\probe'"
+  powershell.exe -NoProfile -Command "$try" >/dev/null
+  rm "$1/probe"
+  MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$1")" /deny "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)" >/dev/null
+  powershell.exe -NoProfile -Command "$try" >/dev/null 2>&1 || true
+  if [[ -e $1/probe ]]; then
+    echo "smoke: FAIL: the folder $1 is not read-only" >&2
+    exit 1
+  fi
+}
+writable() {
+  if [[ $compositor != Windows ]]; then
+    chmod -R u+w "$1"
+  else
+    MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$1")" /remove:d "*S-1-1-0" >/dev/null
+  fi
+  kept_read_only=''
 }
 
 # Copies the program to the new folder <folder>, as another installation.
@@ -331,6 +399,10 @@ run_case bidi-arabic "$work/arabic.txt" "$work/arabic-expected.txt" "$here/../te
 printf 'abc \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime.txt"
 printf 'abc X\xd7\xa7\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d def\n' >"$work/ime-expected.txt"
 run_case ime "$work/ime.txt" "$work/ime-expected.txt" "$here/../tests/smoke/ime.script"
+printf 'abc def\n' >"$work/ime-japanese.txt"
+printf 'abc\xe6\x97\xa5\xe6\x9c\xac def\n' >"$work/ime-japanese-expected.txt"
+run_case ime-japanese "$work/ime-japanese.txt" "$work/ime-japanese-expected.txt" "$here/../tests/smoke/ime-japanese.script"
+
 # Caret movement over combining accents, a joined emoji and vowel marks
 # (AC-008).
 printf 'ae\xcc\x81o\xcc\x88x\na\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7b\nabc \xd7\xa9\xd7\x81\xd6\xb8\xd7\x9c\xd7\x95\xd6\xb9\xd7\x9d def\nabc \xd9\x83\xd9\x8e\xd8\xaa\xd9\x8e\xd8\xa8\xd9\x8e def\n' >"$work/caret-unicode.txt"
@@ -479,6 +551,9 @@ crash_run() {
   local name=$1 store=$2 file=$3 steps=$4 status=0 launch=(timeout 180)
   if [[ -n ${session:-} ]]; then
     launch=(env PLEAT_SESSION_FILE="$(native_path "$session")" "${launch[@]}")
+  fi
+  if [[ -n ${trace:-} ]]; then
+    launch=("${launch[@]}" strace -f -qq -s 4096 -e "trace=$calls" -o "$trace")
   fi
   # shellcheck disable=SC2059 # The steps are a format: they hold \n.
   printf "compositor %s\n$steps" "$compositor" >"$work/$name.script"
@@ -1349,7 +1424,7 @@ done
 # A read-only installation (R-001): a second launch works, and nothing is
 # written to the folder. Root ignores the mode, but not the comparison.
 install_copy "$work/installed-read-only"
-[[ $compositor == Windows ]] || chmod a-w "$work/installed-read-only"
+read_only "$work/installed-read-only"
 ls -lA "$work/installed-read-only" >"$work/installed-before"
 printf 'base\n' >"$work/read-only-installation.txt"
 cp "$work/read-only-installation.txt" "$work/read-only-installation-expected.txt"
@@ -1363,7 +1438,7 @@ if ! diff "$work/installed-before" "$work/installed-after"; then
   echo "smoke: FAIL (read-only-installation): the installation folder changed" >&2
   exit 1
 fi
-[[ $compositor == Windows ]] || chmod u+w "$work/installed-read-only"
+writable "$work/installed-read-only"
 
 # A sample plugin made for another plugin API is refused from its manifest
 # (plan increment 9a, R-020): the text stays, and the window says why. The
@@ -1540,7 +1615,7 @@ printf 's3cr3t_setting = inf\n' >"$work/config/plugins/example.pictures.toml"
 old_log=$work/own-logs/pleat-20200101T000000Z-1-1.jsonl
 touch -d '10 days ago' "$old_log" "$work/own-logs/notes.jsonl"
 PLEAT_LOG_DIR=$(native_path "$work/own-logs") mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render \
-  run_case local-logs "$work/local-logs.txt" "$work/local-logs-expected.txt" "$here/../tests/smoke/local-logs.script"
+  without_network local-logs "$work/local-logs.txt" "$work/local-logs-expected.txt" "$here/../tests/smoke/local-logs.script"
 rm -r "$work/config"
 for text in s3cr3t-text s3cr3t_setting; do
   if ! grep -q "$text" "$work/local-logs.log"; then
@@ -1577,7 +1652,7 @@ fi
 # standard error quotes.
 printf 's3cr3t-text\n' >"$work/crash-report.txt"
 PLEAT_LOG_DIR=$(native_path "$work/crash-logs") \
-  crash_run crash-report "$work/crash-report-store" "$work/crash-report.txt" 'wait-for-start s3cr3t-text\npanic\n'
+  watch_network crash_run crash-report "$work/crash-report-store" "$work/crash-report.txt" 'wait-for-start s3cr3t-text\npanic\n'
 if ! grep -q 's3cr3t-text' "$work/crash-report.log"; then
   echo "smoke: FAIL (crash-report): standard error does not have the text, so the case proves nothing" >&2
   exit 1
@@ -1675,7 +1750,7 @@ fi
 # what the plugins used, and not the text of the document.
 printf 's3cr3t-text\nb\n' >"$work/metrics.txt"
 printf '2 lines\ns3cr3t-text\nb\n' >"$work/metrics-expected.txt"
-mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case metrics "$work/metrics.txt" "$work/metrics-expected.txt" "$here/../tests/smoke/metrics.script"
+mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn without_network metrics "$work/metrics.txt" "$work/metrics-expected.txt" "$here/../tests/smoke/metrics.script"
 
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"
@@ -1704,7 +1779,10 @@ mkdir "$work/markdown"
 printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>\n' >"$work/markdown/a b.svg"
 printf '# One\n\nTwo *three* and\nfour www.five.org.\n\n1. six\n2. seven\n\n- [x] eight\n\n| a | b |\n| - | - |\n| c | ~~d~~ |\n\n![e](a%%20b.svg)\n\n![f](https://example.invalid/g.png)\n\n<script>alert(1)</script>\n\n    code\n\nlast  \nline' >"$work/markdown/text.md"
 { printf 'x'; cat "$work/markdown/text.md"; } >"$work/markdown-expected.md"
-plugin=markdown.wasm grants=document.read,ui.render run_case markdown "$work/markdown/text.md" "$work/markdown-expected.md" "$here/../tests/smoke/markdown.script"
+plugin=markdown.wasm grants=document.read,ui.render without_network markdown "$work/markdown/text.md" "$work/markdown-expected.md" "$here/../tests/smoke/markdown.script"
+printf '# One\n\n- two\n' >"$work/text-no-view.txt"
+{ printf 'x'; cat "$work/text-no-view.txt"; } >"$work/text-no-view-expected.txt"
+plugin=markdown.wasm grants=document.read,ui.render mode=eager run_case text-no-view "$work/text-no-view.txt" "$work/text-no-view-expected.txt" "$here/../tests/smoke/text-no-view.script"
 
 # The colors of a highlighter (plan increment 12k, R-035, AC-035).
 printf 'plugin a\n"b\nstring c\nd"\ndocument e\nfile\n' >"$work/colors.pic"
@@ -1899,3 +1977,16 @@ binary=$work/installed-one/$program launches=edit_in_two run_case two-installati
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"
 run_case resize "$work/resize.txt" "$work/resize-expected.txt" "$here/../tests/smoke/resize.script"
+
+# No case wrote a secret of a document, of a setting or of the environment, or
+# what it pasted from another application, to its logs and reports (R-040,
+# AC-040).
+if ! grep -qr '"level":"warning"' "$work/logs"; then
+  echo "smoke: FAIL (logs): no case logged a problem, so the logs prove nothing" >&2
+  exit 1
+fi
+if grep -rE 's3cr3t|from outside' "$work/logs" "$work/own-logs" "$work/crash-logs"; then
+  echo "smoke: FAIL (logs): a log or a report has a secret" >&2
+  exit 1
+fi
+echo "smoke: ok ($compositor, logs): no log or report has a secret"
