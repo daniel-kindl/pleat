@@ -297,8 +297,14 @@ read_only() {
     chmod -R a-w "$1"
     return
   fi
+  # Git Bash may write anywhere for an administrator, so another program tries:
+  # once before the rule, to show that it can, and once after.
+  local try="New-Item -ItemType File -Path '$(cygpath -w "$1")\\probe'"
+  powershell.exe -NoProfile -Command "$try" >/dev/null
+  rm "$1/probe"
   MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$1")" /deny "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)" >/dev/null
-  if (: >"$1/probe") 2>/dev/null; then
+  powershell.exe -NoProfile -Command "$try" >/dev/null 2>&1 || true
+  if [[ -e $1/probe ]]; then
     echo "smoke: FAIL: the folder $1 is not read-only" >&2
     exit 1
   fi

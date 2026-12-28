@@ -281,9 +281,15 @@ if [[ $program == pleat && ! -w $installation ]]; then
   logged=yes edits no-data $'expect-status Recovery is off\nexpect-status-not Pleat cannot write to its folder'
 elif [[ $program != pleat ]]; then
   folder=$(cygpath -w "$installation")
+  # Git Bash may write anywhere for an administrator, so another program tries:
+  # once before the rule, to show that it can, and once after.
+  try="New-Item -ItemType File -Path '$folder\\probe'"
+  powershell.exe -NoProfile -Command "$try" >/dev/null
+  rm "$installation/probe"
   trap 'MSYS_NO_PATHCONV=1 icacls "$folder" /remove:d "*S-1-1-0" >/dev/null; rm -rf "$work"' EXIT
   MSYS_NO_PATHCONV=1 icacls "$folder" /deny "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)" >/dev/null
-  if (: >"$installation/probe") 2>/dev/null; then
+  powershell.exe -NoProfile -Command "$try" >/dev/null 2>&1 || true
+  if [[ -e $installation/probe ]]; then
     echo "smoke-archive: FAIL (read-only): the folder is not read-only" >&2
     exit 1
   fi
