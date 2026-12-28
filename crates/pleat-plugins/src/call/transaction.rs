@@ -1,6 +1,7 @@
 //! What a call may change, staged until the call succeeded (section 8.8).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use pleat_kernel::{Buffer, RopeStorage};
 use pleat_plugin_api::{Refusal, Status};
@@ -8,6 +9,7 @@ use pleat_strings::plugins as strings;
 
 use super::{Document, Highlighting};
 use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
+use crate::storage::Staged;
 use crate::surfaces::{Rendering, StagedTree, Surface};
 use crate::workspaces::{Answer, Question};
 use crate::{Highlights, Service, Theme, WorkspaceProvider};
@@ -47,6 +49,8 @@ pub struct Transaction {
     pub jobs: Vec<(usize, StagedJob)>,
     /// The bytes of those events.
     pub(super) events_size: usize,
+    /// What it changes in the storages of plugins.
+    pub stored: BTreeMap<usize, Arc<Staged>>,
     /// What the highlighter that runs was asked.
     pub(super) highlighting: Option<Highlighting>,
     /// What it answered.
@@ -62,8 +66,8 @@ pub struct Transaction {
 /// The owner of an effect whose plugin's instance is gone: no index of one.
 const NOBODY: usize = usize::MAX;
 
-/// What a [`Transaction`] held at one time. Effects are only added, so their
-/// number is enough.
+/// What a [`Transaction`] held at one time. Most effects are only added, so
+/// their number is enough.
 pub struct Savepoint {
     text: Option<RopeStorage>,
     replacements: usize,
@@ -81,6 +85,7 @@ pub struct Savepoint {
     events: usize,
     events_size: usize,
     jobs: usize,
+    stored: BTreeMap<usize, Arc<Staged>>,
 }
 
 impl Transaction {
@@ -188,6 +193,7 @@ impl Transaction {
             events: self.events.len(),
             events_size: self.events_size,
             jobs: self.jobs.len(),
+            stored: self.stored.clone(),
         }
     }
 
@@ -212,6 +218,7 @@ impl Transaction {
         self.events.truncate(savepoint.events);
         self.events_size = savepoint.events_size;
         self.jobs.truncate(savepoint.jobs);
+        self.stored = savepoint.stored;
     }
 
     /// Takes what the plugin `index` registered, subscribed to and showed

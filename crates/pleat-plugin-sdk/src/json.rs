@@ -24,8 +24,8 @@ pub fn string(text: &str) -> String {
 }
 
 /// `texts` as a JSON array of strings.
-pub fn strings(texts: &[&str]) -> String {
-    let texts: Vec<String> = texts.iter().map(|text| string(text)).collect();
+pub fn strings(texts: &[impl AsRef<str>]) -> String {
+    let texts: Vec<String> = texts.iter().map(|text| string(text.as_ref())).collect();
     format!("[{}]", texts.join(","))
 }
 
@@ -63,6 +63,11 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// The keys, each with its value as it is written.
+    pub fn into_entries(self) -> impl Iterator<Item = (String, &'a str)> {
+        self.0.into_iter()
+    }
+
     /// Whether there is a `key`.
     pub fn has(&self, key: &str) -> bool {
         self.0.iter().any(|(found, _)| found == key)
@@ -82,11 +87,7 @@ impl<'a> Fields<'a> {
 
     /// The strings in the array that `key` has.
     pub fn strings(&self, key: &str) -> Result<Vec<String>, Error> {
-        let texts = array(self.raw(key)?).and_then(|items| {
-            let texts = items.into_iter().map(unquoted);
-            texts.collect::<Option<Vec<_>>>()
-        });
-        texts.ok_or_else(|| broken(&format!("has no strings as {key:?}")))
+        texts(self.raw(key)?).ok_or_else(|| broken(&format!("has no strings as {key:?}")))
     }
 
     /// The integer that `key` has.
@@ -100,6 +101,12 @@ impl<'a> Fields<'a> {
         u64::from_str_radix(&self.string(key)?, 16)
             .map_err(|_| broken(&format!("has no handle as {key:?}")))
     }
+}
+
+/// The texts of a JSON array of strings.
+pub fn texts(json: &str) -> Option<Vec<String>> {
+    let items = array(json)?.into_iter().map(unquoted);
+    items.collect()
 }
 
 /// The host breaks the ABI.
@@ -214,7 +221,7 @@ mod tests {
             string("a \"b\" \\ \n\u{1f}\u{e9}"),
             r#""a \"b\" \\ \u000a\u001fé""#
         );
-        assert_eq!(strings(&[]), "[]");
+        assert_eq!(strings(&[""; 0]), "[]");
         assert_eq!(strings(&["a", "\""]), r#"["a","\""]"#);
     }
 

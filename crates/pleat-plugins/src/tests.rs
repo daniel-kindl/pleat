@@ -642,6 +642,7 @@ mod renderers;
 mod restart;
 pub mod services;
 mod settings;
+mod storage;
 pub mod surfaces;
 mod themes;
 mod transforms;

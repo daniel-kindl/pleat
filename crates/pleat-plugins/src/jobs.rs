@@ -708,7 +708,9 @@ impl PluginHost {
                 return Ok(None);
             };
             refuse_edits(&transaction)?;
-            let committed = transaction.commit_later(is_open, buffer);
+            let committed = self.commit_with_storage(&mut transaction, |transaction| {
+                transaction.commit_later(is_open, buffer)
+            });
             committed.map(Some).map_err(PluginError::Commit)
         });
         self.count_refused(plugin, returned, &result);
@@ -753,9 +755,10 @@ impl PluginHost {
             let Some(buffer) = buffer else {
                 return Ok(None);
             };
-            transaction
-                .commit_later(is_open && asked.is_open, buffer)
-                .map_err(PluginError::Commit)?;
+            self.commit_with_storage(&mut transaction, |transaction| {
+                transaction.commit_later(is_open && asked.is_open, buffer)
+            })
+            .map_err(PluginError::Commit)?;
             Ok(Some(std::mem::take(&mut transaction.found)))
         });
         self.count_refused(plugin, returned, &result);
@@ -806,7 +809,10 @@ impl PluginHost {
                 self.report(plugin, Problem::Job(job.name.clone(), error));
                 End::Failed(status)
             }
-            (Ok(output), Some(buffer)) => match transaction.commit_later(is_open, buffer) {
+            (Ok(output), Some(buffer)) => match self
+                .commit_with_storage(&mut transaction, |transaction| {
+                    transaction.commit_later(is_open, buffer)
+                }) {
                 Ok(()) => {
                     self.commit(transaction);
                     End::Output(output)

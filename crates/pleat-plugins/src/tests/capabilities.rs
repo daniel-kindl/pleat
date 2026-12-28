@@ -6,7 +6,7 @@ use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
 /// The requests of API 0.3 with the capability of each.
-const REQUESTS: [(&str, u32); 11] = [
+const REQUESTS: [(&str, u32); 13] = [
     ("document.read", 0x0101),
     ("document.edit", 0x0102),
     ("ui.render", 0x0103),
@@ -16,6 +16,8 @@ const REQUESTS: [(&str, u32); 11] = [
     ("events.publish", 0x0206),
     ("jobs.spawn", 0x0207),
     ("jobs.spawn", 0x0208),
+    ("storage.private", 0x0209),
+    ("storage.private", 0x020A),
     ("document.read", 0x0210),
     ("document.read", 0x0211),
 ];
@@ -100,9 +102,13 @@ fn a_request_needs_a_declaration_and_a_grant() {
         assert_eq!(status(&[], &[], kind, "{}"), denied, "{kind:#06x}");
         assert_eq!(status(one, &[], kind, "{}"), denied, "{kind:#06x}");
         assert_eq!(status(&[], one, kind, "{}"), denied, "{kind:#06x}");
-        // With both, the request goes on to its next problem.
+        // With both, the request goes on to its next problem, if it has one.
         let both = status(one, one, kind, "{}");
-        assert!(both.is_err() && both != denied, "{kind:#06x}: {both:?}");
+        let has_problem = kind != 0x0209;
+        assert!(
+            both.is_err() == has_problem && both != denied,
+            "{kind:#06x}: {both:?}"
+        );
     }
 }
 

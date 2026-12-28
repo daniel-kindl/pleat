@@ -24,32 +24,7 @@ samples, the templates and the test plugins.
 
 ## 1. Private storage
 
-| Kind | Value | Input | Result | Capability | Effects |
-| --- | --- | --- | --- | --- | --- |
-| `storage_get` | 0x0209 | `{"keys": [<string>, ...]}`, or `{}` for all | `{"values": {<key>: <value>, ...}}`, only keys that exist | `storage.private` | None |
-| `storage_set` | 0x020A | `{"values": {<key>: <value or null>, ...}}` | `{}` | `storage.private` | Stages the values, written after the commit (8.8). `null` removes a key |
-
-- A key is a string of 1 to 128 bytes without U+0000. A value is any JSON that
-  11.1 allows in a plugin's own object, at most 60 levels deep.
-- The size of the storage is the length of the JSON object with all keys and
-  values, written without spaces between its parts. It is at most 900,000 bytes, or
-  the message limit of the plugin less 4,096 bytes if that is lower, so
-  `storage_get` can always answer. A `storage_set` that goes over it with what the
-  transaction sees fails with `PLEAT_ERR_LIMIT_EXCEEDED` and stages nothing.
-- A later request in the same transaction sees the staged values, as with `edit`.
-  What a failed `service_call` staged goes with its other effects (8.8).
-- All windows share one storage for each plugin. At the commit, Pleat merges the
-  staged keys into what the storage has then, in one step. Of two transactions on
-  one key, the later commit wins. If the result is over the limit, the transaction
-  fails as when a document changed meanwhile (8.8), with
-  `PLEAT_ERR_LIMIT_EXCEEDED`.
-- Pleat keeps the values in `data/plugins/plugin-<id>.json` and writes the file
-  whole, through another file that takes its place. The prefix keeps an identifier
-  such as `con` from naming a device on Windows. Pleat reads only a regular file
-  there, and follows no link. If it cannot read the file, it does not write over it:
-  each request fails with `PLEAT_ERR_INTERNAL`, and the log says so once.
-- If a write fails, the values stay for this process, and Pleat tells the user.
-- Pleat never deletes the file. A disabled plugin finds its values again.
+In [v1.md](v1.md), section 11.11.
 
 ## 2. The folders of the workspace
 

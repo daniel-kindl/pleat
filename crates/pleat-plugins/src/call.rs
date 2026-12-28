@@ -10,9 +10,11 @@ mod marks;
 mod messages;
 mod register;
 mod settings;
+mod storage;
 mod transaction;
 mod trees;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -27,7 +29,8 @@ use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transf
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
 use crate::{
-    Active, Handles, Highlights, PluginHost, Service, Theme, Values, View, WorkspaceProvider,
+    Active, Handles, Highlights, PluginHost, Service, Storages, Theme, Values, View,
+    WorkspaceProvider,
 };
 
 use transaction::own;
@@ -63,6 +66,8 @@ pub struct Call {
     grants: Option<Arc<Grants>>,
     /// The plugin's own settings.
     values: Arc<Values>,
+    /// What all plugins keep.
+    storages: Storages,
     /// The identifiers that all plugins registered before this call, but for
     /// those of services.
     registered: Vec<String>,
@@ -162,6 +167,7 @@ impl Call {
             manifest,
             grants: None,
             values: Arc::new(Values::new()),
+            storages: Storages::default(),
             registered,
             services: Vec::new(),
             subscribed: Vec::new(),
@@ -182,6 +188,7 @@ impl Call {
                 events: Vec::new(),
                 jobs: Vec::new(),
                 events_size: 0,
+                stored: BTreeMap::new(),
                 highlighting: None,
                 found: Highlights::default(),
                 rendering: None,
@@ -313,6 +320,12 @@ impl Call {
     /// The same call with the settings of the plugin's own.
     pub fn with_values(mut self, values: Arc<Values>) -> Self {
         self.values = values;
+        self
+    }
+
+    /// The same call of a plugin that keeps its values in `storages`.
+    pub fn with_storages(mut self, storages: Storages) -> Self {
+        self.storages = storages;
         self
     }
 
@@ -645,6 +658,14 @@ impl Call {
             request::JOB_CANCEL => {
                 self.grant("jobs.spawn")?;
                 self.job_cancel(input)
+            }
+            request::STORAGE_GET => {
+                self.grant("storage.private")?;
+                self.storage_get(input)
+            }
+            request::STORAGE_SET => {
+                self.grant("storage.private")?;
+                self.storage_set(input)
             }
             request::HIGHLIGHT_RESUME => {
                 self.grant("document.read")?;

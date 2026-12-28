@@ -26,7 +26,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -132,6 +132,7 @@ plugin_table() {
     spaces.wasm) id=example.spaces ;;
     syntax-highlight.wasm) id=pleat.syntax-highlight ;;
     markdown.wasm) id=pleat.markdown ;;
+    workspace.wasm) id=pleat.workspace ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
 }
@@ -153,11 +154,12 @@ plugin_table() {
 # one, and trusted=true trusts it as native code. grants= names the capabilities
 # it gets, by default the ones it needs. logged= is a line that the
 # program must write once to its output. session= names the file of the session,
-# by default none, folders= the one of the folders that the user knows, and
+# by default none, folders= the one of the folders that the user knows,
+# data= the folder with what plugins keep, by default none, and
 # alone=yes starts pleat without the input. launches= names a function that runs next to
 # it with the log as its argument, for more launches. Usage: [click=yes] [store=<folder>] [quarantine=<file>] [disabled=<file>] [startup=<file>] [safe=yes]
 # [config=<text>] [beside=yes] [flags=<arguments>] [plugins=<folder>] [table=no] [mode=<mode>] [digest=<sha256>] [plugin=<file>] [trusted=true] [grants=<names>]
-# [logged=<line>] [trace=<file>] [session=<file>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
+# [logged=<line>] [trace=<file>] [session=<file>] [folders=<file>] [data=<folder>] [alone=yes] [launches=<function>] run_case <name> <input> <expected> <script>
 run_case() {
   local name=$1 input=$2 expected=$3 script=$4 status=0 clicker='' launcher=''
   local recovery=${store:-$work/recovery-$name} starts=${startup:-$work/startup-$name}
@@ -200,6 +202,9 @@ run_case() {
   fi
   if [[ -n ${folders:-} ]]; then
     launch=(env PLEAT_FOLDERS_FILE="$(native_path "$folders")" "${launch[@]}")
+  fi
+  if [[ -n ${data:-} ]]; then
+    launch=(env PLEAT_PLUGIN_DATA="$(native_path "$data")" "${launch[@]}")
   fi
   if [[ -n ${trace:-} ]]; then
     launch=("${launch[@]}" strace -f -qq -s 4096 -e trace=%file -o "$trace")
@@ -1262,6 +1267,17 @@ else
 fi
 workspace_case workspace-open
 alone=yes workspace_case workspace-again
+# The bundled plugin workspace keeps workspaces after Pleat closes (plan
+# increment 13c, R-016).
+for name in workspace-keep workspace-kept; do
+  mode=eager plugin=workspace.wasm grants=workspace.read,workspace.write,storage.private \
+    folders=$work/session/kept.toml data=$work/session/data \
+    run_case "$name" "$work/session/one.txt" "$work/session-expected.txt" "$here/../tests/smoke/$name.script"
+done
+if ! grep -q '^{"workspace.1":\["Mine",' "$work/session/data/plugin-pleat.workspace.json"; then
+  echo "smoke: FAIL (workspace-kept): the file of the plugin has no workspace" >&2
+  exit 1
+fi
 rm -r "$work/config"
 # A session that names a file twice, once with another spelling, has one tab for it.
 {

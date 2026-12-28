@@ -13,8 +13,8 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Status, SurfaceKind, TextStyle, Theme, Transform, Trigger, Values, ViewMode,
-    Workspace, WorkspaceContent, WorkspaceProvider,
+    Settings, Status, Storages, Stored, StoredValues, SurfaceKind, TextStyle, Theme, Transform,
+    Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -66,6 +66,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         keeps_a_workspace(&mut host(file.clone(), &[]), kind);
         provides_a_service(file.clone(), kind);
         reads_its_settings(file.clone(), kind);
+        keeps_values(&file, kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file.clone(), kind);
         runs_a_job(&mut host(file.clone(), &[]), kind);
@@ -385,6 +386,35 @@ fn reads_its_settings(file: PluginFile, kind: &str) {
     let settings = r#"[Some(Bool(true)), Some(Integer(-7)), Some(Number(1.5)), Some(Text("a \"b\"\n")), Some(Json("[1,{\"a\":null}]")), None]"#;
     let problem = Problem::Service(SERVICE.to_owned(), failed(Status::NotFound, settings));
     assert_eq!(problems(&host), [(POINTS, &problem)], "{kind}");
+}
+
+/// The first caller fails with the answer, so nothing of its call is kept.
+fn keeps_values(file: &PluginFile, kind: &str) {
+    let before = StoredValues::parse(r#"{"old":1,"other":[]}"#);
+    let before = before.unwrap_or_else(|error| panic!("{error}"));
+    let storages = Storages::new(move |_| Stored::Values(before.clone()));
+    let answer = r#"{"same":true,"keys":["list", "n", "other"]}"#;
+    for (then, expected) in [
+        (
+            SAY,
+            Err(PluginError::Failed {
+                status: 1,
+                message: answer.to_owned(),
+            }),
+        ),
+        ("", Ok(())),
+    ] {
+        assert!(!storages.is_changed(), "{kind}");
+        let mut caller = Code::default();
+        caller.command = caller.find(SERVICE, "^1.1") + &caller.call("store", "{}") + then;
+        let mut host = host(file.clone(), &[caller.build(UPPER)]);
+        host.set_storages(storages.clone());
+        assert_eq!(host.run_command(RUN, &mut abc()), expected, "{kind}");
+    }
+    let kept = storages.take_changed();
+    let kept: Vec<_> = kept.iter().map(|(id, v)| (&**id, v.to_string())).collect();
+    let expected = "{\"list\":[\"a \\\"b\\\"\",\"\u{e9}\"],\"n\":1.50,\"other\":[]}";
+    assert_eq!(kept, [(POINTS, expected.to_owned())], "{kind}");
 }
 
 /// A provider in WAT, which answers with what it received and reports the

@@ -280,8 +280,16 @@ pub mod reason {
     // Settings, events and jobs.
     texts! {
         INPUT_OF_SETTINGS_GET = "the input of `settings_get`";
-        settings_too_long(limit) = "the settings are longer than {limit} bytes: ask for some keys";
-        KEYS_NO_STRINGS = "`keys` of the input of `settings_get` is not a list of strings";
+        values_too_long(limit) = "the values are longer than {limit} bytes: ask for some keys";
+        KEYS_NO_STRINGS = "`keys` is not a list of strings";
+        INPUT_OF_STORAGE_GET = "the input of `storage_get`";
+        INPUT_OF_STORAGE_SET = "the input of `storage_set`";
+        STORED_NO_OBJECT = "`values` of the input of `storage_set` is no object";
+        EMPTY_STORAGE_KEY = "a key of the storage is empty";
+        storage_key_too_long(limit) = "a key of the storage is longer than {limit} bytes";
+        stored_too_deep(limit) = "a value of the storage has more than {limit} levels";
+        storage_full(limit) = "the storage would have more than {limit} bytes";
+        STORAGE_UNREADABLE = "Pleat cannot read the storage of this plugin, and leaves it as it is";
         INPUT_OF_EVENT_SUBSCRIBE = "the input of `event_subscribe`";
         no_event_of_pleat(name) = "no plugin can subscribe to an event {name} of Pleat";
         INPUT_OF_EVENT_PUBLISH = "the input of `event_publish`";

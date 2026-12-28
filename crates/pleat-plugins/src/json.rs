@@ -55,6 +55,27 @@ pub fn raw(json: &str, key: &str) -> Option<String> {
     values.get(key).map(|value| value.get().to_owned())
 }
 
+/// A value of an object with its key: its text as it was written, and how many
+/// levels it nests.
+pub struct Entry {
+    pub key: String,
+    pub text: String,
+    pub depth: usize,
+}
+
+/// The values of the object `json`, which has to be a valid message.
+pub fn entries(json: &str) -> Result<Vec<Entry>, Refusal> {
+    let object = parse(json)?;
+    let mut texts: HashMap<String, &RawValue> = serde_json::from_str(json)
+        .map_err(|error| Refusal::new(Status::BadJson, strings::reason::bad_json(&error)))?;
+    let entries = object.into_iter().filter_map(|(key, value)| {
+        let text = texts.remove(&key)?.get().to_owned();
+        let depth = value.depth();
+        Some(Entry { key, text, depth })
+    });
+    Ok(entries.collect())
+}
+
 /// `text` as a JSON string.
 pub fn string(text: &str) -> String {
     serde_json::Value::from(text).to_string()

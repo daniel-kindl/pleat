@@ -9,7 +9,7 @@ use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
     Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
-    Restart, Settings, Source, State, Trigger, Unavailable, Values, native,
+    Restart, Settings, Source, State, Storages, Trigger, Unavailable, Values, native,
 };
 
 impl PluginHost {
@@ -209,7 +209,8 @@ impl PluginHost {
             unreachable!("it was ready above");
         };
         let call = self.call(index, Vec::new(), Transaction::default());
-        let (transaction, result) = self.run(index, &mut *program, Function::Activate, call);
+        let (mut transaction, result) = self.run(index, &mut *program, Function::Activate, call);
+        let result = result.and_then(|_| self.commit_storage(&mut transaction));
         if let Err(error) = result {
             self.plugins[index].state = State::Ready(source);
             self.plugins[index].counters.stopped();
@@ -270,6 +271,18 @@ impl PluginHost {
     fn drop_service_handles(&mut self, index: usize) {
         self.service_handles
             .retain(|h| h.holder != index && h.provider != index);
+    }
+
+    /// Commits what `activate` or `deactivate` staged for the storages.
+    fn commit_storage(&self, transaction: &mut Transaction) -> Result<(), PluginError> {
+        let commit = self.commit_with_storage(transaction, |_| Ok(()));
+        commit.map_err(PluginError::Commit)
+    }
+
+    /// Gives the plugins the storages in which they keep values. For before the
+    /// first one starts; without it, what they keep is gone with the host.
+    pub fn set_storages(&mut self, storages: Storages) {
+        self.storages = storages;
     }
 
     /// Gives each plugin the settings of its own that `values` has for its
@@ -411,11 +424,11 @@ impl PluginHost {
         // Also if it never started: others may have found its services.
         self.drop_service_handles(index);
         self.leave_views(index);
-        let Some((transaction, result)) = ran else {
+        let Some((mut transaction, result)) = ran else {
             return;
         };
-        match result {
-            Ok(_) => self.commit(transaction),
+        match result.and_then(|_| self.commit_storage(&mut transaction)) {
+            Ok(()) => self.commit(transaction),
             Err(error) => {
                 let counts = error.stopped_plugin();
                 self.report(index, Problem::Stop(error));

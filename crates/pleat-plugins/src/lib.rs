@@ -60,6 +60,7 @@ mod running;
 mod runtime;
 mod section;
 mod services;
+mod storage;
 mod surfaces;
 mod themes;
 mod trust;
@@ -100,6 +101,7 @@ pub use manifest::{
 pub use metrics::Metrics;
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;
+pub use storage::{Storages, Stored, StoredValues};
 pub use surfaces::{Node, RenderReason, Surface, SurfaceKind, Tree};
 pub use themes::{Appearance, Color, Theme};
 pub use trust::{Digest, Distrust, ParseError, Policy, Publisher};
@@ -340,6 +342,7 @@ pub struct PluginHost {
     provider_fuel: u64,
     handles: Handles,
     jobs: Jobs,
+    storages: Storages,
 }
 
 impl fmt::Debug for PluginHost {
@@ -494,6 +497,7 @@ impl PluginHost {
             provider_fuel: 0,
             handles: Handles::default(),
             jobs: Jobs::default(),
+            storages: Storages::default(),
         }
     }
 
