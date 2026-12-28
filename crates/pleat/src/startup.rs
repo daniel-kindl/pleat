@@ -59,16 +59,22 @@ impl Startup {
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        // One that a crash left can be writable in a folder that is not.
-        let is_left = file.exists();
+        // One that a crash left can be writable in a folder that is not. A
+        // read-only installation counts nothing.
+        if file.exists() && file.parent().is_some_and(is_read_only) {
+            return Ok(Self {
+                file: None,
+                failed_before: 0,
+                is_read_only: true,
+            });
+        }
         let mut opened = OpenOptions::new().append(true).create(true).open(&file)?;
         let failed_before = opened.metadata()?.len();
         opened.write_all(b".")?;
-        let is_read_only = is_left && file.parent().is_some_and(is_read_only);
         Ok(Self {
             file: Some(file),
             failed_before,
-            is_read_only,
+            is_read_only: false,
         })
     }
 
