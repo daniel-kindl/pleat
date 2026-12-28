@@ -899,7 +899,7 @@ Needs OK: none. The dependency for regular expressions in 13e4 is one of the plu
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
 
-Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14i those of the plugin API, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
+Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14i those of the plugin API, the SDK, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
 
 #### 14a. Local logs (R-040, a part of AC-040)
 Depends on: 12h
@@ -1002,16 +1002,16 @@ Not in 14g: the reasons of `pleat-plugin-api`, which a plugin links too and whic
 Verification: the check; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
 Needs OK: none.
 
-#### 14i. The texts of the plugin API, the kernel and the bundled plugins (R-039a, a part of AC-039a)
+#### 14i. The texts of the other crates and of the bundled plugins (R-039a, a part of AC-039a)
 Depends on: 14g
-Evidence first: the check of 14g reads `pleat-plugin-api`, `pleat-kernel` and the bundled plugins (`plugins/`) too, and fails on the code before the move.
-Work: the parts `plugin_api`, `kernel`, `file_explorer`, `markdown`, `search` and `workspace` of the table have their texts, with the same wording.
+Evidence first: the check of 14g reads `pleat-plugin-api`, `pleat-plugin-sdk`, `pleat-kernel`, `pleat-os` and the bundled plugins (`plugins/`) too, and fails on the code before the move. A test fails on a member of `crates/` or `plugins/` that the check neither reads nor names, with the reason, as one without texts for a user.
+Work: the parts `plugin_api`, `plugin_sdk`, `kernel`, `os`, `file_explorer`, `markdown`, `search` and `workspace` of the table have their texts, with the same wording.
 
-Decided here: `pleat-plugin-api` may have no dependency (AC-013), so it builds `texts.rs` and the file of its part in as private modules with `#[path]`; `pleat-strings` has the same file as a module, so there is one table. The errors of `pleat-kernel`, which 14f left where they were, move too, since the window can show them. The kernel and the plugins depend on `pleat-strings`, which also builds for WASM. The names of programming languages, a keyword of Rust and the word that `regex-automata` puts before its message stay where they are.
+Decided here: `pleat-plugin-api` may have no dependency (AC-013) and `pleat-plugin-sdk` only that one (AC-017), so each builds `texts.rs` and the file of its part in as private modules with `#[path]`; `pleat-strings` has the same files as modules, so there is one table. The kernel, `pleat-os` and the plugins depend on `pleat-strings`, which also builds for WASM. The errors of `pleat-kernel`, which 14f left where they were, move too, since the window can show them. Of `pleat-os`, the one message that can reach a user moves; the ones of the key injection, which only the benchmark uses, stay, and the check names each. The names of programming languages, a keyword of Rust and the word that `regex-automata` puts before its message stay too.
 
-Not in 14i: the texts of `pleat-plugin-sdk`, which may depend on the plugin API alone (AC-017), and the names in the `plugin.json` of the bundled plugins, which the check does not read. The window can show both, so AC-039a stays open for them. No increment has them yet.
+The names in the `plugin.json` of a plugin, such as "File explorer", are not in the table: they are data of the plugin, outside the code, which each plugin brings for itself, also one of others.
 
-Verification: the check; the unit tests, whose texts did not change; the WASM build of the bundled plugins; `scripts/check-api-deps.sh`.
+Verification: the check; the unit tests, whose texts did not change; the smoke cases on X11 and Wayland; the WASM build of the bundled plugins; `scripts/check-api-deps.sh`; `scripts/check-guide.sh`.
 Needs OK: none.
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)

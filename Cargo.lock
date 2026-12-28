@@ -3988,6 +3988,7 @@ name = "pleat-os"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "pleat-strings",
  "windows-sys 0.101.0",
 ]
 

@@ -1,5 +1,5 @@
-//! The macro that makes the texts of a part of the table. `pleat-strings` and
-//! `pleat-plugin-api` both build this file in.
+//! The macro that makes the texts of a part of the table. `pleat-strings`,
+//! `pleat-plugin-api` and `pleat-plugin-sdk` build this file in.
 
 /// `NAME = "text";` is a constant and `name(value) = "text with {value}";` is a
 /// function.

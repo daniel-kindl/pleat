@@ -25,13 +25,72 @@ const CRATES: &[(&str, Option<&str>)] = &[
     ("pleat-instance", Some("instance")),
     ("pleat-kernel", Some("kernel")),
     ("pleat-native", Some("native")),
+    ("pleat-os", Some("os")),
     ("pleat-plugin-api", Some("plugin_api")),
+    ("pleat-plugin-sdk", Some("plugin_sdk")),
     ("pleat-plugins", Some("plugins")),
+    ("pleat-workers", None),
     ("../plugins/file-explorer", Some("file_explorer")),
     ("../plugins/markdown", Some("markdown")),
     ("../plugins/search", Some("search")),
     ("../plugins/syntax-highlight", None),
     ("../plugins/workspace", Some("workspace")),
+];
+
+/// The other members of the workspace, which have no text for a user, each with
+/// the reason.
+const WITHOUT_TEXTS: &[(&str, &str)] = &[
+    ("pleat-bench", "the benchmark, a tool of a developer"),
+    (
+        "pleat-fixtures",
+        "writes the files that tests and benchmarks read",
+    ),
+    (
+        "pleat-instrument",
+        "the events of the benchmark: its messages are about variables that only the benchmark sets",
+    ),
+    (
+        "pleat-kernel-bench",
+        "the instruction benchmarks of the kernel",
+    ),
+    (
+        "pleat-logs",
+        "the log and the report of a crash, which a developer reads",
+    ),
+    (
+        "pleat-package",
+        "writes files of the archive when it is built, and does not run in Pleat",
+    ),
+    ("pleat-strings", "the table itself"),
+];
+
+/// Literals that stay where they are, each with its file. All of one file have
+/// one reason.
+const KEPT: &[(&str, &str)] = &[
+    // The injection of keys, which only the benchmark uses (plan increment 4d).
+    (
+        "pleat-os/src/lib.rs",
+        "OS-level key injection needs Linux or Windows",
+    ),
+    ("pleat-os/src/linux.rs", "/dev/uinput: {error}"),
+    ("pleat-os/src/linux.rs", "/dev/uinput {name}: {}"),
+    (
+        "pleat-os/src/linux.rs",
+        "the monotonic clock cannot be read",
+    ),
+    (
+        "pleat-os/src/windows.rs",
+        "the performance counter cannot be read",
+    ),
+    (
+        "pleat-os/src/windows.rs",
+        "SendInput took {sent} of {count} events: {}",
+    ),
+    // Paths and security descriptors, in the form that Windows takes.
+    ("pleat-os/src/windows.rs", r"\\?\UNC\"),
+    ("pleat-os/src/windows.rs", r"\\.\pipe\{name}"),
+    ("pleat-os/src/windows.rs", "D:P(A;;FA;;;OW)(A;;FA;;;SY)"),
+    ("pleat-os/src/windows.rs", "O:{user}D:P(A;;GA;;;{user})"),
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages
@@ -367,6 +426,7 @@ fn all_sources() -> Result<Vec<(String, String)>, String> {
 #[test]
 fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
     let mut wrong = Vec::new();
+    let mut kept = BTreeSet::new();
     for (name, source) in all_sources()? {
         if LEFT_OUT.iter().any(|left_out| {
             name == *left_out || left_out.ends_with('/') && name.starts_with(left_out)
@@ -374,13 +434,52 @@ fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
             continue;
         }
         for (line, text) in texts(&source).map_err(|error| format!("{name}: {error}"))? {
-            wrong.push(format!("{name}:{line}: {text:?}"));
+            match KEPT.iter().position(|&place| place == (&*name, &*text)) {
+                Some(place) => {
+                    kept.insert(place);
+                }
+                None => wrong.push(format!("{name}:{line}: {text:?}")),
+            }
         }
     }
     assert!(
         wrong.is_empty(),
         "move each text for the user to crates/pleat-strings:\n{}",
         wrong.join("\n")
+    );
+    let gone: Vec<_> = (0..KEPT.len())
+        .filter(|place| !kept.contains(place))
+        .map(|place| KEPT[place])
+        .collect();
+    assert!(gone.is_empty(), "take out of KEPT: {gone:?}");
+    Ok(())
+}
+
+/// So the check is complete: a new crate or plugin has to be in one of the two
+/// lists.
+#[test]
+fn each_member_of_the_workspace_is_in_a_list() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut members = Vec::new();
+    for (folder, prefix) in [("crates", ""), ("plugins", "../plugins/")] {
+        let entries = fs::read_dir(root.join(folder)).map_err(|error| error.to_string())?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry.path().join("Cargo.toml").is_file() {
+                let name = entry.file_name();
+                members.push(format!("{prefix}{}", name.to_string_lossy()));
+            }
+        }
+    }
+    let checked = CRATES.iter().map(|&(name, _)| name);
+    let mut listed: Vec<_> = checked
+        .chain(WITHOUT_TEXTS.iter().map(|&(name, _)| name))
+        .collect();
+    members.sort();
+    listed.sort_unstable();
+    assert_eq!(
+        members, listed,
+        "each member belongs in CRATES or WITHOUT_TEXTS"
     );
     Ok(())
 }

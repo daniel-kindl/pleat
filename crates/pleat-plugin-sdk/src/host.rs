@@ -9,6 +9,7 @@ use pleat_plugin_api::{
 };
 
 use crate::json::{Fields, string, strings};
+use crate::strings;
 use crate::{Mode, Node, binding};
 
 /// How many entries of a folder are read before the next question whether the call is
@@ -527,7 +528,7 @@ impl Host {
             _ => {
                 let number = json.parse().map(Setting::Integer);
                 let number = number.or_else(|_| json.parse().map(Setting::Number));
-                number.map_err(|_| broken("a setting is no value"))?
+                number.map_err(|_| broken(strings::NO_SETTING))?
             }
         };
         Ok(Some(setting))
@@ -757,7 +758,7 @@ impl Host {
             string(method)
         );
         let output = self.request(request::SERVICE_CALL, input.as_bytes())?;
-        String::from_utf8(output).map_err(|_| broken("the answer is not UTF-8"))
+        String::from_utf8(output).map_err(|_| broken(strings::NOT_UTF_8_ANSWER))
     }
 
     /// Asks for the events of this name, which
@@ -866,7 +867,7 @@ impl Host {
         binding::log(self.call, level as u32, message.as_bytes()).map_err(|code| {
             Error::new(
                 Status::from_code(code).unwrap_or(Status::Internal),
-                "the host did not take the log message".to_owned(),
+                strings::LOG_NOT_TAKEN.to_owned(),
             )
         })
     }
@@ -922,7 +923,7 @@ impl Host {
         binding::output_write(self.call, output).map_err(|code| {
             Error::new(
                 Status::from_code(code).unwrap_or(Status::Internal),
-                "the host did not take the output".to_owned(),
+                strings::OUTPUT_NOT_TAKEN.to_owned(),
             )
         })
     }
@@ -951,8 +952,8 @@ fn read_all(
     let mut bytes = vec![0; length as usize];
     match read(&mut bytes) {
         Ok(copied) if copied == bytes.len() => Ok(bytes),
-        Ok(_) => Err(broken("the host gave less than it promised")),
-        Err(code) => Err(broken(&format!("the host refused to be read: {code}"))),
+        Ok(_) => Err(broken(strings::GAVE_LESS)),
+        Err(code) => Err(broken(&strings::refused_to_be_read(&code))),
     }
 }
 
