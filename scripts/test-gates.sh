@@ -104,9 +104,9 @@ foreign() {
 }
 foreign 0 "a save"
 foreign 0 "its own files, caches and devices" /p /p/data/a /home/.cache/fontconfig/a \
-  /home/.cache/mesa_shader_cache_db/a /dev/dri/card0 /proc/self/task/7/comm
+  /home/.cache/mesa_shader_cache_db/a /dev/dri/card0 /proc/self/task/7/comm /proc/7/task/8/comm
 for path in /d /d/two.rs /d/one.rs.bak /d/.pleat-recovery /d/sub/.pleat-7-0.pleat-save /pleat \
-  /p/../a /dev/shm/a /proc/self/root/tmp/a /proc/7/root/a /home/.cache/pleat /home/.config/fontconfig/a /tmp/a a; do
+  /p/../a /dev/shm/a /proc/self/root/tmp/a /proc/7/root/a /proc/self/task/7/root/tmp/comm /home/.cache/pleat /home/.config/fontconfig/a /tmp/a a; do
   foreign 1 "$path" "$path"
 done
 {

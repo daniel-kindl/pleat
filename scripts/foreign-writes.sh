@@ -19,9 +19,9 @@ allowed() {
   case $path in
     */../* | */.. | /dev/shm*) return 1 ;;
     "$installation" | "$installation"/* | /dev/*) return 0 ;;
-    /proc/self/task/*/comm | /proc/[0-9]*/task/*/comm) return 0 ;;
     "$cache" | "$cache"/fontconfig | "$cache"/fontconfig/* | "$cache"/mesa_shader_cache*) return 0 ;;
   esac
+  [[ ! $path =~ ^/proc/(self|[0-9]+)/task/[0-9]+/comm$ ]] || return 0
   for document in "$@"; do
     [[ $path != "$document" ]] || return 0
     # The temporary file of a save.
