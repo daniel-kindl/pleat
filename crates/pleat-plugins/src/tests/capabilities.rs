@@ -2,6 +2,7 @@
 //! or that configuration does not grant.
 
 use super::{ACTIVATE, MANIFEST, RUN, abc, host, module_text, named_files, sample, trusted};
+use crate::manifest::CAPABILITIES;
 use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
@@ -114,6 +115,30 @@ fn a_request_needs_a_declaration_and_a_grant() {
             both.is_err() == has_problem && both != denied,
             "{kind:#06x}: {both:?}"
         );
+    }
+}
+
+#[test]
+fn a_capability_that_no_request_uses_gives_nothing() {
+    let used = |name: &str| {
+        REQUESTS.iter().any(|(capability, _)| *capability == name)
+            || POINTS.iter().any(|(_, needs)| needs.contains(&name))
+    };
+    let mut unused = CAPABILITIES.to_vec();
+    unused.retain(|name| !used(name));
+    let expected = [
+        "fs.read",
+        "fs.write",
+        "clipboard.read",
+        "clipboard.write",
+        "network.http",
+    ];
+    assert_eq!(unused, expected);
+    // Every request of API 0.3, and the numbers around them.
+    for kind in (0x0100..0x0120).chain(0x0200..0x0220) {
+        let without = status(&[], &[], kind, "{}");
+        let with = status(&unused, &unused, kind, "{}");
+        assert_eq!(with, without, "{kind:#06x}");
     }
 }
 
