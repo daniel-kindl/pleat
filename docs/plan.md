@@ -933,7 +933,6 @@ Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
 Needs OK: none.
 
-
 #### 14h. A report of a crash that is no panic (R-040): a proposal
 Status: proposed on 2026-12-27. The owner asked for the proposal; no part of it is approved or built.
 The gap: a fault in a native plugin or a driver, a full stack and an abort end Pleat without a report. A WASM plugin cannot cause them.
@@ -942,15 +941,15 @@ The ways to close it, with the crates that Pleat does not have yet, on Linux and
 
 | Way | New crates | What it gives | What speaks against it |
 | --- | --- | --- | --- |
-| A. `crash-handler` 0.8.1 in the process | 2 (with `crash-context` 0.8.1) | A text with the kind of the fault, its address and the place in the code, on both systems, also after a full stack | The code that writes runs in the process that is broken: it may only write numbers to a file that is open already. Now and then there is no report |
-| B. A second process that writes a minidump: `minidumper` 0.11.0 with A | 17 | The calls of each thread, also when the process is badly broken | A minidump has the memory of the stacks, which can have text of the document: R-040 forbids that. `minidump-writer` can blank it (`sanitize_stack`), on Linux and off by default. One more process runs the whole time |
-| C. The same with `minidumper-child` 0.7.1 | 18 | As B, with less code of our own | As B, and it wants older versions of the crates of B, so more of them come twice |
+| A. `crash-handler` 0.8.1 in the process | 2 (with `crash-context` 0.8.1) | A text with the kind of the fault and the place in the code, on both systems, also after a full stack on Linux | It runs in the process that is broken, and it takes locks of its own. Now and then there is no report, and Pleat can hang instead of ending. Its Windows part reserves no stack for itself, so a report of a full stack there is not certain |
+| B. A second process that writes a minidump: `minidumper` 0.11.0 with A | 18 | The calls of each thread, also when the process is badly broken | A minidump has the memory of the stacks, which can have text of the document: R-040 forbids that. `minidump-writer` can blank most of it on Linux, but `minidumper` does not turn that on, and small numbers and the memory around the fault stay. One more process runs the whole time |
+| C. The same with `minidumper-child` 0.7.1 | 18 | As B, with less code of our own | As B, with older versions of the same crates |
 | D. Our own handlers through `libc` and `windows-sys` | 0 | As A | About 1,600 lines of code in A for the two systems, much of it unsafe, such as the second stack of each thread, would be ours to prove |
 
-Recommended: A. It keeps the promise of R-040 by its form, since the report has only numbers and names of modules, and it needs no second process. Both crates are MIT or Apache-2.0 and older than 14 days. B is the way if such reports turn out to say too little.
+Recommended: A, for a report that is there most of the time. 14b says that a second process has to write such a report, since the broken one cannot do it safely. That stays true: A gives up the certainty, not the promise of R-040, because its report has only numbers and the names of the modules that Pleat knows. B and C are no way to go on from A: a minidump cannot keep that promise as it is. `crash-handler` is MIT or Apache-2.0, `crash-context` is MIT; both are older than 14 days.
 
-How A would work: at the start Pleat opens `logs/crash-<time>-<process>-fault.txt` and writes the version and the system into it. A normal end removes it. A fault adds its kind, its address, the place in the code and the address of `main`, with nothing that allocates or takes a lock, and the system then ends the process as it does today, with its own report if it keeps one. The next start keeps a file that has a fault, by the rules of 14b, and removes an empty one whose process is gone.
-Evidence first: a native test plugin that reads a wrong address, one that fills the stack and one that aborts, each on X11, Wayland and Windows: the report is there, and a fixture secret in the document and on the stack is not in it.
+How A would work: at the start Pleat opens `logs/crash-<time>-<process>-fault.txt` and writes the version and the system into it, with the place in memory of the program and of each native plugin when it is loaded. A normal end removes the file. A fault adds its kind, the address of the instruction and, for a wrong access, the address that it wanted. The code of Pleat for that allocates nothing and takes no lock; the one of `crash-handler` around it takes one. The system then ends the process as it does today, with its own report if it keeps one. The next start keeps a file that has a fault, by the rules of 14b, and removes one that has only its beginning and whose process is gone.
+Evidence first: a native test plugin that reads a wrong address, one that fills the stack, also on a thread of its own, and one that aborts, each on X11, Wayland and Windows: Pleat ends, the report is there, and fixture secrets in the document, in the clipboard and on the stack are not in it. If the full stack gives no report on Windows, the plan says so as a limit.
 Needs OK: the two crates; `crash-handler` replaces `pthread_create` of the C library in the whole program, on Linux.
 
 #### 14c. Metrics and a profile (R-040)
