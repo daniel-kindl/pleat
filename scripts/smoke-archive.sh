@@ -35,12 +35,16 @@ case "$(uname -s)" in
     [[ -z ${WAYLAND_DISPLAY:-} ]] || compositor=Wayland
     ;;
 esac
-# On Windows, another program such as the virus scanner can hold a new file for a
-# moment. A file that stays in use fails the move. Usage: move <from> <to>
+# On Windows, something can hold a file for a moment after Pleat has ended. That may
+# not be a process that Pleat left. Usage: move <from> <to>
 move() {
   local tries=1
   [[ $program != pleat.exe ]] || tries=10
   until mv "$1" "$2"; do
+    if [[ $program == pleat.exe ]] && tasklist | grep -i '^pleat'; then
+      echo "smoke-archive: FAIL: pleat still runs" >&2
+      exit 1
+    fi
     if ((--tries == 0)); then
       echo "smoke-archive: FAIL: cannot move $1" >&2
       exit 1
