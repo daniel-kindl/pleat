@@ -1,0 +1,47 @@
+# The portable archive on its first start (plan increment 15a, R-001, R-002):
+# each bundled plugin does its work with the pleat.toml of the archive.
+# scripts/smoke-archive.sh writes the files.
+
+expect-status-not Warning
+# syntax-highlight
+wait-for-color #e0a458 pub
+# workspace
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes
+key escape
+key ctrl-shift-p
+type save workspace
+key enter
+expect-palette Save with Pleat
+type Mine
+key enter
+expect-status Saved the workspace Mine
+# file-explorer
+key ctrl-shift-e
+wait-for-button ▸ notes
+key enter
+wait-for-panel ▾ notes |     a.txt
+key escape
+# search
+key ctrl-shift-f
+wait-for-panel In: folders of the window
+type needle
+key enter
+# The panel is half as high as alone, so its last lines are out of view.
+wait-for-panel 1 result in 1 file | a.txt
+key escape
+# markdown
+open two.md
+wait-for-start # Two
+key ctrl-shift-v
+wait-for-view preview Markdown | Two | words
+key alt-v
+key alt-v
+expect-no-view
+type x
+key ctrl-s
+expect-status Saved
+expect-status-not Warning
+close-window
+expect-closed

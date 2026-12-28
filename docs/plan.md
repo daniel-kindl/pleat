@@ -1004,8 +1004,35 @@ Needs OK: none.
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)
 Depends on: 8, 13, 14
-Work: AC-003 smoke on every matrix entry (Linux CI including Fedora 45 and Bazzite 45 containers; Windows 11 on the owner's notebook); portable archive layout including read-only installation behavior, release manifest and signing verifier, third-party notices, R-042 distribution-size CI gate with an injected-regression test, platform matrix E2E, write and dependency audits, wall-clock regression runs on the reference machine, mutation and fuzz evidence, final evidence matrix. Release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
+
+| Slice | What someone can do after it | Depends on |
+| --- | --- | --- |
+| 15a | Build the portable archive with one command, unpack it and use all bundled plugins; CI starts Pleat from it on each system (AC-045, a part of AC-001 and AC-002) | 13 |
+| 15b | Read the licenses of everything that the archive holds (the rest of AC-043) | 15a |
+| 15c | Turn off, delete and restore each bundled plugin; use a read-only installation; see that Pleat writes nowhere else (AC-002, AC-001 on Linux) | 15a |
+| 15d | See in CI that a pull request makes the archive more than 5 % larger (AC-042, the rest of the size gate) | 15b, 15c |
+| 15e | Check a signed release manifest with `minisign` and with Pleat's verifier (AC-038a), with keys of the tests | 15a |
+| 15f | Read in `docs/evidence.md` how each criterion is proved, with mutation and fuzz runs (AC-044) | 15e |
+| 15g | The runs of the owner, below | 15f |
+
+The size gate comes after what makes the archive larger, since a larger archive then needs an exception with the OK of the owner.
+
+15g holds the wall-clock regression runs on the reference machine, the platform matrix with Windows 11 on the notebook of the owner, and the release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
+
 Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements, the Windows manual E2E and AC-001 portability run (dual boot), and the Windows 11 notebook smoke run; release itself is owner-only.
+
+#### 15a. The portable archive (AC-045, a part of AC-001 and AC-002)
+Depends on: 13
+Evidence first: unit tests of the generated `pleat.toml`, read as Pleat reads it; `scripts/smoke-archive.sh` unpacks the archive, starts Pleat with no other setting, uses each bundled plugin, then moves the folder and finds the settings, the session and the workspace again.
+Work:
+
+1. `scripts/package.sh <folder>` builds the program and the bundled plugins and writes `pleat-<version>-<system>-x64.tar.gz`, or `.zip` on Windows. The same files of the same commit give the same bytes on Linux.
+2. The tool `pleat-package` writes the `pleat.toml` from the plugin files: the digest of each file, and as grants all capabilities that its manifest asks for. A plugin without a trigger is eager, since nothing else starts it. A file that is no WASM plugin stops the archive.
+3. CI builds the archive with this script and starts Pleat from it on each entry of the smoke matrix.
+
+Not in 15a: the notices, the manifest, the size gate.
+Verification: the tests above on X11, Wayland and Windows.
+Needs OK: none.
 
 ## AC map
 

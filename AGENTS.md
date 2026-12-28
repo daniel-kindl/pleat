@@ -30,6 +30,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `rust-toolchain.toml` names. The linker for WASM comes with the toolchain.
 - Release build (R-045): `cargo build --workspace --release --locked`
 - Linkage check: `scripts/check-linkage.sh target/release/pleat`
+- Portable archive (R-001, AC-045): `scripts/package.sh <folder>`, then
+  `scripts/smoke-archive.sh <archive>` on a display, as for the smoke suite.
 - Size gate: `scripts/size-gate.sh target/release/pleat [baseline-binary]`
 - Instruction gate (R-042, Linux, needs Valgrind and `iai-callgrind-runner`
   of the `Cargo.lock` version): `scripts/instruction-gate.sh <head-dir>

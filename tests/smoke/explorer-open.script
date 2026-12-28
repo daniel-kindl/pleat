@@ -10,7 +10,7 @@ wait-for-folders notes | >src
 key escape
 key ctrl-shift-e
 wait-for-button ▸ notes
-expect-panel Files | ▸ notes | ▸ src
+wait-for-panel Files | ▸ notes | ▸ src
 # A folder shows its folders and then its files, and the keyboard stays on it.
 key enter
 wait-for-panel ▾ notes |   ▸ deep |     a.txt |     b.txt | ▸ src
