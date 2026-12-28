@@ -1,0 +1,27 @@
+# Commit and cancel of a Japanese composition (AC-008). `compose`, `commit` and
+# `cancel` call the window's text input handler as the platform does; a real
+# input method is checklist item 4. scripts/smoke.sh opens a file with the line
+# `abc def`.
+
+key home
+key right
+key right
+key right
+compose に
+compose にほん
+expect-marked-pieces 1
+expect-start abcにほん def
+cancel
+expect-marked-pieces 0
+expect-start abc def
+expect-selection 3 3
+
+# The next composition starts where the cancelled one was.
+compose にほん
+compose 日本
+commit
+expect-marked-pieces 0
+expect-start abc日本 def
+
+key ctrl-s
+close

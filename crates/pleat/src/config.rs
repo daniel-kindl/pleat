@@ -523,6 +523,10 @@ mod tests {
                 Ok(text("files.autosave = 1")),
                 "line 1: `files.autosave` is not `true` or `false`",
             ),
+            (
+                Ok(text("files.autosave =")),
+                "line 1: string values must be quoted, expected literal string",
+            ),
             (Err(io::Error::other("gone")), "cannot read it: gone"),
         ] {
             let before = config.settings.clone();

@@ -349,9 +349,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             expect_selection(run, step, cx)?;
         }
         Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
-        Step::Compose(text) => compose(run, Some(text), window, cx),
+        Step::Compose(text) => compose(run, text, window, cx),
         Step::WaitForClick => return Ok(wait_for_click(run, cx)),
-        Step::Commit => compose(run, None, window, cx),
+        Step::Commit | Step::Cancel => end_composition(run, step, window, cx),
         Step::Tab(step) => return perform_tab_step(run, step, window, cx),
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
@@ -427,11 +427,19 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
     Ok(Flow::Next)
 }
 
-/// What an input method does: it composes `text`, or is done.
-fn compose(run: &Run, text: Option<&str>, window: &mut Window, cx: &mut App) {
-    run.editor(cx).update(cx, |editor, cx| match text {
-        Some(text) => editor.replace_and_mark_text_in_range(None, text, None, window, cx),
-        None => editor.unmark_text(window, cx),
+/// What an input method does: it composes `text`.
+fn compose(run: &Run, text: &str, window: &mut Window, cx: &mut App) {
+    run.editor(cx).update(cx, |editor, cx| {
+        editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+    });
+}
+
+/// The input method is done. Where it cancels, GPUI replaces the composed text
+/// with none.
+fn end_composition(run: &Run, step: &Step, window: &mut Window, cx: &mut App) {
+    run.editor(cx).update(cx, |editor, cx| match step {
+        Step::Cancel => editor.replace_text_in_range(None, "", window, cx),
+        _ => editor.unmark_text(window, cx),
     });
 }
 
