@@ -176,6 +176,40 @@ fn premature_exit_fails_the_idle_metrics() {
 }
 
 #[test]
+fn a_problem_in_the_log_fails_the_idle_metrics() {
+    let report = run(&options("log", &[Group::Idle], Some("log-problem")));
+    assert_failed(&report, "idle_cpu", "logged a problem");
+}
+
+/// The program of a distribution takes the settings and the plugins of its own
+/// folder, also where the user has set others.
+#[test]
+fn a_distribution_ignores_the_variables_of_the_user() {
+    let folder = Path::new(TARGET).parent().unwrap_or(Path::new("."));
+    let run = |distribution: &[&std::ffi::OsStr]| {
+        let status = Command::new(LAUNCHER)
+            .args(["--app", TARGET, "--quick", "--evict", "none"])
+            .args(["--only", "startup", "--no-session-check"])
+            .arg("--fixtures")
+            .arg(fixtures())
+            .arg("--out")
+            .arg(test_dir("variables").join("report.json"))
+            .args(distribution)
+            .env("PLEAT_BENCH_TARGET_FAULT", "own-settings")
+            .env("PLEAT_CONFIG_FILE", "elsewhere.toml")
+            .env("PLEAT_PLUGIN_FOLDER", "elsewhere")
+            .status();
+        status.unwrap_or_else(|error| panic!("launcher: {error}"))
+    };
+    assert_eq!(
+        run(&["--distribution".as_ref(), folder.as_os_str()]).code(),
+        Some(0)
+    );
+    // Without one, the harness gives it other settings.
+    assert_eq!(run(&[]).code(), Some(1));
+}
+
+#[test]
 fn mode_that_never_finishes_times_out() {
     let mut options = options("hang", &[Group::Keystrokes], Some("hang"));
     options.mode_timeout = Duration::from_millis(500);

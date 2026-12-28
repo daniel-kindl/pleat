@@ -12,6 +12,7 @@
 //! are comma-separated, such as `exit-early,spawn-child`.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -56,6 +57,11 @@ fn run() -> Result<(), String> {
         }
     }
 
+    let is_set = |name: &&str| std::env::var_os(name).is_some();
+    let own = ["PLEAT_CONFIG_FILE", "PLEAT_PLUGIN_FOLDER"];
+    if fault("own-settings") && own.iter().any(is_set) {
+        return Ok(());
+    }
     if fault("spawn-child") {
         spawn_child(&path)?;
     }
@@ -69,6 +75,11 @@ fn run() -> Result<(), String> {
         } else {
             events.ready().map_err(io_error)?;
         }
+    }
+    if fault("log-problem") {
+        let logs = PathBuf::from(env("PLEAT_LOG_DIR").ok_or("PLEAT_LOG_DIR is not set")?);
+        std::fs::create_dir_all(&logs).map_err(io_error)?;
+        std::fs::write(logs.join("a.jsonl"), "{\"level\":\"warning\"}\n").map_err(io_error)?;
     }
     if fault("exit-early") {
         thread::sleep(Duration::from_millis(200));

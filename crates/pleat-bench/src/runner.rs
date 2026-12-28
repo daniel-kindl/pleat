@@ -411,6 +411,12 @@ impl Runner<'_> {
         }
         let protocol = &self.options.protocol;
         let mut command = Command::new(&self.options.app);
+        // What the user set for a Pleat of their own does not count here.
+        for (name, _) in std::env::vars_os() {
+            if name.to_str().is_some_and(is_setting_of_pleat) {
+                command.env_remove(name);
+            }
+        }
         command
             .env(EVENTS_ENV, &events)
             .env("PLEAT_RECOVERY_DIR", &recovery)
@@ -575,6 +581,7 @@ impl Runner<'_> {
                 && next_sample >= memory_end
             {
                 launch.alive()?;
+                launch.no_problem_in_log()?;
                 return Ok(IdleRun {
                     private,
                     resident,
@@ -917,12 +924,32 @@ fn os_latencies(inputs: &[u64], presented: &[u64]) -> Result<Vec<u64>, String> {
         .collect()
 }
 
+/// What the distribution has next to the program, which `scripts/package.sh`
+/// puts there.
+const BUNDLED: [&str; 6] = [
+    "pleat.toml",
+    "plugins/file-explorer.wasm",
+    "plugins/markdown.wasm",
+    "plugins/search.wasm",
+    "plugins/syntax-highlight.wasm",
+    "plugins/workspace.wasm",
+];
+
 /// Whether the measured program is the one in the distribution, so it has the
-/// settings and the bundled plugins that users get.
+/// settings and the plugins of that folder. A link to another program is not.
 fn is_in_distribution(options: &Options) -> bool {
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let folder = options.app.parent().map(real);
-    folder.is_some() && folder == options.distribution.as_deref().map(real)
+    let app = real(&options.app);
+    app.parent().is_some_and(|folder| {
+        let distribution = options.distribution.as_deref().map(real);
+        distribution.is_some_and(|distribution| distribution == folder)
+    })
+}
+
+/// Whether a variable of this process changes what Pleat does. Those of the
+/// test program are for it.
+fn is_setting_of_pleat(name: &str) -> bool {
+    name.starts_with("PLEAT_") && !name.starts_with("PLEAT_BENCH_TARGET_")
 }
 
 /// Where a run keeps its files, by variable: in `recovery`, and not next to the
@@ -957,6 +984,9 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     }
     if !is_in_distribution(options) {
         reasons.push("the program is not in --distribution, so it has no plugins".to_owned());
+    } else if let Some(folder) = &options.distribution {
+        let missing = BUNDLED.iter().filter(|file| !folder.join(file).is_file());
+        reasons.extend(missing.map(|file| format!("the distribution has no {file}")));
     }
     if options.groups.len() != Group::ALL.len() {
         reasons.push("not every metric group ran".to_owned());
@@ -983,14 +1013,24 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn gate_options() -> Options {
+    /// A new folder with the files of a distribution, without the program.
+    fn distribution(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("pleat-{}-{name}", std::process::id()));
+        fs::create_dir_all(folder.join("plugins")).unwrap_or_else(|error| panic!("{error}"));
+        for file in BUNDLED {
+            fs::write(folder.join(file), "").unwrap_or_else(|error| panic!("{error}"));
+        }
+        folder
+    }
+
+    fn gate_options(distribution: &Path) -> Options {
         Options {
-            app: PathBuf::from("target/dist/pleat"),
+            app: distribution.join("pleat"),
             protocol: Protocol::spec(),
             groups: Group::ALL.into_iter().collect(),
             fixtures: PathBuf::from("target/fixtures"),
             eviction: Eviction::Vmtouch,
-            distribution: Some(PathBuf::from("target/dist")),
+            distribution: Some(distribution.to_owned()),
             archive: None,
             work_dir: PathBuf::from("target/bench"),
             ready_timeout: Duration::from_secs(1),
@@ -1010,9 +1050,16 @@ mod tests {
             assert!(files.iter().all(|(_, path)| path.starts_with("store")));
             settings.map(|name| files.iter().any(|(variable, _)| *variable == name))
         };
-        let mut options = gate_options();
+        let folder = distribution("own");
+        let mut options = gate_options(&folder);
         options.input = Input::Os;
         assert_eq!(replaced(&options), [false; 2]);
+        // A file of it is missing.
+        fs::remove_file(folder.join(BUNDLED[3])).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            evidence_reasons(&options, &[]),
+            ["the distribution has no plugins/search.wasm"]
+        );
         for distribution in [None, Some(PathBuf::from("target/other"))] {
             options.distribution = distribution;
             assert_eq!(replaced(&options), [true; 2]);
@@ -1021,17 +1068,43 @@ mod tests {
                 ["the program is not in --distribution, so it has no plugins"]
             );
         }
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_program_is_not_the_distribution() {
+        let folder = distribution("link");
+        let other = distribution("other");
+        fs::write(other.join("pleat"), "").unwrap_or_else(|error| panic!("{error}"));
+        let link = std::os::unix::fs::symlink(other.join("pleat"), folder.join("pleat"));
+        link.unwrap_or_else(|error| panic!("{error}"));
+        assert!(!is_in_distribution(&gate_options(&folder)));
+        assert!(is_in_distribution(&gate_options(&other)));
+        let _ = fs::remove_dir_all(folder);
+        let _ = fs::remove_dir_all(other);
+    }
+
+    /// The archive has the files that a run asks for.
+    #[test]
+    fn the_package_has_each_bundled_file() {
+        let expected = include_str!("../../../scripts/smoke-archive.sh");
+        for file in BUNDLED {
+            assert!(expected.contains(&format!("./{file} ")), "{file}");
+        }
     }
 
     #[test]
     fn in_program_keystrokes_are_not_gate_evidence() {
-        let mut options = gate_options();
+        let folder = distribution("input");
+        let mut options = gate_options(&folder);
         assert_eq!(
             evidence_reasons(&options, &[]),
             ["keystrokes are injected in the program, not through the OS"]
         );
         options.input = Input::Os;
         assert_eq!(evidence_reasons(&options, &[]), Vec::<String>::new());
+        let _ = fs::remove_dir_all(folder);
     }
 
     #[test]

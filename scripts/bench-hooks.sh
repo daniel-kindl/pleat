@@ -32,6 +32,21 @@ if [[ -z ${WAYLAND_DISPLAY:-} && -n ${DISPLAY:-} ]]; then
   exit 0
 fi
 
+# Pleat reads the plugins of the distribution: one that is not the file of
+# pleat.toml is a problem in its log, which fails the run.
+if [[ -n ${3:-} ]]; then
+  cp -r "$3" "$work/broken"
+  printf x >>"$work/broken/plugins/markdown.wasm"
+  status=0
+  "$bench" --app "$work/broken/$(basename "$pleat")" --distribution "$work/broken" --quick --evict none \
+    --only idle --out "$work/broken.json" >"$work/broken.log" || status=$?
+  if ((status != 1)) || ! grep -q 'logged a problem.*markdown' "$work/broken.log"; then
+    cat "$work/broken.log" >&2
+    echo "bench-hooks: FAIL: a changed plugin did not fail the run (status $status)" >&2
+    exit 1
+  fi
+fi
+
 status=0
 "$bench" --app "$pleat" ${3:+--distribution "$3"} --quick --evict none --only startup,idle,keystrokes,render,scroll,open \
   --out "$work/report.json" || status=$?
