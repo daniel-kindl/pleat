@@ -101,6 +101,8 @@ PLEAT_CONFIG_FILE=$(native_path "$work/no-settings.toml")
 PLEAT_PLUGIN_FOLDER=$(native_path "$work/no-plugins")
 PLEAT_LOG_DIR=$(native_path "$work/logs")
 export PLEAT_CONFIG_FILE PLEAT_PLUGIN_FOLDER PLEAT_LOG_DIR
+# A credential that every run has at hand; the end of this script looks for it.
+export API_TOKEN=s3cr3t-token
 
 # Fails unless every recovery session in a store ended cleanly: after a
 # window closes, the next launch offers nothing, and no lock file is left.
@@ -271,13 +273,21 @@ run_case() {
 # computer, such as the one of the display (AC-033, AC-040). Only where strace
 # is. Usage: without_network <the arguments of run_case>
 without_network() {
+  watch_network run_case "$@"
+}
+
+# The same for crash_run. Usage: watch_network <run_case or crash_run> <its
+# arguments>
+watch_network() {
+  local run=$1
+  shift
   # Git for Windows has another program of this name.
   if [[ $compositor == Windows ]] || ! command -v strace >/dev/null; then
     echo "smoke: skipped (network of $1): no strace for this system"
-    run_case "$@"
+    "$run" "$@"
     return
   fi
-  trace=$work/$1.network calls=%network run_case "$@"
+  trace=$work/$1.network calls=%network "$run" "$@"
   if ! grep -q 'AF_UNIX' "$work/$1.network"; then
     echo "smoke: FAIL ($1): the trace has no socket, so it proves nothing" >&2
     exit 1
@@ -541,6 +551,9 @@ crash_run() {
   local name=$1 store=$2 file=$3 steps=$4 status=0 launch=(timeout 180)
   if [[ -n ${session:-} ]]; then
     launch=(env PLEAT_SESSION_FILE="$(native_path "$session")" "${launch[@]}")
+  fi
+  if [[ -n ${trace:-} ]]; then
+    launch=("${launch[@]}" strace -f -qq -s 4096 -e "trace=$calls" -o "$trace")
   fi
   # shellcheck disable=SC2059 # The steps are a format: they hold \n.
   printf "compositor %s\n$steps" "$compositor" >"$work/$name.script"
@@ -1639,7 +1652,7 @@ fi
 # standard error quotes.
 printf 's3cr3t-text\n' >"$work/crash-report.txt"
 PLEAT_LOG_DIR=$(native_path "$work/crash-logs") \
-  crash_run crash-report "$work/crash-report-store" "$work/crash-report.txt" 'wait-for-start s3cr3t-text\npanic\n'
+  watch_network crash_run crash-report "$work/crash-report-store" "$work/crash-report.txt" 'wait-for-start s3cr3t-text\npanic\n'
 if ! grep -q 's3cr3t-text' "$work/crash-report.log"; then
   echo "smoke: FAIL (crash-report): standard error does not have the text, so the case proves nothing" >&2
   exit 1
@@ -1737,7 +1750,7 @@ fi
 # what the plugins used, and not the text of the document.
 printf 's3cr3t-text\nb\n' >"$work/metrics.txt"
 printf '2 lines\ns3cr3t-text\nb\n' >"$work/metrics-expected.txt"
-mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn run_case metrics "$work/metrics.txt" "$work/metrics-expected.txt" "$here/../tests/smoke/metrics.script"
+mode=eager plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render,jobs.spawn without_network metrics "$work/metrics.txt" "$work/metrics-expected.txt" "$here/../tests/smoke/metrics.script"
 
 # A background job of a plugin (plan increment 12j2, R-019, R-036).
 printf 'a\nb\n' >"$work/plugin-job.txt"
@@ -1964,3 +1977,16 @@ binary=$work/installed-one/$program launches=edit_in_two run_case two-installati
 # script replaces the selection, bytes 3 to 7 of the first line, with R.
 sed '1s/^\(...\)..../\1R/' "$work/resize.txt" >"$work/resize-expected.txt"
 run_case resize "$work/resize.txt" "$work/resize-expected.txt" "$here/../tests/smoke/resize.script"
+
+# No case wrote a secret of a document, of a setting or of the environment, or
+# what it pasted from another application, to its logs and reports (R-040,
+# AC-040).
+if ! grep -qr '"level":"warning"' "$work/logs"; then
+  echo "smoke: FAIL (logs): no case logged a problem, so the logs prove nothing" >&2
+  exit 1
+fi
+if grep -rE 's3cr3t|from outside' "$work/logs" "$work/own-logs" "$work/crash-logs"; then
+  echo "smoke: FAIL (logs): a log or a report has a secret" >&2
+  exit 1
+fi
+echo "smoke: ok ($compositor, logs): no log or report has a secret"
