@@ -12,6 +12,7 @@ use pleat_files::external::{self, Known};
 use pleat_plugins::{Storages, Stored, StoredValues};
 
 use crate::log::{self, Field};
+use crate::startup::ReadOnly;
 use crate::strings;
 use pleat_strings::files::{CHANGED_ON_DISK, NOT_A_REGULAR_FILE};
 
@@ -41,13 +42,20 @@ struct Files {
 }
 
 impl PluginData {
-    /// A smoke run has files only if the suite names their folder.
-    pub fn at_start(is_driven: bool) -> Self {
+    /// A smoke run has files only if the suite names their folder. A read-only
+    /// installation has what was kept before, and keeps nothing new.
+    pub fn at_start(is_driven: bool, read_only: ReadOnly) -> Self {
         if is_driven && std::env::var_os(FOLDER_ENV).is_none() {
             return Self::in_memory();
         }
         match crate::data::path(FOLDER_ENV, "plugins") {
-            Ok(folder) => Self::in_folder(folder),
+            Ok(folder) => {
+                let mut data = Self::in_folder(folder);
+                if read_only.0 {
+                    data.files = None;
+                }
+                data
+            }
             Err(error) => {
                 eprintln!("pleat: {error}");
                 log::warning(

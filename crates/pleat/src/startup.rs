@@ -26,6 +26,8 @@ pub struct Startup {
     file: Option<PathBuf>,
     failed_before: u64,
     is_read_only: bool,
+    /// Why it is not counted. The log starts later.
+    problem: Option<io::Error>,
 }
 
 /// Whether Pleat can write no file of its own (R-001).
@@ -52,11 +54,11 @@ impl Startup {
         let folder = folder.map(Path::to_owned);
         file.and_then(Self::begin_in).unwrap_or_else(|error| {
             eprintln!("pleat: cannot count this start: {error}");
-            log::warning("cannot count this start", &[("error", Field::Io(&error))]);
             Self {
                 file: None,
                 failed_before: 0,
                 is_read_only: folder.is_some_and(|data| is_read_only(&data)),
+                problem: Some(error),
             }
         })
     }
@@ -72,6 +74,7 @@ impl Startup {
                 file: None,
                 failed_before: 0,
                 is_read_only: true,
+                problem: None,
             });
         }
         let mut opened = OpenOptions::new().append(true).create(true).open(&file)?;
@@ -81,7 +84,15 @@ impl Startup {
             file: Some(file),
             failed_before,
             is_read_only: false,
+            problem: None,
         })
+    }
+
+    /// Logs why this start is not counted.
+    pub fn log_problem(&self) {
+        if let Some(error) = &self.problem {
+            log::warning("cannot count this start", &[("error", Field::Io(error))]);
+        }
     }
 
     /// Whether the starts before this one failed so often that this one

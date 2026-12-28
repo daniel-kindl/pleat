@@ -1048,7 +1048,7 @@ Evidence first: `scripts/smoke-archive.sh` turns off, deletes and restores each 
 Work:
 
 1. A plugin with a table in `pleat.toml` and no file is no warning any more: the log has one entry of the new level `info` for each start of Pleat. A file that cannot be read or was refused is still said in the window.
-2. If the folder of Pleat refuses new files, every window says what is not kept: settings changes, the session, unsaved edits, plugin data, logs, disabled plugins and the count of failed starts.
+2. If the folder of Pleat refuses new files, every window says what is not kept: settings changes, the session, unsaved edits, plugin data, logs, disabled plugins and the count of failed starts. It keeps none of them then, also where one of their folders alone takes files; what plugins kept before can still be read.
 
 Limits: the audit of the writes on Windows needs Process Monitor, so it is one of the runs of the owner (15g). The CI jobs of Fedora and Bazzite have no `strace` and run as root, so only the Ubuntu jobs do the audit and the read-only start.
 Verification: the tests above on X11 and Wayland, and the ones of the plugins on Windows too.
