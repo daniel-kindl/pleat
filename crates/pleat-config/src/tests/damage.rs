@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use pleat_fixtures::Damage;
 
-use super::{KEYS, Key, PLUGIN_KEYS, Problem, Settings, read, read_theme, read_values};
+use crate::{KEYS, Key, PLUGIN_KEYS, Problem, Settings, read, read_theme, read_values};
 
 const SEEDS: u64 = 20_000;
 /// What means something in TOML or to Pleat.
