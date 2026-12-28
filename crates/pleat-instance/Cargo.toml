@@ -17,5 +17,8 @@ pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 pleat-os = { path = "../pleat-os", version = "0.0.0" }
 
+[dev-dependencies]
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
+
 [lints]
 workspace = true

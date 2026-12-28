@@ -11,11 +11,15 @@
 //! UTF-8, so the byte and line counts are exact. Randomness comes from
 //! `SplitMix64`, seeded from the seed and the fixture's stream number.
 
+mod damage;
+
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+
+pub use damage::Damage;
 
 /// Version of the fixture format. Part of every file name and the manifest.
 pub const VERSION: &str = "fixtures-v1";

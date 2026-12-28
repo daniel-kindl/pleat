@@ -401,6 +401,8 @@ impl WorkspaceAnswer {
 
 #[cfg(test)]
 mod tests {
+    use pleat_fixtures::Damage;
+
     use super::*;
 
     #[test]
@@ -536,5 +538,191 @@ mod tests {
         }
         let error = read("source").err().map(|error| error.status());
         assert_eq!(error, Some(Status::Unsupported));
+    }
+
+    /// AC-044: a damaged copy of `source` is refused, or `write` gives a
+    /// message that reads back as the same value.
+    fn check<T: PartialEq + std::fmt::Debug>(
+        source: &str,
+        read: impl Fn(&[u8]) -> Result<T, Error>,
+        write: impl Fn(&T) -> String,
+    ) {
+        let parts = [
+            "{", "}", "[", "]", "\"", ":", ",", "\\", "\\u0000", "\\ud800", "null", "true", "-1",
+            "0", "65536", "\n", "\0", "\u{e9}",
+        ];
+        assert!(read(source.as_bytes()).is_ok(), "{source}");
+        let mut taken = 0;
+        for seed in 0..20_000 {
+            let mut damage = Damage::new(seed, &parts);
+            let message = if seed % 2 == 0 {
+                damage.text(source).into_bytes()
+            } else {
+                damage.bytes(source.as_bytes())
+            };
+            let Ok(value) = read(&message) else {
+                continue;
+            };
+            taken += 1;
+            let written = write(&value);
+            assert_eq!(
+                read(written.as_bytes()),
+                Ok(value),
+                "seed {seed}: {written}"
+            );
+        }
+        assert!(taken > 200, "{source}: {taken} taken");
+    }
+
+    /// The members `document` and `revision` of a message.
+    fn document_members(document: Option<(u64, u64)>) -> String {
+        document.map_or_else(
+            || r#""document":null"#.to_owned(),
+            |(handle, revision)| format!(r#""document":"{handle:016x}","revision":{revision}"#),
+        )
+    }
+
+    #[test]
+    fn a_damaged_event_or_job_is_refused_or_reads_back() {
+        check(
+            r#"{"event":"example.a.b","payload":{"n":[1,"}"]},"source":"example.a"}"#,
+            Event::read,
+            |event| {
+                let (name, source) = (string(&event.name), string(&event.source));
+                let payload = &event.payload;
+                format!(r#"{{"event":{name},"payload":{payload},"source":{source}}}"#)
+            },
+        );
+        check(
+            r#"{"job":"00000001000000ff","name":"count","params":{"n":[1,"}"]}}"#,
+            Job::read,
+            |Job { job, name, params }| {
+                let name = string(name);
+                format!(r#"{{"job":"{job:016x}","name":{name},"params":{params}}}"#)
+            },
+        );
+        let finished = |payload: &[u8]| {
+            // An event has text only.
+            let payload = String::from_utf8_lossy(payload).into_owned();
+            FinishedJob::of(&Event {
+                name: FinishedJob::EVENT.to_owned(),
+                payload,
+                source: "pleat".to_owned(),
+            })
+        };
+        let write = |finished: &Option<FinishedJob>| {
+            let Some(finished) = finished else {
+                return String::new();
+            };
+            let (status, output) = match &finished.result {
+                Ok(output) => (0, output.as_str()),
+                Err(status) => (status.code(), "null"),
+            };
+            let (job, stopped) = (finished.job, finished.is_stopped);
+            format!(
+                r#"{{"job":"{job:016x}","status":{status},"stopped":{stopped},"output":{output}}}"#
+            )
+        };
+        for status in [r#""status":0"#, r#""status":-12,"stopped":true"#] {
+            let source = format!(r#"{{"job":"00000001000000ff",{status},"output":{{"n":1}}}}"#);
+            check(&source, finished, write);
+        }
+    }
+
+    #[test]
+    fn a_damaged_call_is_refused_or_reads_back() {
+        check(
+            r#"{"service":"example.a.b","method":"count","params":{"n":[1,"}"]},"caller":"example.c"}"#,
+            ServiceCall::read,
+            |call| {
+                let [service, method, caller] =
+                    [&call.service, &call.method, &call.caller].map(|text| string(text));
+                let params = &call.params;
+                format!(
+                    r#"{{"service":{service},"method":{method},"params":{params},"caller":{caller}}}"#
+                )
+            },
+        );
+        let write = |call: &WorkspaceCall| {
+            let action = match &call.action {
+                WorkspaceAction::List => r#""action":"list""#.to_owned(),
+                WorkspaceAction::Open { workspace } => {
+                    format!(r#""action":"open","workspace":{}"#, string(workspace))
+                }
+                WorkspaceAction::Save {
+                    workspace,
+                    title,
+                    roots,
+                } => {
+                    let workspace = workspace.as_deref().map_or("null".to_owned(), string);
+                    let roots: Vec<_> = roots.iter().map(String::as_str).collect();
+                    let (title, roots) = (string(title), strings(&roots));
+                    format!(
+                        r#""action":"save","workspace":{workspace},"title":{title},"roots":{roots}"#
+                    )
+                }
+            };
+            format!(r#"{{"provider":{},{action}}}"#, string(&call.provider))
+        };
+        for action in [
+            r#""list""#,
+            r#""open","workspace":"a""#,
+            r#""save","workspace":null,"title":"A","roots":["/a","/\u00e9"]"#,
+            r#""save","workspace":"a","title":"A","roots":[]"#,
+        ] {
+            let source = format!(r#"{{"provider":"example.a.b","action":{action}}}"#);
+            check(&source, WorkspaceCall::read, write);
+        }
+    }
+
+    #[test]
+    fn a_damaged_request_to_draw_is_refused_or_reads_back() {
+        let write = |render: &Render| {
+            let reason = match render.reason {
+                Reason::Open => "open",
+                Reason::Resize => "resize",
+                Reason::Update => "update",
+                Reason::Document => "document",
+            };
+            let view = render.view.as_ref().map_or_else(String::new, |view| {
+                let (renderer, language) = (string(&view.renderer), string(&view.language));
+                let mode = view.mode.name();
+                format!(r#","renderer":{renderer},"mode":"{mode}","language":{language}"#)
+            });
+            let (surface, width, height) = (render.surface, render.width, render.height);
+            let document = document_members(render.document);
+            format!(
+                r#"{{"surface":"{surface:016x}","reason":"{reason}","width":{width},"height":{height},{document}{view}}}"#
+            )
+        };
+        let view = r#","renderer":"example.a.b","mode":"split","language":"markdown""#;
+        for (document, view) in [("null", ""), (r#""0000000100000005""#, view)] {
+            let source = format!(
+                r#"{{"surface":"0000000100000006","reason":"open","width":300,"height":200,"document":{document},"revision":7{view}}}"#
+            );
+            check(&source, Render::read, write);
+        }
+    }
+
+    #[test]
+    fn a_damaged_action_is_refused_or_reads_back() {
+        check(
+            r#"{"surface":"0000000100000005","action":2,"kind":"submit","document":"0000000100000006","revision":7,"texts":{"1":"a\n","65535":"","12":"\u00e9"}}"#,
+            Action::read,
+            |action| {
+                let kind = match action.kind {
+                    ActionKind::Press => "press",
+                    ActionKind::Submit => "submit",
+                };
+                let texts = action.texts.iter();
+                let texts = texts.map(|(line, text)| format!(r#""{line}":{}"#, string(text)));
+                let texts = texts.collect::<Vec<_>>().join(",");
+                let (surface, number) = (action.surface, action.action);
+                let document = document_members(action.document);
+                format!(
+                    r#"{{"surface":"{surface:016x}","action":{number},"kind":"{kind}",{document},"texts":{{{texts}}}}}"#
+                )
+            },
+        );
     }
 }

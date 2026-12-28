@@ -169,3 +169,23 @@ fn generate_all_writes_every_fixture_and_a_manifest() {
     assert_eq!(text, expected);
     std::fs::remove_dir_all(&dir).unwrap_or_else(|error| panic!("cleanup: {error}"));
 }
+
+#[test]
+fn a_seed_gives_the_same_damage() {
+    let source = "a line\nwith \u{e9} and \u{1f600}\n".repeat(4);
+    let mut changed = 0;
+    for seed in 0..1_000 {
+        let damaged = || Damage::new(seed, &["[", "\u{308}"]).text(&source);
+        assert_eq!(damaged(), damaged());
+        // A change stays between characters, so none of them breaks.
+        assert!(!damaged().contains(char::REPLACEMENT_CHARACTER), "{seed}");
+        changed += usize::from(damaged() != source);
+        let bytes = || Damage::new(seed, &["["]).bytes(source.as_bytes());
+        assert_eq!(bytes(), bytes());
+    }
+    assert!(changed > 800, "{changed}");
+    // Nothing to damage and nothing to put in.
+    for seed in 0..100 {
+        assert_eq!(Damage::new(seed, &[]).bytes(&[]), [0_u8; 0]);
+    }
+}
