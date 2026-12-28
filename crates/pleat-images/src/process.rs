@@ -96,7 +96,7 @@ fn read(answer: &[u8]) -> Option<Result<Picture, String>> {
     let columns = u32::from_le_bytes(word(1)?);
     let rows = u32::from_le_bytes(word(5)?);
     // It has the size of the header only if it is complete.
-    let size = u64::from(columns) * u64::from(rows) * 4;
+    let size = (u64::from(columns) * u64::from(rows)).checked_mul(4)?;
     if header[0] != 0 || size != pixels.len() as u64 {
         return None;
     }
@@ -180,6 +180,8 @@ fn memory() -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use pleat_fixtures::Damage;
+
     use super::{answer, read};
     use crate::decode::Decoded;
 
@@ -204,5 +206,34 @@ mod tests {
         assert!(read(&[bytes, vec![0]].concat()).is_none());
         let reason = read(&answer(Err("no".to_owned()))).and_then(Result::err);
         assert_eq!(reason.as_deref(), Some("no"));
+    }
+
+    /// AC-044: a decoder that a file took over can answer anything.
+    #[test]
+    fn a_damaged_answer_is_refused_or_a_whole_picture() {
+        let decoded = Decoded {
+            columns: 4,
+            rows: 3,
+            width: 1.,
+            height: 0.5,
+            pixels: (0..48).collect(),
+        };
+        let bytes = answer(Ok(decoded));
+        let mut taken = 0;
+        for seed in 0..20_000 {
+            let damaged = Damage::new(seed, &["\0", "\0\0\0\0", "\u{1}"]).bytes(&bytes);
+            let Some(Ok(picture)) = read(&damaged) else {
+                continue;
+            };
+            taken += 1;
+            let (columns, rows) = picture.frame.buffer().dimensions();
+            let size = picture.frame.buffer().as_raw().len();
+            assert_eq!(size as u64, u64::from(columns) * u64::from(rows) * 4);
+        }
+        assert!(taken > 200, "{taken} taken");
+        // The size does not fit 64 bits.
+        let mut huge = bytes;
+        huge[1..9].fill(0xff);
+        assert!(read(&huge).is_none());
     }
 }

@@ -367,6 +367,8 @@ const fn path_of_bytes(_: &str) -> Option<PathBuf> {
 mod tests {
     use std::path::PathBuf;
 
+    use pleat_fixtures::Damage;
+
     use super::{
         FolderState, Mode, PaneState, Place, Session, TabState, Unusable, WindowState,
         WorkspaceState,
@@ -523,6 +525,47 @@ line = 14
             let text = format!("version = 1\n[[windows]]\nbounds = [0, 0, 900, 650]\n{panes}");
             assert_eq!(Session::parse(&text), Err(Unusable::Broken), "{panes}");
         }
+    }
+
+    /// AC-044: a damaged file is not used, or gives a session that Pleat can
+    /// write and read again.
+    #[test]
+    fn a_damaged_session_is_not_used_or_comes_back() {
+        let parts = [
+            "[",
+            "]",
+            "[[windows]]\n",
+            "{",
+            "}",
+            "=",
+            ",",
+            "\"",
+            "'",
+            "\n",
+            "\\",
+            "\0",
+            "-",
+            "9",
+            "version = 2\n",
+            "path_bytes = \"2f6\"\n",
+            "\u{e9}",
+        ];
+        let text = session().to_text();
+        let mut used = 0;
+        for seed in 0..20_000 {
+            let text = Damage::new(seed, &parts).text(&text);
+            let Ok(session) = Session::parse(&text) else {
+                continue;
+            };
+            used += 1;
+            for window in &session.windows {
+                assert!(window.focus < window.panes.len().max(1), "{text}");
+                let panes = &mut window.panes.iter();
+                assert!(panes.all(|pane| pane.shown < pane.tabs.len()), "{text}");
+            }
+            assert_eq!(Session::parse(&session.to_text()), Ok(session), "{text}");
+        }
+        assert!(used > 200, "{used} used");
     }
 
     #[cfg(unix)]

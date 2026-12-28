@@ -1,3 +1,4 @@
+use pleat_fixtures::Damage;
 use semver::{Version, VersionReq};
 
 use super::{Command, Dependency, Manifest, Service, Status};
@@ -332,4 +333,42 @@ fn damaged_files_do_not_panic() {
             drop(Manifest::from_file(&damaged));
         }
     }
+}
+
+/// AC-044: a manifest with several damages is refused or keeps the rules.
+#[test]
+fn a_manifest_with_seeded_damage_is_refused_or_keeps_the_rules() {
+    let source = changed(
+        r#""contributes": {"#,
+        r#""dependencies": [{"id": "example.lines", "version": "1", "optional": true}],
+        "contributes": {"#,
+    );
+    let parts = [
+        "{", "}", "[", "]", "\"", ":", ",", "\\", "\\u0000", "null", "1", ".", " ", "A", "\0",
+        "\u{e9}",
+    ];
+    let file = with_section(MODULE.to_vec(), &blob(&source));
+    let mut taken = 0;
+    for seed in 0..20_000 {
+        let mut damage = Damage::new(seed, &parts);
+        // The JSON in a whole file, or any bytes of the file.
+        let read = if seed % 2 == 0 {
+            read(&damage.text(&source))
+        } else {
+            Manifest::from_file(&damage.bytes(&file))
+        };
+        let Ok(manifest) = read else {
+            continue;
+        };
+        taken += 1;
+        assert!(super::is_identifier(&manifest.id), "seed {seed}");
+        for dependency in &manifest.dependencies {
+            assert!(super::is_identifier(&dependency.id), "seed {seed}");
+        }
+        for command in manifest.commands {
+            let id = super::own_identifier(&manifest.id, command.id);
+            assert!(id.is_ok(), "seed {seed}");
+        }
+    }
+    assert!(taken > 100, "{taken} taken");
 }
