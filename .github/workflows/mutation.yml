@@ -1,0 +1,73 @@
+name: mutation
+
+# R-044, AC-044: `cargo mutants` on the kernel and the plugin host. A mutant is
+# one small change of the code; one that no test finds fails its job. The
+# accepted ones are in .cargo/mutants.toml, each with its reason. By hand, since
+# it takes hours of computing, and on a pull request that changes the run.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/mutation.yml, .cargo/mutants.toml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  mutants:
+    name: mutants (${{ matrix.package }} ${{ matrix.shard }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # The other workflows need machines too.
+      max-parallel: 10
+      matrix:
+        package: [pleat-plugins]
+        shard: [0/12, 1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12]
+        include:
+          - { package: pleat-kernel, shard: 0/3 }
+          - { package: pleat-kernel, shard: 1/3 }
+          - { package: pleat-kernel, shard: 2/3 }
+    env:
+      # The tests of the kernel take a minute without this, for each mutant.
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      # Status 2: a mutant was missed. Status 3: the tests of one did not end in
+      # time, as in an endless loop, so they found it.
+      - name: Test the mutants
+        env:
+          PACKAGE: ${{ matrix.package }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          status=0
+          cargo mutants --in-place --package "$PACKAGE" --shard "$SHARD" \
+            --sharding round-robin --output "$RUNNER_TEMP" || status=$?
+          cd "$RUNNER_TEMP/mutants.out"
+          {
+            echo "### $PACKAGE $SHARD"
+            for result in caught unviable timeout missed; do
+              echo "$result: $(wc -l <"$result.txt")"
+            done
+            echo '```'
+            cat missed.txt
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          ((status == 0 || status == 3))
