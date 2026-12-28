@@ -2,7 +2,7 @@
 # Prints each path that a traced Pleat wrote and may not (spec R-001), and then
 # fails. It may write its own files, the documents and what R-001 leaves out: the
 # caches of the graphics driver and of the fonts, and the devices, of which
-# /dev/shm is a folder for files.
+# /dev/shm is a folder for files. A thread may write its name.
 #
 # Usage: scripts/foreign-writes.sh <trace> <installation> <cache> <document>...
 # The trace is as scripts/written-paths.sh needs it, and the cache is the folder
@@ -18,7 +18,8 @@ allowed() {
   shift
   case $path in
     */../* | */.. | /dev/shm*) return 1 ;;
-    "$installation" | "$installation"/* | /dev/* | /proc/self/* | /proc/[0-9]*) return 0 ;;
+    "$installation" | "$installation"/* | /dev/*) return 0 ;;
+    /proc/self/task/*/comm | /proc/[0-9]*/task/*/comm) return 0 ;;
     "$cache" | "$cache"/fontconfig | "$cache"/fontconfig/* | "$cache"/mesa_shader_cache*) return 0 ;;
   esac
   for document in "$@"; do

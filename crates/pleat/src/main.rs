@@ -85,13 +85,17 @@ fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    log::start();
+    let startup = Startup::begin();
+    let read_only = startup.read_only();
+    // A read-only installation keeps no logs, also if only their folder takes files.
+    if !read_only.0 {
+        log::start();
+    }
+    startup.log_problem();
     let config = Config::at_start(flags);
     log::keep(config.current());
-    let startup = Startup::begin();
     let is_safe = safe_mode || startup.offers_safe_mode();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
-    let read_only = startup.read_only();
     let startup = Rc::new(RefCell::new(Some(startup)));
     let bench = match bench::Bench::from_env(process_start) {
         Ok(bench) => bench,
@@ -105,7 +109,7 @@ fn run() -> ExitCode {
     let keeps = !is_safe && bench.is_none();
     let session = keeps.then(|| session::Store::at_start(driven)).flatten();
     let folders = keeps.then(|| session::Folders::at_start(driven)).flatten();
-    let plugin_data = plugin_data::PluginData::at_start(driven);
+    let plugin_data = plugin_data::PluginData::at_start(driven, read_only);
     if let Some(bench) = &bench {
         path = bench.startup_file().or(path);
     }

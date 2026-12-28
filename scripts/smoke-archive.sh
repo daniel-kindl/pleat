@@ -231,17 +231,21 @@ if [[ $program == pleat && ! -w $installation ]]; then
     echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
     exit 1
   fi
-  # The count of failed starts and the folder for unsaved edits may still be written.
+  # The count of failed starts and some folders in it may still be written.
   # They neither hide that nor offer safe mode, and stay as they were.
   unpack "$work/left-count"
   installation=$work/left-count/$name
-  mkdir -p "$installation/data/recovery"
+  mkdir -p "$installation/data/recovery" "$installation/data/plugins" "$installation/logs"
   printf ... >"$installation/data/startup"
   chmod -R a-w "$installation"
-  chmod u+w "$installation/data/startup" "$installation/data/recovery"
-  touch -d 2020-01-01 "$installation/data/recovery"
-  edits left-count $'expect-status Pleat cannot write to its folder\nwait-for-color #e0a458 pub'
-  if [[ $(<"$installation/data/startup") != ... || $(date -r "$installation/data/recovery" +%Y) != 2020 ]]; then
+  chmod u+w "$installation/data/startup"
+  for folder in data/recovery data/plugins logs; do
+    chmod u+w "$installation/$folder"
+    touch -d 2020-01-01 "$installation/$folder"
+  done
+  keep=yes edits left-count $'expect-status Pleat cannot write to its folder\nwait-for-color #e0a458 pub\nkey ctrl-shift-p\ntype save workspace\nkey enter\nexpect-palette Save with Pleat\ntype Mine\nkey enter\nexpect-status Saved the workspace Mine'
+  years=$(for folder in data/recovery data/plugins logs; do date -r "$installation/$folder" +%Y; done | sort -u)
+  if [[ $(<"$installation/data/startup") != ... || $years != 2020 ]]; then
     echo "smoke-archive: FAIL (left-count): Pleat wrote to its folder" >&2
     exit 1
   fi
