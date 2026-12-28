@@ -615,6 +615,17 @@ fn a_vertical_move_keeps_the_column_of_a_later_line() {
 }
 
 #[test]
+fn a_move_to_the_line_after_the_last_one_goes_to_the_end() {
+    for text in ["ab\ncd", "ab\ncd\n"] {
+        let mut buffer = Buffer::from_text(text);
+        ok(buffer.set_selection(Selection::caret(1)));
+        let lines = text.matches('\n').count() + 1;
+        buffer.move_vertical(isize::try_from(lines).unwrap_or(0), false);
+        assert_eq!(buffer.selection(), Selection::caret(text.len()), "{text:?}");
+    }
+}
+
+#[test]
 fn only_a_text_of_no_bytes_is_empty() {
     assert!(Buffer::new().is_empty());
     assert!(!Buffer::from_text("a").is_empty());
