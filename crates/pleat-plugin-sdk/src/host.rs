@@ -625,6 +625,55 @@ impl Host {
         })
     }
 
+    /// The bytes of the file at `path` in `root` from `offset` on: at most
+    /// `length`, and at most the message limit. None are left at the end of the
+    /// file. The user may have changed the text of an open document since it was
+    /// saved. It can take long, so do it in a [job](Self::spawn_job).
+    ///
+    /// # Errors
+    ///
+    /// As for [`read_folder`](Self::read_folder), and [`Status::InvalidArgument`]
+    /// if it is no file.
+    pub fn read_file(
+        &self,
+        root: u64,
+        path: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let path = string(path);
+        let input = format!(
+            r#"{{"root":"{root:016x}","path":{path},"offset":{offset},"length":{length}}}"#
+        );
+        self.request(request::FILE_READ, input.as_bytes())
+    }
+
+    /// Selects a range of the active document after the call, with the keyboard
+    /// in its text. `revision` is the one that the call sees, after its own edits.
+    /// Only [`Plugin::command`] and [`Plugin::action`] can do this, and a call
+    /// that opens a document cannot. Needs the capability `document.read`.
+    ///
+    /// [`Plugin::command`]: crate::Plugin::command
+    /// [`Plugin::action`]: crate::Plugin::action
+    ///
+    /// # Errors
+    ///
+    /// The range is not in the text or its ends are inside of characters, or the
+    /// revision is another one.
+    pub fn select(
+        &self,
+        document: u64,
+        revision: u64,
+        range: std::ops::Range<u64>,
+    ) -> Result<(), Error> {
+        let std::ops::Range { start, end } = range;
+        let input = format!(
+            r#"{{"document":"{document:016x}","revision":{revision},"start":{start},"end":{end}}}"#
+        );
+        self.request(request::DOCUMENT_SELECT, input.as_bytes())
+            .map(drop)
+    }
+
     /// Shows the file at `path` in `root` after the call, with the keyboard in its
     /// text. Selects `place`, if there is one. Only [`Plugin::command`] and
     /// [`Plugin::action`] can do this, once in a call. Needs the capability

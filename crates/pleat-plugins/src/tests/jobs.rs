@@ -7,8 +7,8 @@ use pleat_kernel::Buffer;
 use super::abc;
 use super::events::{Code, ECHO, grants_but, host_with};
 use crate::{
-    Diagnostic, JobCall, Limit, Limits, PluginError, PluginHost, Problem, Quarantine, RenderReason,
-    Settings, Status,
+    Diagnostic, JobCall, JobState, Limit, Limits, PluginError, PluginHost, Problem, Quarantine,
+    RenderReason, Settings, Status,
 };
 
 const UPPER: &str = "example.upper";
@@ -473,6 +473,65 @@ fn a_lost_job_has_cancelled_what_it_said() {
     host.configure(|_| Some(&same), &mut buffer);
     let lost = Problem::JobLost("example.upper.work".to_owned());
     assert_eq!(heard(&host), (vec![cancelled(); 2], vec![&lost]));
+    assert!(host.start_job(&buffer).is_none());
+}
+
+/// A plugin with a panel whose command spawns two jobs that run `job`.
+fn with_panel(job: &str) -> Code {
+    let mut code = plugin(2, job);
+    let input = r#"{"point":"panel","id":"example.upper.panel","title":"P","styles":[]}"#;
+    code.activate = code.request(REGISTER, input);
+    code
+}
+
+/// Whether the plugin heard of each job that the user stopped it.
+fn hears_of_the_user(host: &PluginHost) -> Vec<bool> {
+    let all = host.diagnostics().iter();
+    all.filter_map(|diagnostic| match &diagnostic.problem {
+        Problem::Event(_, error) => Some(error.to_string().contains(r#""stopped":true"#)),
+        _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn the_user_stops_the_jobs_of_a_panel() {
+    const PANEL: &str = "example.upper.panel";
+    let mut host = host(&with_panel(UNTIL_CANCELLED));
+    let mut buffer = abc();
+    assert_eq!(host.job_state(PANEL), JobState::None);
+    run(&mut host, &mut buffer);
+    assert_eq!(host.job_state(PANEL), JobState::Working);
+    assert_eq!(host.job_state("example.other.panel"), JobState::None);
+    let worker = begin(next(&mut host, &buffer));
+    // To run a command is not to stop the job.
+    run(&mut host, &mut buffer);
+    assert!(worker.join().is_ok());
+    assert_eq!(hears_of_the_user(&host), [false]);
+    let worker = begin(next(&mut host, &buffer));
+    host.stop_jobs("example.other.panel", &mut buffer);
+    assert_eq!(host.job_state(PANEL), JobState::Working);
+    host.stop_jobs(PANEL, &mut buffer);
+    assert!(worker.join().is_ok());
+    assert_eq!(host.job_state(PANEL), JobState::None);
+    assert_eq!(heard(&host), (vec![cancelled(); 4], vec![]));
+    assert_eq!(hears_of_the_user(&host), [false, true, true, true]);
+    assert!(host.start_job(&buffer).is_none());
+    assert_eq!(host.stores_created(), 1);
+}
+
+#[test]
+fn a_job_that_never_asks_ends_when_the_user_stops_it() {
+    let mut host = started(&with_panel(FOREVER), 1_000_000_000);
+    let mut buffer = abc();
+    run(&mut host, &mut buffer);
+    drop(begin(next(&mut host, &buffer)));
+    let begin = std::time::Instant::now();
+    host.stop_jobs("example.upper.panel", &mut buffer);
+    // The limit of AC-032a.
+    assert!(begin.elapsed() < std::time::Duration::from_millis(250));
+    let lost = Problem::JobLost("example.upper.work".to_owned());
+    assert_eq!(heard(&host).1, [&lost]);
     assert!(host.start_job(&buffer).is_none());
 }
 

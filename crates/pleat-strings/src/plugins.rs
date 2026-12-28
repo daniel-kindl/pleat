@@ -20,6 +20,8 @@ texts! {
     no_workspace(reason) = "the plugin cannot get the workspace: {reason}";
     selection_too_long(bytes) =
         "the selection does not fit in the plugin's message limit of {bytes} bytes";
+    action_too_long(bytes) =
+        "the texts of the panel do not fit in the plugin's message limit of {bytes} bytes";
     QUARANTINED = "the plugin is disabled because it failed 3 times in 10 minutes";
     BUSY = "a background job of the plugin runs";
     wrong_output(reason) = "the plugin's output is wrong: {reason}";
@@ -195,6 +197,7 @@ pub mod reason {
         NO_OUTPUT = "this call has no output";
         output_too_long(limit) = "the output is longer than {limit} bytes";
         message_too_long(limit) = "the message is longer than {limit} bytes";
+        READS_HANG = "other reads of files wait for the system, as for a drive that is gone";
         CALL_CANCELLED = "the call was cancelled";
         no_log_level(level) = "there is no log level {level}";
         input_too_long(limit) = "the input of a request is longer than {limit} bytes";
@@ -302,7 +305,11 @@ pub mod reason {
         no_relative_path(path) = "{path} is no path inside a folder";
         INPUT_OF_DOCUMENT_OPEN = "the input of `document_open`";
         NOT_ASKED_BY_THE_USER = "only a command and a button of the user can open a document";
-        OPENS_ALREADY = "the call opens a document already";
+        SHOWS_ALREADY = "the call opens a document or selects a text already";
+        INPUT_OF_FILE_READ = "the input of `file_read`";
+        INPUT_OF_DOCUMENT_SELECT = "the input of `document_select`";
+        RANGE_BACKWARD = "the range ends before it starts";
+        OLD_SELECTION = "the selection is in an old revision of the document";
         PLACE_WITHOUT_LINE = "`column` and `length` have to be 0 without a `line`";
         roots_too_long(limit) = "the folders of the window need more than {limit} bytes";
         entry_too_long(limit) = "an entry of the folder does not fit {limit} bytes";

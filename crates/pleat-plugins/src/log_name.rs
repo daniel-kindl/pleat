@@ -28,6 +28,7 @@ impl PluginError {
             Self::UnknownWorkspaceProvider(_) => "unknown workspace provider",
             Self::Input(_) => "refused input",
             Self::SelectionTooLong(_) => "selection too long",
+            Self::ActionTooLong(_) => "texts of a panel too long",
             Self::Quarantined => "disabled",
             Self::Busy => "busy",
             Self::Commit(_) => "refused edits",

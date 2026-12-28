@@ -1,0 +1,75 @@
+# The input line of a panel (plan increment 13e).
+# The panel of the plugin `spaces` stands on the left, and F5 is the shortcut that it
+# proposes. The line starts with `start`.
+
+resize 900 500
+key f5
+wait-for-button start
+expect-panel Ask | ask | start | Go
+# What the user types goes to the line and not to the document.
+type xy
+expect-button startxy
+expect-unmodified
+key backspace
+key left
+key delete
+expect-button start
+key home
+type 1
+key end
+type 2
+expect-button 1start2
+# Undo and the other commands on the text of the document do nothing here.
+key ctrl-z
+key ctrl-a
+key ctrl-x
+# So does the shortcut of a text transform.
+key f7
+expect-button 1start2
+expect-start text
+expect-unmodified
+# Enter gives the text to the plugin. Its next tree leaves the text alone.
+key enter
+wait-for-panel Submit 1: 1start2
+expect-button 1start2
+# So does a button beside the line, where the keyboard types nothing.
+key down
+expect-button Go
+expect-unbound x
+key enter
+wait-for-panel Press 2: 1start2
+key up
+expect-button 1start2
+# A click brings the keyboard to the line.
+key down
+click-panel 1start2
+expect-button 1start2
+# What the user types is for the document again.
+key escape
+expect-no-button
+type a
+key f5
+expect-button 1start2
+# Work goes on after another action of the user, until Escape stops it.
+key down
+key down
+expect-button Work
+key enter
+wait-for-panel Ask | Stop | Press 3: 1start2
+key up
+key enter
+wait-for-panel Ask | Stop | Press 2: 1start2
+key escape
+wait-for-panel Ask | stopped
+expect-button Go
+# So does a click.
+key down
+key enter
+wait-for-panel Ask | Stop
+click-panel Stop
+wait-for-panel Ask | stopped
+key escape
+expect-no-button
+key ctrl-s
+expect-status Saved
+close

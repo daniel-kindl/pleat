@@ -31,6 +31,7 @@ mod shell;
 mod shortcuts;
 mod status;
 mod text;
+mod text_line;
 mod view;
 mod waiting;
 mod window_tools;

@@ -9,6 +9,7 @@ mod document;
 mod folders;
 mod marks;
 mod messages;
+mod reading;
 mod register;
 mod settings;
 mod storage;
@@ -40,6 +41,7 @@ use transaction::own;
 pub use document::Document;
 pub use marks::{Highlighting, Mark};
 pub use messages::{check_wrapped, wrapped_room};
+pub use reading::Reading;
 pub use settings::MAX_VALUE_DEPTH;
 pub use transaction::{Event, ServiceCall, StagedJob, Transaction};
 
@@ -69,9 +71,10 @@ enum Purpose {
 /// its own ones.
 const fn capability_of(kind: u32) -> Option<&'static str> {
     match kind {
-        request::TEXT_READ | request::HIGHLIGHT_RESUME | request::HIGHLIGHT_KEEP => {
-            Some("document.read")
-        }
+        request::TEXT_READ
+        | request::DOCUMENT_SELECT
+        | request::HIGHLIGHT_RESUME
+        | request::HIGHLIGHT_KEEP => Some("document.read"),
         request::EDIT => Some("document.edit"),
         request::SURFACE_UPDATE => Some("ui.render"),
         request::EVENT_SUBSCRIBE => Some("events.subscribe"),
@@ -79,9 +82,10 @@ const fn capability_of(kind: u32) -> Option<&'static str> {
         request::SERVICE_FIND | request::SERVICE_CALL => Some("services.call"),
         request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
         request::STORAGE_GET | request::STORAGE_SET => Some("storage.private"),
-        request::WORKSPACE_ROOTS | request::FOLDER_READ | request::DOCUMENT_OPEN => {
-            Some("workspace.read")
-        }
+        request::WORKSPACE_ROOTS
+        | request::FOLDER_READ
+        | request::FILE_READ
+        | request::DOCUMENT_OPEN => Some("workspace.read"),
         _ => None,
     }
 }
@@ -154,6 +158,8 @@ pub struct Call {
     jobs: Vec<(u64, usize)>,
     /// Those of them that it cancelled.
     cancelled_jobs: CancelledJobs,
+    /// Whether it reads a file or a folder now.
+    reading: Reading,
     api: &'static Api,
     /// The deprecated requests it made.
     deprecated: Vec<&'static Deprecation>,
@@ -230,7 +236,8 @@ impl Call {
                 rendering: None,
                 question: None,
                 workspaces: None,
-                opening: None,
+                showing: None,
+                selected_at: None,
             },
             surfaces: Vec::new(),
             trees_size: 0,
@@ -251,6 +258,7 @@ impl Call {
             cancelled: None,
             jobs: Vec::new(),
             cancelled_jobs: CancelledJobs::default(),
+            reading: Reading::default(),
             api: &API,
             deprecated: Vec::new(),
         }
@@ -407,6 +415,11 @@ impl Call {
     /// this call never returns.
     pub fn cancelled_jobs(&self) -> CancelledJobs {
         self.cancelled_jobs.clone()
+    }
+
+    /// Whether it reads a file or a folder, also if it never returns.
+    pub fn reading(&self) -> Reading {
+        self.reading.clone()
     }
 
     /// The fuel that it may use of `limits`.
@@ -687,7 +700,9 @@ impl Call {
             request::STORAGE_SET => self.storage_set(input),
             request::WORKSPACE_ROOTS => self.workspace_roots(input),
             request::FOLDER_READ => self.folder_read(input),
+            request::FILE_READ => self.file_read(input),
             request::DOCUMENT_OPEN => self.document_open(input),
+            request::DOCUMENT_SELECT => self.document_select(input),
             request::HIGHLIGHT_RESUME => self.highlight_resume(input),
             request::HIGHLIGHT_KEEP => self.highlight_keep(input),
             _ => Err(Refusal::new(

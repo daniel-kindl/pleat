@@ -1,0 +1,20 @@
+# Malformed render tree: an input line whose text has a line break.
+# docs/abi/v1.md section 7. Offsets are from the start of the payload.
+50 52 4e 44                                      #    0: header.magic 'PRND'
+01 00                                            #    4: header.version = 1
+00 00                                            #    6: header.flags = 0
+4b 00 00 00                                      #    8: header.size = 75 (0x4b)
+00 00 00 00                                      #   12: header.reserved = 0
+05 00 00 00 01 00 00 00                          #   16: surface = 4294967301 (0x100000005)
+02 00 00 00 01 00 00 00                          #   24: document = 4294967298 (0x100000002)
+07 00 00 00 00 00 00 00                          #   32: revision = 7
+01 00 00 00                                      #   40: count = 1
+00 00 00 00                                      #   44: reserved = 0
+0a 00                                            #   48: nodes[0].kind = 10
+00 00                                            #   50: nodes[0].flags = 0
+ff ff ff ff                                      #   52: nodes[0].parent = 4294967295 (0xffffffff)
+00 00 00 00                                      #   56: nodes[0].style = 0
+01 00 00 00                                      #   60: nodes[0].value = 1
+48 00 00 00                                      #   64: nodes[0].text.offset = 72 (0x48)
+03 00 00 00                                      #   68: nodes[0].text.length = 3
+61 0a 62                                         #   72: nodes[0] text: "a\nb"

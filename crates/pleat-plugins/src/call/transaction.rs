@@ -12,7 +12,7 @@ use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
 use crate::storage::Staged;
 use crate::surfaces::{Rendering, StagedTree, Surface};
 use crate::workspaces::{Answer, Question};
-use crate::{Highlights, Opening, Service, Theme, WorkspaceProvider};
+use crate::{Highlights, Service, Showing, Theme, WorkspaceProvider};
 
 /// What a call may change, and nothing else changed yet. The effects of the
 /// services that it called are here too, so each names its plugin by index.
@@ -61,9 +61,11 @@ pub struct Transaction {
     pub(super) question: Option<Question>,
     /// What it answered.
     pub workspaces: Option<Answer>,
-    /// The file that it opened for the user. No service can do that, so a
-    /// [`Savepoint`] needs nothing of it.
-    pub opening: Option<Opening>,
+    /// What it shows to the user. No service can do that, so a [`Savepoint`]
+    /// needs nothing of it.
+    pub showing: Option<Showing>,
+    /// The revision in which it selected a range.
+    pub(super) selected_at: Option<u64>,
 }
 
 /// The owner of an effect whose plugin's instance is gone: no index of one.
@@ -129,9 +131,18 @@ impl Transaction {
     }
 
     /// Checks that each surface gets a tree of the text as it is after the
-    /// commit (section 8.8).
+    /// commit, and that a selection is in that text (section 8.8).
     pub fn check_trees(&self) -> Result<(), Refusal> {
         let revision = self.document.as_ref().map_or(0, Document::revision);
+        if self
+            .selected_at
+            .is_some_and(|selected| selected != revision)
+        {
+            return Err(Refusal::new(
+                Status::StaleRevision,
+                strings::reason::OLD_SELECTION.to_owned(),
+            ));
+        }
         let mut last = HashSet::new();
         let shown = self.trees.iter().filter(|(owner, _)| *owner != NOBODY);
         for (_, tree) in shown.rev() {
@@ -293,6 +304,8 @@ pub struct StagedJob {
     pub name: String,
     /// A JSON object, as the plugin wrote it.
     pub params: String,
+    /// Whether the user stopped it.
+    pub is_stopped: bool,
 }
 
 /// An event that a plugin published.

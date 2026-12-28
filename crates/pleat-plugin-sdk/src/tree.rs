@@ -94,6 +94,18 @@ impl Node {
         Self::new(NodeKind::Button(action), String::new(), children)
     }
 
+    /// One line of text that the user can change, which starts with `text`: at most
+    /// 4,096 bytes without a control character. Its number is one as a button has.
+    /// Pleat gives the text to each [`Plugin::action`](crate::Plugin::action).
+    ///
+    /// The text of the user stays in the next tree that has the line with this
+    /// number, unless `text` is another one than before. Only a panel can have one,
+    /// at most 16 of them, and none in a button.
+    #[must_use]
+    pub fn input(action: u16, text: impl Into<String>) -> Self {
+        Self::new(NodeKind::Input(action), text.into(), Vec::new())
+    }
+
     /// A PNG or SVG file. Its `path` is relative to `folder`, separated by
     /// `/`, and does not leave it. Only a tree of a document can have one in
     /// [`ImageFolder::Document`].
@@ -109,7 +121,8 @@ impl Node {
         self
     }
 
-    /// The text of a text node, or the path of an image; empty for others.
+    /// The text of a text node or an input line, or the path of an image; empty for
+    /// others.
     #[must_use]
     pub fn content(&self) -> &str {
         &self.text

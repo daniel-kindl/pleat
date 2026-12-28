@@ -57,6 +57,10 @@ pub const MAX_STORAGE: usize = 900_000;
 pub const MAX_STORAGE_KEY: usize = 128;
 /// The most entries in one answer about a folder.
 pub const MAX_FOLDER_ENTRIES: usize = 4_096;
+/// The input lines in one tree.
+pub const MAX_INPUT_LINES: usize = 16;
+/// The bytes of the text in an input line.
+pub const MAX_INPUT_TEXT: usize = 4_096;
 /// The most nodes in one render tree.
 pub const MAX_RENDER_NODES: usize = 65_536;
 
@@ -92,8 +96,12 @@ pub mod request {
     pub const WORKSPACE_ROOTS: u32 = 0x020B;
     /// Lists a folder in one of them.
     pub const FOLDER_READ: u32 = 0x020C;
+    /// Reads a part of a file in one of them.
+    pub const FILE_READ: u32 = 0x020D;
     /// Shows a file of one of them.
     pub const DOCUMENT_OPEN: u32 = 0x020E;
+    /// Selects a range of the active document.
+    pub const DOCUMENT_SELECT: u32 = 0x020F;
     /// Asks where a highlighter can go on.
     pub const HIGHLIGHT_RESUME: u32 = 0x0210;
     /// Keeps marks from which a highlighter can go on.
@@ -126,8 +134,9 @@ pub mod invoke {
 mod tests {
     use super::{
         ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_FOLDER_ENTRIES,
-        MAX_MARK_STATE, MAX_MARKS, MAX_RENDERER_LANGUAGES, MAX_STORAGE, MAX_STORAGE_KEY,
-        MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS, MAX_WORKSPACES, invoke, request,
+        MAX_INPUT_LINES, MAX_INPUT_TEXT, MAX_MARK_STATE, MAX_MARKS, MAX_RENDERER_LANGUAGES,
+        MAX_STORAGE, MAX_STORAGE_KEY, MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS,
+        MAX_WORKSPACES, invoke, request,
     };
 
     /// The C header has the same versions and limits.
@@ -148,6 +157,8 @@ mod tests {
             ("MAX_STORAGE", MAX_STORAGE as u64),
             ("MAX_STORAGE_KEY", MAX_STORAGE_KEY as u64),
             ("MAX_FOLDER_ENTRIES", MAX_FOLDER_ENTRIES as u64),
+            ("MAX_INPUT_LINES", MAX_INPUT_LINES as u64),
+            ("MAX_INPUT_TEXT", MAX_INPUT_TEXT as u64),
             ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
             ("INVOKE_ACTION", u64::from(invoke::ACTION)),
@@ -162,7 +173,9 @@ mod tests {
             ("STORAGE_SET", request::STORAGE_SET),
             ("WORKSPACE_ROOTS", request::WORKSPACE_ROOTS),
             ("FOLDER_READ", request::FOLDER_READ),
+            ("FILE_READ", request::FILE_READ),
             ("DOCUMENT_OPEN", request::DOCUMENT_OPEN),
+            ("DOCUMENT_SELECT", request::DOCUMENT_SELECT),
             ("HIGHLIGHT_RESUME", request::HIGHLIGHT_RESUME),
             ("HIGHLIGHT_KEEP", request::HIGHLIGHT_KEEP),
         ] {

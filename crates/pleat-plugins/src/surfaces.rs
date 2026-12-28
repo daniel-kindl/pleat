@@ -1,6 +1,7 @@
 //! Panels and surfaces: what plugins show, described as trees that the host
 //! draws (R-016, R-017; `docs/abi/v1.md`, sections 7.8 and 11.8).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use pleat_kernel::Buffer;
@@ -8,7 +9,7 @@ use pleat_plugin_api::{NodeKind, invoke};
 
 use crate::call::{Document, Transaction};
 use crate::jobs::{AskedTree, RenderTarget};
-use crate::{Active, JobCall, Plugin, PluginError, PluginHost, View};
+use crate::{Active, JobCall, Plugin, PluginError, PluginHost, View, json};
 
 /// How many times its message limit the trees of one plugin may take in
 /// memory: each surface keeps one, and a plugin can have many surfaces.
@@ -95,8 +96,17 @@ pub struct Node {
     pub parent: Option<usize>,
     /// The index of its style in [`Surface::styles`].
     pub style: usize,
-    /// The text of a text node, or the path of an image.
+    /// The text of a text node or an input line, or the path of an image.
     pub text: String,
+}
+
+/// What the user did in a panel, with the action number of the node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Did {
+    /// Pressed a button.
+    Press(u16),
+    /// Pressed Enter in an input line.
+    Submit(u16),
 }
 
 /// A tree that a call staged for a surface.
@@ -325,33 +335,33 @@ impl PluginHost {
         Ok((index, input.into_bytes(), transaction, document_bound))
     }
 
-    /// Tells the plugin of the panel `id` that the user pressed the button with
-    /// this action number in `tree`, which the user saw. Nothing happens if the
-    /// panel shows another tree by now. `has_document` says whether `buffer` is
+    /// Tells the plugin of the panel `id` what the user `did` in `tree`, which the
+    /// user saw. Nothing happens if the panel shows another tree by now. `texts` are
+    /// those of its input lines, by their action numbers. `has_document` says whether `buffer` is
     /// the open document. All the edits together are one undo step.
     ///
     /// # Errors
     ///
-    /// A [`PluginError`]; the press has then changed nothing.
-    pub fn press_button(
+    /// A [`PluginError`]; it has then changed nothing.
+    pub fn act_in_panel(
         &mut self,
         id: &str,
         tree: &Tree,
-        action: u16,
+        (did, texts): (Did, &BTreeMap<u16, String>),
         has_document: bool,
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
-        let result = self.only_press(id, tree, action, has_document, buffer);
+        let result = self.only_act(id, tree, (did, texts), has_document, buffer);
         self.deliver_events(buffer);
         result
     }
 
-    /// [`press_button`](Self::press_button) without the events that follow.
-    fn only_press(
+    /// [`act_in_panel`](Self::act_in_panel) without the events that follow.
+    fn only_act(
         &mut self,
         id: &str,
         tree: &Tree,
-        action: u16,
+        (did, texts): (Did, &BTreeMap<u16, String>),
         has_document: bool,
         buffer: &mut Buffer,
     ) -> Result<(), PluginError> {
@@ -360,7 +370,11 @@ impl PluginHost {
             surfaces.any(|surface| surface.id == id && surface.tree.as_ref() == Some(tree))
         };
         let mut nodes = tree.nodes.iter();
-        if !nodes.any(|node| node.kind == NodeKind::Button(action)) {
+        let (kind, action, name) = match did {
+            Did::Press(action) => (NodeKind::Button(action), action, "press"),
+            Did::Submit(action) => (NodeKind::Input(action), action, "submit"),
+        };
+        if !nodes.any(|node| node.kind == kind) {
             return Ok(());
         }
         self.take_back_where(shows);
@@ -378,13 +392,23 @@ impl PluginHost {
         let surface = surface.map_or(0, |surface| surface.handle);
         let handle = has_document.then(|| *active.document.get_or_insert_with(|| handles.next()));
         let document = Document::new(handle, buffer);
+        let texts = texts.iter().map(|(action, text)| {
+            let text = json::string(text);
+            format!("\"{action}\":{text}")
+        });
+        let texts = texts.collect::<Vec<_>>().join(",");
         let (text, revision) = handle.map_or_else(
             || ("null".to_owned(), 0),
             |handle| (format!("\"{handle:016x}\""), document.revision()),
         );
         let input = format!(
-            r#"{{"surface":"{surface:016x}","action":{action},"kind":"press","document":{text},"revision":{revision}}}"#
+            r#"{{"surface":"{surface:016x}","action":{action},"kind":"{name}","document":{text},"revision":{revision},"texts":{{{texts}}}}}"#
         );
+        let limit = self.plugins[index].limits.message;
+        if input.len() > limit {
+            // The plugin could not read it.
+            return Err(PluginError::ActionTooLong(limit));
+        }
         let transaction = Transaction::on(document);
         let input = input.into_bytes();
         let result = self.invoke(index, invoke::ACTION, input, transaction, buffer);

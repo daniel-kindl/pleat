@@ -11,6 +11,7 @@ use pleat_kernel::Buffer;
 use pleat_plugins::{JobCall, Mark, Opening, PluginError, PluginHost, RenderReason, Root, ViewId};
 
 use super::colors::Offer;
+use super::panel::Clicked;
 use super::panels::Panels;
 use super::profile::{self, Profile};
 use super::quarantine;
@@ -55,10 +56,10 @@ pub(super) struct JobEnded;
 
 impl EventEmitter<JobEnded> for WindowTools {}
 
-/// The user clicked a button in a panel.
+/// The user clicked something in a panel.
 pub(super) struct Pressed {
     pub panel: String,
-    pub action: u16,
+    pub what: Clicked,
 }
 
 impl EventEmitter<Pressed> for WindowTools {}

@@ -1,8 +1,8 @@
 //! R-016, R-017: a plugin describes panels and surfaces.
 
-use std::path::Path;
-
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use pleat_kernel::Buffer;
 
@@ -10,8 +10,8 @@ use super::events::{Code, grants_but, host_with, patient, problems, started};
 use super::services::{KNOW, OK, edit, ignore};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
-    ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy, Problem,
-    Quarantine, RenderReason, RenderTarget, Settings, Side, Status, Surface, SurfaceKind,
+    Did, ImageFolder, Limit, Limits, Mode, Node, NodeKind, PluginError, PluginHost, Policy,
+    Problem, Quarantine, RenderReason, RenderTarget, Settings, Side, Status, Surface, SurfaceKind,
     TextStyle, Tree,
 };
 
@@ -1232,7 +1232,13 @@ fn a_press_says_which_button_and_which_document() {
     assert_eq!(buffer.replace(0..0, "x"), Ok(()));
     let shown = button(&host);
     let mut says = |has_document| {
-        let result = host.press_button(PANEL, &shown, 7, has_document, &mut buffer);
+        let result = host.act_in_panel(
+            PANEL,
+            &shown,
+            (Did::Press(7), &BTreeMap::new()),
+            has_document,
+            &mut buffer,
+        );
         match result {
             Err(PluginError::Failed { status: 1, message }) => message,
             other => panic!("{other:?}"),
@@ -1240,12 +1246,62 @@ fn a_press_says_which_button_and_which_document() {
     };
     let text = says(false);
     assert!(text.starts_with(r#"{"surface":"00000000000000"#), "{text}");
-    let end = r#","action":7,"kind":"press","document":null,"revision":0}"#;
+    let end = r#","action":7,"kind":"press","document":null,"revision":0,"texts":{}}"#;
     assert_eq!(text[29..], *end);
     let text = says(true);
     let end = r#","action":7,"kind":"press","document":"00000000000000"#;
     assert!(text[29..].starts_with(end), "{text}");
-    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2}"#);
+    assert_eq!(text[29 + end.len() + 2..], *r#"","revision":2,"texts":{}}"#);
+}
+
+#[test]
+fn an_action_has_the_texts_of_the_input_lines() {
+    let says = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
+          (i32.const 4000) (i32.const 1000)))
+        (drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
+        (return (i32.const 1))";
+    let nodes = [
+        (1, ROOT, 0, 0, ""),
+        (10, 0, 7, 0, "first"),
+        (9, 0, 8, 0, ""),
+        (3, 2, 0, 0, "a"),
+    ];
+    let mut code = with_button(says);
+    let shown = record(&nodes);
+    code.bytes(TREE + 512, &shown);
+    code.activate += &(aim(TREE + 512, PANEL_HANDLE) + &update(TREE + 512, shown.len()));
+    let file = code.build(UPPER);
+    let mut host = started(std::slice::from_ref(&file));
+    let tree = button(&host);
+    assert_eq!(tree.nodes[1].text, "first");
+    let texts = BTreeMap::from([(7, "a \"b\"".to_owned()), (9, String::new())]);
+    for (did, begins) in [
+        (Did::Submit(7), r#"","action":7,"kind":"submit","#),
+        (Did::Press(8), r#"","action":8,"kind":"press","#),
+    ] {
+        let result = host.act_in_panel(PANEL, &tree, (did, &texts), false, &mut abc());
+        let Err(PluginError::Failed { message, .. }) = result else {
+            panic!("{result:?}");
+        };
+        assert!(message[28..].starts_with(begins), "{message}");
+        let end = r#""texts":{"7":"a \"b\"","9":""}}"#;
+        assert!(message.ends_with(end), "{message}");
+    }
+    // Each of them is for its own kind of node.
+    for did in [Did::Press(7), Did::Submit(8)] {
+        let result = host.act_in_panel(PANEL, &tree, (did, &texts), false, &mut abc());
+        assert_eq!(result, Ok(()), "{did:?}");
+    }
+    // What the plugin could not read is not sent.
+    let mut host = host_with(&[file], &Quarantine::default(), |_| Limits {
+        message: 1_000,
+        ..Limits::default()
+    });
+    host.start(&mut abc());
+    let tree = button(&host);
+    let texts = BTreeMap::from([(7, "a".repeat(1_000))]);
+    let result = host.act_in_panel(PANEL, &tree, (Did::Submit(7), &texts), false, &mut abc());
+    assert_eq!(result, Err(PluginError::ActionTooLong(1_000)));
 }
 
 /// The plugin does not even run, so nothing fails.
@@ -1262,10 +1318,22 @@ fn a_press_in_another_tree_is_dropped() {
         (VIEW, &shown, 7),
         ("example.upper.none", &shown, 7),
     ] {
-        let result = host.press_button(id, tree, action, true, &mut buffer);
+        let result = host.act_in_panel(
+            id,
+            tree,
+            (Did::Press(action), &BTreeMap::new()),
+            true,
+            &mut buffer,
+        );
         assert_eq!(result, Ok(()), "{id} {action}");
     }
-    let result = host.press_button(PANEL, &shown, 7, true, &mut buffer);
+    let result = host.act_in_panel(
+        PANEL,
+        &shown,
+        (Did::Press(7), &BTreeMap::new()),
+        true,
+        &mut buffer,
+    );
     assert!(matches!(result, Err(PluginError::Trap(_))), "{result:?}");
 }
 
@@ -1281,7 +1349,13 @@ fn a_press_edits_the_document_in_one_step() {
     let mut host = started(&[with_button(&edits).build(UPPER)]);
     let mut buffer = abc();
     let shown = button(&host);
-    let result = host.press_button(PANEL, &shown, 7, true, &mut buffer);
+    let result = host.act_in_panel(
+        PANEL,
+        &shown,
+        (Did::Press(7), &BTreeMap::new()),
+        true,
+        &mut buffer,
+    );
     assert_eq!(result, Ok(()));
     assert_eq!(buffer.text(), "ybc");
     assert!(buffer.undo());
@@ -1305,7 +1379,13 @@ fn a_press_takes_the_plugin_from_its_job() {
         std::thread::yield_now();
     }
     let shown = button(&host);
-    let result = host.press_button(PANEL, &shown, 7, true, &mut buffer);
+    let result = host.act_in_panel(
+        PANEL,
+        &shown,
+        (Did::Press(7), &BTreeMap::new()),
+        true,
+        &mut buffer,
+    );
     assert_eq!(result, Ok(()));
     assert!(worker.join().is_ok());
 }

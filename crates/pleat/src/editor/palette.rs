@@ -9,23 +9,26 @@ use gpui::{
     prelude::*, px,
 };
 use pleat_config::{Shortcut, Token};
-use pleat_kernel::{Buffer, Selection};
+use pleat_kernel::Buffer;
 use pleat_plugins::PluginHost;
 
 use super::commands::{COMMANDS, OPEN_WORKSPACE, PALETTE, SAVE_WORKSPACE};
 use super::shortcuts::Shortcuts;
+use super::text_line::TextLine;
 use super::workspaces::Chosen;
 use super::{
     AppClipboard, Backspace, Delete, Dismiss, Down, Editor, End, Home, Left, Newline, Paste, Right,
     ShowPalette, Up, quarantine,
 };
-use crate::log;
 use crate::strings;
 use crate::theme::color;
 
 const WIDTH: Pixels = px(560.);
 const TOP: Pixels = px(48.);
 const LIST_HEIGHT: Pixels = px(336.);
+
+/// The most bytes of the query.
+const MOST_QUERY: usize = 4_096;
 
 /// What a line of the list runs.
 pub enum Run {
@@ -162,9 +165,7 @@ pub struct Palette {
     kind: Kind,
     entries: Vec<Entry>,
     /// What the user typed.
-    query: Buffer,
-    /// The text that an input method is composing, as a byte range.
-    marked: Option<Range<usize>>,
+    query: TextLine,
     /// The line that Enter runs, of the ones that match.
     selected: usize,
     focus: FocusHandle,
@@ -177,8 +178,7 @@ impl Palette {
             editor,
             kind,
             entries,
-            query: Buffer::new(),
-            marked: None,
+            query: TextLine::new("", MOST_QUERY),
             selected: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -237,8 +237,7 @@ impl Palette {
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Buffer),
     ) {
-        self.marked = None;
-        edit(&mut self.query);
+        self.query.delete(edit);
         self.query_changed(window, cx);
     }
 
@@ -248,7 +247,7 @@ impl Palette {
         cx: &mut Context<Self>,
         movement: impl FnOnce(&mut Buffer),
     ) {
-        movement(&mut self.query);
+        self.query.move_caret(movement);
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -292,38 +291,8 @@ impl Palette {
         });
     }
 
-    /// Replaces a part of the query, which is one line.
-    fn replace(&mut self, range: Range<usize>, text: &str) -> Range<usize> {
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
-        let start = range.start;
-        if let Err(error) = self.query.replace(range, &text) {
-            eprintln!("pleat: rejected edit: {error}");
-            log::error("rejected an edit of the palette", &[]);
-        }
-        start..start + text.len()
-    }
-
-    fn range_of(&self, range: Option<Range<usize>>) -> Range<usize> {
-        let to_bytes = |range: Range<usize>| {
-            let start = self.query.utf16_to_offset(range.start);
-            let end = self.query.utf16_to_offset(range.end);
-            start.min(end)..end.max(start)
-        };
-        range
-            .map(to_bytes)
-            .or_else(|| self.marked.clone())
-            .unwrap_or_else(|| self.query.selection().range())
-    }
-
-    fn to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        let convert = |offset| self.query.offset_to_utf16(offset).unwrap_or(0);
-        convert(range.start)..convert(range.end)
-    }
-
     /// The line that shows the query, which takes the text input.
     fn input(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let text = self.query.text();
-        let (before, after) = text.split_at(self.query.selection().head());
         let (palette, focus) = (cx.entity(), self.focus.clone());
         div()
             .relative()
@@ -333,19 +302,9 @@ impl Palette {
             .items_center()
             .h(px(44.))
             .px(px(16.))
-            .overflow_hidden()
             .border_b_1()
             .border_color(color(Token::Line, cx))
-            .whitespace_nowrap()
-            .child(SharedString::from(before.to_owned()))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(2.))
-                    .h(px(18.))
-                    .bg(color(Token::Accent, cx)),
-            )
-            .child(SharedString::from(after.to_owned()))
+            .child(self.query.draw(Some(color(Token::Accent, cx))))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -492,9 +451,9 @@ impl EntityInputHandler for Palette {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.range_of(Some(range));
-        actual.replace(self.to_utf16(&range));
-        self.query.slice(range).ok()
+        let (text, place) = self.query.part(range);
+        actual.replace(place);
+        text
     }
 
     fn selected_text_range(
@@ -503,10 +462,7 @@ impl EntityInputHandler for Palette {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: self.to_utf16(&self.query.selection().range()),
-            reversed: false,
-        })
+        Some(self.query.selected())
     }
 
     fn set_selected_text_range(
@@ -515,10 +471,9 @@ impl EntityInputHandler for Palette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let end = self.range_of(Some(range)).end;
-        self.move_caret(window, cx, |query| {
-            query.set_selection(Selection::new(end, end)).ok();
-        });
+        self.query.select(range);
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
@@ -526,11 +481,11 @@ impl EntityInputHandler for Palette {
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked.as_ref().map(|range| self.to_utf16(range))
+        self.query.marked()
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
+        self.query.unmark();
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -542,8 +497,7 @@ impl EntityInputHandler for Palette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace(self.range_of(range), text);
-        self.marked = None;
+        self.query.replace(range, text);
         self.query_changed(window, cx);
     }
 
@@ -555,8 +509,7 @@ impl EntityInputHandler for Palette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let marked = self.replace(self.range_of(range), text);
-        self.marked = (!marked.is_empty()).then_some(marked);
+        self.query.compose(range, text);
         self.query_changed(window, cx);
     }
 

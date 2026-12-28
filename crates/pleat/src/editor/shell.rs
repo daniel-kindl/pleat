@@ -35,7 +35,7 @@ use window_folders::Folder;
 use super::banner::SharedDrawn;
 use super::document::read_open;
 use super::external::AskToReload;
-use super::panel::panel_width;
+use super::panel::{Clicked, panel_width};
 use super::quarantine::Enabled;
 use super::window_tools::{FileOpened, JobEnded, Pressed, WindowTools};
 use super::windows::{document_showing, documents, note_use, register, show_in, unregister};
@@ -227,10 +227,11 @@ impl Shell {
                 &self.tools,
                 window,
                 |shell, _, pressed: &Pressed, window, cx| {
-                    let Pressed { panel, action } = pressed;
+                    let Pressed { panel, what } = pressed;
                     let editor = shell.editor().clone();
-                    editor.update(cx, |editor, cx| {
-                        editor.press_button(panel, *action, window, cx);
+                    editor.update(cx, |editor, cx| match what {
+                        Clicked::Button(action) => editor.press_button(panel, *action, window, cx),
+                        Clicked::Stop => editor.stop_jobs(panel, window, cx),
                     });
                 },
             ),

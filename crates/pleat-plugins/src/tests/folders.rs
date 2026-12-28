@@ -15,14 +15,17 @@ use crate::manifest::{CAPABILITIES, Manifest};
 use crate::manifest_section::{blob, with_section};
 use crate::roots::Roots;
 use crate::{
-    Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Settings, Status, TextPlace,
+    Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Settings, Showing, Status,
+    TextPlace,
 };
 
 const OTHER: &str = "example.aaaaa";
 
 const ROOTS: u32 = 0x020B;
 const READ: u32 = 0x020C;
+const READ_FILE: u32 = 0x020D;
 const OPEN: u32 = 0x020E;
+const SELECT: u32 = 0x020F;
 const CHANGED: &str = "pleat.workspace.changed";
 /// The handle of each call here.
 const CALL: u64 = 5;
@@ -80,7 +83,8 @@ impl Window {
             roots: Roots::default(),
             handles: Handles::default(),
         };
-        assert!(window.roots.set(roots));
+        let is_other = !roots.is_empty();
+        assert_eq!(window.roots.set(roots), is_other);
         window
     }
 
@@ -243,6 +247,97 @@ fn a_look_at_a_folder_costs_fuel_and_can_be_cancelled() {
 }
 
 #[test]
+fn a_plugin_reads_parts_of_a_file() {
+    let place = Place::new("part");
+    place.add("a", &"0123456789".repeat(20_000));
+    let window = Window::new(vec![place.root()]);
+    let read = |call: &mut Call, path: &str, more: &str| {
+        let root = r#""root":"0000000000000001""#;
+        ask(
+            call,
+            READ_FILE,
+            &format!(r#"{{{root},"path":"{path}",{more}}}"#),
+        )
+    };
+    let mut call = window.call(0).with_message_limit(150_000);
+    assert!(ask(&mut call, ROOTS, "{}").is_ok());
+    for (offset, length, expected) in [
+        (0, 3, "012"),
+        (199_998, 10, "89"),
+        (200_000, 10, ""),
+        // The largest number of JSON.
+        (9_007_199_254_740_991_i64, 10, ""),
+        (5, 0, ""),
+    ] {
+        let more = format!(r#""offset":{offset},"length":{length}"#);
+        assert_eq!(read(&mut call, "a", &more), Ok(expected.to_owned()));
+    }
+    // As much as a message holds, over several looks at the file.
+    let all = read(&mut call, "a", r#""offset":1,"length":200000"#);
+    assert_eq!(all, Ok("1234567890".repeat(15_000)));
+    let part = r#""offset":0,"length":1"#;
+    for (path, more, status) in [
+        ("none", part, Status::NotFound),
+        ("", part, Status::InvalidArgument),
+        ("../a", part, Status::InvalidArgument),
+        ("a", r#""offset":-1,"length":1"#, Status::InvalidArgument),
+        ("a", r#""offset":0,"length":-1"#, Status::InvalidArgument),
+        ("a", r#""offset":0"#, Status::BadJson),
+    ] {
+        assert_eq!(read(&mut call, path, more), Err(status), "{path:?} {more}");
+    }
+    call.set_fuel(10_000);
+    let all = r#""offset":0,"length":150000"#;
+    assert_eq!(read(&mut call, "a", all), Err(Status::LimitExceeded));
+    assert!(call.is_out_of_fuel());
+    let cancelled = Arc::new(AtomicBool::new(true));
+    let mut call = window.call(0).beside(cancelled);
+    assert_eq!(read(&mut call, "a", part), Err(Status::Cancelled));
+}
+
+#[test]
+fn a_call_of_the_user_selects_a_range() {
+    let window = Window::new(Vec::new());
+    let buffer = Buffer::from_text("a\u{e9}b");
+    // The first revision of the ABI is 1.
+    let revision = buffer.revision() + 1;
+    let with_document = || {
+        let document = crate::call::Document::new(9, &buffer);
+        let transaction = crate::call::Transaction::on(document);
+        window.call(0).continuing(0, transaction)
+    };
+    let input = |document: u64, revision: u64, start: i64, end: i64| {
+        format!(
+            r#"{{"document":"{document:016x}","revision":{revision},"start":{start},"end":{end}}}"#
+        )
+    };
+    let good = input(9, revision, 1, 3);
+    let denied = ask(&mut with_document(), SELECT, &good);
+    assert_eq!(denied, Err(Status::Denied));
+    let mut call = with_document().asked_for();
+    for (input, status) in [
+        (input(8, revision, 1, 3), Status::StaleHandle),
+        (input(9, revision + 1, 1, 3), Status::StaleRevision),
+        (input(9, revision, 3, 1), Status::InvalidArgument),
+        (input(9, revision, 1, 2), Status::InvalidArgument),
+        (input(9, revision, 1, 5), Status::InvalidArgument),
+        (input(9, revision, -1, 3), Status::InvalidArgument),
+        ("{}".to_owned(), Status::BadJson),
+    ] {
+        assert_eq!(ask(&mut call, SELECT, &input), Err(status), "{input}");
+    }
+    assert_eq!(ask(&mut call, SELECT, &good), Ok("{}".to_owned()));
+    assert_eq!(ask(&mut call, SELECT, &good), Err(Status::InvalidArgument));
+    let transaction = call.finish().0;
+    assert!(matches!(&transaction.showing, Some(Showing::Range(range)) if *range == (1..3)));
+    assert!(transaction.check_trees().is_ok());
+    // Without a document.
+    let mut call = window.call(0).asked_for();
+    let stale = ask(&mut call, SELECT, &good);
+    assert_eq!(stale, Err(Status::StaleHandle));
+}
+
+#[test]
 fn a_call_of_the_user_opens_one_file() {
     let place = Place::new("opens");
     place.add("a", "old");
@@ -255,7 +350,10 @@ fn a_call_of_the_user_opens_one_file() {
         let mut call = window.call(0).asked_for();
         assert!(ask(&mut call, ROOTS, "{}").is_ok());
         let answer = ask(&mut call, OPEN, &input(1, "a", more));
-        let found = call.finish().0.opening;
+        let found = match call.finish().0.showing {
+            Some(Showing::File(found)) => Some(found),
+            _ => None,
+        };
         assert_eq!(answer.is_ok(), found.is_some());
         answer.map(|_| found.map(|found| (found.path, found.place)))
     };
@@ -326,8 +424,8 @@ fn only_what_the_user_asked_for_opens_a_file_and_only_if_it_succeeds() {
         host.set_roots(vec![place.root()], &mut Buffer::new());
         let result = host.run_command(super::RUN, &mut abc());
         assert_eq!(result.is_ok(), opens, "{result:?}");
-        assert_eq!(host.take_opening().is_some(), opens);
-        assert!(host.take_opening().is_none(), "once");
+        assert_eq!(host.take_showing().is_some(), opens);
+        assert!(host.take_showing().is_none(), "once");
     }
     let denied = Status::Denied.code();
     // An event that the command causes.
@@ -347,7 +445,7 @@ fn only_what_the_user_asked_for_opens_a_file_and_only_if_it_succeeds() {
         ),
         "{problems:?}"
     );
-    assert!(host.take_opening().is_none());
+    assert!(host.take_showing().is_none());
     // A service that the command calls.
     let mut service = providing(OTHER);
     service.service = opens_a(&mut service) + OK;
@@ -359,7 +457,7 @@ fn only_what_the_user_asked_for_opens_a_file_and_only_if_it_succeeds() {
     let failed = host.run_command(super::RUN, &mut abc());
     let status = failed.err().and_then(|error| error.status());
     assert_eq!(status, Some(Status::PluginFailed.code()));
-    assert!(host.take_opening().is_none());
+    assert!(host.take_showing().is_none());
 }
 
 fn receiver() -> Vec<u8> {

@@ -135,6 +135,28 @@ fn the_golden_records_read_back() {
 }
 
 #[test]
+fn the_golden_input_lines_read_back() {
+    let node = |kind, parent, style, text| RenderNode {
+        kind,
+        parent,
+        style,
+        text,
+    };
+    let tree = RenderTree {
+        surface: 0x0000_0001_0000_0005,
+        document: 0,
+        revision: 0,
+        nodes: vec![
+            node(NodeKind::Row, None, 0, ""),
+            node(NodeKind::Input(1), Some(0), 0, "n\u{e9}edle"),
+            node(NodeKind::Input(u16::MAX), Some(0), 1, ""),
+        ],
+    };
+    assert_eq!(tree.write(), golden!("render-input"));
+    assert_eq!(RenderTree::read(&golden!("render-input")), Ok(tree));
+}
+
+#[test]
 fn the_written_records_are_the_golden_ones() {
     let hello = TextChunk {
         document: DOCUMENT,
@@ -430,6 +452,7 @@ fn a_tree_that_breaks_a_rule_is_refused() {
         golden!("bad-render-flag"),
         golden!("bad-empty-paragraph"),
         golden!("bad-nested-button"),
+        golden!("bad-input-text"),
     ] {
         let expected = Some(Status::InvalidArgument);
         assert_eq!(status(RenderTree::read(&bytes)), expected);

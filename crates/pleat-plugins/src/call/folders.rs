@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::io::ErrorKind;
 use std::sync::Arc;
 
-use pleat_files::folder::{EntryKind, Folder, Problem, RelativePath};
+use pleat_files::folder::{EntryKind, Folder, Problem, RelativePath, read_part};
 use pleat_plugin_api::{MAX_FOLDER_ENTRIES, Refusal, Status};
 use pleat_strings::plugins as strings;
 
@@ -12,7 +12,7 @@ use super::messages::json_handle;
 use super::{Answer, Call, FUEL_PER_ITEM, Purpose, fuel_for, utf8};
 use crate::json::{self, Value};
 use crate::manifest::{Fields, bad};
-use crate::{Opening, TextPlace};
+use crate::{Opening, Showing, TextPlace};
 
 impl Call {
     pub(super) fn workspace_roots(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -53,6 +53,7 @@ impl Call {
         fields.end()?;
         let folder = self.folder(root)?;
         let path = relative(&path)?;
+        let _reads = self.reading.begin()?;
         let mut stop = None;
         let listing = folder.list(&path, after.as_deref(), MAX_FOLDER_ENTRIES, || {
             stop = self
@@ -101,13 +102,50 @@ impl Call {
         Ok(result.into_bytes())
     }
 
-    pub(super) fn document_open(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+    pub(super) fn file_read(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        let input = json::parse(utf8(input)?)?;
+        let mut fields = Fields::new(strings::reason::INPUT_OF_FILE_READ, input);
+        let root = json_handle(&fields.string("root")?)?;
+        let path = relative(&fields.string("path")?)?;
+        let (offset, length) = (fields.count("offset")?, fields.count("length")?);
+        fields.end()?;
+        self.charge(FUEL_PER_ITEM)?;
+        let _reads = self.reading.begin()?;
+        let mut file = self.folder(root)?.open_file(&path).map_err(refusal)?;
+        let length = length.min(self.message_limit);
+        let mut stop = None;
+        let found = read_part(&mut file, offset as u64, length, |next| {
+            stop = self
+                .cancelled()
+                .and_then(|()| self.charge(fuel_for(next as u64)))
+                .err();
+            stop.is_some()
+        });
+        match stop {
+            Some(stop) => Err(stop),
+            None => found.map_err(refusal),
+        }
+    }
+
+    /// Checks that the user asked for the call, which shows nothing yet.
+    pub(super) fn can_show(&self) -> Answer<()> {
         if self.purpose != Purpose::User {
             return Err(Refusal::new(
                 Status::Denied,
                 strings::reason::NOT_ASKED_BY_THE_USER.to_owned(),
             ));
         }
+        if self.transaction.showing.is_some() {
+            return Err(Refusal::new(
+                Status::InvalidArgument,
+                strings::reason::SHOWS_ALREADY.to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn document_open(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        self.can_show()?;
         let invalid = |reason: &str| Err(Refusal::new(Status::InvalidArgument, reason.to_owned()));
         let input = json::parse(utf8(input)?)?;
         let mut fields = Fields::new(strings::reason::INPUT_OF_DOCUMENT_OPEN, input);
@@ -116,17 +154,15 @@ impl Call {
         let line = fields.count("line")?;
         let (column, length) = (fields.count("column")?, fields.count("length")?);
         fields.end()?;
-        if self.transaction.opening.is_some() {
-            return invalid(strings::reason::OPENS_ALREADY);
-        }
         if line == 0 && (column, length) != (0, 0) {
             return invalid(strings::reason::PLACE_WITHOUT_LINE);
         }
         self.charge(FUEL_PER_ITEM)?;
         let folder = self.folder(root)?;
+        let _reads = self.reading.begin()?;
         // Now, so nothing that takes its place later is shown.
         let file = folder.open_file(&path).map_err(refusal)?;
-        self.transaction.opening = Some(Opening {
+        self.transaction.showing = Some(Showing::File(Opening {
             path: path.under(folder.path()),
             file,
             place: line.checked_sub(1).map(|line| TextPlace {
@@ -134,7 +170,7 @@ impl Call {
                 column,
                 length,
             }),
-        });
+        }));
         Ok(b"{}".to_vec())
     }
 

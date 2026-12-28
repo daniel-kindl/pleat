@@ -125,7 +125,9 @@ impl Call {
             }
         }
         let mut kinds = tree.nodes.iter().map(|node| node.kind);
-        if !self.surfaces[place].panel && kinds.any(|kind| matches!(kind, NodeKind::Button(_))) {
+        if !self.surfaces[place].panel
+            && kinds.any(|kind| matches!(kind, NodeKind::Button(_) | NodeKind::Input(_)))
+        {
             return Err(Refusal::new(
                 Status::InvalidArgument,
                 strings::reason::BUTTON_OUTSIDE_A_PANEL.to_owned(),

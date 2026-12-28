@@ -28,88 +28,29 @@ In [v1.md](v1.md), section 11.11.
 
 ## 2. The folders of the workspace
 
-`workspace_roots` and `folder_read` are in [v1.md](v1.md), section 11.12. Its rules
-for handles, paths and links hold for this request too.
+`workspace_roots`, `folder_read` and `file_read` are in [v1.md](v1.md), section 11.12.
 
-| Kind | Value | Input | Result | Capability |
-| --- | --- | --- | --- | --- |
-| `file_read` | 0x020D | `{"root": <handle>, "path": <relative path>, "offset": <integer>, "length": <integer>}` | The bytes of the file, not JSON | `workspace.read` |
-
-- `offset` and `length` are 0 or more. `file_read` gives at most the bytes that exist
-  and that fit one message, and none for a `length` of 0 or at or after the end. Only
-  a regular file can be read: a pipe or a device fails with
-  `PLEAT_ERR_INVALID_ARGUMENT`, without waiting for it.
-- A file on disk can differ from its open document. A plugin that wants the text of
-  the active document asks for it with `text_read`.
-- **Cancellation.** While a job runs, the user can stop it without the plugin: the
-  title of its panel then has the button "Stop", which `Escape` in the panel also
-  runs. It cancels the running and the queued jobs of the plugin (11.7). Pleat checks
-  the cancellation before each request, between the entries of a folder and after
-  each 64 KiB of a file, and the plugin polls `is_cancelled` at least once for each
-  64 KiB that it works on.
-  - A job of a WASM plugin that has not ended after 250 ms loses its instance, as
-    after a trap, but no failure is counted. The next call gets a new instance, so
-    calls into one instance never overlap (8.7).
-  - A native plugin cannot be interrupted. Its next call waits for the job, and the
-    panel says so.
-  - No program can end a read that hangs in the system, as on a network drive. Its
-    thread ends with it, and no other request follows. At most 2 such threads exist in
-    the process. While there are 2, `folder_read`, `file_read` and `document_open` fail
-    with `PLEAT_ERR_INTERNAL`, so they take no thread of the pool for other work.
+- **Cancellation.** "Stop" in the title of a panel is in [v1.md](v1.md), section 11.7,
+  and reads that hang in section 11.12. Three points are not as in the reviewed proposal:
+  - The plugin hears with `"stopped": true` that the user stopped a job. Without it, a
+    plugin cannot tell this from a job that made room for another call, and would
+    begin it again.
+  - A WASM plugin has 100 ms to return, as before each other call of the user, instead
+    of 250 ms.
+  - Several reads that began before the second one hung can hang too.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
-## 3. Selecting in the active document
+## 3. Showing a file or a range
 
-`document_open` is in [v1.md](v1.md), section 11.14. What it says of the calls that can
-open a file, and of one file in a transaction, holds for this request too, and one
-transaction can have only one of the two.
-
-| Kind | Value | Input | Result | Capability | Effects |
-| --- | --- | --- | --- | --- | --- |
-| `document_select` | 0x020F | `{"document": <handle>, "revision": <integer>, "start": <integer>, "end": <integer>}` | `{}` | `document.read` | Selects the range after the commit |
-
-- It is for the document of the call, whose handle the call got.
-  `start <= end`, both within the text and on character boundaries, or it fails with
-  `PLEAT_ERR_INVALID_ARGUMENT`. `revision` is the one that the call sees, or it fails
-  with `PLEAT_ERR_STALE_REVISION`. The conditions 3 and 4 of 8.8 hold for that
-  document as for one that a staged tree names: if the user changed it meanwhile, the
-  transaction fails.
+`document_open` and `document_select` are in [v1.md](v1.md), section 11.14.
 
 ## 4. An input line
 
-Buttons, the `action` invocation and the keys `side` and `shortcut` of a panel are in
-[v1.md](v1.md), sections 7.8, 11.3 and 11.13. What they say of a button holds for this
-node too: it is for panels alone, and does not stand in a button.
-
-| Kind | Value | `value` | `text` | Children |
-| --- | --- | --- | --- | --- |
-| Input line | 10 | Action number, 1 to 65,535, unique among those of the buttons too | The text that it starts with, without a line break | None |
-
-- A tree has at most 16 input lines.
-- The arrow keys and `Tab` go to an input line as to a button. After a new tree, the
-  keyboard stays on a control of the same kind with the same action number.
-- The text of an input line belongs to the user. It is one line of at most 4,096
-  bytes, and the input of an `action` with all texts of the panel fits one message of
-  the plugin: typing and pasting take no more than that, and the line shows it. A new
-  tree whose texts, with the ones that the user keeps, would not fit fails with
-  `PLEAT_ERR_LIMIT_EXCEEDED`. The room is counted with the longest numbers and
-  handles that the input can have. A new tree with the same input line keeps it, unless the
-  node has another `text` than in the tree before: then it has that one. An input
-  line that a tree does not have is forgotten.
-- Input methods, selection and clipboard work in it as in the palette.
-
-The input of `action` gets one more `kind` and one more key:
-
-- `kind` is `"submit"` for `Enter` in an input line, with its action number. There is
-  none for each typed character in 0.3.
-- `texts`, such as `{"1": "needle"}`, has the text of each input line of the surface.
-  Each key is its action number in decimal digits without a leading zero.
-- A plugin that shows results of a document compares `document` and `revision`: the
-  user may have gone to another one or changed the text since.
-
-`Escape` in a panel first stops a running job (section 2), and then gives the keyboard
-back.
+In [v1.md](v1.md), sections 7.8 and 11.13. One rule is simpler than in the reviewed
+proposal: Pleat does not count the room for the texts of the user when a tree comes. It
+looks at the input of the `action` instead, and does not call the plugin if that is
+too long.
 
 ## 5. Text styles and paragraphs
 
@@ -128,9 +69,8 @@ In [v1.md](v1.md), section 11.10.
 - File types (11.3): two plugins that give one file the same language are no
   conflict, so there is no diagnostic. `markdown` and `syntax-highlight` both know
   Markdown files, and each works without the other.
-- Transactions (8.8): `storage_set` and `document_select` are staged, and a nested step that fails takes its own with it.
-- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
-  input lines in one tree; 4,096 bytes in one input line.
+- Transactions (8.8): `storage_set` is staged, and a nested step that fails takes its own with it.
+- Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`.
 
 ## Not in 0.3
 

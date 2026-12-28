@@ -68,6 +68,16 @@ impl<'a> Fields<'a> {
         self.0.into_iter()
     }
 
+    /// The string of each key.
+    pub fn strings_by_key(self) -> Result<Vec<(String, String)>, Error> {
+        let strings = self.0.into_iter().map(|(key, value)| {
+            let text = unquoted(value);
+            let text = text.ok_or_else(|| broken(&format!("has no string as {key:?}")))?;
+            Ok((key, text))
+        });
+        strings.collect()
+    }
+
     /// Whether there is a `key`.
     pub fn has(&self, key: &str) -> bool {
         self.0.iter().any(|(found, _)| found == key)

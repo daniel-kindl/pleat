@@ -1,6 +1,7 @@
 //! The folders of the window that plugins can read (section 11.12).
 
 use std::fs::File;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -20,6 +21,15 @@ pub struct Root {
     pub path: PathBuf,
     /// None if it was not there at the last look.
     pub folder: Option<Arc<Folder>>,
+}
+
+/// What a plugin shows to the user who asked for it.
+#[derive(Debug)]
+pub enum Showing {
+    /// A file, in a tab.
+    File(Opening),
+    /// A range of the text of the active document.
+    Range(Range<usize>),
 }
 
 /// A file of a [`Root`] that a plugin opened for the user.
@@ -141,9 +151,9 @@ impl Roots {
 }
 
 impl PluginHost {
-    /// The file that the last command or button opened, if it did, once.
-    pub const fn take_opening(&mut self) -> Option<Opening> {
-        self.opening.take()
+    /// What the last command or button shows, if it does, once.
+    pub const fn take_showing(&mut self) -> Option<Showing> {
+        self.showing.take()
     }
 
     /// Gives the plugins the folders that the user opened in the window, and

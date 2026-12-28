@@ -323,8 +323,8 @@ impl PluginHost {
                 active.subscriptions.push(event);
             }
         }
-        if let Some(opening) = transaction.opening {
-            self.opening = Some(opening);
+        if let Some(showing) = transaction.showing {
+            self.showing = Some(showing);
         }
         self.events.extend(transaction.events);
         let spawned = transaction.jobs.into_iter();

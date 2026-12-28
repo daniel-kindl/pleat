@@ -2,6 +2,7 @@
 //! point of plugin API 0.3, and what the host sends and receives there is
 //! what the plugin and the host meant. Its peers are plugins in WAT.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pleat_kernel::{Buffer, Selection};
@@ -12,10 +13,11 @@ use crate::tests::folders::Place;
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
-    PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace, TextStyle,
-    Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
+    Appearance, Color, Did, FileType, Highlighter, Highlights, ImageFolder, JobState, Mark, Mode,
+    NodeKind, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason,
+    Renderer, Settings, Showing, Side, Status, Storages, Stored, StoredValues, SurfaceKind,
+    TextPlace, TextStyle, Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent,
+    WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -76,6 +78,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file.clone(), kind);
         runs_a_job(&mut host(file.clone(), &[]), kind);
+        stops_a_job(&mut host(file.clone(), &[]), kind);
         loses_a_job(&mut host(file, &[]), kind);
     }
 }
@@ -325,10 +328,11 @@ fn opens_a_file(host: &mut PluginHost, kind: &str) {
     let keys = surfaces.into_iter().find(|surface| surface.id == KEYS);
     let tree = keys.and_then(|surface| surface.tree.clone());
     let tree = tree.unwrap_or_else(|| panic!("{kind}: no tree"));
-    let result = host.press_button(KEYS, &tree, 7, true, buffer);
+    let result = host.act_in_panel(KEYS, &tree, (Did::Press(7), &BTreeMap::new()), true, buffer);
     assert_eq!(result, Ok(()), "{kind}");
-    let opening = host.take_opening();
-    let opening = opening.unwrap_or_else(|| panic!("{kind}: no file"));
+    let Some(Showing::File(opening)) = host.take_showing() else {
+        panic!("{kind}: no file");
+    };
     assert_eq!(opening.path, place.path().join(name), "{kind}");
     let expected = TextPlace {
         line: 1,
@@ -354,11 +358,34 @@ fn hears_of_a_button(host: &mut PluginHost, kind: &str) {
             tree.unwrap_or_else(|| panic!("{kind}: no tree"))
         };
         let before = tree(host);
-        assert_eq!(before.nodes[0].kind, NodeKind::Button(7), "{kind}");
-        let result = host.press_button(KEYS, &before, 7, has_document, &mut buffer);
+        assert_eq!(before.nodes[1].kind, NodeKind::Button(7), "{kind}");
+        let line = &before.nodes[3];
+        assert_eq!((line.kind, &*line.text), (NodeKind::Input(8), "a \u{e9}"));
+        let result = host.act_in_panel(
+            KEYS,
+            &before,
+            (Did::Press(7), &BTreeMap::new()),
+            has_document,
+            &mut buffer,
+        );
         assert_eq!(result, Ok(()), "{kind}");
         assert_eq!(tree(host).nodes[0].text, shown, "{kind}");
         assert_eq!(buffer.text(), text, "{kind}");
+        let selected = match host.take_showing() {
+            Some(Showing::Range(range)) => Some(range),
+            _ => None,
+        };
+        // The word that the plugin wrote, in the text after its edit.
+        assert_eq!(selected, has_document.then_some(0..7), "{kind}");
+        let result = host.render_surface(KEYS, RenderReason::Open, (320, 200), &mut buffer);
+        assert_eq!(result, Ok(()), "{kind}");
+        let before = tree(host);
+        let texts = BTreeMap::from([(8, "\"b\" \u{e9}".to_owned())]);
+        let did = (Did::Submit(8), &texts);
+        let result = host.act_in_panel(KEYS, &before, did, has_document, &mut buffer);
+        assert_eq!(result, Ok(()), "{kind}");
+        let expected = format!("8 {texts:?}");
+        assert_eq!(tree(host).nodes[0].text, expected, "{kind}");
     }
 }
 
@@ -577,6 +604,32 @@ fn runs_a_job(host: &mut PluginHost, kind: &str) {
     let (_, text) = shown(host).unwrap_or_default();
     let start = r#"Ok("{\"name\":\"example.points.job\",\"params\":{\"document\":\""#;
     assert!(text.starts_with(start), "{kind}: {text}");
+}
+
+/// Pleat does not wait for native code, and says that it goes on.
+fn stops_a_job(host: &mut PluginHost, kind: &str) {
+    let mut buffer = abc();
+    let ran = host.run_command("example.points.short", &mut buffer);
+    assert_eq!(ran, Ok(()), "{kind}");
+    let call = host.start_job(&buffer);
+    let call = call.unwrap_or_else(|| panic!("{kind}: no job"));
+    let panel = host.surfaces().first().map(|surface| surface.id.clone());
+    let panel = panel.unwrap_or_default();
+    assert_eq!(host.job_state(&panel), JobState::Working, "{kind}");
+    host.stop_jobs(&panel, &mut buffer);
+    let state = if kind == "native" {
+        JobState::Stopping
+    } else {
+        JobState::None
+    };
+    assert_eq!(host.job_state(&panel), state, "{kind}");
+    std::thread::spawn(|| call.run())
+        .join()
+        .unwrap_or_else(|_| panic!("{kind}: the job panicked"));
+    host.finish_jobs(&mut buffer);
+    assert_eq!(host.job_state(&panel), JobState::None, "{kind}");
+    let (_, text) = shown(host).unwrap_or_default();
+    assert_eq!(text, "Err(Cancelled) true", "{kind}");
 }
 
 /// The host panicked in the call of a job. That ends a native plugin.
