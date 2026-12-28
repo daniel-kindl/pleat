@@ -137,6 +137,8 @@ impl Fuzzed {
         // The host refuses it in a view and a panel, which is no fault.
         for call in [3, 4] {
             edit[0] = call << 4;
+            let (result, _) = self.call(&mut host, &edit);
+            assert!(matches!(result, Err(PluginError::Commit(_))), "{result:?}");
             self.run(&mut host, &edit);
         }
     }

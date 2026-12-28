@@ -137,8 +137,8 @@ if [[ "$target" == host_* ]]; then
       {
         printf '%b' "\\x$mode"
         if [[ $mode == 80 ]]; then
-          step 6 00 7 '{"event":"own.fuzz.event"}'
-          step 6 00 8 '{"event":"own.fuzz.event","payload":{}}'
+          # The end of a job is the event, for a plugin does not get its own.
+          step 6 00 9 '{"name":"own.fuzz.job","params":{}}'
         fi
         [[ -z "$before" ]] || step 6 00 "${before%% *}" "${before#* }"
         step 6 00 "${request%% *}" "${request#* }"
