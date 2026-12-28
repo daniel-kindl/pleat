@@ -207,7 +207,7 @@ jobs:
             # it builds all of those from the base tree.
             mkdir -p "$RUNNER_TEMP/base/target/release"
             cp -a target/release/build "$RUNNER_TEMP/base/target/release/"
-            rm -rf "$RUNNER_TEMP"/base/target/release/build/pleat*
+            rm -r "$RUNNER_TEMP"/base/target/release/build/pleat*
             (cd "$RUNNER_TEMP/base" && RUSTUP_TOOLCHAIN="$toolchain" cargo build --workspace --release --locked)
           else
             echo "the base branch has no Cargo workspace: no baseline"
