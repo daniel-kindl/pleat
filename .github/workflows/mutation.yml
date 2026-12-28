@@ -54,9 +54,10 @@ jobs:
       - name: Get the crates
         run: cargo fetch --locked
 
-      # Status 2: a mutant was missed. Status 3: the tests of one did not end in
-      # time, as in an endless loop, so they found it. One that takes memory
-      # without an end would stop the machine: each process gets 10 GB at most.
+      # The list of missed mutants decides, not the status: 3 says that the tests
+      # of a mutant did not end in time, as in an endless loop, so they found it,
+      # but it hides the 2 of a missed one. A mutant that takes memory without an
+      # end would stop the machine: each process gets 10 GB at most.
       - name: Test the mutants
         env:
           PACKAGE: ${{ matrix.package }}
@@ -70,7 +71,7 @@ jobs:
             --sharding round-robin --output "$RUNNER_TEMP/fast" \
             -- --lib --tests -- --skip native::tests || status=$?
           results="$RUNNER_TEMP/fast/mutants.out"
-          if ((status == 2)); then
+          if [[ -s "$results/missed.txt" ]] && ((status == 2 || status == 3)); then
             # The second run skips what the first list names as found.
             mkdir -p "$RUNNER_TEMP/all/mutants.out"
             cargo mutants --list --package "$PACKAGE" |
@@ -86,4 +87,4 @@ jobs:
             cat "$results/missed.txt"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          ((status == 0 || status == 3))
+          ((status == 0 || status == 3)) && [[ ! -s "$results/missed.txt" ]]
