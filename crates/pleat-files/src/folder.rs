@@ -820,6 +820,15 @@ mod tests {
             assert!(!place.open().is_same(&folder));
         }
 
+        /// Sets its value when it goes, also when an assertion fails.
+        struct OnDrop<'a>(&'a AtomicBool);
+
+        impl Drop for OnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
         /// While a folder and a link take each other's place, no answer has what
         /// is behind the link.
         #[test]
@@ -844,18 +853,25 @@ mod tests {
                         }
                     }
                 });
-                let (mut own, mut listed) = (0, 0);
-                // The other thread may get no time at first, on a busy computer.
+                let _ends = OnDrop(&ends);
+                let (mut own, mut listed, mut links) = (0, 0, 0);
+                // On a busy computer the other thread may get no time at first,
+                // so only the tries after each answer has come once count.
                 let end = Instant::now() + Duration::from_secs(60);
                 let mut tries = 0;
-                while tries < 20_000 || (own == 0 || listed == 0) && Instant::now() < end {
-                    tries += 1;
+                while tries < 20_000 {
+                    if own > 0 && listed > 0 && links > 0 {
+                        tries += 1;
+                    } else {
+                        assert!(Instant::now() < end, "{own} {listed} {links}");
+                    }
                     match read(&folder, "now/file") {
                         Ok(text) => {
                             own += 1;
                             assert_eq!(text, "own");
                         }
-                        Err(Problem::Link | Problem::System(_)) => {}
+                        Err(Problem::Link) => links += 1,
+                        Err(Problem::System(_)) => {}
                         Err(problem) => panic!("{problem:?}"),
                     }
                     let found = folder.list(&path("now"), None, 9, || false);
@@ -864,12 +880,11 @@ mod tests {
                             listed += 1;
                             assert_eq!(names(found), ["file"]);
                         }
-                        Err(Problem::Link | Problem::System(_)) => {}
+                        Err(Problem::Link) => links += 1,
+                        Err(Problem::System(_)) => {}
                         Err(problem) => panic!("{problem:?}"),
                     }
                 }
-                ends.store(true, Ordering::Relaxed);
-                assert!(own > 0 && listed > 0);
             });
         }
 
