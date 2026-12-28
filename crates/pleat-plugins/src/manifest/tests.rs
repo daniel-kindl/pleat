@@ -420,3 +420,17 @@ fn a_manifest_with_seeded_damage_is_refused_or_keeps_the_rules() {
     }
     assert!(taken > 100, "{taken} taken");
 }
+
+#[test]
+fn a_section_length_over_32_bits_is_refused() {
+    let file = with_section(MODULE.to_vec(), &blob(GOLDEN));
+    // The lowest 32 bits of the length are 0, so the section would be empty.
+    let longer = [
+        MODULE,
+        &[1, 0x80, 0x80, 0x80, 0x80, 0x10],
+        &file[MODULE.len()..],
+    ]
+    .concat();
+    assert_eq!(file_status(&file), None);
+    assert_eq!(file_status(&longer), Some(Status::BadLength));
+}

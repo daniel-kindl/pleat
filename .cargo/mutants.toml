@@ -36,6 +36,8 @@ exclude_re = [
     'replace \| with \^ in in_pe$',
     # The low 8 bits of the shifted number are 0.
     'replace \| with \^ in Color::parse$',
+    # The low 4 bits of the shifted byte are 0, and a digit has no others.
+    'replace \| with \^ in <impl FromStr for Digest>::from_str$',
     # An equal minor version is accepted by the comparison before it.
     'replace < with <= in Api::runs$',
     # Only the text of `Debug` changes, which nothing reads.

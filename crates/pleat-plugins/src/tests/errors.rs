@@ -33,6 +33,7 @@ fn a_problem_gives_the_error_behind_it() {
     let problem = Problem::Start(error.clone());
     assert_eq!(problem.error(), Some(&error));
     assert_eq!(error.kind(), "trap");
+    assert_eq!(problem.kind(), "did not start");
 }
 
 #[test]

@@ -980,3 +980,20 @@ fn a_storage_costs_fuel_for_its_keys_the_staged_ones_and_its_bytes() {
     let needed = (2 + 3) * 20 + text.len() as u64 / 8;
     assert_eq!(call.fuel(), Some(1_000 - needed));
 }
+
+#[test]
+fn what_a_call_changes_costs_fuel_for_each_item() {
+    let used = |change: &dyn Fn(&mut Call) -> super::Answer<Vec<u8>>| {
+        let mut call = call("abc");
+        call.set_fuel(1_000);
+        assert_eq!(status(change(&mut call)), None);
+        1_000 - call.fuel().unwrap_or(0)
+    };
+    let one = used(&|call| call.storage_set(br#"{"values":{"a":1}}"#));
+    let three = used(&|call| call.storage_set(br#"{"values":{"a":1,"b":2,"c":3}}"#));
+    assert_eq!(three - one, 2 * 20);
+    let texts = [(0, 0, "x"), (1, 1, "x"), (2, 2, "x")];
+    let one = used(&|call| call.edit(&edit(1, &texts[..1])));
+    let three = used(&|call| call.edit(&edit(1, &texts)));
+    assert_eq!(three - one, 2 * 20);
+}
