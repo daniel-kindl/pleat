@@ -3894,6 +3894,7 @@ dependencies = [
  "chardetng",
  "encoding_rs",
  "notify",
+ "pleat-fixtures",
  "pleat-os",
  "pleat-strings",
 ]
@@ -3910,6 +3911,7 @@ name = "pleat-images"
 version = "0.0.0"
 dependencies = [
  "image",
+ "pleat-fixtures",
  "pleat-os",
  "pleat-strings",
  "resvg",
@@ -3919,6 +3921,7 @@ dependencies = [
 name = "pleat-instance"
 version = "0.0.0"
 dependencies = [
+ "pleat-fixtures",
  "pleat-os",
  "pleat-strings",
  "sha2",

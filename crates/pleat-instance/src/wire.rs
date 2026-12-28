@@ -137,6 +137,8 @@ fn read_bytes(from: &mut impl Read) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use pleat_fixtures::Damage;
+
     use super::{answer, read_answer, read_request, request};
 
     #[test]
@@ -177,6 +179,36 @@ mod tests {
         assert!(read_request(&mut [0xff; 64].as_slice()).is_err());
         let path = [1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
         assert!(read_request(&mut path.as_slice()).is_err());
+        Ok(())
+    }
+
+    /// AC-044: another process of the user can write anything to the endpoint.
+    #[test]
+    fn a_damaged_request_or_answer_is_refused_or_reads_back() -> std::io::Result<()> {
+        let files = [
+            std::path::absolute("a b.txt")?,
+            std::path::absolute("ž/🐎")?,
+        ];
+        let whole = request(&files)?;
+        let refusal = answer(&Err("cannot open ž".to_owned()));
+        let parts = ["\0", "\0\0\0\0", "/", "é"];
+        let (mut requests, mut answers) = (0, 0);
+        for seed in 0..20_000 {
+            let damaged = Damage::new(seed, &parts).bytes(&whole);
+            if let Ok(read) = read_request(&mut damaged.as_slice()) {
+                requests += 1;
+                assert!(read.iter().all(|path| path.is_absolute()), "seed {seed}");
+                let again = read_request(&mut request(&read)?.as_slice())?;
+                assert_eq!(again, read, "seed {seed}");
+            }
+            let damaged = Damage::new(seed, &parts).bytes(&refusal);
+            if let Ok(read) = read_answer(&mut damaged.as_slice()) {
+                answers += 1;
+                let again = read_answer(&mut answer(&read).as_slice())?;
+                assert_eq!(again, read, "seed {seed}");
+            }
+        }
+        assert!(requests > 200 && answers > 200, "{requests}, {answers}");
         Ok(())
     }
 }

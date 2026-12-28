@@ -1,6 +1,6 @@
 //! AC-044: what reads the payloads of a plugin and the files that Pleat keeps
-//! about one, with damaged copies. The manifests have a test like this one
-//! beside them.
+//! about one, with damaged copies. The tests of the manifest are
+//! beside it, in `manifest/tests.rs`.
 
 use pleat_fixtures::Damage;
 use pleat_plugin_api::{

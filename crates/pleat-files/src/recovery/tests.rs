@@ -3,6 +3,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use pleat_fixtures::Damage;
+
 use super::{
     Checkpoint, DocumentId, Entry, LONGEST_DELAY, Outcome, QUIET_DELAY, Schedule, State, Store,
     decode, encode,
@@ -169,6 +171,26 @@ fn a_damaged_checkpoint_is_an_error() {
     let at = bytes.len() - 12;
     bytes[at] = b'?';
     assert!(decode(bytes).is_err());
+}
+
+/// AC-044: a checkpoint with several damages is refused or reads back.
+#[test]
+fn a_checkpoint_with_seeded_damage_is_refused_or_reads_back() -> io::Result<()> {
+    let whole = encode(text("/a/é.txt", "one\ntwo é\n"));
+    let parts = ["\0", "\n", "path -", "bom 1", "00", "é"];
+    let mut taken = 0;
+    for seed in 0..20_000 {
+        let Ok(checkpoint) = decode(Damage::new(seed, &parts).bytes(&whole)) else {
+            continue;
+        };
+        taken += 1;
+        let path = checkpoint.path.as_deref();
+        assert!(path.is_none_or(Path::is_absolute), "seed {seed}");
+        let again = decode(encode(checkpoint.clone()))?;
+        assert_eq!(again, checkpoint, "seed {seed}");
+    }
+    assert!(taken > 200, "{taken} taken");
+    Ok(())
 }
 
 #[test]
