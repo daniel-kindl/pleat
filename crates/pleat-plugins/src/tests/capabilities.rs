@@ -134,11 +134,23 @@ fn a_capability_that_no_request_uses_gives_nothing() {
         "network.http",
     ];
     assert_eq!(unused, expected);
-    // Every request of API 0.3, and the numbers around them.
-    for kind in (0x0100..0x0120).chain(0x0200..0x0220) {
+    // Registering, whose capability the point decides, and the settings, which
+    // need none.
+    let others = [0x0201, 0x0202];
+    let unsupported = Err(Some(Status::Unsupported.code()));
+    for kind in 0..0x0300 {
         let without = status(&[], &[], kind, "{}");
-        let with = status(&unused, &unused, kind, "{}");
-        assert_eq!(with, without, "{kind:#06x}");
+        for (declared, granted) in [(&unused[..], &[][..]), (&[], &unused), (&unused, &unused)] {
+            assert_eq!(
+                status(declared, granted, kind, "{}"),
+                without,
+                "{kind:#06x}"
+            );
+        }
+        // No other request does anything.
+        if !others.contains(&kind) && REQUESTS.iter().all(|&(_, known)| known != kind) {
+            assert_eq!(without, unsupported, "{kind:#06x}");
+        }
     }
 }
 

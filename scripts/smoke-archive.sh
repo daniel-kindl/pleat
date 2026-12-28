@@ -281,6 +281,7 @@ if [[ $program == pleat && ! -w $installation ]]; then
   logged=yes edits no-data $'expect-status Recovery is off\nexpect-status-not Pleat cannot write to its folder'
 elif [[ $program != pleat ]]; then
   folder=$(cygpath -w "$installation")
+  trap 'MSYS_NO_PATHCONV=1 icacls "$folder" /remove:d "*S-1-1-0" >/dev/null; rm -rf "$work"' EXIT
   MSYS_NO_PATHCONV=1 icacls "$folder" /deny "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)" >/dev/null
   if (: >"$installation/probe") 2>/dev/null; then
     echo "smoke-archive: FAIL (read-only): the folder is not read-only" >&2

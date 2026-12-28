@@ -41,7 +41,13 @@ if [[ ! -f $(dirname "$binary")/$native ]]; then
   exit 1
 fi
 work=$(mktemp -d)
-trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+trap 'clean_up' EXIT
+# The folder that read_only changed, until writable changes it back.
+kept_read_only=''
+clean_up() {
+  [[ -z $kept_read_only ]] || writable "$kept_read_only"
+  rm -rf "$work"
+}
 
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) compositor=Windows ;;
@@ -286,6 +292,7 @@ without_network() {
 # Windows has no mode for that, so a rule of the folder denies it, also to an
 # administrator. Usage: read_only <folder>, writable <folder>
 read_only() {
+  kept_read_only=$1
   if [[ $compositor != Windows ]]; then
     chmod -R a-w "$1"
     return
@@ -302,6 +309,7 @@ writable() {
   else
     MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$1")" /remove:d "*S-1-1-0" >/dev/null
   fi
+  kept_read_only=''
 }
 
 # Copies the program to the new folder <folder>, as another installation.
