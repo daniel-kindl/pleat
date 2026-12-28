@@ -35,6 +35,19 @@ case "$(uname -s)" in
     [[ -z ${WAYLAND_DISPLAY:-} ]] || compositor=Wayland
     ;;
 esac
+# On Windows, another program such as the virus scanner can hold a new file for a
+# moment. A file that stays in use fails the move. Usage: move <from> <to>
+move() {
+  local tries=1
+  [[ $program != pleat.exe ]] || tries=10
+  until mv "$1" "$2"; do
+    if ((--tries == 0)); then
+      echo "smoke-archive: FAIL: cannot move $1" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+}
 unpack "$work/first"
 name=$(basename "$archive")
 name=${name%.zip}
@@ -138,7 +151,7 @@ if [[ $(head -n 1 "$work/documents/two.md") != 'x# Two' ]]; then
 fi
 
 mkdir "$work/second"
-mv "$installation" "$work/second/moved"
+move "$installation" "$work/second/moved"
 installation=$work/second/moved
 printf '\n[ui]\ntheme = "pleat-light"\n' >>"$installation/pleat.toml"
 keep=yes start archive-moved
@@ -204,7 +217,7 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
   fi
   edits "$plugin-disabled" "$without"
   cp "$work/pleat.toml" "$installation/pleat.toml"
-  mv "$installation/plugins/$plugin.wasm" "$work/"
+  move "$installation/plugins/$plugin.wasm" "$work/"
   # Each window looks for the plugins, and the log says it once.
   twice=yes edits "$plugin-deleted" "$without"
   if [[ $(said_to_be_gone "$plugin") != 1 ]]; then
@@ -212,7 +225,7 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
     cat "$installation"/logs/*.jsonl >&2
     exit 1
   fi
-  mv "$work/$plugin.wasm" "$installation/plugins/"
+  move "$work/$plugin.wasm" "$installation/plugins/"
   edits "$plugin-restored" "$with"
 done
 
