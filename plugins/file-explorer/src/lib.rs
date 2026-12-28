@@ -24,6 +24,8 @@ struct Explorer {
     files: Files,
     /// The job that reads and draws, until it has ended.
     job: Option<u64>,
+    /// Something changed while that job ran, so another one has to draw it.
+    again: bool,
 }
 
 impl Explorer {
@@ -31,6 +33,8 @@ impl Explorer {
     fn show(&mut self, host: &Host) -> Result<(), Error> {
         if self.job.is_none() {
             self.job = Some(host.spawn_job("pleat.file-explorer.show", "{}")?);
+        } else {
+            self.again = true;
         }
         Ok(())
     }
@@ -66,6 +70,7 @@ impl Plugin for Explorer {
             panel,
             files: Files::default(),
             job: None,
+            again: false,
         })
     }
 
@@ -95,6 +100,8 @@ impl Plugin for Explorer {
     }
 
     fn job(&mut self, host: &Host, _: &Job) -> Result<String, Error> {
+        // What changed before now is in this drawing.
+        self.again = false;
         for place in self.files.waiting() {
             match read(host, &place, &mut self.files) {
                 Ok(()) => {}
@@ -109,10 +116,12 @@ impl Plugin for Explorer {
     fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
         if self.job == Some(job.job) {
             self.job = None;
-            if job.result == Err(Status::Cancelled) {
-                if job.is_stopped {
-                    self.files.stop();
-                }
+            let again = std::mem::take(&mut self.again);
+            let is_cancelled = job.result == Err(Status::Cancelled);
+            if is_cancelled && job.is_stopped {
+                self.files.stop();
+            }
+            if is_cancelled || again {
                 return self.show(host);
             }
         }
