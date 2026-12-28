@@ -202,6 +202,12 @@ jobs:
             # Build inside the base tree, so its own .cargo/config.toml applies,
             # with the same toolchain as the head build.
             toolchain="$(rustup show active-toolchain | cut -d ' ' -f 1)"
+            # Start from the dependencies that the head build compiled: Cargo
+            # builds again what differs. Without Pleat's own crates in the copy
+            # it builds all of those from the base tree.
+            mkdir -p "$RUNNER_TEMP/base/target/release"
+            cp -a target/release/build "$RUNNER_TEMP/base/target/release/"
+            rm -rf "$RUNNER_TEMP"/base/target/release/build/pleat*
             (cd "$RUNNER_TEMP/base" && RUSTUP_TOOLCHAIN="$toolchain" cargo build --workspace --release --locked)
           else
             echo "the base branch has no Cargo workspace: no baseline"
