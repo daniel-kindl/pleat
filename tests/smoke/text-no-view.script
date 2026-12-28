@@ -1,0 +1,21 @@
+# A `.txt` file has no controls of the Markdown plugin, which runs (AC-004).
+# scripts/smoke.sh opens a text that looks like Markdown.
+
+wait-for-start # One
+expect-no-view
+expect-no-panel
+expect-no-button
+key ctrl-shift-p
+type markdown
+expect-palette-not arkdown
+key escape
+key alt-v
+expect-no-view
+expect-status split view did not open
+key ctrl-shift-v
+expect-no-view
+expect-status preview did not open
+type x
+key ctrl-s
+expect-status Saved
+close

@@ -178,8 +178,9 @@ $newest = (Get-WinEvent -LogName System -MaxEvents 1).RecordId
 Write-Counts $standby ([int]($oldest -le $first -and $newest -ge $first)) 'done'
 "#;
 
-/// How long the watcher may take to start or to finish.
-const WATCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the watcher may take to start or to stop. PowerShell compiles its
+/// script at the start, which took more than 30 s on a busy CI runner.
+const WATCH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A running session watcher. Killed and reaped on drop.
 #[derive(Debug)]
