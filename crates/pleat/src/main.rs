@@ -44,6 +44,18 @@ fn main() -> ExitCode {
     code
 }
 
+/// Starts the log, except in a read-only installation: that keeps none, also if only
+/// their folder takes files. Then reads the configuration.
+fn log_and_configuration(startup: &Startup, flags: Vec<String>) -> Config {
+    if !startup.read_only().0 {
+        log::start();
+    }
+    startup.log_problem();
+    let config = Config::at_start(flags);
+    log::keep(config.current());
+    config
+}
+
 fn run() -> ExitCode {
     let process_start = Instant::now();
     let mut words = std::env::args_os().skip(1).peekable();
@@ -87,13 +99,7 @@ fn run() -> ExitCode {
     };
     let startup = Startup::begin();
     let read_only = startup.read_only();
-    // A read-only installation keeps no logs, also if only their folder takes files.
-    if !read_only.0 {
-        log::start();
-    }
-    startup.log_problem();
-    let config = Config::at_start(flags);
-    log::keep(config.current());
+    let config = log_and_configuration(&startup, flags);
     let is_safe = safe_mode || startup.offers_safe_mode();
     let plugins = Plugins::at_start(safe_mode, startup.offers_safe_mode());
     let startup = Rc::new(RefCell::new(Some(startup)));
