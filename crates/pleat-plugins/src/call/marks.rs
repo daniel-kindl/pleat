@@ -136,12 +136,7 @@ fn mark(value: Value) -> Answer<Mark> {
         return Err(bad(strings::reason::MARK_NO_OBJECT.to_owned()));
     };
     let mut fields = Fields::new(strings::reason::A_MARK, object);
-    let mut place = |key: &str| match fields.required(key)? {
-        Value::Integer(place) => usize::try_from(place)
-            .map_err(|_| Refusal::new(Status::InvalidArgument, strings::reason::negative(&key))),
-        _ => Err(bad(strings::reason::no_integer(&key))),
-    };
-    let (offset, seen) = (place("offset")?, place("seen")?);
+    let (offset, seen) = (fields.count("offset")?, fields.count("seen")?);
     let state = fields.string("state")?;
     fields.end()?;
     if state.len() > MAX_MARK_STATE {

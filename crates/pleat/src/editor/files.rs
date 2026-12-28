@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Task, Window, px};
 use pleat_files::{FileFormat, ReadOnlyReason, TextEncoding};
 use pleat_kernel::Buffer;
+use pleat_plugins::TextPlace;
 
 use super::document::{differs_from_file, format_name, read_file_as, read_only_warning};
 use super::{Document, Editor, ReopenWithNextEncoding, Save, SaveAs, SaveAsUtf8, file_picker};
 use crate::config::Config;
 use crate::log::{self, Field};
 use crate::save_target::SaveError;
+use crate::session::Place;
 use crate::strings;
 
 /// Whether the text is in its file after a save.
@@ -129,6 +131,31 @@ impl Editor {
         self.show_buffer(document.buffer, document.read_only, window, cx);
         self.in_step(window, cx);
         self.say_opened();
+    }
+
+    /// Selects what is at `place` in a text that can be another one than the
+    /// plugin knew, and shows it with some lines above it.
+    pub(super) fn select_place(
+        &mut self,
+        place: Option<TextPlace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const LINES_ABOVE: usize = 4;
+        let Some(place) = place else {
+            return;
+        };
+        let line = place.line.min(self.buffer.line_count().saturating_sub(1));
+        let text = self.buffer.line_range(line).unwrap_or_default();
+        let anchor = text.start.saturating_add(place.column).min(text.end);
+        self.go_to(Place {
+            anchor,
+            caret: anchor.saturating_add(place.length),
+            line: line.saturating_sub(LINES_ABOVE),
+        });
+        self.follow_caret_x = true;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
     }
 
     /// Says which file it is, or why it cannot change.

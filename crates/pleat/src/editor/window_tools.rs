@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use gpui::{App, Context, EntityId, EventEmitter};
 use pleat_kernel::Buffer;
-use pleat_plugins::{JobCall, Mark, PluginError, PluginHost, RenderReason, Root, ViewId};
+use pleat_plugins::{JobCall, Mark, Opening, PluginError, PluginHost, RenderReason, Root, ViewId};
 
 use super::colors::Offer;
 use super::panels::Panels;
@@ -28,6 +28,8 @@ pub struct WindowTools {
     pub(super) plugins: Option<PluginHost>,
     /// The folders of the window that plugins may read.
     pub(super) roots: Vec<Root>,
+    /// The file that a plugin opened for the user, until the window shows it.
+    pub(super) opening: Option<Opening>,
     /// What was wrong when the host was made.
     pub(super) plugin_notice: Option<String>,
     /// The panels and custom surfaces of the plugins beside the text.
@@ -60,6 +62,11 @@ pub(super) struct Pressed {
 }
 
 impl EventEmitter<Pressed> for WindowTools {}
+
+/// A plugin opened [a file](WindowTools::opening) for the user.
+pub(super) struct FileOpened;
+
+impl EventEmitter<FileOpened> for WindowTools {}
 
 impl WindowTools {
     /// Tells the plugins to stop when the window closes or the app quits.

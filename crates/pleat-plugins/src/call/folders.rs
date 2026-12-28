@@ -9,9 +9,10 @@ use pleat_plugin_api::{MAX_FOLDER_ENTRIES, Refusal, Status};
 use pleat_strings::plugins as strings;
 
 use super::messages::json_handle;
-use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, utf8};
+use super::{Answer, Call, FUEL_PER_ITEM, Purpose, fuel_for, utf8};
 use crate::json::{self, Value};
 use crate::manifest::{Fields, bad};
+use crate::{Opening, TextPlace};
 
 impl Call {
     pub(super) fn workspace_roots(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
@@ -98,6 +99,43 @@ impl Call {
         let _ = write!(result, r#","more":{more}}}"#);
         self.charge(fuel_for(result.len() as u64))?;
         Ok(result.into_bytes())
+    }
+
+    pub(super) fn document_open(&mut self, input: &[u8]) -> Answer<Vec<u8>> {
+        if self.purpose != Purpose::User {
+            return Err(Refusal::new(
+                Status::Denied,
+                strings::reason::NOT_ASKED_BY_THE_USER.to_owned(),
+            ));
+        }
+        let invalid = |reason: &str| Err(Refusal::new(Status::InvalidArgument, reason.to_owned()));
+        let input = json::parse(utf8(input)?)?;
+        let mut fields = Fields::new(strings::reason::INPUT_OF_DOCUMENT_OPEN, input);
+        let root = json_handle(&fields.string("root")?)?;
+        let path = relative(&fields.string("path")?)?;
+        let line = fields.count("line")?;
+        let (column, length) = (fields.count("column")?, fields.count("length")?);
+        fields.end()?;
+        if self.transaction.opening.is_some() {
+            return invalid(strings::reason::OPENS_ALREADY);
+        }
+        if line == 0 && (column, length) != (0, 0) {
+            return invalid(strings::reason::PLACE_WITHOUT_LINE);
+        }
+        self.charge(FUEL_PER_ITEM)?;
+        let folder = self.folder(root)?;
+        // Now, so nothing that takes its place later is shown.
+        let file = folder.open_file(&path).map_err(refusal)?;
+        self.transaction.opening = Some(Opening {
+            path: path.under(folder.path()),
+            file,
+            place: line.checked_sub(1).map(|line| TextPlace {
+                line,
+                column,
+                length,
+            }),
+        });
+        Ok(b"{}".to_vec())
     }
 
     /// The folder that the plugin knows by `root`.

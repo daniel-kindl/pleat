@@ -300,6 +300,10 @@ pub mod reason {
         WRONG_KIND_OF_ENTRY = "the path leads to another kind of entry";
         folder_missing(path) = "the folder {path} is missing";
         no_relative_path(path) = "{path} is no path inside a folder";
+        INPUT_OF_DOCUMENT_OPEN = "the input of `document_open`";
+        NOT_ASKED_BY_THE_USER = "only a command and a button of the user can open a document";
+        OPENS_ALREADY = "the call opens a document already";
+        PLACE_WITHOUT_LINE = "`column` and `length` have to be 0 without a `line`";
         roots_too_long(limit) = "the folders of the window need more than {limit} bytes";
         entry_too_long(limit) = "an entry of the folder does not fit {limit} bytes";
         INPUT_OF_EVENT_SUBSCRIBE = "the input of `event_subscribe`";

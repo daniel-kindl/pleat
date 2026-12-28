@@ -26,7 +26,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm file-explorer.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -133,6 +133,7 @@ plugin_table() {
     syntax-highlight.wasm) id=pleat.syntax-highlight ;;
     markdown.wasm) id=pleat.markdown ;;
     workspace.wasm) id=pleat.workspace ;;
+    file-explorer.wasm) id=pleat.file-explorer ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
 }
@@ -1278,6 +1279,21 @@ if ! grep -q '^{"workspace.1":\["Mine",' "$work/session/data/plugin-pleat.worksp
   echo "smoke: FAIL (workspace-kept): the file of the plugin has no workspace" >&2
   exit 1
 fi
+# The bundled plugin file-explorer opens files of two folders, and the window comes
+# back after a restart (plan increment 13d, AC-028).
+mkdir -p "$work/explorer/notes/deep" "$work/explorer/src"
+printf 'start\n' >"$work/explorer/start.txt"
+printf 'a\n' >"$work/explorer/notes/a.txt"
+printf 'b\n' >"$work/explorer/notes/b.txt"
+printf 'deep\n' >"$work/explorer/notes/deep/c.txt"
+printf 'source\n' >"$work/explorer/src/main.txt"
+for name in explorer-open explorer-again; do
+  launch_alone=
+  [[ $name == explorer-open ]] || launch_alone=yes
+  alone=$launch_alone mode=eager plugin=file-explorer.wasm grants=workspace.read,ui.render,jobs.spawn,events.subscribe \
+    folders=$work/explorer/known.toml session=$work/explorer/session.toml \
+    run_case "$name" "$work/explorer/start.txt" "$work/explorer/start.txt" "$here/../tests/smoke/$name.script"
+done
 rm -r "$work/config"
 # A session that names a file twice, once with another spelling, has one tab for it.
 {
@@ -1453,6 +1469,16 @@ printf 'bctext\n' >"$work/buttons-expected.txt"
 cp "$fixtures/invalid-utf-16le.txt" "$work/buttons-read-only.txt"
 mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render \
   run_case plugin-buttons "$work/buttons.txt" "$work/buttons-expected.txt" "$here/../tests/smoke/plugin-buttons.script"
+# A button opens a file of a folder of the window. The file goes at `gone`.
+mkdir -p "$work/opens/folder/in"
+printf 'one\ntwo \303\251 three\nfour\n' >"$work/opens/folder/in/place.txt"
+printf 'text\n' >"$work/opens/text.txt"
+remove_place() {
+  wait_for_signal "$1" gone
+  rm "$work/opens/folder/in/place.txt"
+}
+mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render launches=remove_place \
+  run_case plugin-opens "$work/opens/text.txt" "$work/opens/text.txt" "$here/../tests/smoke/plugin-opens.script"
 
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
 # AC-017).

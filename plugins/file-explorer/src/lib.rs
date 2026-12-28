@@ -1,0 +1,118 @@
+//! The bundled plugin that shows the files of the folders that the user opened
+//! (spec R-028, plan increment 13d).
+//!
+//! A press of a folder only says that it is open. A job reads it and draws the
+//! panel, because a folder can be large or on a slow drive, and a press has little
+//! fuel. Pleat stops the job when the user presses again, and then another one
+//! does the rest.
+
+mod files;
+
+use files::{Files, Item, Place};
+use pleat_plugin_sdk::{
+    Action, Error, Event, FinishedJob, Host, Job, Node, Plugin, Render, Side, Status, View, plugin,
+};
+
+plugin!(Explorer, include_str!("../plugin.json"));
+
+/// The event that says that there are other folders.
+const CHANGED: &str = "pleat.workspace.changed";
+
+struct Explorer {
+    /// The panel.
+    panel: u64,
+    files: Files,
+    /// The job that reads and draws, until it has ended.
+    job: Option<u64>,
+}
+
+impl Explorer {
+    /// Reads the open folders that wait for it, and draws the panel.
+    fn show(&mut self, host: &Host) -> Result<(), Error> {
+        if self.job.is_none() {
+            self.job = Some(host.spawn_job("pleat.file-explorer.show", "{}")?);
+        }
+        Ok(())
+    }
+}
+
+/// The entries of the folder at `place`.
+fn read(host: &Host, place: &Place, files: &mut Files) -> Result<(), Error> {
+    let mut entries = Vec::new();
+    loop {
+        let after = entries
+            .last()
+            .map(|entry: &pleat_plugin_sdk::Entry| &*entry.name);
+        let listing = host.read_folder(place.root, &place.path, after)?;
+        entries.extend(listing.entries);
+        if !listing.more || entries.len() >= files::MOST_READ {
+            files.set(place, entries, listing.skipped, listing.more);
+            return Ok(());
+        }
+    }
+}
+
+impl Plugin for Explorer {
+    fn activate(host: &Host) -> Result<Self, Error> {
+        let view = View {
+            title: "Files",
+            styles: &files::STYLES,
+            document_bound: false,
+        };
+        let id = "pleat.file-explorer.files";
+        let panel = host.register_panel_at(id, &view, Side::Left, Some("ctrl+shift+e"))?;
+        host.subscribe(CHANGED)?;
+        Ok(Self {
+            panel,
+            files: Files::default(),
+            job: None,
+        })
+    }
+
+    fn render(&mut self, host: &Host, _: &Render) -> Result<Node, Error> {
+        self.files.set_roots(host.roots()?);
+        Ok(self.files.draw())
+    }
+
+    fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
+        match self.files.item(action.action) {
+            Some(Item::File(place)) => host.open_document(place.root, &place.path, None),
+            Some(Item::Folder(place)) => {
+                self.files.toggle(place);
+                self.show(host)
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {
+        if event.name != CHANGED {
+            return Ok(());
+        }
+        self.files.set_roots(host.roots()?);
+        self.files.read_again();
+        self.show(host)
+    }
+
+    fn job(&mut self, host: &Host, _: &Job) -> Result<String, Error> {
+        for place in self.files.waiting() {
+            match read(host, &place, &mut self.files) {
+                Ok(()) => {}
+                Err(error) if error.status() == Status::Cancelled => return Err(error),
+                Err(error) => self.files.set_problem(&place, &error.to_string()),
+            }
+        }
+        host.update_surface(self.panel, None, &self.files.draw())?;
+        Ok("{}".to_owned())
+    }
+
+    fn job_finished(&mut self, host: &Host, job: &FinishedJob) -> Result<(), Error> {
+        if self.job == Some(job.job) {
+            self.job = None;
+            if job.result == Err(Status::Cancelled) {
+                return self.show(host);
+            }
+        }
+        Ok(())
+    }
+}

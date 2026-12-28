@@ -332,6 +332,16 @@ impl Fields {
         }
     }
 
+    /// An integer that is 0 or more.
+    pub fn count(&mut self, key: &str) -> Result<usize, Refusal> {
+        match self.required(key)? {
+            Value::Integer(count) => usize::try_from(count).map_err(|_| {
+                Refusal::new(Status::InvalidArgument, strings::reason::negative(&key))
+            }),
+            _ => Err(bad(strings::reason::no_integer(&key))),
+        }
+    }
+
     /// Refuses the keys that nobody read: a typo fails loudly.
     pub fn end(self) -> Result<(), Refusal> {
         match self.left.first() {

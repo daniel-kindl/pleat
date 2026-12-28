@@ -1,22 +1,28 @@
 //! A plugin reads the folders that the user opened, and nothing else (section
 //! 11.12). `pleat-files` tests the way through a folder.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pleat_kernel::Buffer;
 
-use super::events::{Code, ECHO, grants, grants_but, problems, started};
+use super::events::{Code, ECHO, TEXTS, grants, grants_but, problems, started};
+use super::services::{OK, providing};
 use super::{MANIFEST, abc};
 use crate::call::Call;
 use crate::manifest::{CAPABILITIES, Manifest};
 use crate::manifest_section::{blob, with_section};
 use crate::roots::Roots;
-use crate::{Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Settings, Status};
+use crate::{
+    Folder, Grants, Handles, PluginError, PluginHost, Problem, Root, Settings, Status, TextPlace,
+};
+
+const OTHER: &str = "example.aaaaa";
 
 const ROOTS: u32 = 0x020B;
 const READ: u32 = 0x020C;
+const OPEN: u32 = 0x020E;
 const CHANGED: &str = "pleat.workspace.changed";
 /// The handle of each call here.
 const CALL: u64 = 5;
@@ -36,6 +42,10 @@ impl Place {
     pub fn add(&self, name: &str, text: &str) {
         let written = std::fs::write(self.0.join(name), text);
         written.unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 
     pub fn name(&self) -> String {
@@ -230,6 +240,126 @@ fn a_look_at_a_folder_costs_fuel_and_can_be_cancelled() {
     assert!(read(&mut call, 1, "", "null").is_ok());
     cancelled.store(true, Ordering::Relaxed);
     assert_eq!(read(&mut call, 1, "", "null"), Err(Status::Cancelled));
+}
+
+#[test]
+fn a_call_of_the_user_opens_one_file() {
+    let place = Place::new("opens");
+    place.add("a", "old");
+    let window = Window::new(vec![place.root()]);
+    let input = |root: u64, path: &str, more: &str| {
+        format!(r#"{{"root":"{root:016x}","path":"{path}",{more}}}"#)
+    };
+    let plain = r#""line":0,"column":0,"length":0"#;
+    let place_of = |more: &str| {
+        let mut call = window.call(0).asked_for();
+        assert!(ask(&mut call, ROOTS, "{}").is_ok());
+        let answer = ask(&mut call, OPEN, &input(1, "a", more));
+        let found = call.finish().0.opening;
+        assert_eq!(answer.is_ok(), found.is_some());
+        answer.map(|_| found.map(|found| (found.path, found.place)))
+    };
+    let path = place.path().join("a");
+    assert_eq!(place_of(plain), Ok(Some((path.clone(), None))));
+    let expected = TextPlace {
+        line: 4,
+        column: 2,
+        length: 1,
+    };
+    assert_eq!(
+        place_of(r#""line":5,"column":2,"length":1"#),
+        Ok(Some((path, Some(expected))))
+    );
+    for (more, status) in [
+        (r#""line":0,"column":2,"length":0"#, Status::InvalidArgument),
+        (r#""line":0,"column":0,"length":2"#, Status::InvalidArgument),
+        (
+            r#""line":-1,"column":0,"length":0"#,
+            Status::InvalidArgument,
+        ),
+        (r#""line":1.5,"column":0,"length":0"#, Status::BadJson),
+        (r#""line":1,"column":0"#, Status::BadJson),
+    ] {
+        assert_eq!(place_of(more), Err(status), "{more}");
+    }
+    let mut call = window.call(0).asked_for();
+    for (root, path, status) in [
+        (1, "none", Status::NotFound),
+        (1, "", Status::InvalidArgument),
+        (1, "../a", Status::InvalidArgument),
+        (2, "a", Status::StaleHandle),
+    ] {
+        let answer = ask(&mut call, OPEN, &input(root, path, plain));
+        assert_eq!(answer, Err(status), "{path}");
+    }
+    // One that failed does not count, and there is no second one.
+    let good = input(1, "a", plain);
+    assert_eq!(ask(&mut call, OPEN, &good), Ok("{}".to_owned()));
+    assert_eq!(ask(&mut call, OPEN, &good), Err(Status::InvalidArgument));
+    let mut call = window.call(0);
+    assert_eq!(ask(&mut call, OPEN, &good), Err(Status::Denied));
+}
+
+/// Code that asks for the folders and opens the file `a` of the first one.
+fn opens_a(code: &mut Code) -> String {
+    let roots = code.request(ROOTS, "{}");
+    let at = TEXTS + code.used + r#"{"root":""#.len();
+    let input = r#"{"root":"0000000000000000","path":"a","line":0,"column":0,"length":0}"#;
+    // The handle comes after `{"roots":[{"root":"`.
+    format!(
+        "{roots} (drop (call $result_read (local.get $call) (i32.const 19) (i32.const {at})
+             (i32.const 16) (i32.const 1000)))
+         {}",
+        code.request(OPEN, input)
+    )
+}
+
+#[test]
+fn only_what_the_user_asked_for_opens_a_file_and_only_if_it_succeeds() {
+    let place = Place::new("asked");
+    place.add("a", "");
+    let failure = "(return (i32.const 1))";
+    for (fails, opens) in [(false, true), (true, false)] {
+        let mut code = Code::default();
+        code.command = opens_a(&mut code) + if fails { failure } else { "" };
+        let mut host = started(&[code.build("example.upper")]);
+        host.set_roots(vec![place.root()], &mut Buffer::new());
+        let result = host.run_command(super::RUN, &mut abc());
+        assert_eq!(result.is_ok(), opens, "{result:?}");
+        assert_eq!(host.take_opening().is_some(), opens);
+        assert!(host.take_opening().is_none(), "once");
+    }
+    let denied = Status::Denied.code();
+    // An event that the command causes.
+    let mut hears = Code::default();
+    hears.activate = hears.subscribe("example.upper.ran");
+    hears.event = opens_a(&mut hears);
+    let mut code = Code::default();
+    code.command = code.publish("example.upper.ran", "{}");
+    let mut host = started(&[hears.build(OTHER), code.build("example.upper")]);
+    host.set_roots(vec![place.root()], &mut Buffer::new());
+    assert_eq!(host.run_command(super::RUN, &mut abc()), Ok(()));
+    let problems = problems(&host);
+    assert!(
+        matches!(
+            problems.as_slice(),
+            [(_, Problem::Event(_, PluginError::Failed { status, .. }))] if *status == denied
+        ),
+        "{problems:?}"
+    );
+    assert!(host.take_opening().is_none());
+    // A service that the command calls.
+    let mut service = providing(OTHER);
+    service.service = opens_a(&mut service) + OK;
+    let service = service.build(OTHER);
+    let mut code = Code::default();
+    code.command = code.use_service(&format!("{OTHER}.echo"));
+    let mut host = started(&[service, code.build("example.upper")]);
+    host.set_roots(vec![place.root()], &mut Buffer::new());
+    let failed = host.run_command(super::RUN, &mut abc());
+    let status = failed.err().and_then(|error| error.status());
+    assert_eq!(status, Some(Status::PluginFailed.code()));
+    assert!(host.take_opening().is_none());
 }
 
 fn receiver() -> Vec<u8> {

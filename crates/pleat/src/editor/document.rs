@@ -1,5 +1,6 @@
 //! A file as the editor reads it.
 
+use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -21,6 +22,17 @@ pub struct Document {
 }
 
 impl Document {
+    /// What was read of a file, in `encoding` or in the detected one.
+    fn of((bytes, known): (Vec<u8>, Known), encoding: Option<TextEncoding>) -> Self {
+        let decoded = pleat_files::decode(bytes, encoding);
+        Self {
+            buffer: Buffer::from_text(&decoded.text),
+            format: decoded.format,
+            read_only: decoded.read_only,
+            known,
+        }
+    }
+
     /// Whether it is a file, and no new document.
     pub fn is_file(&self) -> bool {
         self.known != Known::Absent
@@ -71,14 +83,13 @@ pub fn files_read() -> usize {
 /// Reads an existing file in `encoding`, or in the detected one.
 pub fn read_file_as(path: &Path, encoding: Option<TextEncoding>) -> io::Result<Document> {
     FILES_READ.fetch_add(1, Ordering::Relaxed);
-    let (bytes, known) = pleat_files::external::read(path)?;
-    let decoded = pleat_files::decode(bytes, encoding);
-    Ok(Document {
-        buffer: Buffer::from_text(&decoded.text),
-        format: decoded.format,
-        read_only: decoded.read_only,
-        known,
-    })
+    pleat_files::external::read(path).map(|read| Document::of(read, encoding))
+}
+
+/// Reads the file that is open, whatever is at its path by now.
+pub(super) fn read_open(file: &File) -> io::Result<Document> {
+    FILES_READ.fetch_add(1, Ordering::Relaxed);
+    pleat_files::external::read_open(file).map(|read| Document::of(read, None))
 }
 
 /// Whether `text` differs from what its file holds: `file` is the file's

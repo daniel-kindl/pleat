@@ -59,29 +59,17 @@ for handles, paths and links hold for this request too.
 
 `workspace.write`, `fs.read` and `fs.write` stay without a request.
 
-## 3. Opening a document
+## 3. Selecting in the active document
+
+`document_open` is in [v1.md](v1.md), section 11.14. What it says of the calls that can
+open a file, and of one file in a transaction, holds for this request too, and one
+transaction can have only one of the two.
 
 | Kind | Value | Input | Result | Capability | Effects |
 | --- | --- | --- | --- | --- | --- |
-| `document_open` | 0x020E | `{"root": <handle>, "path": <relative path>, "line": <integer>, "column": <integer>, "length": <integer>}` | `{}` | `workspace.read` | Shows the file after the commit |
 | `document_select` | 0x020F | `{"document": <handle>, "revision": <integer>, "start": <integer>, "end": <integer>}` | `{}` | `document.read` | Selects the range after the commit |
 
-- Only a call that the user started can do this: `command` and `action` (11.13 of
-  [v1.md](v1.md)). Another invocation, and a `service` that such a call asks for something, fails
-  with `PLEAT_ERR_DENIED`, so no plugin takes the keyboard away by itself. One
-  transaction can have one of the two requests, once; another one fails with
-  `PLEAT_ERR_INVALID_ARGUMENT`.
-- `document_open` shows the tab of the file or opens one, in the window of the call,
-  as when the user chooses the file. The keyboard goes to the text. Pleat opens the
-  file as `file_read` does, before the commit, and the document gets its text from
-  that opened file. So nothing that takes the place of the file meanwhile is read. If
-  the folder has left the workspace, nothing opens.
-- `line` counts from 1, and 0 leaves the caret where it is. `column` counts bytes
-  in the line from 0, and `length` is the length of the selection in bytes. Pleat
-  lowers each to what exists and to a character boundary, because the text may
-  have changed. If `line` is 0, the two others are 0 too.
-- If the text cannot be shown, the user sees the reason. The plugin does not.
-- `document_select` is for the document of the call, whose handle the call got.
+- It is for the document of the call, whose handle the call got.
   `start <= end`, both within the text and on character boundaries, or it fails with
   `PLEAT_ERR_INVALID_ARGUMENT`. `revision` is the one that the call sees, or it fails
   with `PLEAT_ERR_STALE_REVISION`. The conditions 3 and 4 of 8.8 hold for that
@@ -140,8 +128,7 @@ In [v1.md](v1.md), section 11.10.
 - File types (11.3): two plugins that give one file the same language are no
   conflict, so there is no diagnostic. `markdown` and `syntax-highlight` both know
   Markdown files, and each works without the other.
-- Transactions (8.8): `storage_set`, `document_open` and `document_select` are
-  staged, and a nested step that fails takes its own with it.
+- Transactions (8.8): `storage_set` and `document_select` are staged, and a nested step that fails takes its own with it.
 - Limits (6): private storage 900,000 bytes; 4,096 entries in one `folder_read`; 16
   input lines in one tree; 4,096 bytes in one input line.
 

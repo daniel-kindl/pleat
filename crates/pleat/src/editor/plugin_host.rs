@@ -7,6 +7,7 @@ use pleat_kernel::Buffer;
 use pleat_plugins::{Diagnostic, Highlighted, PluginError, PluginHost, Problem};
 
 use super::plugin_folder::{self, Installed};
+use super::window_tools::FileOpened;
 use super::{Editor, Plugins, quarantine};
 use crate::config::{Config, more};
 use crate::log;
@@ -53,6 +54,12 @@ impl Editor {
         let result = run(&mut host, id, buffer);
         if let Err(error) = &result {
             log::command_failed(host.plugin_of(id).unwrap_or("unknown"), error);
+        }
+        if let Some(opening) = host.take_opening() {
+            self.tools.update(cx, |tools, cx| {
+                tools.opening = Some(opening);
+                cx.emit(FileOpened);
+            });
         }
         self.put_host(host, cx);
         let said = result.as_ref().err().map(ToString::to_string);

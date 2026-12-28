@@ -5,10 +5,12 @@ use std::sync::OnceLock;
 use pleat_kernel::{Buffer, Selection};
 
 use crate::section::{Target, manifest_json};
+use crate::tests::folders::Place;
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
-    Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, PluginError, PluginFile,
-    PluginHost, Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger, ViewMode,
+    Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, NodeKind, PluginError,
+    PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger,
+    ViewMode,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -442,6 +444,70 @@ fn the_bundled_renderer_has_enough_fuel() {
         host.close_view(id);
     }
     assert!(over.is_empty(), "over {most}: {over:#?}");
+}
+
+/// The bundled file explorer reads and draws a large folder, and closes it, with
+/// the fuel that it has.
+#[test]
+fn the_bundled_explorer_has_enough_fuel() {
+    let path = library_path("file-explorer");
+    let plugin = ("../../plugins/file-explorer", "pleat_file_explorer");
+    cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
+    let grants = Grants::new([
+        "workspace.read",
+        "ui.render",
+        "jobs.spawn",
+        "events.subscribe",
+    ]);
+    let grants = grants.unwrap_or_else(|error| panic!("{error}"));
+    let mut host = host_with(written("explorer-run", bytes), &grants);
+    let buffer = &mut Buffer::new();
+    assert_eq!(host.start_where(|_| true).len(), 0);
+    let place = Place::new("explorer");
+    for index in 0..5_000 {
+        place.add(&format!("A file with a longer name {index}.txt"), "");
+    }
+    host.set_roots(vec![place.root()], buffer);
+    let fuel = |host: &PluginHost| {
+        host.metrics()
+            .filter_map(|(_, used)| used.fuel)
+            .sum::<u64>()
+    };
+    let show = |host: &mut PluginHost, buffer: &mut Buffer| {
+        let before = fuel(host);
+        let call = host.start_job(buffer);
+        let call = call.unwrap_or_else(|| panic!("no job"));
+        let ended = std::thread::spawn(|| call.run()).join();
+        assert!(ended.is_ok());
+        host.finish_jobs(buffer);
+        assert_eq!(host.diagnostics(), []);
+        fuel(host) - before
+    };
+    let limits = Limits::default();
+    // The event about the folders asked for the first one.
+    let mut used = vec![(show(&mut host, buffer), limits.background_fuel)];
+    let panel = "pleat.file-explorer.files";
+    // Opens the folder, and closes it.
+    for press in ["open", "close"] {
+        let surfaces = host.surfaces();
+        let shown = surfaces.into_iter().find(|surface| surface.id == panel);
+        let tree = shown.and_then(|surface| surface.tree.clone());
+        let tree = tree.unwrap_or_else(|| panic!("no tree"));
+        let button = tree.nodes.iter().find_map(|node| match node.kind {
+            NodeKind::Button(number) => Some(number),
+            _ => None,
+        });
+        let button = button.unwrap_or_else(|| panic!("no button"));
+        let before = fuel(&host);
+        let pressed = host.press_button(panel, &tree, button, false, buffer);
+        assert_eq!(pressed, Ok(()), "{press}");
+        used.push((fuel(&host) - before, limits.fuel));
+        used.push((show(&mut host, buffer), limits.background_fuel));
+    }
+    // Some to spare: the next release of the compiler can need more.
+    let over = used.iter().filter(|(used, limit)| *used > limit / 5 * 4);
+    assert_eq!(over.count(), 0, "{used:?}");
 }
 
 /// The template in Rust, in a folder of its own as its user has it, but with

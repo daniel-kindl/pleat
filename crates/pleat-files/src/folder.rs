@@ -101,6 +101,16 @@ impl RelativePath {
         (is_path && path.len() <= MAX_PATH_LENGTH).then(|| Self(path.to_owned()))
     }
 
+    /// The path of the same entry of the folder at `folder`, as this system
+    /// writes it.
+    #[must_use]
+    pub fn under(&self, folder: &Path) -> PathBuf {
+        let names = self.0.split('/').filter(|name| !name.is_empty());
+        let mut path = folder.to_path_buf();
+        path.extend(names);
+        path
+    }
+
     /// The names of the folders, and the last name.
     fn split(&self) -> Option<(impl Iterator<Item = &str>, &str)> {
         let mut names = self.0.split('/');
@@ -522,6 +532,34 @@ mod tests {
 
     fn is_missing<T>(result: &Result<T, Problem>) -> bool {
         matches!(result, Err(Problem::System(error)) if error.kind() == ErrorKind::NotFound)
+    }
+
+    #[test]
+    fn a_file_that_is_open_stays_the_one_that_it_was() {
+        let place = Place::new("same");
+        place.add("in/a", "old");
+        let folder = place.open();
+        let at = path("a").under(folder.path());
+        assert_eq!(at, place.0.join("in").join("a"));
+        assert_eq!(path("").under(folder.path()), folder.path());
+        let file = folder.open_file(&path("a"));
+        let file = file.unwrap_or_else(|problem| panic!("{problem:?}"));
+        let read = || {
+            let read = crate::external::read_open(&file);
+            read.unwrap_or_else(|error| panic!("{error}"))
+        };
+        let first = read();
+        assert_eq!(first.0, b"old");
+        assert!(matches!(first.1, crate::external::Known::Present(_)));
+        place.add("new", "other");
+        if let Err(error) = fs::rename(place.0.join("new"), &at) {
+            if cfg!(windows) {
+                // It can refuse that while the file is open.
+                return;
+            }
+            panic!("{error}");
+        }
+        assert_eq!(read().0, b"old");
     }
 
     #[test]

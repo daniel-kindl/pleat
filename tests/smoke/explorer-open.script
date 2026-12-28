@@ -1,0 +1,38 @@
+# Files of two folders open through the bundled plugin file-explorer, in two panes
+# (plan increment 13d, AC-028). explorer-again finds the window.
+
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes
+key ctrl-shift-o
+choose-folder src
+wait-for-folders notes | >src
+key escape
+key ctrl-shift-e
+wait-for-button ▸ notes
+expect-panel Files | ▸ notes | ▸ src
+# A folder shows its folders and then its files, and the keyboard stays on it.
+key enter
+wait-for-panel ▾ notes |   ▸ deep |     a.txt |     b.txt | ▸ src
+expect-button ▾ notes
+key down
+key enter
+wait-for-panel   ▾ deep |       c.txt |     a.txt
+click-panel       c.txt
+expect-start deep
+expect-no-button
+expect-tabs start.txt | [c.txt]
+key ctrl-\
+expect-tabs (start.txt) || [c.txt]
+click-panel ▸ src
+wait-for-panel ▾ src |     main.txt
+click-panel     main.txt
+expect-start source
+expect-tabs (start.txt) || c.txt | [main.txt]
+# Closed again, with all that is in it.
+click-panel ▾ notes
+wait-for-panel Files | ▸ notes | ▾ src |     main.txt
+click-panel ▸ notes
+wait-for-panel ▾ notes |   ▸ deep |     a.txt
+close-window
+expect-closed

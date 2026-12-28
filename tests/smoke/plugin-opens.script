@@ -1,0 +1,44 @@
+# A button of a plugin opens a file in a folder of the window (plan increment 13d,
+# docs/abi/v1.md, section 11.14).
+
+key f2
+wait-for-button Key 1
+key escape
+key ctrl-shift-o
+choose-folder folder
+wait-for-folders >folder
+# A new tab, with the keyboard in the text at the place that the plugin named.
+click-panel 4
+expect-no-button
+expect-start one
+expect-tabs text.txt | [place.txt]
+expect-selection 8 11
+type x
+expect-text two xthree
+key ctrl-z
+key ctrl-s
+expect-status Saved
+# The tab that is there, at the same place.
+key ctrl-tab
+expect-start text
+click-panel 4
+expect-start one
+expect-selection 8 11
+expect-unmodified
+# Without a place, the caret stays.
+key up
+key home
+key right
+key ctrl-tab
+click-panel 5
+expect-start one
+expect-selection 1 1
+# A file that is gone is a failure of the plugin.
+key ctrl-w
+expect-start text
+signal gone
+wait 1500
+click-panel 5
+expect-start text
+expect-status failed
+close

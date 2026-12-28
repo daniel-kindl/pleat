@@ -1,0 +1,18 @@
+[package]
+name = "pleat-file-explorer"
+description = "The bundled plugin that shows the files of the folders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pleat-plugin-sdk = { path = "../../crates/pleat-plugin-sdk", version = "0.0.0" }
+
+[lints]
+workspace = true

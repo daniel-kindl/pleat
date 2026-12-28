@@ -1,5 +1,6 @@
 //! The folders of the window that plugins can read (section 11.12).
 
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,6 +20,28 @@ pub struct Root {
     pub path: PathBuf,
     /// None if it was not there at the last look.
     pub folder: Option<Arc<Folder>>,
+}
+
+/// A file of a [`Root`] that a plugin opened for the user.
+#[derive(Debug)]
+pub struct Opening {
+    /// Where the file was then.
+    pub path: PathBuf,
+    /// The file itself, whatever is at the path by now.
+    pub file: File,
+    /// What to select in it.
+    pub place: Option<TextPlace>,
+}
+
+/// A place in a text that can be another one than the plugin knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextPlace {
+    /// Its line, from 0.
+    pub line: usize,
+    /// The byte in the line where it begins.
+    pub column: usize,
+    /// Its bytes.
+    pub length: usize,
 }
 
 /// The folders as they are now, also for a call on another thread.
@@ -118,6 +141,11 @@ impl Roots {
 }
 
 impl PluginHost {
+    /// The file that the last command or button opened, if it did, once.
+    pub const fn take_opening(&mut self) -> Option<Opening> {
+        self.opening.take()
+    }
+
     /// Gives the plugins the folders that the user opened in the window, and
     /// tells those that asked for it if there are others now.
     pub fn set_roots(&mut self, roots: Vec<Root>, buffer: &mut Buffer) {

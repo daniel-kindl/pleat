@@ -178,6 +178,18 @@ pub struct Root {
     pub missing: bool,
 }
 
+/// A place in the text of a file. The text may have changed since the plugin
+/// read it, so Pleat lowers each number to what exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextPlace {
+    /// The line, from 1.
+    pub line: u64,
+    /// The bytes in the line before the place.
+    pub column: u64,
+    /// The bytes to select.
+    pub length: u64,
+}
+
 /// An entry of a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -611,6 +623,41 @@ impl Host {
             skipped: fields.integer("skipped")?,
             more: fields.raw("more")? == "true",
         })
+    }
+
+    /// Shows the file at `path` in `root` after the call, with the keyboard in its
+    /// text. Selects `place`, if there is one. Only [`Plugin::command`] and
+    /// [`Plugin::action`] can do this, once in a call. Needs the capability
+    /// `workspace.read`.
+    ///
+    /// [`Plugin::command`]: crate::Plugin::command
+    /// [`Plugin::action`]: crate::Plugin::action
+    ///
+    /// # Errors
+    ///
+    /// As for [`read_folder`](Self::read_folder), and [`Status::Denied`] in
+    /// another call. The plugin does not hear if Pleat cannot show the text.
+    pub fn open_document(
+        &self,
+        root: u64,
+        path: &str,
+        place: Option<TextPlace>,
+    ) -> Result<(), Error> {
+        let path = string(path);
+        let TextPlace {
+            line,
+            column,
+            length,
+        } = place.unwrap_or(TextPlace {
+            line: 0,
+            column: 0,
+            length: 0,
+        });
+        let input = format!(
+            r#"{{"root":"{root:016x}","path":{path},"line":{line},"column":{column},"length":{length}}}"#
+        );
+        self.request(request::DOCUMENT_OPEN, input.as_bytes())
+            .map(drop)
     }
 
     /// Finds a service of another plugin. `version` is a requirement as Cargo

@@ -55,6 +55,37 @@ pub const fn fuel_for(bytes: u64) -> u64 {
     bytes / BYTES_PER_FUEL
 }
 
+/// What a call is for, where that changes what it can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// The plugin's last call: it can create nothing.
+    Deactivate,
+    /// The user asked for it, so it can show a document.
+    User,
+    Other,
+}
+
+/// The capability that every request of this kind needs. An extension point has
+/// its own ones.
+const fn capability_of(kind: u32) -> Option<&'static str> {
+    match kind {
+        request::TEXT_READ | request::HIGHLIGHT_RESUME | request::HIGHLIGHT_KEEP => {
+            Some("document.read")
+        }
+        request::EDIT => Some("document.edit"),
+        request::SURFACE_UPDATE => Some("ui.render"),
+        request::EVENT_SUBSCRIBE => Some("events.subscribe"),
+        request::EVENT_PUBLISH => Some("events.publish"),
+        request::SERVICE_FIND | request::SERVICE_CALL => Some("services.call"),
+        request::JOB_SPAWN | request::JOB_CANCEL => Some("jobs.spawn"),
+        request::STORAGE_GET | request::STORAGE_SET => Some("storage.private"),
+        request::WORKSPACE_ROOTS | request::FOLDER_READ | request::DOCUMENT_OPEN => {
+            Some("workspace.read")
+        }
+        _ => None,
+    }
+}
+
 /// One call into a plugin. Each host function checks the call handle, so a
 /// handle that the plugin kept from an earlier call is refused.
 #[derive(Debug)]
@@ -109,8 +140,8 @@ pub struct Call {
     fuel: Option<u64>,
     /// Whether the host's work needed more than that.
     out_of_fuel: bool,
-    /// Whether this is the plugin's last call.
-    deactivating: bool,
+    /// What it is for, where that changes what it can do.
+    purpose: Purpose,
     /// Gives handles to what it creates.
     handles: Handles,
     /// The job that it runs, if it does.
@@ -199,6 +230,7 @@ impl Call {
                 rendering: None,
                 question: None,
                 workspaces: None,
+                opening: None,
             },
             surfaces: Vec::new(),
             trees_size: 0,
@@ -212,7 +244,7 @@ impl Call {
             exhausted: None,
             fuel: None,
             out_of_fuel: false,
-            deactivating: false,
+            purpose: Purpose::Other,
             handles: Handles::default(),
             job: None,
             has_background_fuel: false,
@@ -406,7 +438,12 @@ impl Call {
     /// The same call for `deactivate`, which may create nothing (section
     /// 8.8).
     pub const fn deactivating(mut self) -> Self {
-        self.deactivating = true;
+        self.purpose = Purpose::Deactivate;
+        self
+    }
+
+    pub const fn asked_for(mut self) -> Self {
+        self.purpose = Purpose::User;
         self
     }
 
@@ -625,75 +662,34 @@ impl Call {
             request::EVENT_SUBSCRIBE,
             request::JOB_SPAWN,
         ];
-        if self.deactivating && creates.contains(&kind) {
+        if self.purpose == Purpose::Deactivate && creates.contains(&kind) {
             return Err(Refusal::new(
                 Status::InvalidArgument,
                 strings::reason::STOPS.to_owned(),
             ));
         }
+        if let Some(capability) = capability_of(kind) {
+            self.grant(capability)?;
+        }
         match kind {
-            request::TEXT_READ => {
-                self.grant("document.read")?;
-                self.text_read(input)
-            }
-            request::EDIT => {
-                self.grant("document.edit")?;
-                self.edit(input)
-            }
-            request::SURFACE_UPDATE => {
-                self.grant("ui.render")?;
-                self.surface_update(input)
-            }
+            request::TEXT_READ => self.text_read(input),
+            request::EDIT => self.edit(input),
+            request::SURFACE_UPDATE => self.surface_update(input),
             request::REGISTER => self.register(input),
             request::SETTINGS_GET => self.settings_get(input),
-            request::EVENT_SUBSCRIBE => {
-                self.grant("events.subscribe")?;
-                self.event_subscribe(input)
-            }
-            request::EVENT_PUBLISH => {
-                self.grant("events.publish")?;
-                self.event_publish(input)
-            }
-            request::SERVICE_FIND => {
-                self.grant("services.call")?;
-                self.service_find(input)
-            }
-            request::SERVICE_CALL => {
-                self.grant("services.call")?;
-                self.service_call(input)
-            }
-            request::JOB_SPAWN => {
-                self.grant("jobs.spawn")?;
-                self.job_spawn(input)
-            }
-            request::JOB_CANCEL => {
-                self.grant("jobs.spawn")?;
-                self.job_cancel(input)
-            }
-            request::STORAGE_GET => {
-                self.grant("storage.private")?;
-                self.storage_get(input)
-            }
-            request::STORAGE_SET => {
-                self.grant("storage.private")?;
-                self.storage_set(input)
-            }
-            request::WORKSPACE_ROOTS => {
-                self.grant("workspace.read")?;
-                self.workspace_roots(input)
-            }
-            request::FOLDER_READ => {
-                self.grant("workspace.read")?;
-                self.folder_read(input)
-            }
-            request::HIGHLIGHT_RESUME => {
-                self.grant("document.read")?;
-                self.highlight_resume(input)
-            }
-            request::HIGHLIGHT_KEEP => {
-                self.grant("document.read")?;
-                self.highlight_keep(input)
-            }
+            request::EVENT_SUBSCRIBE => self.event_subscribe(input),
+            request::EVENT_PUBLISH => self.event_publish(input),
+            request::SERVICE_FIND => self.service_find(input),
+            request::SERVICE_CALL => self.service_call(input),
+            request::JOB_SPAWN => self.job_spawn(input),
+            request::JOB_CANCEL => self.job_cancel(input),
+            request::STORAGE_GET => self.storage_get(input),
+            request::STORAGE_SET => self.storage_set(input),
+            request::WORKSPACE_ROOTS => self.workspace_roots(input),
+            request::FOLDER_READ => self.folder_read(input),
+            request::DOCUMENT_OPEN => self.document_open(input),
+            request::HIGHLIGHT_RESUME => self.highlight_resume(input),
+            request::HIGHLIGHT_KEEP => self.highlight_keep(input),
             _ => Err(Refusal::new(
                 Status::Unsupported,
                 strings::reason::no_request(&format_args!("{kind:#06x}")),

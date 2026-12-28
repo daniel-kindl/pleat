@@ -227,6 +227,9 @@ impl PluginHost {
         if ![invoke::COMMAND, invoke::EVENT, invoke::ACTION].contains(&kind) {
             call = call.with_output();
         }
+        if [invoke::COMMAND, invoke::ACTION].contains(&kind) {
+            call = call.asked_for();
+        }
         if kind == invoke::RENDER {
             call = call.with_background_fuel();
         }
@@ -319,6 +322,9 @@ impl PluginHost {
             if let Some(active) = self.active_mut(index) {
                 active.subscriptions.push(event);
             }
+        }
+        if let Some(opening) = transaction.opening {
+            self.opening = Some(opening);
         }
         self.events.extend(transaction.events);
         let spawned = transaction.jobs.into_iter();

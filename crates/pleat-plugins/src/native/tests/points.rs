@@ -14,8 +14,8 @@ use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
     Appearance, Color, FileType, Highlighter, Highlights, ImageFolder, Mark, Mode, NodeKind,
     PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer,
-    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextStyle, Theme,
-    Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
+    Settings, Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace, TextStyle,
+    Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -72,6 +72,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         reads_its_settings(file.clone(), kind);
         keeps_values(&file, kind);
         reads_a_folder(file.clone(), kind);
+        opens_a_file(&mut host(file.clone(), &[]), kind);
         calls_a_service_and_publishes(file.clone(), kind);
         receives_an_event(file.clone(), kind);
         runs_a_job(&mut host(file.clone(), &[]), kind);
@@ -310,6 +311,31 @@ fn renders(host: &mut PluginHost, kind: &str) {
         (Some(0), nodes),
         "{kind}"
     );
+}
+
+fn opens_a_file(host: &mut PluginHost, kind: &str) {
+    let place = Place::new(&format!("opens-{kind}"));
+    let name = "b \u{e9}";
+    place.add(name, "four");
+    host.set_roots(vec![place.root()], &mut abc());
+    let buffer = &mut abc();
+    let result = host.render_surface(KEYS, RenderReason::Open, (320, 200), buffer);
+    assert_eq!(result, Ok(()), "{kind}");
+    let surfaces = host.surfaces();
+    let keys = surfaces.into_iter().find(|surface| surface.id == KEYS);
+    let tree = keys.and_then(|surface| surface.tree.clone());
+    let tree = tree.unwrap_or_else(|| panic!("{kind}: no tree"));
+    let result = host.press_button(KEYS, &tree, 7, true, buffer);
+    assert_eq!(result, Ok(()), "{kind}");
+    let opening = host.take_opening();
+    let opening = opening.unwrap_or_else(|| panic!("{kind}: no file"));
+    assert_eq!(opening.path, place.path().join(name), "{kind}");
+    let expected = TextPlace {
+        line: 1,
+        column: 3,
+        length: 4,
+    };
+    assert_eq!(opening.place, Some(expected), "{kind}");
 }
 
 /// With the document of the window, and without one.
