@@ -9,9 +9,9 @@ use crate::section::{Target, manifest_json};
 use crate::tests::folders::Place;
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
-    Did, Digest, Distrust, Grants, Kind, Limit, Limits, Manifest, Mode, NodeKind, PluginError,
-    PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Settings, Status, Trigger,
-    ViewMode,
+    Did, Digest, Distrust, Grants, JobCall, Kind, Limit, Limits, Manifest, Mode, NodeKind,
+    PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Settings,
+    Status, Trigger, ViewMode,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -448,11 +448,9 @@ fn the_bundled_renderer_has_enough_fuel() {
     assert!(over.is_empty(), "over {most}: {over:#?}");
 }
 
-/// The bundled file explorer reads and draws a large folder, and closes it, with
-/// the fuel that it has.
-#[test]
-fn the_bundled_explorer_has_enough_fuel() {
-    let path = library_path("file-explorer");
+/// A host with the bundled file explorer, written to the folder `name`.
+fn host_with_explorer(name: &str) -> PluginHost {
+    let path = library_path(name);
     let plugin = ("../../plugins/file-explorer", "pleat_file_explorer");
     cargo_plugin(plugin, Some(WASM_TARGET), &path).unwrap_or_else(|error| panic!("{error}"));
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{error}"));
@@ -463,9 +461,47 @@ fn the_bundled_explorer_has_enough_fuel() {
         "events.subscribe",
     ]);
     let grants = grants.unwrap_or_else(|error| panic!("{error}"));
-    let mut host = host_with(written("explorer-run", bytes), &grants);
-    let buffer = &mut Buffer::new();
+    let mut host = host_with(written(&format!("{name}-run"), bytes), &grants);
     assert_eq!(host.start_where(|_| true).len(), 0);
+    host
+}
+
+/// The folders can change while the job of the explorer runs, which does not know
+/// the new ones: another job shows them.
+#[test]
+fn the_bundled_explorer_shows_a_folder_that_came_while_it_drew() {
+    let mut host = host_with_explorer("explorer-late");
+    let buffer = &mut Buffer::new();
+    let (first, second) = (Place::new("explorer-first"), Place::new("explorer-second"));
+    host.set_roots(vec![first.root()], buffer);
+    let call = host.start_job(buffer);
+    let call = call.unwrap_or_else(|| panic!("no job"));
+    host.set_roots(vec![first.root(), second.root()], buffer);
+    let run = |call: JobCall, host: &mut PluginHost, buffer: &mut Buffer| {
+        assert!(std::thread::spawn(|| call.run()).join().is_ok());
+        host.finish_jobs(buffer);
+        assert_eq!(host.diagnostics(), []);
+    };
+    run(call, &mut host, buffer);
+    let call = host.start_job(buffer);
+    let call = call.unwrap_or_else(|| panic!("no job for the second folder"));
+    run(call, &mut host, buffer);
+    let surfaces = host.surfaces();
+    let shown = surfaces
+        .into_iter()
+        .find_map(|surface| surface.tree.clone());
+    let shown = format!("{shown:?}");
+    assert!(shown.contains(&second.name()), "{shown}");
+    // Nothing changed since.
+    assert!(host.start_job(buffer).is_none());
+}
+
+/// The bundled file explorer reads and draws a large folder, and closes it, with
+/// the fuel that it has.
+#[test]
+fn the_bundled_explorer_has_enough_fuel() {
+    let mut host = host_with_explorer("file-explorer");
+    let buffer = &mut Buffer::new();
     let place = Place::new("explorer");
     for index in 0..5_000 {
         place.add(&format!("A file with a longer name {index}.txt"), "");
