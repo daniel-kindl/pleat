@@ -494,6 +494,12 @@ fn the_bundled_explorer_shows_a_folder_that_came_while_it_drew() {
     assert!(shown.contains(&second.name()), "{shown}");
     // Nothing changed since.
     assert!(host.start_job(buffer).is_none());
+    // One job draws all that changed before it began.
+    host.set_roots(vec![first.root()], buffer);
+    host.set_roots(vec![second.root()], buffer);
+    let call = host.start_job(buffer);
+    run(call.unwrap_or_else(|| panic!("no job")), &mut host, buffer);
+    assert!(host.start_job(buffer).is_none());
 }
 
 /// The bundled file explorer reads and draws a large folder, and closes it, with

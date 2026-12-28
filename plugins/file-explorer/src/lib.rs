@@ -100,6 +100,8 @@ impl Plugin for Explorer {
     }
 
     fn job(&mut self, host: &Host, _: &Job) -> Result<String, Error> {
+        // What changed before now is in this drawing.
+        self.again = false;
         for place in self.files.waiting() {
             match read(host, &place, &mut self.files) {
                 Ok(()) => {}
