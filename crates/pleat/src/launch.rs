@@ -11,7 +11,6 @@ use gpui::{
 };
 use pleat_instance::{Endpoint, Error, Launch, Request, Server};
 
-use crate::config::Config;
 use crate::editor::{self, Editor, Recovery, Shell, offer_edits};
 use crate::session::{Store, WindowState, one_tab_each};
 use crate::startup::Startup;
@@ -217,7 +216,7 @@ fn open_window(
     bench: Option<bench::Bench>,
     cx: &mut App,
 ) -> impl Future<Output = gpui::Result<WindowHandle<Shell>>> + use<> {
-    let recovery = Recovery::start(Config::settings(cx).recovery_cap);
+    let recovery = Recovery::start(cx);
     let bounds = WindowBounds::centered(None, size(px(900.), px(650.)), cx);
     open_shell(bounds, cx, move |window, cx| {
         let shell = Shell::new(window, cx, |tools, cx| {
