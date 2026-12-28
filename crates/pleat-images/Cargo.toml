@@ -22,5 +22,8 @@ pleat-os = { path = "../pleat-os", version = "0.0.0" }
 name = "process"
 harness = false
 
+[dev-dependencies]
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
+
 [lints]
 workspace = true
