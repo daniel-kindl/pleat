@@ -8,34 +8,41 @@
  */
 #include "pleat_plugin.h"
 
+#if defined(__linux__)
+/* From the process, so AddressSanitizer watches it. */
+#include <stdlib.h>
+#endif
+
 /* The most bytes of an input. */
 #define MOST 8192u
-/* A step: the function, flags, the kind of a request, two numbers. */
+/* A step: the function, flags, the kind of a request, a zero, two numbers. */
 #define STEP 12u
 /* The flags. */
 #define WITH_DOCUMENT 1u
 #define WITH_HEADER 2u
 #define ANY_PLACE 4u
 #define OTHER_CALL 8u
+#define WITH_SURFACE 16u
+#define NO_LENGTH 32u
+#define NO_BUFFER 64u
+/* The second byte of the input: where the steps run, and whether the call then
+ * fails. The bits above these choose the call, for the fuzz target. */
+#define IN_ACTIVATE 1u
+#define FAILS 2u
+#define IN_JOBS 4u
+#define IN_DEACTIVATE 8u
 
 /* The answer to `settings_get`, and then the steps that were in it. */
 static uint8_t input[2 * MOST + 256];
 static uint32_t input_size;
-/* What the host writes, in a WASM module. */
+/* What the host writes, where no memory is taken for it. */
 static uint8_t output[MOST];
-/* The document of the command and its revision. */
+/* The document of the call and its revision. */
 static uint64_t document[2];
+/* The panel or view of the call. */
+static uint64_t surface;
 /* The last handle in an answer of the host in JSON, of a root for example. */
 static uint64_t last;
-
-#if !defined(__wasm32__)
-/* The memory for each call comes from the fuzz target, which AddressSanitizer
- * watches. The setting `memory` has the places of these two functions. */
-typedef uint8_t *(*take_fn)(uint32_t size);
-typedef void (*give_fn)(uint8_t *place, uint32_t size);
-static take_fn take;
-static give_fn give;
-#endif
 
 static uint32_t digit(uint8_t byte) {
   return byte >= 'a' ? byte - 'a' + 10u : byte - '0';
@@ -54,7 +61,7 @@ static void put(uint8_t *bytes, uint64_t value, uint32_t size) {
 
 /* Reads the settings. Returns 0 if there are none. */
 static int read_input(pleat_handle call) {
-  static const char keys[] = "{\"keys\":[\"memory\",\"steps\"]}";
+  static const char keys[] = "{\"keys\":[\"steps\"]}";
   uint32_t length = 0;
   if (pleat_request(call, PLEAT_REQUEST_SETTINGS_GET, (const uint8_t *)keys,
                     sizeof(keys) - 1, &length) != PLEAT_OK ||
@@ -62,21 +69,11 @@ static int read_input(pleat_handle call) {
       pleat_result_read(call, 0, input, sizeof(input), &length) != PLEAT_OK) {
     return 0;
   }
-  /* {"values":{"memory":"<32 digits>","steps":"<digits>"}} */
-  const uint32_t memory = 21, steps = 64;
+  /* {"values":{"steps":"<digits>"}} */
+  const uint32_t steps = 20;
   if (length < steps + 3) {
     return 0;
   }
-#if !defined(__wasm32__)
-  uint64_t places[2] = {0, 0};
-  for (uint32_t i = 0; i < 32; i++) {
-    places[i / 16] = places[i / 16] << 4 | digit(input[memory + i]);
-  }
-  take = (take_fn)(uintptr_t)places[0];
-  give = (give_fn)(uintptr_t)places[1];
-#else
-  (void)memory;
-#endif
   input_size = (length - steps - 3) / 2;
   for (uint32_t i = 0; i < input_size; i++) {
     input[i] = (uint8_t)(digit(input[steps + 2 * i]) << 4 |
@@ -89,22 +86,50 @@ static int is_digit(uint8_t byte) {
   return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f');
 }
 
-/* Finds a handle in the answer to a request. */
+/* The handle that is the text number `index` of its kind in `text`, or 0. */
+static uint64_t handle_in(const uint8_t *text, uint32_t size, uint32_t index) {
+  uint32_t digits = 0;
+  for (uint32_t i = 0; i < size; i++) {
+    if (text[i] == '"' && digits == 16 && index-- == 0) {
+      uint64_t handle = 0;
+      for (uint32_t j = i - 16; j < i; j++) {
+        handle = handle << 4 | digit(text[j]);
+      }
+      return handle;
+    }
+    digits = is_digit(text[i]) ? digits + 1 : 0;
+  }
+  return 0;
+}
+
+/* Keeps the handle in the answer to a request. */
 static void read_answer(pleat_handle call) {
   static uint8_t answer[256];
-  uint32_t length = 0, digits = 0;
-  if (pleat_result_read(call, 0, answer, sizeof(answer), &length) != PLEAT_OK) {
+  uint32_t length = 0;
+  if (pleat_result_read(call, 0, answer, sizeof(answer), &length) == PLEAT_OK) {
+    uint64_t handle = handle_in(answer, length, 0);
+    last = handle != 0 ? handle : last;
+  }
+}
+
+/* Reads which document and which panel or view a call is about. */
+static void read_call(pleat_handle call) {
+  static uint8_t about[256];
+  uint32_t length = 0;
+  document[0] = 0;
+  document[1] = 0;
+  surface = 0;
+  if (pleat_input_read(call, 0, about, sizeof(about), &length) != PLEAT_OK) {
     return;
   }
-  for (uint32_t i = 0; i < length; i++) {
-    if (answer[i] == '"' && digits == 16) {
-      last = 0;
-      for (uint32_t j = i - 16; j < i; j++) {
-        last = last << 4 | digit(answer[j]);
-      }
-      return;
-    }
-    digits = is_digit(answer[i]) ? digits + 1 : 0;
+  if (length >= 32 && about[0] == 'P') {
+    document[0] = (uint64_t)word(about + 20) << 32 | word(about + 16);
+    document[1] = (uint64_t)word(about + 28) << 32 | word(about + 24);
+  } else {
+    surface = handle_in(about, length, 0);
+    document[0] = handle_in(about, length, 1);
+    /* The document of the fuzz target is new. */
+    document[1] = 1;
   }
 }
 
@@ -144,10 +169,11 @@ static uint32_t kind_of(const uint8_t *step) {
 /* Calls the host with `size` bytes at `place`, which it reads or writes. */
 static void call_host(pleat_handle call, uint32_t function, const uint8_t *step,
                       uint8_t *place, uint32_t size) {
-  uint32_t length = 0;
+  uint32_t size_of_result = 0;
+  uint32_t *length = (step[1] & NO_LENGTH) != 0 ? 0 : &size_of_result;
   switch (function) {
   case 0:
-    pleat_input_read(call, word(step + 4), place, size, &length);
+    pleat_input_read(call, word(step + 4), place, size, length);
     break;
   case 1:
     pleat_output_write(call, place, size);
@@ -156,7 +182,7 @@ static void call_host(pleat_handle call, uint32_t function, const uint8_t *step,
     pleat_error_set(call, place, size);
     break;
   case 3:
-    pleat_error_get(call, place, size, &length);
+    pleat_error_get(call, place, size, length);
     break;
   case 4:
     pleat_is_cancelled(call);
@@ -165,22 +191,19 @@ static void call_host(pleat_handle call, uint32_t function, const uint8_t *step,
     pleat_log(call, step[2], place, size);
     break;
   case 6:
-    if (pleat_request(call, kind_of(step), place, size, &length) == PLEAT_OK) {
+    if (pleat_request(call, kind_of(step), place, size, length) == PLEAT_OK) {
       read_answer(call);
     }
     break;
   default:
-    pleat_result_read(call, word(step + 4), place, size, &length);
+    pleat_result_read(call, word(step + 4), place, size, length);
     break;
   }
 }
 
-/* The first byte is the function that the run is about. The bits of the second
- * one: the steps run in `activate`, the call fails, they run in jobs too. */
-static void run(pleat_handle call, int activates) {
-  if (input_size < 2 || (input[1] & 1) != activates) {
-    return;
-  }
+/* Runs the steps. The first byte of the input is the function that the run is
+ * about. */
+static void run(pleat_handle call) {
   uint32_t at = 2;
   while (at + STEP <= input_size) {
     uint8_t *step = &input[at];
@@ -194,10 +217,14 @@ static void run(pleat_handle call, int activates) {
       call_host(handle, function, step, (uint8_t *)word(step + 4), size);
       continue;
     }
+#else
+    if ((flags & NO_BUFFER) != 0) {
+      call_host(handle, function, step, 0, size);
+      continue;
+    }
 #endif
-    int writes = function == 0 || function == 3 || function == 7;
     uint8_t *place = output;
-    if (writes) {
+    if (function == 0 || function == 3 || function == 7) {
       size %= sizeof(output) + 1;
     } else {
       size %= input_size - at + 1;
@@ -207,70 +234,104 @@ static void run(pleat_handle call, int activates) {
         put(place + 4, PLEAT_ABI_VERSION, 4);
         put(place + 8, size, 8);
       }
-      if ((flags & WITH_DOCUMENT) != 0 && size >= 32) {
+      if ((flags & WITH_SURFACE) != 0 && size >= 40) {
+        put(place + 16, surface, 8);
+        put(place + 24, document[0], 8);
+        put(place + 32, document[1], 8);
+      } else if ((flags & WITH_DOCUMENT) != 0 && size >= 32) {
         put(place + 16, document[0], 8);
         put(place + 24, document[1], 8);
       }
       fill_in(place, size, 'D', document[0]);
       fill_in(place, size, 'H', last);
     }
-#if !defined(__wasm32__)
-    /* Exactly as large as the host was told. */
-    uint8_t *copy = take(size);
+#if defined(__linux__)
+    /* Exactly as large as the host is told. A byte at the end of a buffer
+     * without any is a fault. */
+    uint8_t *taken = malloc(size != 0 ? size : 1);
+    if (taken == 0) {
+      return;
+    }
+    uint8_t *copy = size != 0 ? taken : taken + 1;
     for (uint32_t i = 0; i < size; i++) {
       copy[i] = place[i];
     }
     call_host(handle, function, step, copy, size);
-    give(copy, size);
+    free(taken);
 #else
     call_host(handle, function, step, place, size);
 #endif
   }
 }
 
+/* One of each point that the host asks for something. */
+static const char *const points[] = {
+    "{\"point\":\"command\",\"id\":\"own.fuzz.run\",\"title\":\"Run\"}",
+    "{\"point\":\"transform\",\"id\":\"own.fuzz.transform\",\"title\":\"T\"}",
+    "{\"point\":\"highlighter\",\"id\":\"own.fuzz.highlighter\","
+    "\"languages\":[\"fuzz\"],\"styles\":[\"text\",\"keyword\"]}",
+    "{\"point\":\"renderer\",\"id\":\"own.fuzz.renderer\",\"title\":\"T\","
+    "\"languages\":[\"fuzz\"],\"modes\":[\"preview\"],"
+    "\"styles\":[\"text\",\"keyword\"]}",
+    "{\"point\":\"panel\",\"id\":\"own.fuzz.panel\",\"title\":\"T\","
+    "\"document_bound\":true,\"styles\":[\"text\",\"keyword\"]}",
+    "{\"point\":\"workspace_provider\",\"id\":\"own.fuzz.workspaces\","
+    "\"title\":\"T\"}",
+};
+
+static uint32_t mode(void) { return input_size >= 2 ? input[1] : 0; }
+
 static pleat_status activate(pleat_handle call) {
-  static const char command[] =
-      "{\"point\":\"command\",\"id\":\"own.fuzz.run\",\"title\":\"Run\"}";
-  uint32_t length = 0;
-  pleat_status status =
-      pleat_request(call, PLEAT_REQUEST_REGISTER, (const uint8_t *)command,
-                    sizeof(command) - 1, &length);
-  if (read_input(call)) {
-    run(call, 1);
+  for (uint32_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
+    uint32_t size = 0, length = 0;
+    while (points[i][size] != 0) {
+      size++;
+    }
+    pleat_status status =
+        pleat_request(call, PLEAT_REQUEST_REGISTER, (const uint8_t *)points[i],
+                      size, &length);
+    if (status != PLEAT_OK) {
+      return status;
+    }
   }
-  return status;
+  if (!read_input(call)) {
+    return PLEAT_ERR_UNSUPPORTED;
+  }
+  if ((mode() & IN_ACTIVATE) != 0) {
+    run(call);
+  }
+  return PLEAT_OK;
 }
 
 static pleat_status deactivate(pleat_handle call) {
-  (void)call;
+  if (read_input(call) && (mode() & IN_DEACTIVATE) != 0) {
+    run(call);
+  }
   return PLEAT_OK;
 }
 
 static pleat_status invoke(pleat_handle call, uint32_t kind,
                            uint32_t input_length) {
-  pleat_command command;
-  uint32_t length = 0;
   (void)input_length;
-  if (kind != PLEAT_INVOKE_COMMAND && kind != PLEAT_INVOKE_JOB) {
+  if (kind == PLEAT_INVOKE_EVENT || kind == PLEAT_INVOKE_SERVICE) {
     return PLEAT_OK;
-  }
-  if (kind == PLEAT_INVOKE_COMMAND) {
-    if (pleat_input_read(call, 0, (uint8_t *)&command, sizeof(command),
-                         &length) != PLEAT_OK) {
-      return PLEAT_ERR_UNSUPPORTED;
-    }
-    document[0] = command.document;
-    document[1] = command.revision;
   }
   /* The fuzz target takes this status for a fault of the host. */
   if (!read_input(call)) {
     return PLEAT_ERR_UNSUPPORTED;
   }
-  if (kind == PLEAT_INVOKE_COMMAND || (input_size >= 2 && (input[1] & 4) != 0)) {
-    run(call, 0);
+  if (kind == PLEAT_INVOKE_JOB) {
+    if ((mode() & IN_JOBS) == 0) {
+      return PLEAT_OK;
+    }
+  } else {
+    read_call(call);
   }
-  /* The edits hold or not. */
-  return input_size >= 2 && (input[1] & 2) != 0 ? PLEAT_ERR_INTERNAL : PLEAT_OK;
+  if (kind == PLEAT_INVOKE_JOB || (mode() & (IN_ACTIVATE | IN_DEACTIVATE)) == 0) {
+    run(call);
+  }
+  /* What the call did holds or not. */
+  return (mode() & FAILS) != 0 ? PLEAT_ERR_INTERNAL : PLEAT_OK;
 }
 
 PLEAT_PLUGIN(activate, deactivate, invoke, {

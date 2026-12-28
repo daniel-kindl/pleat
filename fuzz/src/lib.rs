@@ -1,51 +1,32 @@
 //! What the fuzz targets `host_wasm` and `host_native` share: a plugin that
 //! calls the host as the input says (`plugin.c`), and a host that runs it.
 
-use std::alloc::{Layout, alloc, dealloc};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicIsize, Ordering};
 
 use pleat_files::folder::Folder;
-use pleat_kernel::Buffer;
+use pleat_kernel::{Buffer, Selection};
 use pleat_plugins::{
-    Digest, Grants, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Quarantine, Root,
-    Settings, Storages, Values,
+    Digest, Grants, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Quarantine,
+    RenderReason, Root, Settings, Status, Storages, Values, ViewMode,
 };
 
 const TEXT: &str = "a line\nand \u{e9} \u{1f600}\r\nthe end";
 const ID: &str = "own.fuzz";
-const RUN: &str = "own.fuzz.run";
-/// The status of a command that could not read its steps
-/// (`PLEAT_ERR_UNSUPPORTED`).
-const NO_STEPS: i32 = -16;
+const PANEL: &str = "own.fuzz.panel";
+const WORKSPACES: &str = "own.fuzz.workspaces";
 /// The most jobs that run for one input.
 const JOBS: usize = 4;
 /// The most bytes that the plugin takes.
 const MOST: usize = 8_192;
-
-/// How much memory the plugin has that it took and did not give back.
-static TAKEN: AtomicIsize = AtomicIsize::new(0);
-
-/// Not empty, so that each one is a place that `AddressSanitizer` knows. One
-/// byte more than none is no fault that a host could make.
-fn layout(size: u32) -> Layout {
-    Layout::from_size_align(size.max(1) as usize, 1).unwrap_or(Layout::new::<u8>())
-}
-
-extern "C" fn take(size: u32) -> *mut u8 {
-    TAKEN.fetch_add(1, Ordering::Relaxed);
-    // SAFETY: the layout is not empty.
-    unsafe { alloc(layout(size)) }
-}
-
-extern "C" fn give(place: *mut u8, size: u32) {
-    TAKEN.fetch_sub(1, Ordering::Relaxed);
-    // SAFETY: the plugin gives back what it took, with the same size.
-    unsafe { dealloc(place, layout(size)) };
-}
+/// The bits of the first byte of an input, as in `plugin.c`.
+const IN_ACTIVATE: u8 = 1;
+const FAILS: u8 = 2;
+const IN_DEACTIVATE: u8 = 8;
+/// How many calls of the host the bits above those choose from.
+const CALLS: u8 = 8;
 
 /// Compiles the plugin, with what `docs/plugin-guide.md` says.
 fn compile(is_native: bool) -> Vec<u8> {
@@ -120,13 +101,37 @@ impl Fuzzed {
         let function = functions.iter().position(|name| *name == function);
         let function = function.unwrap_or_else(|| panic!("one of {functions:?}"));
         let file = compile(is_native);
-        Self {
+        let fuzzed = Self {
             digest: Digest::of(&file),
             file,
             is_native,
             function: u8::try_from(function).unwrap_or(0),
             root: root(),
+        };
+        fuzzed.check();
+        fuzzed
+    }
+
+    /// Checks that the plugin gets each call and that an edit of it holds, so
+    /// no run passes because nothing happens.
+    fn check(&self) {
+        let mut host = self.host();
+        for call in 0..CALLS {
+            let (result, _) = self.call(&mut host, &[call << 4 | FAILS]);
+            let status = result.as_ref().err().and_then(PluginError::status);
+            assert_eq!(status, Some(Status::Internal.code()), "{call}: {result:?}");
         }
+        // A request to edit, with the document and a header that fits.
+        let mut edit = vec![0, 6, 3, 1, 0, 0, 0, 0, 0, 65, 0, 0, 0];
+        edit.extend(b"PEDT");
+        edit.resize(edit.len() + 28, 0);
+        for number in [1_u64, 0, 1, 1 << 32 | 64] {
+            edit.extend(number.to_le_bytes());
+        }
+        edit.push(b'x');
+        let (result, buffer) = self.call(&mut host, &edit);
+        assert_eq!(result, Ok(()));
+        assert_eq!(buffer.text(), TEXT.replacen('a', "x", 1));
     }
 
     /// A host with the plugin, which has not started.
@@ -158,7 +163,7 @@ impl Fuzzed {
             signature: None,
         };
         let settings = |_: &str| Settings {
-            mode: Mode::Lazy,
+            mode: Mode::Eager,
             digest: Some(self.digest),
             native_trusted: self.is_native,
             limits: Limits::default(),
@@ -175,41 +180,21 @@ impl Fuzzed {
     ///
     /// # Panics
     ///
-    /// The host changed the document in a call that failed, or the plugin did
-    /// not get to its steps.
+    /// The host changed the document in a call that failed, or the plugin could
+    /// not read its steps.
     pub fn run(&self, host: &mut PluginHost, input: &[u8]) {
-        let input = &input[..input.len().min(MOST - 1)];
-        let mut steps = format!("{:02x}", self.function);
-        for byte in input {
-            write!(steps, "{byte:02x}").unwrap_or_default();
-        }
-        let memory = format!(
-            "{:016x}{:016x}",
-            take as *const () as usize, give as *const () as usize
-        );
-        let values = Values::from([
-            ("memory".to_owned(), format!("\"{memory}\"")),
-            ("steps".to_owned(), format!("\"{steps}\"")),
-        ]);
-        let values = Arc::new(values);
-        host.set_values(|id| {
-            assert_eq!(id, ID);
-            Arc::clone(&values)
-        });
-        host.set_storages(Storages::default());
-        let mut buffer = Buffer::from_text(TEXT);
-        let result = host.run_command(RUN, &mut buffer);
+        let (result, mut buffer) = self.call(host, input);
         let mode = input.first().copied().unwrap_or(0);
-        assert!(result.is_err() || !self.is_native || mode & 2 == 0);
-        // The plugin says so if it could not read its steps. In `activate`, a
-        // module can let the host write over its own memory.
-        if self.is_native || mode & 1 == 0 {
-            let status = result.as_ref().err().and_then(PluginError::status);
-            assert_ne!(status, Some(NO_STEPS), "{result:?}");
-        }
         if result.is_err() {
             assert_eq!(buffer.text(), TEXT);
             assert_eq!(buffer.revision(), 0);
+        }
+        // Not with steps in `activate`: a module can let the host write over its
+        // own memory there.
+        if self.is_native || mode & IN_ACTIVATE == 0 {
+            assert!(result.is_err() || mode & FAILS == 0);
+            let status = result.as_ref().err().and_then(PluginError::status);
+            assert_ne!(status, Some(Status::Unsupported.code()), "{result:?}");
         }
         // The jobs can spawn others.
         for _ in 0..JOBS {
@@ -219,8 +204,53 @@ impl Fuzzed {
             job.run();
             host.finish_jobs(&mut buffer);
         }
-        host.stop_jobs(ID, &mut buffer);
+        host.stop_jobs(PANEL, &mut buffer);
         drop(host.take_showing());
-        assert_eq!(TAKEN.load(Ordering::Relaxed), 0);
+        if !self.is_native && mode & IN_DEACTIVATE != 0 {
+            host.disable(ID, &mut buffer);
+        }
+    }
+
+    /// Makes the call that `input` chooses, for a new document.
+    fn call(&self, host: &mut PluginHost, input: &[u8]) -> (Result<(), PluginError>, Buffer) {
+        let input = &input[..input.len().min(MOST - 1)];
+        let mut steps = format!("{:02x}", self.function);
+        for byte in input {
+            write!(steps, "{byte:02x}").unwrap_or_default();
+        }
+        let values = Values::from([("steps".to_owned(), format!("\"{steps}\""))]);
+        let values = Arc::new(values);
+        host.set_values(|_| Arc::clone(&values));
+        host.set_storages(Storages::default());
+        let mut buffer = Buffer::from_text(TEXT);
+        // For the transform.
+        let selected = buffer.set_selection(Selection::new(0, 6));
+        assert!(selected.is_ok());
+        host.start(&mut buffer);
+        let result = ask(host, input.first().unwrap_or(&0) >> 4, &mut buffer);
+        (result, buffer)
+    }
+}
+
+/// Asks the plugin for one of the things that it registers.
+fn ask(host: &mut PluginHost, call: u8, buffer: &mut Buffer) -> Result<(), PluginError> {
+    let (open, size) = (RenderReason::Open, (400, 300));
+    match call % CALLS {
+        1 => host.run_transform("own.fuzz.transform", buffer),
+        2 => {
+            let range = 0..buffer.len();
+            let highlights = host.highlight("own.fuzz.highlighter", "fuzz", range, buffer);
+            highlights.map(drop)
+        }
+        3 => {
+            let view = host.open_view("fuzz", ViewMode::Preview, buffer)?;
+            let result = host.render_view(view, open, size, buffer);
+            host.close_view(view);
+            result
+        }
+        4 => host.render_surface(PANEL, open, size, buffer),
+        5 => host.list_workspaces(WORKSPACES, buffer).map(drop),
+        6 => host.open_workspace(WORKSPACES, "home", buffer).map(drop),
+        _ => host.run_command("own.fuzz.run", buffer),
     }
 }

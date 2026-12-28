@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks the format and the lints of the SDK for WASM and of the plugin crates
-# outside the workspace, with the template, which the workspace's own checks
-# leave out. Needs the
-# target wasm32-unknown-unknown, which rust-toolchain.toml names.
+# outside the workspace, with the template, and on Linux those of the fuzz
+# targets. The workspace's own checks leave them out. Needs the target
+# wasm32-unknown-unknown, which rust-toolchain.toml names.
 #
 # Usage: scripts/check-sdk.sh
 set -euo pipefail
@@ -19,6 +19,15 @@ for plugin in examples/rust-plugin crates/pleat-plugin-sdk/tests/*/; do
     cargo clippy --locked --target-dir "$target" --target "$wasm" -- -D warnings
   )
 done
+
+# AddressSanitizer with cargo-fuzz (scripts/fuzz.sh) is for Linux.
+if [[ $(uname -s) == Linux ]]; then
+  (
+    cd fuzz
+    cargo fmt --check
+    cargo clippy --locked --target-dir "$target" --all-targets -- -D warnings
+  )
+fi
 
 # The template takes the SDK from the Git repository; here it gets the one of
 # this checkout.

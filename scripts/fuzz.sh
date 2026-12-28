@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Fuzzes one entry point of the plugin ABI under AddressSanitizer (AC-021). A
-# finding ends it with an error and leaves its input in fuzz/artifacts.
+# finding ends it with an error. Most leave their input in fuzz/artifacts; a leak
+# at the end does not. One host runs all inputs of a native plugin, so an input can
+# need the ones before it.
 #
 # Usage: scripts/fuzz.sh <target> <seconds>
-#   <target>  records, manifest, or a function of the host as a WASM or a
-#             native plugin calls it, such as host_wasm:request
+#   <target>  records, manifest, library, or a function of the host as a WASM or
+#             a native plugin calls it, such as host_wasm:request
 #
 # Needs Linux, cargo-fuzz, clang and a nightly toolchain in RUSTUP_TOOLCHAIN.
 set -euo pipefail
@@ -39,18 +41,19 @@ word() {
 step() {
   local size=${#4}
   [[ -f "$4" ]] && size=$(stat -c %s "$4")
-  printf '%b' "\\x0$1\\x0$2\\x$(printf '%02x' "$3")\\x00"
+  printf '%b' "\\x0$1\\x$2\\x$(printf '%02x' "$3")\\x00"
   word 0
   word "$size"
   if [[ -f "$4" ]]; then cat "$4"; else printf '%s' "$4"; fi
 }
 
 # Prints the steps after a request: the function of this run, then a look at the
-# result.
+# result. The first one has 52 bytes to write to. What it reads has 0 bytes, for
+# plugin.c divides by one more than the 12 that follow and takes the rest.
 look() {
   printf '\x80\x00\x00\x00'
   word 0
-  word 64
+  word 52
   printf '\x07\x00\x00\x00'
   word 0
   word 4096
@@ -63,7 +66,7 @@ requests=(
   '3 {"point":"file_type","id":"own.fuzz.file","title":"T","language":"t","extensions":["t"],"names":["R"]}'
   '3 {"point":"renderer","id":"own.fuzz.view","title":"T","languages":["t"],"modes":["preview"],"styles":["text"]}'
   '3 {"point":"theme","id":"own.fuzz.theme","title":"T","appearance":"dark","tokens":{"text":"#e8e6e3","selection":"#3a4a5e80"}}'
-  '3 {"point":"panel","id":"own.fuzz.panel","title":"T","styles":["text"],"side":"right"}'
+  '3 {"point":"panel","id":"own.fuzz.side","title":"T","styles":["text"],"side":"right"}'
   '3 {"point":"highlighter","id":"own.fuzz.light","title":"T","languages":["t"],"styles":["text"]}'
   '3 {"point":"transform","id":"own.fuzz.upper","title":"T"}'
   '3 {"point":"workspace_provider","id":"own.fuzz.spaces","title":"T"}'
@@ -94,43 +97,75 @@ requests=(
   '19 {"marks":[{"offset":7,"seen":9,"state":"s"}],"again":false}'
 )
 
+# What the plugin writes where the host asks it for a workspace, after the bits of
+# the call in plugin.c.
+answers=(
+  '50 {"workspaces":[{"id":"home","title":"Home"},{"id":"b","title":"B"}]}'
+  '60 {"title":"Home","roots":["/home/a","/b"]}'
+)
+
 for file in "$golden"/*; do
   name=$(basename "$file")
+  [[ "$target" != library ]] || break
   payload "$file" >"$corpus/$name"
   [[ "$target" == host_* ]] || continue
-  case "$name" in
-  *edit*) kind=1 ;;
-  *render* | *root-row* | *nested-button* | *empty-paragraph*) kind=2 ;;
-  *register*) kind=3 ;;
-  *) kind=0 ;;
+  # What the payload is, as a request and as the output of a call: 1, a transform;
+  # 2, a highlighter; 3 and 4, a view and a panel.
+  calls=() flags=03 kind=0
+  case "$(head -c 4 "$corpus/$name")" in
+  PEDT) kind=1 calls=(1) ;;
+  PHLT) calls=(2) ;;
+  PRND) kind=2 flags=12 calls=(3 4) ;;
+  '{"po') kind=3 flags=00 ;;
   esac
-  # With the document of the call and a header that fits.
-  steps="$(mktemp)"
-  { printf '\x00' && step 6 3 "$kind" "$corpus/$name" && look; } >"$steps"
-  mv "$steps" "$corpus/$name"
+  mv "$corpus/$name" "$corpus/payload"
+  for call in "${calls[@]}"; do
+    { printf '%b' "\\x${call}0" && step 1 "$flags" 0 "$corpus/payload"; } >"$corpus/$name-$call"
+    { printf '%b' "\\x${call}0" && step 6 "$flags" "$kind" "$corpus/payload" && look; } \
+      >"$corpus/$name-$call-request"
+  done
+  { printf '\x00' && step 6 "$flags" "$kind" "$corpus/payload" && look; } >"$corpus/$name"
+  rm "$corpus/payload"
 done
 if [[ "$target" == host_* ]]; then
   before=''
   for index in "${!requests[@]}"; do
     request=${requests[index]}
-    # In the start of the plugin, in its command, and in a job of it.
-    for mode in 1 0 4; do
+    # In `activate`, in a command, in a job and in `deactivate`.
+    for mode in 1 0 4 8; do
       {
         printf '%b' "\\x0$mode"
-        [[ -z "$before" ]] || step 6 0 "${before%% *}" "${before#* }"
-        step 6 0 "${request%% *}" "${request#* }"
-        [[ $mode != 4 ]] || step 6 0 9 '{"name":"own.fuzz.job","params":{}}'
+        [[ -z "$before" ]] || step 6 00 "${before%% *}" "${before#* }"
+        step 6 00 "${request%% *}" "${request#* }"
+        [[ $mode != 4 ]] || step 6 00 9 '{"name":"own.fuzz.job","params":{}}'
         look
       } >"$corpus/request-$index-$mode"
     done
     before=$request
   done
+  for answer in "${answers[@]}"; do
+    { printf '%b' "\\x${answer%% *}" && step 1 00 0 "${answer#* }"; } >"$corpus/answer-${answer%% *}"
+  done
 fi
 
-# Runs the target. A step and its input can be 8,192 bytes long. More memory than
-# this, or more time for one input, is a finding too. Usage: run <option>...
+longest=8191
+if [[ "$target" == library ]]; then
+  # The plugin of the other targets, as a file for each system.
+  longest=32768
+  clang=(clang -std=c11 -O1 -I ../include plugin.c)
+  linkers=$(rustc --print target-libdir)/../bin/gcc-ld
+  "${clang[@]}" -shared -fPIC -fvisibility=hidden -Wl,-z,noseparate-code -s -o "$corpus/linux"
+  "${clang[@]}" --target=x86_64-pc-windows-msvc -ffreestanding -c -o "$corpus/object"
+  "$linkers/lld-link" /dll /noentry /nologo /nodefaultlib "/out:$corpus/windows.dll" "$corpus/object"
+  "${clang[@]}" --target=wasm32 -mcpu=mvp -ffreestanding -nostdlib -Wl,--no-entry \
+    "-fuse-ld=$linkers/wasm-ld" -o "$corpus/module"
+  rm -f "$corpus/object" "$corpus/windows.lib"
+fi
+
+# Runs the target. More memory than this, or more time for one input, is a finding
+# too. Usage: run <option>...
 run() {
-  cargo fuzz run "$target" "$corpus" -- -max_len=8191 -dict=abi.dict \
+  cargo fuzz run "$target" "$corpus" -- -max_len="$longest" -dict=abi.dict \
     -rss_limit_mb=4096 -timeout=60 -print_final_stats=1 "$@"
 }
 if [[ "$target" == host_native ]]; then

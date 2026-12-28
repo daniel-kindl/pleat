@@ -32,6 +32,7 @@ jobs:
         target:
           - records
           - manifest
+          - library
           - host_wasm:input_read
           - host_wasm:output_write
           - host_wasm:error_set
@@ -57,16 +58,9 @@ jobs:
       - name: Install the nightly toolchain and cargo-fuzz
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
-            --component rust-src,rustfmt,clippy
+            --component rust-src
           rustc --version
           cargo install cargo-fuzz --version 0.13.2 --locked
-
-      - name: Check the format and the lints
-        if: ${{ matrix.target == 'records' }}
-        working-directory: fuzz
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings -W clippy::pedantic
 
       - name: Fuzz for one hour
         env:

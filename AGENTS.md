@@ -59,7 +59,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   clang, `cargo-fuzz` and `RUSTUP_TOOLCHAIN` set to the nightly toolchain that
   `.github/workflows/fuzz.yml` names. That workflow runs each target for one
   hour; start it by hand after a change to the ABI or to how the host reads it.
-  `fuzz/` is not in the workspace, so the workspace commands leave it out.
+  `fuzz/` is not in the workspace; `scripts/check-sdk.sh` has its format and
+  lints.
 - Linux build dependencies: GPUI needs the headers of the R-003 system
   libraries (Vulkan, Wayland, xkbcommon, xcb, fontconfig, freetype). CI
   installs them on ubuntu-22.04; on an image-based host, build in an Ubuntu
