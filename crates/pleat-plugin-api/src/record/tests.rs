@@ -117,6 +117,21 @@ fn the_golden_records_read_back() {
     };
     assert_eq!(tree.write(), golden!("render-text"));
     assert_eq!(RenderTree::read(&golden!("render-text")), Ok(tree));
+    let tree = RenderTree {
+        surface: 0x0000_0001_0000_0005,
+        document: DOCUMENT,
+        revision: 7,
+        nodes: vec![
+            node(NodeKind::Column, None, 0, ""),
+            node(NodeKind::Button(1), Some(0), 0, ""),
+            node(NodeKind::Text(TextStyle::PLAIN), Some(1), 0, "a"),
+            node(NodeKind::Button(u16::MAX), Some(0), 0, ""),
+            node(NodeKind::Row, Some(3), 0, ""),
+            node(NodeKind::Text(TextStyle::PLAIN), Some(4), 1, "b"),
+        ],
+    };
+    assert_eq!(tree.write(), golden!("render-buttons"));
+    assert_eq!(RenderTree::read(&golden!("render-buttons")), Ok(tree));
 }
 
 #[test]
@@ -414,6 +429,7 @@ fn a_tree_that_breaks_a_rule_is_refused() {
         golden!("bad-root-row"),
         golden!("bad-render-flag"),
         golden!("bad-empty-paragraph"),
+        golden!("bad-nested-button"),
     ] {
         let expected = Some(Status::InvalidArgument);
         assert_eq!(status(RenderTree::read(&bytes)), expected);
@@ -473,17 +489,44 @@ fn tree(document: u64, nodes: &[(u32, u32, u32, &str)]) -> Vec<u8> {
     with(&bytes, 8, &size)
 }
 
+/// Whether a tree of these nodes can be read.
+fn reads(nodes: &[(u32, u32, u32, &str)]) -> bool {
+    let bytes = tree(0, nodes);
+    let result = RenderTree::read(&bytes);
+    if let Err(refusal) = &result {
+        assert_eq!(refusal.status(), Status::InvalidArgument, "{nodes:?}");
+    }
+    result.is_ok()
+}
+
+#[test]
+fn a_button_has_its_own_action_number_and_something_to_show() {
+    const ROOT: u32 = u32::MAX;
+    for (value, good) in [(0, false), (1, true), (65_535, true), (65_536, false)] {
+        assert_eq!(
+            reads(&[(9, ROOT, value, ""), (3, 0, 0, "a")]),
+            good,
+            "{value}"
+        );
+        assert!(!reads(&[(9, ROOT, value, "")]));
+        assert!(!reads(&[(9, ROOT, value, "a"), (3, 0, 0, "a")]));
+    }
+    for (second, good) in [(2, true), (1, false)] {
+        let nodes = [
+            (1, ROOT, 0, ""),
+            (9, 0, 1, ""),
+            (3, 1, 0, "a"),
+            (9, 0, second, ""),
+            (8, 3, 0, "a.png"),
+        ];
+        assert_eq!(reads(&nodes), good);
+    }
+    assert!(!reads(&[(9, ROOT, 1, ""), (9, 0, 2, ""), (3, 1, 0, "a")]));
+}
+
 #[test]
 fn each_node_of_a_tree_is_checked() {
     const ROOT: u32 = u32::MAX;
-    let reads = |nodes: &[(u32, u32, u32, &str)]| {
-        let bytes = tree(0, nodes);
-        let result = RenderTree::read(&bytes).map(|tree| tree.nodes.len());
-        if let Err(refusal) = &result {
-            assert_eq!(refusal.status(), Status::InvalidArgument, "{nodes:?}");
-        }
-        result.is_ok()
-    };
     // Every kind that can be alone, and the ones that cannot.
     for (kind, value, text, good) in [
         (0, 0, "", false),
@@ -558,8 +601,9 @@ fn each_node_of_a_tree_is_checked() {
         }
     }
     assert!(reads(&[(11, ROOT, 0, ""), (3, 0, 0, ""), (3, 0, 0, "a")]));
-    for child in [1, 2, 4, 5, 6, 7, 8, 11] {
-        let (value, text) = (values[child % 11], texts[child % 11]);
+    for child in [1, 2, 4, 5, 6, 7, 8, 9, 11] {
+        let value = values.get(child).copied().unwrap_or(u32::from(child == 9));
+        let text = texts.get(child).copied().unwrap_or_default();
         let child = u32::try_from(child).unwrap_or(0);
         assert!(!reads(&[
             (11, ROOT, 0, ""),

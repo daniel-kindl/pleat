@@ -1,10 +1,11 @@
 //! A plugin for the smoke suite (plan increment 12n2): two providers of
 //! workspaces. Each has a workspace whose folders stand in the setting `roots`,
-//! one on each line, and the ones that the user saved since the plugin started.
+//! one on each line, and the ones that the user saved since the plugin started. And
+//! a panel on the left with more buttons than fit (13d).
 
 use pleat_plugin_sdk::{
-    Error, Host, Plugin, Setting, Status, Workspace, WorkspaceAction, WorkspaceAnswer,
-    WorkspaceCall, plugin,
+    Action, Error, Host, Node, Plugin, Render, Setting, Side, Status, View, Workspace,
+    WorkspaceAction, WorkspaceAnswer, WorkspaceCall, plugin,
 };
 
 plugin!(Spaces, include_str!("../wasm.json"));
@@ -12,8 +13,23 @@ plugin!(Spaces, include_str!("../wasm.json"));
 /// The workspace of the setting.
 const TEAM: &str = "team";
 
-#[derive(Default)]
+/// How many buttons the panel has.
+const KEYS: u16 = 60;
+
+/// The panel with a line of text and its buttons.
+fn keys(line: &str, numbers: impl Iterator<Item = u16>) -> Node {
+    let buttons = numbers.map(|number| {
+        let label = Node::row(vec![Node::text("Key"), Node::text(number.to_string())]);
+        Node::button(number, vec![label])
+    });
+    Node::column([Node::text(line)].into_iter().chain(buttons).collect())
+}
+
 struct Spaces {
+    /// The panel.
+    keys: u64,
+    /// Its line of text and its last button.
+    shown: (String, u16),
     /// Provider, title and roots of each. The place is the identifier.
     saved: Vec<(String, String, Vec<String>)>,
 }
@@ -22,7 +38,31 @@ impl Plugin for Spaces {
     fn activate(host: &Host) -> Result<Self, Error> {
         host.register_workspace_provider("example.spaces.first", "First")?;
         host.register_workspace_provider("example.spaces.second", "Second")?;
-        Ok(Self::default())
+        let view = View {
+            title: "Keys",
+            styles: &["text"],
+            document_bound: false,
+        };
+        let keys = host.register_panel_at("example.spaces.keys", &view, Side::Left, Some("f2"))?;
+        Ok(Self {
+            keys,
+            shown: ("press one".to_owned(), KEYS),
+            saved: Vec::new(),
+        })
+    }
+
+    fn render(&mut self, _: &Host, _: &Render) -> Result<Node, Error> {
+        Ok(keys(&self.shown.0, 1..=self.shown.1))
+    }
+
+    /// Says which one it was. After the last one, only the first ones are left.
+    fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
+        let has_document = action.document.is_some();
+        let line = format!("pressed {} {has_document}", action.action);
+        let last = if action.action == KEYS { 2 } else { KEYS };
+        let tree = keys(&line, 1..=last);
+        self.shown = (line, last);
+        host.update_surface(self.keys, None, &tree)
     }
 
     fn workspace(&mut self, host: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {

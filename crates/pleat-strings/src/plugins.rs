@@ -252,6 +252,7 @@ pub mod reason {
         unknown_node_style(index, style, count) =
             "node {index} has style {style}, but the surface has {count}";
         OTHER_DOCUMENT = "the tree is not of the document of the view";
+        BUTTON_OUTSIDE_A_PANEL = "only the tree of a panel can have a button";
     }
 
     // What a plugin registers.
@@ -260,6 +261,7 @@ pub mod reason {
         no_extension_point(point) = "this Pleat has no extension point {point}";
         SHORTCUT_NO_STRING = "`shortcut` is not a string";
         BOUND_NO_BOOLEAN = "`document_bound` is not true or false";
+        UNKNOWN_SIDE = "`side` is neither \"left\" nor \"right\"";
         too_many_languages(limit) = "there are more than {limit} languages";
         UNKNOWN_MODE = "a mode is neither \"preview\" nor \"split\"";
         TOKENS_NO_OBJECT = "`tokens` is not an object";
@@ -290,6 +292,16 @@ pub mod reason {
         stored_too_deep(limit) = "a value of the storage has more than {limit} levels";
         storage_full(limit) = "the storage would have more than {limit} bytes";
         STORAGE_UNREADABLE = "Pleat cannot read the storage of this plugin, and leaves it as it is";
+        INPUT_OF_WORKSPACE_ROOTS = "the input of `workspace_roots`";
+        INPUT_OF_FOLDER_READ = "the input of `folder_read`";
+        AFTER_NO_NAME = "`after` of the input of `folder_read` is neither a name nor null";
+        STALE_ROOT = "the window does not have this folder any more";
+        PATH_HAS_LINK = "the path has a link in it";
+        WRONG_KIND_OF_ENTRY = "the path leads to another kind of entry";
+        folder_missing(path) = "the folder {path} is missing";
+        no_relative_path(path) = "{path} is no path inside a folder";
+        roots_too_long(limit) = "the folders of the window need more than {limit} bytes";
+        entry_too_long(limit) = "an entry of the folder does not fit {limit} bytes";
         INPUT_OF_EVENT_SUBSCRIBE = "the input of `event_subscribe`";
         no_event_of_pleat(name) = "no plugin can subscribe to an event {name} of Pleat";
         INPUT_OF_EVENT_PUBLISH = "the input of `event_publish`";

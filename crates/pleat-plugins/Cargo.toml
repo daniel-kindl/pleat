@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+pleat-files = { path = "../pleat-files", version = "0.0.0" }
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
 pleat-native = { path = "../pleat-native", version = "0.0.0" }
 pleat-plugin-api = { path = "../pleat-plugin-api", version = "0.0.0" }

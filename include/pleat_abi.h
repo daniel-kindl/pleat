@@ -103,6 +103,7 @@ typedef uint64_t pleat_handle;
 #define PLEAT_MAX_MARK_STATE 256u
 #define PLEAT_MAX_STORAGE 900000u
 #define PLEAT_MAX_STORAGE_KEY 128u
+#define PLEAT_MAX_FOLDER_ENTRIES 4096u
 #define PLEAT_MAX_FILE_PATTERNS 256u
 #define PLEAT_MAX_FILE_PATTERN_LENGTH 128u
 
@@ -209,6 +210,7 @@ typedef struct pleat_highlight {
 #define PLEAT_NODE_TABLE_ROW 6u
 #define PLEAT_NODE_TABLE_CELL 7u
 #define PLEAT_NODE_IMAGE 8u
+#define PLEAT_NODE_BUTTON 9u
 #define PLEAT_NODE_PARAGRAPH 11u
 
 /* The flags of a TEXT node. */
@@ -309,6 +311,8 @@ typedef struct pleat_manifest_blob {
 #define PLEAT_REQUEST_JOB_CANCEL 0x0208u
 #define PLEAT_REQUEST_STORAGE_GET 0x0209u
 #define PLEAT_REQUEST_STORAGE_SET 0x020au
+#define PLEAT_REQUEST_WORKSPACE_ROOTS 0x020bu
+#define PLEAT_REQUEST_FOLDER_READ 0x020cu
 #define PLEAT_REQUEST_HIGHLIGHT_RESUME 0x0210u
 #define PLEAT_REQUEST_HIGHLIGHT_KEEP 0x0211u
 
@@ -321,6 +325,7 @@ typedef struct pleat_manifest_blob {
 #define PLEAT_INVOKE_RENDER 6u
 #define PLEAT_INVOKE_JOB 7u
 #define PLEAT_INVOKE_WORKSPACE 8u
+#define PLEAT_INVOKE_ACTION 9u
 
 /* Log levels. */
 #define PLEAT_LOG_ERROR 1u

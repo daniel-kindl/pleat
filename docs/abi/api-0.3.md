@@ -28,45 +28,17 @@ In [v1.md](v1.md), section 11.11.
 
 ## 2. The folders of the workspace
 
-A window has a workspace: the folders that the user opened in it (plan increment
-12n). A plugin with `workspace.read` can read those that the user opened himself,
-and never one that only a provider named (11.9), also not after a restart.
+`workspace_roots` and `folder_read` are in [v1.md](v1.md), section 11.12. Its rules
+for handles, paths and links hold for this request too.
 
 | Kind | Value | Input | Result | Capability |
 | --- | --- | --- | --- | --- |
-| `workspace_roots` | 0x020B | `{}` | `{"roots": [{"root": <handle>, "name": <string>, "path": <string or null>, "missing": <boolean>}, ...]}` | `workspace.read` |
-| `folder_read` | 0x020C | `{"root": <handle>, "path": <relative path>, "after": <string or null>}` | `{"entries": [{"name": <string>, "kind": <kind>, "size": <integer>}, ...], "skipped": <integer>, "more": <boolean>}` | `workspace.read` |
 | `file_read` | 0x020D | `{"root": <handle>, "path": <relative path>, "offset": <integer>, "length": <integer>}` | The bytes of the file, not JSON | `workspace.read` |
 
-- `workspace_roots` lists only the folders that the plugin can read, in the order
-  of the workspace. `path` is null if it is not valid UTF-8, and `name` then has
-  U+FFFD for each wrong part. The host event `pleat.workspace.changed`, with the
-  payload `{}`, tells each subscriber of a change.
-- A handle is for one plugin instance in one window. It is stale when the folder
-  leaves the workspace or the plugin loses its grant, also between two requests of
-  one call.
-- A relative path is at most 32,768 bytes long. It has the separator `/` on each
-  system, no empty component, no `.` or `..` and no U+0000. The empty path is the
-  folder itself. On Windows a component also has no `\` and no `:`, does not end with
-  a dot or a space, and is not the name of a device, such as `con` or `nul.txt`.
-  Anything else fails with `PLEAT_ERR_INVALID_ARGUMENT`.
-- `kind` is `"file"`, `"folder"`, `"link"` or `"other"`. `size` is 0 for all but a
-  file. Entries are in byte order of their names. JSON cannot hold a name that is
-  not valid UTF-8: such names are in no answer, and `skipped` is how many the folder
-  has. `after` is a name, and the answer begins after it in this order, also when no
-  entry has that name any more. `more` says that there are others. One answer has at
-  most 4,096 entries and fits one message.
-- **Links.** Pleat opens the folder once, when the user opens it, and each component
-  of a path from there without following a link. So a request never leaves the
-  folder, also when something is replaced meanwhile. A path with a link in it fails
-  with `PLEAT_ERR_DENIED`. A junction or another reparse point of Windows that
-  points elsewhere is a link. The folder itself can be a link that the user chose.
 - `offset` and `length` are 0 or more. `file_read` gives at most the bytes that exist
   and that fit one message, and none for a `length` of 0 or at or after the end. Only
   a regular file can be read: a pipe or a device fails with
   `PLEAT_ERR_INVALID_ARGUMENT`, without waiting for it.
-- What does not exist fails with `PLEAT_ERR_NOT_FOUND`, and what the system refuses
-  with `PLEAT_ERR_DENIED`. `error_get` has the reason of the system.
 - A file on disk can differ from its open document. A plugin that wants the text of
   the active document asks for it with `text_read`.
 - **Cancellation.** While a job runs, the user can stop it without the plugin: the
@@ -94,8 +66,8 @@ and never one that only a provider named (11.9), also not after a restart.
 | `document_open` | 0x020E | `{"root": <handle>, "path": <relative path>, "line": <integer>, "column": <integer>, "length": <integer>}` | `{}` | `workspace.read` | Shows the file after the commit |
 | `document_select` | 0x020F | `{"document": <handle>, "revision": <integer>, "start": <integer>, "end": <integer>}` | `{}` | `document.read` | Selects the range after the commit |
 
-- Only a call that the user started can do this: `command` and `action` (section
-  4). Another invocation, and a `service` that such a call asks for something, fails
+- Only a call that the user started can do this: `command` and `action` (11.13 of
+  [v1.md](v1.md)). Another invocation, and a `service` that such a call asks for something, fails
   with `PLEAT_ERR_DENIED`, so no plugin takes the keyboard away by itself. One
   transaction can have one of the two requests, once; another one fails with
   `PLEAT_ERR_INVALID_ARGUMENT`.
@@ -116,32 +88,19 @@ and never one that only a provider named (11.9), also not after a restart.
   document as for one that a staged tree names: if the user changed it meanwhile, the
   transaction fails.
 
-## 4. Buttons and an input line
+## 4. An input line
 
-Two new node kinds of a render tree (7.8), for panels alone. In a surface and in the
-view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
+Buttons, the `action` invocation and the keys `side` and `shortcut` of a panel are in
+[v1.md](v1.md), sections 7.8, 11.3 and 11.13. What they say of a button holds for this
+node too: it is for panels alone, and does not stand in a button.
 
 | Kind | Value | `value` | `text` | Children |
 | --- | --- | --- | --- | --- |
-| Button | 9 | Action number, from 1 | empty | Any but a button or an input line, at least one |
-| Input line | 10 | Action number, from 1 | The text that it starts with, without a line break | None |
+| Input line | 10 | Action number, 1 to 65,535, unique among those of the buttons too | The text that it starts with, without a line break | None |
 
-- An action number is 1 to 65,535 and unique in its tree. A tree has at most 16
-  input lines. No button or input line stands in a button, at any depth.
-- **Into a panel and out of it.** The command of the user that opens a panel (`F4`,
-  the palette or its shortcut) gives it the keyboard, on its first button or input
-  line. If the panel is open without the keyboard, the same command gives it the
-  keyboard, and if it has it, closes the panel. `Escape` gives the keyboard back to
-  the text, after a running job has stopped; the panel stays open. A plugin cannot
-  do any of this.
-- `Down` and `Up`, or `Tab` and `Shift+Tab`, go to the next and the previous button
-  or input line of the panel, and stop at the last and the first one. `Enter` and a
-  click run a button. The focused one has the outline of DESIGN.md, and it stays in
-  view.
-- After a new tree, a panel that has the keyboard keeps it on the control of the same
-  kind with the same action number. Without one, the keyboard is on the panel itself,
-  where typing does nothing, and the next arrow key goes to a control. A new tree
-  never moves the keyboard into a panel.
+- A tree has at most 16 input lines.
+- The arrow keys and `Tab` go to an input line as to a button. After a new tree, the
+  keyboard stays on a control of the same kind with the same action number.
 - The text of an input line belongs to the user. It is one line of at most 4,096
   bytes, and the input of an `action` with all texts of the panel fits one message of
   the plugin: typing and pasting take no more than that, and the line shows it. A new
@@ -151,36 +110,18 @@ view of a renderer they fail with `PLEAT_ERR_INVALID_ARGUMENT`.
   node has another `text` than in the tree before: then it has that one. An input
   line that a tree does not have is forgotten.
 - Input methods, selection and clipboard work in it as in the palette.
-- Pleat draws the title of a panel, and it always names the plugin.
 
-A new invocation tells the plugin:
+The input of `action` gets one more `kind` and one more key:
 
-| Kind | Value | Input | Output | Fuel (WASM) | Cancelled when |
-| --- | --- | --- | --- | --- | --- |
-| `action` | 9 | JSON | Empty | Interactive | The plugin or the host shuts down |
+- `kind` is `"submit"` for `Enter` in an input line, with its action number. There is
+  none for each typed character in 0.3.
+- `texts`, such as `{"1": "needle"}`, has the text of each input line of the surface.
+  Each key is its action number in decimal digits without a leading zero.
+- A plugin that shows results of a document compares `document` and `revision`: the
+  user may have gone to another one or changed the text since.
 
-```json
-{"surface": "0000000300000001", "action": 7, "kind": "press",
- "texts": {"1": "needle"}, "document": "0000000100000002", "revision": 7}
-```
-
-- `kind` is `"press"` for a button, and `"submit"` for `Enter` in an input line.
-  There is none for each typed character in 0.3.
-- `texts` has the text of each input line of the surface. Each key is its action
-  number in decimal digits without a leading zero.
-- `document` and `revision` are the active document of the window and its revision, as
-  for a `command` (7.9), or null and 0 if there is none. So `document_select` works
-  for it. A plugin that shows results of a document compares both: the user may have
-  gone to another one or changed the text since.
-- An action belongs to the tree that was shown when the user did it. If that tree,
-  the surface or the window is gone before the call begins, it is dropped.
-- The call can do what a `command` can. Its answer is normally a
-  `surface_update`.
-- A new trigger is not needed: the plugin made the tree, so it runs.
-
-`register` of a `panel` gets the optional key `side`: `"left"` or `"right"`, which
-is the default, and the optional key `shortcut`, as for a command: it runs the
-command that opens the panel. A panel on the left stands below the document list.
+`Escape` in a panel first stops a running job (section 2), and then gives the keyboard
+back.
 
 ## 5. Text styles and paragraphs
 

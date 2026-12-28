@@ -55,6 +55,8 @@ pub const MAX_MARK_STATE: usize = 256;
 pub const MAX_STORAGE: usize = 900_000;
 /// The most bytes of one key in it.
 pub const MAX_STORAGE_KEY: usize = 128;
+/// The most entries in one answer about a folder.
+pub const MAX_FOLDER_ENTRIES: usize = 4_096;
 /// The most nodes in one render tree.
 pub const MAX_RENDER_NODES: usize = 65_536;
 
@@ -86,6 +88,10 @@ pub mod request {
     pub const STORAGE_GET: u32 = 0x0209;
     /// Changes it.
     pub const STORAGE_SET: u32 = 0x020A;
+    /// Lists the folders of the window.
+    pub const WORKSPACE_ROOTS: u32 = 0x020B;
+    /// Lists a folder in one of them.
+    pub const FOLDER_READ: u32 = 0x020C;
     /// Asks where a highlighter can go on.
     pub const HIGHLIGHT_RESUME: u32 = 0x0210;
     /// Keeps marks from which a highlighter can go on.
@@ -110,14 +116,16 @@ pub mod invoke {
     pub const JOB: u32 = 7;
     /// Asks a provider for its workspaces.
     pub const WORKSPACE: u32 = 8;
+    /// Tells a plugin that the user pressed a button in its panel.
+    pub const ACTION: u32 = 9;
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_MARK_STATE,
-        MAX_MARKS, MAX_RENDERER_LANGUAGES, MAX_STORAGE, MAX_STORAGE_KEY, MAX_STYLES,
-        MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS, MAX_WORKSPACES, invoke, request,
+        ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_FOLDER_ENTRIES,
+        MAX_MARK_STATE, MAX_MARKS, MAX_RENDERER_LANGUAGES, MAX_STORAGE, MAX_STORAGE_KEY,
+        MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS, MAX_WORKSPACES, invoke, request,
     };
 
     /// The C header has the same versions and limits.
@@ -137,8 +145,10 @@ mod tests {
             ("MAX_MARK_STATE", MAX_MARK_STATE as u64),
             ("MAX_STORAGE", MAX_STORAGE as u64),
             ("MAX_STORAGE_KEY", MAX_STORAGE_KEY as u64),
+            ("MAX_FOLDER_ENTRIES", MAX_FOLDER_ENTRIES as u64),
             ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
+            ("INVOKE_ACTION", u64::from(invoke::ACTION)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
         ] {
@@ -148,6 +158,8 @@ mod tests {
         for (name, kind) in [
             ("STORAGE_GET", request::STORAGE_GET),
             ("STORAGE_SET", request::STORAGE_SET),
+            ("WORKSPACE_ROOTS", request::WORKSPACE_ROOTS),
+            ("FOLDER_READ", request::FOLDER_READ),
             ("HIGHLIGHT_RESUME", request::HIGHLIGHT_RESUME),
             ("HIGHLIGHT_KEEP", request::HIGHLIGHT_KEEP),
         ] {

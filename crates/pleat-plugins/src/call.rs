@@ -6,6 +6,7 @@
 //! them only after the call succeeded (section 8.8).
 
 mod document;
+mod folders;
 mod marks;
 mod messages;
 mod register;
@@ -26,6 +27,7 @@ use pleat_strings::plugins as strings;
 use crate::grants::Grants;
 use crate::limits::{Limit, Limits};
 use crate::manifest::{Command, FileType, Highlighter, Manifest, Renderer, Transform};
+use crate::roots::Roots;
 use crate::surfaces::{OwnSurface, Surface};
 use crate::versions::{API, Api, Deprecation};
 use crate::{
@@ -68,6 +70,8 @@ pub struct Call {
     values: Arc<Values>,
     /// What all plugins keep.
     storages: Storages,
+    /// The folders of the window that it can read.
+    roots: Roots,
     /// The identifiers that all plugins registered before this call, but for
     /// those of services.
     registered: Vec<String>,
@@ -168,6 +172,7 @@ impl Call {
             grants: None,
             values: Arc::new(Values::new()),
             storages: Storages::default(),
+            roots: Roots::default(),
             registered,
             services: Vec::new(),
             subscribed: Vec::new(),
@@ -326,6 +331,12 @@ impl Call {
     /// The same call of a plugin that keeps its values in `storages`.
     pub fn with_storages(mut self, storages: Storages) -> Self {
         self.storages = storages;
+        self
+    }
+
+    /// The same call in a window with these folders.
+    pub fn with_roots(mut self, roots: Roots) -> Self {
+        self.roots = roots;
         self
     }
 
@@ -666,6 +677,14 @@ impl Call {
             request::STORAGE_SET => {
                 self.grant("storage.private")?;
                 self.storage_set(input)
+            }
+            request::WORKSPACE_ROOTS => {
+                self.grant("workspace.read")?;
+                self.workspace_roots(input)
+            }
+            request::FOLDER_READ => {
+                self.grant("workspace.read")?;
+                self.folder_read(input)
             }
             request::HIGHLIGHT_RESUME => {
                 self.grant("document.read")?;

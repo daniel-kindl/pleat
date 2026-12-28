@@ -8,6 +8,7 @@ use super::transaction::{Event, ServiceCall, StagedJob, own};
 use super::{Answer, Call, utf8};
 use crate::jobs::{MAX_JOBS, not_in_a_job};
 use crate::manifest::{Fields, bad, identifier, own_identifier, version_requirement};
+use crate::roots::CHANGED;
 use crate::{PluginHost, json};
 
 /// The room that the host keeps in a message for its own part around a
@@ -82,9 +83,9 @@ impl Call {
         let mut fields = Fields::new(strings::reason::INPUT_OF_EVENT_SUBSCRIBE, object);
         let name = identifier(fields.string("event")?)?;
         fields.end()?;
-        // The only one of API 0.3, `pleat.job.finished`, goes to the plugin whose
-        // job ended, without a subscription (section 11.7).
-        if name.starts_with(HOST_EVENTS) {
+        // `pleat.job.finished` goes to the plugin whose job ended, without a
+        // subscription (section 11.7).
+        if name.starts_with(HOST_EVENTS) && name != CHANGED {
             return Err(Refusal::new(
                 Status::NotFound,
                 strings::reason::no_event_of_pleat(&format_args!("{name:?}")),
@@ -233,7 +234,7 @@ pub fn check_wrapped(output: &[u8], message_limit: usize) -> Answer<()> {
 }
 
 /// A handle in JSON: exactly 16 lowercase hexadecimal digits (section 5).
-fn json_handle(text: &str) -> Answer<u64> {
+pub(super) fn json_handle(text: &str) -> Answer<u64> {
     let digit = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
     let handle = Some(text).filter(|text| text.len() == 16 && text.bytes().all(digit));
     handle

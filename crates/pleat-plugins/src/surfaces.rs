@@ -4,11 +4,11 @@
 use std::path::Path;
 
 use pleat_kernel::Buffer;
-use pleat_plugin_api::NodeKind;
+use pleat_plugin_api::{NodeKind, invoke};
 
 use crate::call::{Document, Transaction};
 use crate::jobs::{AskedTree, RenderTarget};
-use crate::{JobCall, Plugin, PluginError, PluginHost, View};
+use crate::{Active, JobCall, Plugin, PluginError, PluginHost, View};
 
 /// How many times its message limit the trees of one plugin may take in
 /// memory: each surface keeps one, and a plugin can have many surfaces.
@@ -28,6 +28,11 @@ pub struct Surface {
     /// Whether it shows the open document, so each of its revisions needs a
     /// new tree.
     pub document_bound: bool,
+    /// Where a panel stands.
+    pub side: Side,
+    /// The shortcut that a panel proposes for the command that opens it, as
+    /// for a command.
+    pub shortcut: Option<String>,
     /// What it shows; none before the first tree.
     pub tree: Option<Tree>,
     /// The handle that its plugin has.
@@ -46,7 +51,9 @@ impl Surface {
     pub(crate) fn size(&self) -> usize {
         let styles = self.styles.iter();
         let styles = styles.map(|style| size_of::<String>() + style.len());
-        size_of::<Self>() + self.id.len() + self.title.len() + styles.sum::<usize>()
+        let texts = self.id.len() + self.title.len();
+        let shortcut = self.shortcut.as_ref().map_or(0, String::len);
+        size_of::<Self>() + texts + shortcut + styles.sum::<usize>()
     }
 }
 
@@ -57,6 +64,16 @@ pub enum SurfaceKind {
     Panel,
     /// A custom surface.
     Surface,
+}
+
+/// The side of the window's text where a panel stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    /// Below the document list.
+    Left,
+    /// Beside the text.
+    #[default]
+    Right,
 }
 
 /// What a surface shows: checked nodes, the root first.
@@ -106,6 +123,8 @@ pub struct OwnSurface {
     pub styles: usize,
     /// Whether it is a view of a renderer, which always shows its document.
     pub view: bool,
+    /// Whether it is a panel, which alone can have buttons.
+    pub panel: bool,
     /// The bytes of the tree it shows, until the call stages another one.
     pub shown: usize,
 }
@@ -124,6 +143,7 @@ impl From<&Surface> for OwnSurface {
             handle: surface.handle,
             styles: surface.styles.len(),
             view: false,
+            panel: surface.kind == SurfaceKind::Panel,
             shown: surface.tree.as_ref().map_or(0, Tree::size),
         }
     }
@@ -136,6 +156,7 @@ impl OwnSurface {
             handle: view.handle?,
             styles: view.styles.len(),
             view: true,
+            panel: false,
             shown: view.tree.as_ref().map_or(0, Tree::size),
         })
     }
@@ -302,6 +323,73 @@ impl PluginHost {
         let transaction = Transaction::on(document).rendering(rendering);
         let document_bound = rendering.document_bound;
         Ok((index, input.into_bytes(), transaction, document_bound))
+    }
+
+    /// Tells the plugin of the panel `id` that the user pressed the button with
+    /// this action number in `tree`, which the user saw. Nothing happens if the
+    /// panel shows another tree by now. `has_document` says whether `buffer` is
+    /// the open document. All the edits together are one undo step.
+    ///
+    /// # Errors
+    ///
+    /// A [`PluginError`]; the press has then changed nothing.
+    pub fn press_button(
+        &mut self,
+        id: &str,
+        tree: &Tree,
+        action: u16,
+        has_document: bool,
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        let result = self.only_press(id, tree, action, has_document, buffer);
+        self.deliver_events(buffer);
+        result
+    }
+
+    /// [`press_button`](Self::press_button) without the events that follow.
+    fn only_press(
+        &mut self,
+        id: &str,
+        tree: &Tree,
+        action: u16,
+        has_document: bool,
+        buffer: &mut Buffer,
+    ) -> Result<(), PluginError> {
+        let shows = |active: &Active| {
+            let mut surfaces = active.surfaces.iter();
+            surfaces.any(|surface| surface.id == id && surface.tree.as_ref() == Some(tree))
+        };
+        let mut nodes = tree.nodes.iter();
+        if !nodes.any(|node| node.kind == NodeKind::Button(action)) {
+            return Ok(());
+        }
+        self.take_back_where(shows);
+        self.begin();
+        self.settle();
+        let handles = &self.handles;
+        let mut plugins = self.plugins.iter_mut().enumerate();
+        let Some((index, active)) = plugins.find_map(|(index, plugin)| {
+            let active = plugin.active_mut()?;
+            shows(active).then_some((index, active))
+        }) else {
+            return Ok(());
+        };
+        let surface = active.surfaces.iter().find(|surface| surface.id == id);
+        let surface = surface.map_or(0, |surface| surface.handle);
+        let handle = has_document.then(|| *active.document.get_or_insert_with(|| handles.next()));
+        let document = Document::new(handle, buffer);
+        let (text, revision) = handle.map_or_else(
+            || ("null".to_owned(), 0),
+            |handle| (format!("\"{handle:016x}\""), document.revision()),
+        );
+        let input = format!(
+            r#"{{"surface":"{surface:016x}","action":{action},"kind":"press","document":{text},"revision":{revision}}}"#
+        );
+        let transaction = Transaction::on(document);
+        let input = input.into_bytes();
+        let result = self.invoke(index, invoke::ACTION, input, transaction, buffer);
+        self.stop_quarantined();
+        result.map(drop)
     }
 
     /// Shows the trees that a successful call staged.

@@ -209,9 +209,9 @@ impl Shell {
             };
             Some(Folder::new(FolderState { path, opened }, looks))
         });
-        self.folders = folders.collect();
+        let folders = folders.collect();
+        self.set_folders(folders, window, cx);
         self.workspace = (self.folders.len() == count).then_some(state);
-        self.look_for_folders(cx);
         self.open_list(window, cx);
         if !self.folders.is_empty() {
             self.select(self.tabs.len(), cx);

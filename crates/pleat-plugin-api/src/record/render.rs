@@ -1,5 +1,7 @@
 //! The tree that a panel or a custom surface shows (section 7.8).
 
+use std::collections::HashSet;
+
 use super::Record;
 use super::bytes::{View, Writer, word};
 use crate::{MAX_RENDER_NODES, Refusal, Status};
@@ -55,6 +57,10 @@ pub enum NodeKind {
     /// A PNG or SVG file. Its path is relative to this folder, separated by
     /// `/`, and does not leave it unless a link does.
     Image(ImageFolder),
+    /// What the user can press, with its action number, which is not 0 and which
+    /// no other node of the tree has. Its children, at least one, are what it
+    /// shows. None is a button, at any depth.
+    Button(u16),
     /// One text that wraps as a whole, made of its children, which are text
     /// nodes. It has at least one.
     Paragraph,
@@ -165,6 +171,7 @@ impl RenderTree<'_> {
                 NodeKind::TableCell => (7, 0),
                 NodeKind::Image(ImageFolder::Plugin) => (8, 0),
                 NodeKind::Image(ImageFolder::Document) => (8, 1),
+                NodeKind::Button(action) => (9, u32::from(action)),
                 NodeKind::Paragraph => (11, 0),
             };
             writer.int(kind);
@@ -227,9 +234,22 @@ impl<'a> Record<'a> for RenderTree<'a> {
         }
         // How many children each node has so far.
         let mut children = vec![0_u32; texts.len()];
+        // Whether each node is a button or in one.
+        let mut pressed = Vec::with_capacity(texts.len());
+        let mut actions = HashSet::new();
         for (index, text) in texts.into_iter().enumerate() {
             let at = RENDER_TREE_SIZE + index * RENDER_NODE_SIZE;
             let node = tree.node(&view, at, text).and_then(|node| {
+                let in_button = node.parent.is_some_and(|parent| pressed[parent]);
+                if let NodeKind::Button(action) = node.kind {
+                    if in_button {
+                        return Err("is a button inside a button");
+                    }
+                    if !actions.insert(action) {
+                        return Err("has the action number of another node");
+                    }
+                }
+                pressed.push(in_button || matches!(node.kind, NodeKind::Button(_)));
                 if let Some(parent) = node.parent {
                     children[parent] += 1;
                     if let NodeKind::TableRow = tree.nodes[parent].kind
@@ -250,13 +270,19 @@ impl<'a> Record<'a> for RenderTree<'a> {
                 }
             }
         }
-        let mut nodes = tree.nodes.iter().zip(&children);
-        let empty =
-            nodes.position(|(node, children)| node.kind == NodeKind::Paragraph && *children == 0);
-        if let Some(index) = empty {
-            return Err(view.invalid(&format!(
-                "has node {index} that is a paragraph without a text"
-            )));
+        for (index, (node, _)) in tree
+            .nodes
+            .iter()
+            .zip(&children)
+            .enumerate()
+            .filter(|(_, (_, children))| **children == 0)
+        {
+            let empty = match node.kind {
+                NodeKind::Paragraph => "a paragraph without a text",
+                NodeKind::Button(_) => "a button that shows nothing",
+                _ => continue,
+            };
+            return Err(view.invalid(&format!("has node {index} that is {empty}")));
         }
         Ok(tree)
     }
@@ -287,13 +313,18 @@ impl<'a> RenderTree<'a> {
             7 => NodeKind::TableCell,
             8 if value == 0 => NodeKind::Image(ImageFolder::Plugin),
             8 if value == 1 && self.document != 0 => NodeKind::Image(ImageFolder::Document),
-            4 | 5 | 8 => return Err("has a value that its kind does not allow"),
+            9 if let Ok(action @ 1..) = u16::try_from(value) => NodeKind::Button(action),
+            4 | 5 | 8 | 9 => return Err("has a value that its kind does not allow"),
             11 => NodeKind::Paragraph,
             _ => return Err("has a kind that is unknown"),
         };
         let valued = matches!(
             kind,
-            NodeKind::Border(_) | NodeKind::LeftBorder(_) | NodeKind::Table(_) | NodeKind::Image(_)
+            NodeKind::Border(_)
+                | NodeKind::LeftBorder(_)
+                | NodeKind::Table(_)
+                | NodeKind::Image(_)
+                | NodeKind::Button(_)
         );
         if !valued && value != 0 {
             return Err("has a value that its kind does not allow");

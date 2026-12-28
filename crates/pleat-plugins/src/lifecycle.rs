@@ -8,8 +8,8 @@ use pleat_kernel::Buffer;
 use crate::call::Transaction;
 use crate::runtime::Function;
 use crate::{
-    Active, DependencyProblem, Diagnostic, Kind, Mode, Plugin, PluginError, PluginHost, Problem,
-    Restart, Settings, Source, State, Storages, Trigger, Unavailable, Values, native,
+    Active, DependencyProblem, Diagnostic, Grants, Kind, Mode, Plugin, PluginError, PluginHost,
+    Problem, Restart, Settings, Source, State, Storages, Trigger, Unavailable, Values, native,
 };
 
 impl PluginHost {
@@ -215,6 +215,7 @@ impl PluginHost {
             self.plugins[index].state = State::Ready(source);
             self.plugins[index].counters.stopped();
             self.service_handles.retain(|h| h.holder != index);
+            self.roots.forget(index);
             return Err(error);
         }
         self.plugins[index].restart = Restart::No;
@@ -261,16 +262,17 @@ impl PluginHost {
             plugin.state = State::Off;
             plugin.restart = Restart::No;
         }
-        self.drop_service_handles(index);
+        self.drop_handles(index);
         self.leave_views(index);
         transaction.disown(index);
     }
 
-    /// Makes the service handles of a plugin, and the ones that others have
-    /// of its services, stale.
-    fn drop_service_handles(&mut self, index: usize) {
+    /// Makes the handles of a plugin, and the ones that others have of its
+    /// services, stale.
+    fn drop_handles(&mut self, index: usize) {
         self.service_handles
             .retain(|h| h.holder != index && h.provider != index);
+        self.roots.forget(index);
     }
 
     /// Commits what `activate` or `deactivate` staged for the storages.
@@ -306,10 +308,15 @@ impl PluginHost {
     ) {
         let mut disabled = Vec::new();
         let mut changed = Vec::new();
+        let mut reads_others = Vec::new();
         // First all the grants: a plugin that stops may call another one.
         for (index, plugin) in self.plugins.iter_mut().enumerate() {
             if let Some(settings) = settings(&plugin.manifest.id) {
                 if *plugin.grants != settings.grants {
+                    let reads = |grants: &Grants| grants.contains("workspace.read");
+                    if reads(&plugin.grants) != reads(&settings.grants) {
+                        reads_others.push(index);
+                    }
                     plugin.grants = Arc::new(settings.grants.clone());
                     changed.push(index);
                 }
@@ -320,6 +327,11 @@ impl PluginHost {
         }
         for &index in &changed {
             self.follow_grants(index);
+        }
+        for &index in &reads_others {
+            // The handles that it had are of no use any more.
+            self.roots.forget(index);
+            self.tell_of_roots(index);
         }
         self.disable_all(&disabled, buffer);
         if !changed.is_empty() {
@@ -385,7 +397,7 @@ impl PluginHost {
             if plugin.is_waiting() {
                 plugin.state = State::Off;
                 plugin.restart = Restart::No;
-                self.drop_service_handles(index);
+                self.drop_handles(index);
             }
         }
         for index in stopping.into_iter().rev() {
@@ -422,7 +434,7 @@ impl PluginHost {
         self.plugins[index].restart = Restart::No;
         self.plugins[index].counters.stopped();
         // Also if it never started: others may have found its services.
-        self.drop_service_handles(index);
+        self.drop_handles(index);
         self.leave_views(index);
         let Some((mut transaction, result)) = ran else {
             return;

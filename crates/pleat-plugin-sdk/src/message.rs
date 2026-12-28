@@ -188,10 +188,7 @@ impl Render {
                 ));
             }
         };
-        let document = match fields.raw("document")? {
-            "null" => None,
-            _ => Some((fields.handle("document")?, fields.integer("revision")?)),
-        };
+        let document = document(&fields)?;
         let view = if fields.has("renderer") {
             let name = fields.string("mode")?;
             let mut modes = [Mode::Preview, Mode::Split].into_iter();
@@ -218,6 +215,46 @@ impl Render {
             document,
         })
     }
+}
+
+/// What the user did in a panel of the plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    /// The panel's handle, which registering it returned.
+    pub surface: u64,
+    /// The number of the button that the user pressed.
+    pub action: u16,
+    /// The handle and the revision of the active document, if there is one that
+    /// can change.
+    pub document: Option<(u64, u64)>,
+}
+
+impl Action {
+    pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        let fields = Fields::read(json)?;
+        let kind = fields.string("kind")?;
+        if kind != "press" {
+            return Err(Error::new(
+                Status::Unsupported,
+                format!("the SDK does not know the kind {kind:?} of an action"),
+            ));
+        }
+        let action = u16::try_from(fields.integer("action")?)
+            .map_err(|_| Error::new(Status::BadJson, "the action has no number".to_owned()))?;
+        Ok(Self {
+            surface: fields.handle("surface")?,
+            action,
+            document: document(&fields)?,
+        })
+    }
+}
+
+/// The document of a message, with its revision.
+fn document(fields: &Fields<'_>) -> Result<Option<(u64, u64)>, Error> {
+    Ok(match fields.raw("document")? {
+        "null" => None,
+        _ => Some((fields.handle("document")?, fields.integer("revision")?)),
+    })
 }
 
 /// A call of a workspace provider that the plugin registered.
@@ -376,6 +413,35 @@ mod tests {
         assert_eq!(read("example.other.event", "0"), Ok(None));
         let error = read(name, "\"\"").err().map(|error| error.status());
         assert_eq!(error, Some(Status::BadJson));
+    }
+
+    #[test]
+    fn an_action_names_its_button() {
+        let read = |kind: &str, action: &str, document: &str| {
+            let json = format!(
+                r#"{{"surface":"0000000100000005","action":{action},"kind":"{kind}","document":{document},"revision":7}}"#
+            );
+            Action::read(json.as_bytes())
+        };
+        let action = Action {
+            surface: 0x0000_0001_0000_0005,
+            action: u16::MAX,
+            document: Some((255, 7)),
+        };
+        let read_one = read("press", "65535", "\"00000000000000ff\"");
+        assert_eq!(read_one, Ok(action.clone()));
+        let unbound = Action {
+            document: None,
+            ..action
+        };
+        assert_eq!(read("press", "65535", "null"), Ok(unbound));
+        for (kind, number, status) in [
+            ("submit", "1", Status::Unsupported),
+            ("press", "65536", Status::BadJson),
+        ] {
+            let error = read(kind, number, "null").err();
+            assert_eq!(error.map(|error| error.status()), Some(status));
+        }
     }
 
     #[test]

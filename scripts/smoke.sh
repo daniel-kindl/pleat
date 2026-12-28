@@ -1245,7 +1245,7 @@ workspace_case() {
   script=${script//@SHARED@/"$(native_path "$work/session/shared")"}
   script=${script//@GONE@/"$(native_path "$work/session/gone")"}
   printf '%s\n' "$script" >"$work/$1.steps"
-  mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write folders=$work/session/known.toml \
+  mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render folders=$work/session/known.toml \
     session=$work/session/workspace.toml run_case "$1" "$work/session/one.txt" "$work/session-expected.txt" "$work/$1.steps"
 }
 # Before the answer, Pleat does not touch a folder that the user does not know.
@@ -1446,6 +1446,13 @@ cp "$work/plugin-pictures.txt" "$work/plugin-pictures-expected.txt"
 for name in plugin-pictures plugin-pictures-endless; do
   mode=eager plugins=$work/plugins-pictures plugin=pictures.wasm grants=document.read,document.edit,commands.register,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
+
+# A panel with buttons (plan increment 13d, R-017).
+printf 'text\n' >"$work/buttons.txt"
+printf 'bctext\n' >"$work/buttons-expected.txt"
+cp "$fixtures/invalid-utf-16le.txt" "$work/buttons-read-only.txt"
+mode=eager plugin=spaces.wasm grants=workspace.read,workspace.write,ui.render \
+  run_case plugin-buttons "$work/buttons.txt" "$work/buttons-expected.txt" "$here/../tests/smoke/plugin-buttons.script"
 
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
 # AC-017).

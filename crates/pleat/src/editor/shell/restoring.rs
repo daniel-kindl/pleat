@@ -24,7 +24,7 @@ impl Shell {
         let folders = state.folders.into_iter();
         shell.workspace = state.workspace;
         shell.folders = folders.map(|state| Folder::new(state, 0)).collect();
-        shell.look_for_folders(cx);
+        shell.look_for_folders(window, cx);
         let mut panes = Vec::new();
         for pane in state.panes {
             panes.push((pane.tabs.len(), pane.shown));

@@ -300,8 +300,22 @@ fn expect_selection(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
 }
 
 /// The steps about what plugins show.
-fn perform_plugin_step(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<Flow, String> {
+fn perform_plugin_step(
+    run: &Run,
+    step: &Step,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Flow, String> {
     match step {
+        Step::ExpectButton(_) | Step::ExpectNoButton => expect_button(run, step, window, cx)?,
+        Step::WaitForButton(_) => return wait_for(run, expect_button(run, step, window, cx)),
+        Step::ClickPanel(text) => {
+            let panels = run.editor(cx).read(cx).painted_panels(cx);
+            let mut painted = panels.iter().flat_map(|panel| &panel.1);
+            let shown = painted.find(|shown| shown.text == text.as_str());
+            let place = shown.ok_or("the panel does not show it")?.bounds.center();
+            click_at(place, window, cx);
+        }
         Step::WaitForPanel(_) => return wait_for(run, expect_panel(run, step, window, cx)),
         Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
         Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
@@ -335,13 +349,9 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
             expect_selection(run, step, cx)?;
         }
         Step::Resize(width, height) => return Ok(resize(run, *width, *height, window, cx)),
-        Step::Compose(text) => run.editor(cx).update(cx, |editor, cx| {
-            editor.replace_and_mark_text_in_range(None, text, None, window, cx);
-        }),
+        Step::Compose(text) => compose(run, Some(text), window, cx),
         Step::WaitForClick => return Ok(wait_for_click(run, cx)),
-        Step::Commit => run
-            .editor(cx)
-            .update(cx, |editor, cx| editor.unmark_text(window, cx)),
+        Step::Commit => compose(run, None, window, cx),
         Step::Tab(step) => return perform_tab_step(run, step, window, cx),
         Step::Open(path) => open_beside(run, path, window, cx),
         Step::ExpectStatus(_)
@@ -399,6 +409,10 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectPanels(_)
         | Step::ExpectNoPanel
         | Step::WaitForPanel(_)
+        | Step::ExpectButton(_)
+        | Step::WaitForButton(_)
+        | Step::ExpectNoButton
+        | Step::ClickPanel(_)
         | Step::ExpectView(_)
         | Step::ExpectNoView
         | Step::WaitForView(_) => return perform_plugin_step(run, step, window, cx),
@@ -411,6 +425,14 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         Step::Quit => cx.quit(),
     }
     Ok(Flow::Next)
+}
+
+/// What an input method does: it composes `text`, or is done.
+fn compose(run: &Run, text: Option<&str>, window: &mut Window, cx: &mut App) {
+    run.editor(cx).update(cx, |editor, cx| match text {
+        Some(text) => editor.replace_and_mark_text_in_range(None, text, None, window, cx),
+        None => editor.unmark_text(window, cx),
+    });
 }
 
 fn perform_tab_step(
@@ -499,10 +521,25 @@ fn expect_palette(run: &Run, step: &Step, cx: &App) -> Result<(), String> {
     }
 }
 
+/// Checks which button of a panel the keyboard is on.
+fn expect_button(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
+    let expected = match step {
+        Step::ExpectButton(text) | Step::WaitForButton(text) => Some(text),
+        _ => None,
+    };
+    let chosen = run.editor(cx).read(cx).chosen_button(window, cx);
+    if chosen.as_ref() == expected {
+        Ok(())
+    } else {
+        Err(format!("the keyboard is on the button {chosen:?}"))
+    }
+}
+
 /// Checks what the last frame painted of a plugin's panel: one text of it, or
 /// several that follow each other, with ` | ` between them; or that it is gone. The
 /// panels are in the right half of the window, with equal heights and each below the one
-/// before it, and the text of the last pane beside them.
+/// before it, and the text of the last pane beside them; or on the left of the first
+/// pane.
 fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(), String> {
     let editor = run.editor(cx).read(cx);
     let shell = run.shell.read(cx);
@@ -510,6 +547,7 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
     let text = shell
         .drawn_text(last, cx)
         .ok_or("the text is not laid out yet")?;
+    let first = shell.drawn_text(0, cx).unwrap_or(text);
     let width = window.viewport_size().width;
     let panels = editor.painted_panels(cx);
     match step {
@@ -520,6 +558,10 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
         Step::ExpectPanel(expected) | Step::WaitForPanel(expected) => {
             for pair in panels.windows(2) {
                 let (above, below) = (pair[0].0, pair[1].0);
+                if above.left() != below.left() {
+                    // One on each side.
+                    continue;
+                }
                 let differ = (above.size.height - below.size.height).abs() > px(2.);
                 if differ || (below.top() - above.bottom()).abs() > px(2.) {
                     return Err(format!("the panels are at {above:?} and {below:?}"));
@@ -541,6 +583,9 @@ fn expect_panel(run: &Run, step: &Step, window: &Window, cx: &App) -> Result<(),
                 ..
             } in part
             {
+                if bounds.right() <= first.left() {
+                    continue;
+                }
                 if bounds.left() < text.right() || bounds.right() > width {
                     return Err(format!("{shown:?} is at {bounds:?}, the text at {text:?}"));
                 }

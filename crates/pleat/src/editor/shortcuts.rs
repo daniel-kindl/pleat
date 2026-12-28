@@ -225,7 +225,12 @@ impl Editor {
             let shortcut = command.shortcut.as_ref()?;
             Some((command.id.clone(), shortcut.clone()))
         });
-        proposals.collect()
+        let panels = host.map_or_default(PluginHost::surfaces);
+        let panels = panels.into_iter().filter_map(|panel| {
+            let shortcut = panel.shortcut.as_ref()?;
+            Some((panel.id.clone(), shortcut.clone()))
+        });
+        proposals.chain(panels).collect()
     }
 
     /// The command of a shortcut where the text has the focus, or an empty text
@@ -261,6 +266,8 @@ impl Editor {
         let transforms = host.map_or_default(PluginHost::transforms);
         if transforms.iter().any(|transform| transform.id == id) {
             self.run_transform(id, window, cx);
+        } else if self.has_surface(id, cx) {
+            self.toggle_panel(id, window, cx);
         } else {
             self.run_command(id, window, cx);
         }

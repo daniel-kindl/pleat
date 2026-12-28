@@ -80,6 +80,15 @@ pub struct View<'a> {
     pub document_bound: bool,
 }
 
+/// The side of the text on which a panel stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Below the list of the documents.
+    Left,
+    /// Where each other panel is.
+    Right,
+}
+
 /// Which files have a language, by their names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileType<'a> {
@@ -154,6 +163,55 @@ pub struct Service {
     pub provider: String,
     /// Its version.
     pub version: String,
+}
+
+/// A folder of the window that the user opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    /// Its handle, for [`Host::read_folder`].
+    pub handle: u64,
+    /// Its name, for the user.
+    pub name: String,
+    /// Where it is; none if the path is not valid Unicode.
+    pub path: Option<String>,
+    /// Whether it was not there when Pleat looked last.
+    pub missing: bool,
+}
+
+/// An entry of a folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub kind: EntryKind,
+    /// The bytes of a file, and 0 for all others.
+    pub size: u64,
+}
+
+/// What an [`Entry`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    /// A file.
+    File,
+    /// A folder.
+    Folder,
+    /// A link, also to a folder. Pleat does not follow it.
+    Link,
+    /// Something else, such as a pipe.
+    Other,
+}
+
+/// A part of the entries of a folder, in byte order of their names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The entries.
+    pub entries: Vec<Entry>,
+    /// How many entries of the whole folder no answer has: their names are not
+    /// valid Unicode.
+    pub skipped: u64,
+    /// Whether there are others after these.
+    pub more: bool,
 }
 
 /// How important a log message is.
@@ -327,7 +385,31 @@ impl Host {
     ///
     /// As for [`register_command`](Self::register_command).
     pub fn register_panel(&self, id: &str, view: &View) -> Result<u64, Error> {
-        self.register_view("panel", id, view)
+        self.register_view("panel", id, view, "")
+    }
+
+    /// Adds a panel on this side of the text and returns its handle. `shortcut`
+    /// proposes the keys that open it, as for
+    /// [`register_command_with_shortcut`](Self::register_command_with_shortcut).
+    /// Needs the capability `ui.render`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`register_command`](Self::register_command).
+    pub fn register_panel_at(
+        &self,
+        id: &str,
+        view: &View,
+        side: Side,
+        shortcut: Option<&str>,
+    ) -> Result<u64, Error> {
+        let side = match side {
+            Side::Left => "left",
+            Side::Right => "right",
+        };
+        let shortcut = shortcut.map(|keys| format!(r#","shortcut":{}"#, string(keys)));
+        let more = format!(r#","side":"{side}"{}"#, shortcut.unwrap_or_default());
+        self.register_view("panel", id, view, &more)
     }
 
     /// Adds a surface and returns its handle. Needs the capability
@@ -337,7 +419,7 @@ impl Host {
     ///
     /// As for [`register_command`](Self::register_command).
     pub fn register_surface(&self, id: &str, view: &View) -> Result<u64, Error> {
-        self.register_view("surface", id, view)
+        self.register_view("surface", id, view, "")
     }
 
     /// Adds a service that other plugins can call, in this version. Needs the
@@ -466,6 +548,69 @@ impl Host {
         let input = format!(r#"{{"values":{{{values}}}}}"#);
         self.request(request::STORAGE_SET, input.as_bytes())
             .map(drop)
+    }
+
+    /// The folders that the user opened in the window, and not those that only
+    /// a provider of workspaces named. The event `pleat.workspace.changed`
+    /// tells a plugin that [subscribed](Self::subscribe) to it of a change. Needs
+    /// the capability `workspace.read`, as [`read_folder`](Self::read_folder)
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// The host refuses it.
+    pub fn roots(&self) -> Result<Vec<Root>, Error> {
+        let found = self.request(request::WORKSPACE_ROOTS, b"{}")?;
+        let roots = Fields::read(&found)?.objects("roots")?;
+        let roots = roots.into_iter().map(|root| {
+            let has_path = root.raw("path")? != "null";
+            Ok(Root {
+                handle: root.handle("root")?,
+                name: root.string("name")?,
+                path: has_path.then(|| root.string("path")).transpose()?,
+                missing: root.raw("missing")? == "true",
+            })
+        });
+        roots.collect()
+    }
+
+    /// Lists the folder at `path` in `root`: at most 4,096 entries, those after
+    /// the name `after`. `path` has `/` between its names on each system, and the
+    /// empty one is `root` itself. It can take long, so do it in a
+    /// [job](Self::spawn_job).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::StaleHandle`] if the window does not have the folder any more,
+    /// [`Status::NotFound`] if nothing is at `path`, and [`Status::Denied`] if
+    /// the path has a link in it or the system refuses it.
+    pub fn read_folder(
+        &self,
+        root: u64,
+        path: &str,
+        after: Option<&str>,
+    ) -> Result<Listing, Error> {
+        let (path, after) = (string(path), after.map_or("null".to_owned(), string));
+        let input = format!(r#"{{"root":"{root:016x}","path":{path},"after":{after}}}"#);
+        let found = self.request(request::FOLDER_READ, input.as_bytes())?;
+        let fields = Fields::read(&found)?;
+        let entries = fields.objects("entries")?.into_iter().map(|entry| {
+            Ok(Entry {
+                name: entry.string("name")?,
+                kind: match &*entry.string("kind")? {
+                    "file" => EntryKind::File,
+                    "folder" => EntryKind::Folder,
+                    "link" => EntryKind::Link,
+                    _ => EntryKind::Other,
+                },
+                size: entry.integer("size")?,
+            })
+        });
+        Ok(Listing {
+            entries: entries.collect::<Result<_, Error>>()?,
+            skipped: fields.integer("skipped")?,
+            more: fields.raw("more")? == "true",
+        })
     }
 
     /// Finds a service of another plugin. `version` is a requirement as Cargo
@@ -632,9 +777,10 @@ impl Host {
         self.request(request::REGISTER, input.as_bytes())
     }
 
-    fn register_view(&self, point: &str, id: &str, view: &View) -> Result<u64, Error> {
+    /// `more` are further fields, each with a comma before it.
+    fn register_view(&self, point: &str, id: &str, view: &View, more: &str) -> Result<u64, Error> {
         let more = format!(
-            r#""title":{},"styles":{},"document_bound":{}"#,
+            r#""title":{},"styles":{},"document_bound":{}{more}"#,
             string(view.title),
             strings(view.styles),
             view.document_bound

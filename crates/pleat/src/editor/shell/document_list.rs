@@ -13,8 +13,9 @@ use crate::editor::{Dismiss, Down, End, Home, Newline, ShowDocumentList, Up};
 use crate::session;
 use crate::theme::color;
 
-/// Its width in logical pixels.
-const WIDTH: Pixels = px(224.);
+/// The width of the column on the left in logical pixels: the list, and the
+/// panels below it.
+pub const WIDTH: Pixels = px(224.);
 
 /// The most of the window's width that it takes, so the text stays visible.
 const MOST_OF_WINDOW: f32 = 0.5;
@@ -115,7 +116,7 @@ impl Shell {
             None => cx.propagate(),
             Some("") => {}
             Some(CLOSE) => match self.selected().checked_sub(self.tabs.len()) {
-                Some(folder) => self.remove_folder(folder, cx),
+                Some(folder) => self.remove_folder(folder, window, cx),
                 None => self.close(self.tabs[self.selected()].editor.entity_id(), window, cx),
             },
             Some(DOCUMENT_LIST) => self.toggle_list(&ShowDocumentList, window, cx),
@@ -186,9 +187,7 @@ impl Shell {
         let drawn = self.drawn.clone();
         div()
             .track_focus(&self.list_focus)
-            .flex_none()
-            .w(width(window.viewport_size().width))
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .bg(color(Token::Surface, cx))

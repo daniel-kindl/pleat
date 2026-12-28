@@ -85,6 +85,15 @@ impl Node {
         Self::new(NodeKind::Table(columns), String::new(), rows)
     }
 
+    /// What the user can press, which looks like `children`, at least one. Pleat
+    /// says so with [`Plugin::action`](crate::Plugin::action) and this number,
+    /// which is not 0 and which no other button of the tree has. Only a panel can
+    /// have buttons, and none is inside another one.
+    #[must_use]
+    pub const fn button(action: u16, children: Vec<Self>) -> Self {
+        Self::new(NodeKind::Button(action), String::new(), children)
+    }
+
     /// A PNG or SVG file. Its `path` is relative to `folder`, separated by
     /// `/`, and does not leave it. Only a tree of a document can have one in
     /// [`ImageFolder::Document`].

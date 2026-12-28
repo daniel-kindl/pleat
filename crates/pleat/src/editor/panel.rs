@@ -5,6 +5,7 @@
 //! it again. It never calls the plugin: the editor does, after a frame. Custom
 //! surfaces (12m) and the views of a renderer (12l) are drawn in the same way.
 
+mod controls;
 mod pictures;
 mod texts;
 
@@ -13,14 +14,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Corners, Div, Entity, Pixels, Rgba, ScrollHandle,
-    SharedString, Styled, StyledText, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, Div, Entity, EventEmitter, FocusHandle,
+    Hsla, Pixels, Rgba, ScrollHandle, SharedString, Styled, StyledText, Window, canvas, div,
+    prelude::*, px, relative,
 };
 pub(super) use pictures::Folders;
 use pictures::{Pictures, Shown};
 use pleat_config::Token;
 use pleat_images::Space;
-use pleat_plugins::{ImageFolder, Node, NodeKind, Surface, Tree};
+use pleat_plugins::{ImageFolder, Node, NodeKind, Side, Surface, Tree};
 
 use crate::log;
 use crate::smoke;
@@ -28,7 +30,10 @@ use crate::strings;
 use crate::theme::{color, named};
 use texts::Look;
 
-/// The width of the panels in logical pixels.
+use controls::Controls;
+
+/// The width of the panels beside the text in logical pixels. Those on the left
+/// are as wide as the document list.
 pub(super) const WIDTH: u16 = 280;
 
 /// The width of the line on its left, in logical pixels.
@@ -120,21 +125,34 @@ pub struct Panel {
     outdated: bool,
     /// Why there is no newer tree.
     problem: Option<SharedString>,
+    side: Side,
+    controls: Controls,
     scroll: ScrollHandle,
     painted: Painted,
 }
 
+/// The user clicked the button with this action number.
+pub(super) struct Clicked(pub u16);
+
+impl EventEmitter<Clicked> for Panel {}
+
 impl Panel {
-    pub(super) fn of(surface: &Surface) -> Self {
-        Self::new(Purpose::Panel, &surface.id, &surface.title, &surface.styles)
+    pub(super) fn of(surface: &Surface, cx: &App) -> Self {
+        let focus = cx.focus_handle();
+        let title = &surface.title;
+        let panel = Self::new(Purpose::Panel, &surface.id, title, &surface.styles, focus);
+        Self {
+            side: surface.side,
+            ..panel
+        }
     }
 
     /// The one for the renderer `id` with this title.
-    pub(super) fn of_renderer(id: &str, title: &str) -> Self {
-        Self::new(Purpose::Document, id, title, &[])
+    pub(super) fn of_renderer(id: &str, title: &str, cx: &App) -> Self {
+        Self::new(Purpose::Document, id, title, &[], cx.focus_handle())
     }
 
-    fn new(purpose: Purpose, id: &str, title: &str, styles: &[String]) -> Self {
+    fn new(purpose: Purpose, id: &str, title: &str, styles: &[String], focus: FocusHandle) -> Self {
         Self {
             purpose,
             id: id.to_owned(),
@@ -146,6 +164,8 @@ impl Panel {
             folders: Folders::default(),
             outdated: false,
             problem: None,
+            side: Side::default(),
+            controls: Controls::new(focus),
             scroll: ScrollHandle::new(),
             painted: Painted::default(),
         }
@@ -179,8 +199,69 @@ impl Panel {
         let nodes = nodes.filter(|nodes| is_drawable(nodes));
         self.pictures
             .follow(nodes.unwrap_or_default(), folders, space, cx);
+        self.controls.follow(nodes.unwrap_or_default());
         self.tree = tree;
         cx.notify();
+    }
+
+    /// Where the keyboard is while it is in the panel.
+    pub(super) const fn focus(&self) -> &FocusHandle {
+        &self.controls.focus
+    }
+
+    pub(super) const fn side(&self) -> Side {
+        self.side
+    }
+
+    /// Whether the keyboard is in it.
+    pub(super) fn has_keyboard(&self, window: &Window) -> bool {
+        self.controls.focus.is_focused(window)
+    }
+
+    /// Whether there is a button for the keyboard. None as long as its plugin
+    /// has not answered.
+    pub(super) fn has_buttons(&self) -> Option<bool> {
+        let has_answered = self.tree.is_some() || self.problem.is_some();
+        has_answered.then(|| self.controls.has_any())
+    }
+
+    /// The keyboard comes in: it is on the first button.
+    pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
+        self.controls.enter();
+        cx.notify();
+    }
+
+    /// The keyboard goes to the next button or the previous one.
+    pub(super) fn step(&mut self, is_forward: bool, cx: &mut Context<Self>) {
+        self.controls.step(is_forward);
+        cx.notify();
+    }
+
+    /// The button that the keyboard is on, with the tree that has it, if the
+    /// last frame showed that tree.
+    pub(super) fn chosen(&self) -> Option<(u16, Tree)> {
+        let action = self.controls.chosen()?;
+        self.tree.clone().map(|tree| (action, tree))
+    }
+
+    /// The tree that it shows.
+    pub(super) const fn tree(&self) -> Option<&Tree> {
+        self.tree.as_ref()
+    }
+
+    /// The texts in the button that the keyboard is on, for the smoke driver.
+    pub(super) fn chosen_text(&self) -> Option<String> {
+        let (action, tree) = self.chosen()?;
+        let mut inside: Vec<bool> = Vec::with_capacity(tree.nodes.len());
+        let mut texts = Vec::new();
+        for node in &tree.nodes {
+            let is_in = node.parent.is_some_and(|parent| inside[parent]);
+            if is_in && matches!(node.kind, NodeKind::Text(_)) {
+                texts.push(node.text.as_str());
+            }
+            inside.push(is_in || node.kind == NodeKind::Button(action));
+        }
+        Some(texts.join(" "))
     }
 
     /// Whether it is for the renderer or the surface `id`.
@@ -299,7 +380,7 @@ impl Panel {
 
     /// The element of a tree within the limits. A theme that changes needs no
     /// new tree: the colors come from it in each frame.
-    fn draw(&self, nodes: &[Node], window: &Window, cx: &App) -> AnyElement {
+    fn draw(&self, nodes: &[Node], window: &Window, cx: &Context<Self>) -> AnyElement {
         let styles = self.styles.iter();
         let styles: Vec<_> = styles.map(|token| named(token, cx)).collect();
         let line = color(Token::Line, cx);
@@ -329,6 +410,7 @@ impl Panel {
                     texts[index].reverse();
                     self.paragraph(&texts[index], &look)
                 }
+                NodeKind::Button(action) => self.button(action, inside, window, cx),
                 _ => self.node(nodes, node, inside, (style, line)),
             };
             let element = if parent.is_some_and(|parent| parent.kind == NodeKind::Row) {
@@ -351,6 +433,67 @@ impl Panel {
         }
         // The host has checked that there is a root.
         div().into_any_element()
+    }
+
+    /// What the user can press. The one that the keyboard is on has an outline
+    /// and stays in view.
+    fn button(
+        &self,
+        action: u16,
+        inside: Vec<AnyElement>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let is_chosen = self.has_keyboard(window) && self.controls.is_on(action);
+        let outline = if is_chosen {
+            color(Token::Accent, cx).into()
+        } else {
+            Hsla::transparent_black()
+        };
+        let shown = self.controls.shown();
+        let click = cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            // Another tree may have come since the frame that the user saw.
+            if panel.controls.shown() == shown {
+                panel.controls.choose(action);
+                cx.emit(Clicked(action));
+                cx.notify();
+            }
+        });
+        let button = div()
+            .id(("button", usize::from(action)))
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .border_2()
+            .border_color(outline)
+            .on_click(click)
+            .children(inside);
+        let follows = Rc::clone(&self.controls.follows);
+        let (scroll, panel) = (self.scroll.clone(), cx.weak_entity());
+        let place = canvas(
+            |_, _, _| (),
+            move |bounds, (), _, cx| {
+                if !follows.replace(false) {
+                    return;
+                }
+                let view = scroll.bounds();
+                let distance = controls::distance(
+                    (view.top(), view.bottom()),
+                    (bounds.top(), bounds.bottom()),
+                );
+                if distance != px(0.) {
+                    // Not while the panel is drawn.
+                    cx.defer(move |cx| {
+                        let scroll = |panel: &mut Self, cx: &mut Context<Self>| {
+                            panel.scroll_by(distance, cx);
+                        };
+                        panel.update(cx, scroll).ok();
+                    });
+                }
+            },
+        );
+        let place = is_chosen.then(|| place.absolute().top_0().left_0().size_full());
+        div().min_w_0().relative().child(button).children(place)
     }
 
     /// The size of a text without another one.
@@ -398,7 +541,7 @@ impl Panel {
             NodeKind::Column | NodeKind::Table(_) => column(),
             NodeKind::Row => div().flex().flex_row().min_w_0().gap(px(8.)),
             NodeKind::TableRow => div().flex().flex_row().min_w_0(),
-            NodeKind::Text(_) | NodeKind::Paragraph => div(),
+            NodeKind::Text(_) | NodeKind::Paragraph | NodeKind::Button(_) => div(),
             NodeKind::LeftBorder(width) => {
                 // At most 16, as the host has checked.
                 let width = f32::from(u8::try_from(width).unwrap_or(u8::MAX));
@@ -531,6 +674,7 @@ impl Render for Panel {
         } else {
             strings::RENDERING
         };
+        self.controls.drawn();
         let content = match &self.tree {
             Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, window, cx),
             Some(_) => self.text(too_large.into()).into_any_element(),
@@ -545,8 +689,12 @@ impl Render for Panel {
             .bg(color(Token::Background, cx))
             // A view has the size of the text, and a line only beside it.
             .when(self.purpose == Purpose::Panel, |panel| {
+                let border = px(f32::from(BORDER));
+                let panel = match self.side {
+                    Side::Left => panel.border_r(border),
+                    Side::Right => panel.border_l(border),
+                };
                 panel
-                    .border_l(px(f32::from(BORDER)))
                     .border_color(color(Token::Line, cx))
                     .text_size(px(TEXT_SIZE))
             })

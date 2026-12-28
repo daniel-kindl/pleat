@@ -10,7 +10,8 @@ use pleat_plugin_api::{
 };
 
 use crate::{
-    Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status, WorkspaceCall,
+    Action, Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status,
+    WorkspaceCall,
 };
 
 /// Exports a plugin: its type, which implements [`Plugin`], and the JSON of
@@ -125,6 +126,7 @@ impl<P: Plugin> Slot<P> {
                     let answer = plugin.workspace(host, &WorkspaceCall::read(&input)?)?;
                     host.output(answer.write().as_bytes())
                 }
+                invoke::ACTION => plugin.action(host, &Action::read(&input)?),
                 _ => Err(Error::new(
                     Status::Unsupported,
                     format!("the SDK does not know the invocation {kind}"),
@@ -425,7 +427,13 @@ mod tests {
             provider: some(),
             action: WorkspaceAction::List,
         };
+        let action = Action {
+            surface: 1,
+            action: 1,
+            document: None,
+        };
         let answers = [
+            ("buttons", Bare.action(host, &action)),
             ("commands", Bare.command(host, &command)),
             ("highlighters", Bare.highlight(host, &request(1)).map(drop)),
             ("transforms", Bare.transform(host, &text).map(drop)),
