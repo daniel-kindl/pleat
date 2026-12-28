@@ -1,6 +1,7 @@
 //! Makes the tree of a view from the text of a document.
 
 use pleat_plugin_sdk::{ImageFolder, Node, TextStyle, is_image_path};
+use pleat_strings::markdown as strings;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::links;
@@ -23,8 +24,6 @@ const MOST_COLUMNS: usize = 64;
 
 /// How many parts of the text come between two looks at the cancellation.
 const LOOK: usize = 256;
-
-const TOO_LONG: &str = "The document goes on. This view shows only its beginning.";
 
 /// The extensions of GitHub Flavored Markdown that the parser knows. Addresses
 /// without a mark are in [`links`].
@@ -471,7 +470,7 @@ impl Drawing {
         self.end_paragraph();
         self.open.truncate(1);
         if !is_whole || self.is_full {
-            self.block(Node::text(TOO_LONG).style(MUTED));
+            self.block(Node::text(strings::TOO_LONG).style(MUTED));
         }
         column(
             self.open.pop().map_or_else(Vec::new, |part| part.blocks),

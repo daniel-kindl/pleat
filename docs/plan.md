@@ -899,7 +899,7 @@ Needs OK: none. The dependency for regular expressions in 13e4 is one of the plu
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
 
-Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host. 14a and 14b need only the shell up to 12h, not 12i or 12n.
+Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14i those of the plugin API, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
 
 #### 14a. Local logs (R-040, a part of AC-040)
 Depends on: 12h
@@ -997,9 +997,21 @@ Work: the part `plugins` of the table has what the window says about a plugin: e
 
 Decided here: the reasons are in the table although a plugin can get one through `error_get`, because the same checks read the file and the answers of a plugin, and then only the user sees the reason.
 
-Not in 14g: the reasons of `pleat-plugin-api`, which a plugin links too and which may have no dependency, and the errors of an edit from `pleat-kernel`. The window shows one inside the message "the plugin's output is wrong: ..", so AC-039a stays open for them. No increment has them yet.
+Not in 14g: the reasons of `pleat-plugin-api`, which a plugin links too and which may have no dependency, and the errors of an edit from `pleat-kernel`. The window shows one inside the message "the plugin's output is wrong: ..", so AC-039a stays open for them after 14g; 14i has them.
 
 Verification: the check; the unit tests and the smoke cases, whose texts did not change, on X11, Wayland and Windows.
+Needs OK: none.
+
+#### 14i. The texts of the plugin API, the kernel and the bundled plugins (R-039a, a part of AC-039a)
+Depends on: 14g
+Evidence first: the check of 14g reads `pleat-plugin-api`, `pleat-kernel` and the bundled plugins (`plugins/`) too, and fails on the code before the move.
+Work: the parts `plugin_api`, `kernel`, `file_explorer`, `markdown`, `search` and `workspace` of the table have their texts, with the same wording.
+
+Decided here: `pleat-plugin-api` may have no dependency (AC-013), so it builds `texts.rs` and the file of its part in as private modules with `#[path]`; `pleat-strings` has the same file as a module, so there is one table. The errors of `pleat-kernel`, which 14f left where they were, move too, since the window can show them. The kernel and the plugins depend on `pleat-strings`, which also builds for WASM. The names of programming languages, a keyword of Rust and the word that `regex-automata` puts before its message stay where they are.
+
+Not in 14i: the texts of `pleat-plugin-sdk`, which may depend on the plugin API alone (AC-017), and the names in the `plugin.json` of the bundled plugins, which the check does not read. The window can show both, so AC-039a stays open for them. No increment has them yet.
+
+Verification: the check; the unit tests, whose texts did not change; the WASM build of the bundled plugins; `scripts/check-api-deps.sh`.
 Needs OK: none.
 
 ### 15. Distribution and release gates (R-001, R-002, R-003, R-038a, R-041, R-042, R-043, R-044)

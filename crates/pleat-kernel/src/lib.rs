@@ -22,6 +22,8 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Range;
 
+use pleat_strings::kernel as strings;
+
 pub use chunked::ChunkedStorage;
 pub use clipboard::{Clipboard, MemoryClipboard};
 pub use storage::{RopeStorage, TextStorage};
@@ -121,20 +123,11 @@ pub enum EditError {
 
 impl fmt::Display for EditError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::OutOfBounds { offset, len } => {
-                write!(
-                    formatter,
-                    "offset {offset} is past the end of the text ({len} bytes)"
-                )
-            }
-            Self::NotCharBoundary { offset } => {
-                write!(formatter, "offset {offset} is inside a character")
-            }
-            Self::InvertedRange { start, end } => {
-                write!(formatter, "range {start}..{end} starts after it ends")
-            }
-        }
+        formatter.write_str(&match self {
+            Self::OutOfBounds { offset, len } => strings::offset_past_end(offset, len),
+            Self::NotCharBoundary { offset } => strings::offset_inside_character(offset),
+            Self::InvertedRange { start, end } => strings::inverted_range(start, end),
+        })
     }
 }
 

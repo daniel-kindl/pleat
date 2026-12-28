@@ -12,6 +12,7 @@ use files::{Files, Item, Place};
 use pleat_plugin_sdk::{
     Action, Error, Event, FinishedJob, Host, Job, Node, Plugin, Render, Side, Status, View, plugin,
 };
+use pleat_strings::file_explorer as strings;
 
 plugin!(Explorer, include_str!("../plugin.json"));
 
@@ -59,7 +60,7 @@ fn read(host: &Host, place: &Place, files: &mut Files) -> Result<(), Error> {
 impl Plugin for Explorer {
     fn activate(host: &Host) -> Result<Self, Error> {
         let view = View {
-            title: "Files",
+            title: strings::TITLE,
             styles: &files::STYLES,
             document_bound: false,
         };

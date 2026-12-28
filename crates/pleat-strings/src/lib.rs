@@ -1,38 +1,31 @@
 //! The texts of Pleat that the user reads (R-039a), in one table with a part
 //! for each crate that has one. The test in `lint.rs` fails on a text that
 //! stands elsewhere in these crates and on one that its crate does not use.
-//! The reasons of `pleat-plugin-api` and `pleat-kernel` are not here yet.
+//! `pleat-plugin-api` may have no dependency, so it builds the file of its part
+//! and `texts.rs` in as modules of its own: one table, two crates that compile
+//! a part of it. The texts of `pleat-plugin-sdk` and the names in the
+//! `plugin.json` files are not in the table yet.
 //!
 //! A text with values is a function, so a value cannot be forgotten. What only
 //! a developer reads is not here: the log, the lines on standard error and the
 //! smoke driver. Nor is a name that is the same in each language, such as the
 //! one of an encoding.
 
-/// `NAME = "text";` is a constant and `name(value) = "text with {value}";` is a
-/// function.
-macro_rules! texts {
-    ($($name:ident $(($($value:ident),+))? = $text:literal;)*) => {
-        $(texts!(@ $name $(($($value),+))? $text);)*
-    };
-    (@ $name:ident $text:literal) => {
-        /// A text of the table.
-        pub const $name: &str = $text;
-    };
-    (@ $name:ident ($($value:ident),+) $text:literal) => {
-        /// A text of the table with its values.
-        #[must_use]
-        pub fn $name($($value: &dyn std::fmt::Display),+) -> String {
-            format!($text)
-        }
-    };
-}
+#[macro_use]
+mod texts;
 
 pub mod config;
+pub mod file_explorer;
 pub mod files;
 pub mod images;
 pub mod instance;
+pub mod kernel;
 #[cfg(test)]
 mod lint;
+pub mod markdown;
 pub mod native;
+pub mod plugin_api;
 pub mod plugins;
+pub mod search;
 pub mod shell;
+pub mod workspace;

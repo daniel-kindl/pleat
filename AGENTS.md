@@ -152,9 +152,11 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   the validate job runs it on each pull request.
 - Each text that the user reads stands in the crate `pleat-strings` (R-039a).
   `cargo test -p pleat-strings` fails on one that stands elsewhere and on one
-  that nothing uses. A text for the smoke driver goes through `smoke::note`. The
-  test does not read `pleat-plugin-api`, which may have no dependency, and
-  `pleat-kernel`.
+  that nothing uses. A text for the smoke driver goes through `smoke::note`.
+  `pleat-plugin-api` may have no dependency, so it builds the file of its part
+  in with `#[path]`. The test reads the crates and bundled plugins that `CRATES`
+  in `lint.rs` lists, so add a new one with texts there. It does not read
+  `pleat-plugin-sdk` and the `plugin.json` files.
 - A size or instruction-count regression above 5% needs an entry in
   `docs/perf-exceptions.md` for that metric and the owner's approval (R-042).
 

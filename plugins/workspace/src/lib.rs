@@ -11,6 +11,7 @@ use pleat_plugin_sdk::{
     Error, Host, Plugin, Status, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
     json_of_texts, plugin, texts_of_json,
 };
+use pleat_strings::workspace as strings;
 
 plugin!(Workspaces, include_str!("../plugin.json"));
 
@@ -25,7 +26,7 @@ struct Workspaces;
 
 impl Plugin for Workspaces {
     fn activate(host: &Host) -> Result<Self, Error> {
-        host.register_workspace_provider("pleat.workspace.saved", "Pleat")?;
+        host.register_workspace_provider("pleat.workspace.saved", strings::PROVIDER)?;
         Ok(Self)
     }
 
@@ -48,10 +49,7 @@ impl Plugin for Workspaces {
                 host.store(&[(&key, Some(&json_of_texts(&texts)))])?;
                 Ok(WorkspaceAnswer::Saved { workspace })
             }
-            _ => Err(Error::new(
-                Status::Unsupported,
-                "this plugin is too old for that".to_owned(),
-            )),
+            _ => Err(Error::new(Status::Unsupported, strings::TOO_OLD.to_owned())),
         }
     }
 }
@@ -87,7 +85,7 @@ fn open(stored: &BTreeMap<String, String>, id: &str) -> Result<(String, Vec<Stri
         .get(&format!("{PREFIX}{id}"))
         .ok_or_else(no_workspace)?;
     read(json).ok_or_else(|| {
-        let reason = "the stored workspace has no title and folders";
+        let reason = strings::NO_TITLE;
         Error::new(Status::Internal, reason.to_owned())
     })
 }
@@ -101,7 +99,7 @@ fn place(stored: &BTreeMap<String, String>, id: Option<&str>) -> Result<String, 
         return ids.find(|known| known == id).ok_or_else(no_workspace);
     }
     if numbers.len() >= MOST {
-        let reason = format!("there are {MOST} workspaces already");
+        let reason = strings::too_many(&MOST);
         return Err(Error::new(Status::LimitExceeded, reason));
     }
     // After the last one, or where one is free if that has the highest number.
@@ -111,7 +109,7 @@ fn place(stored: &BTreeMap<String, String>, id: Option<&str>) -> Result<String, 
 }
 
 fn no_workspace() -> Error {
-    Error::new(Status::NotFound, "there is no such workspace".to_owned())
+    Error::new(Status::NotFound, strings::NO_WORKSPACE.to_owned())
 }
 
 #[cfg(test)]

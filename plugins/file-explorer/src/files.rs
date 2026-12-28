@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use pleat_plugin_sdk::{Entry, EntryKind, Node, Root};
+use pleat_strings::file_explorer as strings;
 
 /// The most entries of a folder that the plugin reads.
 pub const MOST_READ: usize = 10_000;
@@ -198,16 +199,16 @@ impl Files {
                 _ => &root.name,
             };
             if root.missing {
-                lines.add(0, &format!("{name} (missing)"), WARNING, None);
+                lines.add(0, &strings::missing(&name), WARNING, None);
             } else {
                 self.folder(&place, name, 0, &mut lines);
             }
         }
         if self.roots.is_empty() {
-            lines.add(0, "No folder is open", MUTED, None);
+            lines.add(0, strings::NO_FOLDER, MUTED, None);
         }
         if lines.left > 0 {
-            let text = format!("{} more lines do not fit", lines.left);
+            let text = strings::more_lines(&lines.left);
             lines.shown.push((text, MUTED, None));
         }
         self.number(lines.shown)
@@ -232,13 +233,17 @@ impl Files {
         }
         // They stand first, since the lines after them may not fit.
         if open.has_more {
-            let text = format!("Only the first {MOST_READ} entries");
+            let text = strings::only_first(&MOST_READ);
             lines.add(level, &text, MUTED, None);
         }
         if open.skipped > 0 {
             let count = open.skipped;
-            let names = if count == 1 { "name" } else { "names" };
-            let text = format!("{count} {names} not in UTF-8");
+            let names = if count == 1 {
+                strings::NAME
+            } else {
+                strings::NAMES
+            };
+            let text = strings::not_utf_8(&count, &names);
             lines.add(level, &text, WARNING, None);
         }
         for entry in &open.entries {
@@ -251,7 +256,7 @@ impl Files {
                 }
                 // Pleat does not follow it.
                 EntryKind::Link => {
-                    lines.add(level, &format!("  {name} (link)"), MUTED, None);
+                    lines.add(level, &strings::link(&name), MUTED, None);
                 }
                 EntryKind::Other => lines.add(level, &format!("  {name}"), MUTED, None),
             }

@@ -14,15 +14,24 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
-/// The crates whose texts are in the table.
-const CRATES: &[&str] = &[
-    "pleat",
-    "pleat-config",
-    "pleat-files",
-    "pleat-images",
-    "pleat-instance",
-    "pleat-native",
-    "pleat-plugins",
+/// The crates whose texts are in the table: the folder of each, seen from the
+/// folder `crates`, and its part of the table. A crate whose texts are all
+/// names has no part.
+const CRATES: &[(&str, Option<&str>)] = &[
+    ("pleat", Some("shell")),
+    ("pleat-config", Some("config")),
+    ("pleat-files", Some("files")),
+    ("pleat-images", Some("images")),
+    ("pleat-instance", Some("instance")),
+    ("pleat-kernel", Some("kernel")),
+    ("pleat-native", Some("native")),
+    ("pleat-plugin-api", Some("plugin_api")),
+    ("pleat-plugins", Some("plugins")),
+    ("../plugins/file-explorer", Some("file_explorer")),
+    ("../plugins/markdown", Some("markdown")),
+    ("../plugins/search", Some("search")),
+    ("../plugins/syntax-highlight", None),
+    ("../plugins/workspace", Some("workspace")),
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages
@@ -37,8 +46,9 @@ const LEFT_OUT: &[&str] = &[
     "pleat/src/synthetic.rs",
 ];
 
-/// What is the same in each language: encodings and fonts, a part of a file of
-/// Pleat and of one of Linux.
+/// What is the same in each language: encodings, fonts and programming
+/// languages, a part of a file of Pleat and of one of Linux, and words that
+/// code is compared with.
 const NAMES: &[&str] = &[
     "UTF-8",
     "UTF-16LE",
@@ -74,6 +84,16 @@ const NAMES: &[&str] = &[
     "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
     "VmRSS:",
     " kB",
+    // The names of the languages that the bundled plugins read.
+    "Rust",
+    "Markdown",
+    "TOML",
+    "JSON",
+    // A keyword of Rust, which the highlighter looks for.
+    "Self",
+    // How `regex-automata` begins the line with its message, which the search
+    // cuts off.
+    "error: ",
 ];
 
 /// Fields of a struct that only a test reads: what the reference says about a
@@ -330,7 +350,7 @@ fn sources(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
 fn all_sources() -> Result<Vec<(String, String)>, String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    for name in CRATES {
+    for (name, _) in CRATES {
         let folder = crates.join(name).join("src");
         sources(&folder, &mut files).map_err(|error| format!("{name}: {error}"))?;
     }
@@ -441,8 +461,10 @@ fn unused(part: &str, name: &str, all: &[(String, String)]) -> Result<Vec<Place>
 fn each_text_of_the_table_is_used() -> Result<(), String> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let all = all_sources()?;
-    for name in CRATES {
-        let part = name.strip_prefix("pleat-").unwrap_or("shell");
+    for (name, part) in CRATES {
+        let Some(part) = part else {
+            continue;
+        };
         let table = fs::read_to_string(folder.join(part).with_extension("rs"));
         let table = table.map_err(|error| format!("{part}: {error}"))?;
         let unused = unused(&table, name, &all).map_err(|error| format!("{part}: {error}"))?;

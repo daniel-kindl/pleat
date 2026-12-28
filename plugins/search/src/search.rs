@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pleat_plugin_sdk::{Error, Host, Range, Root, Status};
+use pleat_strings::search as strings;
 
 use crate::lines::Lines;
 use crate::matcher::{Matcher, Query};
@@ -117,7 +118,7 @@ impl Search {
             let path = root.path.as_ref().filter(|_| !is_only);
             let name = path.unwrap_or(&root.name).clone();
             if root.missing {
-                search.problem(&format!("{name}: the folder is missing"));
+                search.problem(&strings::folder_missing(&name));
             }
             search.names.insert(root.handle, name);
         }
@@ -214,7 +215,7 @@ impl Search {
                 costs += listing.entries.len() * COST_OF_ENTRY;
                 if listing.skipped > 0 && after.is_none() {
                     let count = listing.skipped;
-                    self.problem(&format!("{shown}: {count} names that are not UTF-8"));
+                    self.problem(&strings::names_not_utf_8(&shown, &count));
                 }
                 self.walk.entries(listing.entries, listing.more);
             }
@@ -283,7 +284,7 @@ impl Search {
             let reads = self.reads.take();
             if let Some(Source::File { root, path }) = reads.map(|reads| reads.source) {
                 let path = self.path(root, &path);
-                self.problem(&format!("{path}: not UTF-8"));
+                self.problem(&strings::file_not_utf_8(&path));
             }
         }
         Ok(COST_OF_REQUEST + bytes.len())
@@ -291,7 +292,7 @@ impl Search {
 
     fn too_large(&mut self, root: u64, path: &str) {
         let path = self.path(root, path);
-        self.problem(&format!("{path}: larger than 4 GB"));
+        self.problem(&strings::file_too_large(&path));
     }
 
     /// Searches what was read. Returns what it cost.
@@ -326,10 +327,10 @@ impl Search {
         };
         let place = match &reads.source {
             Source::File { root, path } => self.path(*root, path),
-            Source::Document => "The document".to_owned(),
+            Source::Document => strings::THE_DOCUMENT.to_owned(),
         };
         for line in &reads.lines.too_long {
-            self.problem(&format!("{place}: line {line} is longer than 16 MB"));
+            self.problem(&strings::line_too_long(&place, &line));
         }
         self.results.end(reads.source);
         if self.results.is_full() {
