@@ -359,6 +359,8 @@ fn damaged_texts_have_a_view_within_its_limits() {
         let part = parts[damage.below(parts.len())];
         let depth = damage.below(4) / 3 * damage.below(200);
         let source = damage.text(&(part.repeat(depth) + &source));
+        // Nor one that is longer than a view.
+        let source = source.repeat(1 + damage.below(40) / 39 * 1_000);
         let tree = tree::draw(&source, true, || false);
         let (levels, nodes, text) = size(&tree.unwrap_or_else(|| panic!("seed {seed}: no view")));
         assert!(levels <= 64, "seed {seed}: {levels} levels");

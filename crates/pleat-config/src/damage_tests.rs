@@ -2,7 +2,6 @@
 //! build ends on a panic, with the edits of the user.
 
 use std::fmt::Write as _;
-use std::time::Duration;
 
 use pleat_fixtures::Damage;
 
@@ -64,6 +63,27 @@ fn settings_text() -> String {
     text
 }
 
+/// No number is outside what the reference says.
+fn check_limits(settings: &Settings) {
+    let mb = 1_000_000;
+    let within = |value: u64, first: u64, last: u64| {
+        assert!((first..=last).contains(&value), "{value}: {settings:?}");
+    };
+    let size = |bytes: usize| bytes as u64;
+    within(settings.autosave_delay.as_secs(), 1, 3_600);
+    within(size(settings.undo_budget), mb, 4_096 * mb);
+    within(settings.recovery_cap, mb, 65_536 * mb);
+    within(settings.log_age.as_secs(), 86_400, 365 * 86_400);
+    within(settings.log_size, mb, 1_000 * mb);
+    for plugin in settings.plugins.values() {
+        within(size(plugin.limits.memory), mb, 4_096 * mb);
+        within(size(plugin.limits.table_elements), 1, 1_000_000);
+        within(plugin.limits.fuel, 1, 1_000_000_000);
+        within(plugin.limits.background_fuel, 1, 4_000_000_000);
+        within(size(plugin.limits.message), mb, 64 * mb);
+    }
+}
+
 /// Reads damaged copies of `source` with `read`, which gives the problems that
 /// it found and whether the text holds. Some copies hold and some do not.
 fn check(source: &str, read: impl Fn(&[u8]) -> (Vec<Problem>, bool)) {
@@ -96,9 +116,7 @@ fn damaged_settings_hold_within_their_limits_or_name_a_line() {
     let source = settings_text();
     check(&source, |bytes| match read(bytes) {
         Ok(reading) => {
-            let delay = reading.settings.autosave_delay;
-            assert!((1..=3_600).contains(&delay.as_secs()), "{delay:?}");
-            assert!(reading.settings.log_age >= Duration::from_hours(24));
+            check_limits(&reading.settings);
             (reading.warnings, true)
         }
         Err(errors) => (errors, false),
@@ -134,8 +152,12 @@ fn damaged_settings_of_a_plugin_are_json_or_name_a_line() {
 
 #[test]
 fn a_damaged_flag_holds_or_changes_nothing() {
-    let settings_text = lines(KEYS);
-    let flags: Vec<&str> = settings_text.lines().collect();
+    let mut flags = lines(KEYS);
+    flags += "keys.\"ctrl+shift+u\" = \"example.upper.run\"\nkeys.f8 = \"\"\n";
+    for line in lines(PLUGIN_KEYS).lines() {
+        writeln!(flags, "plugins.\"example.upper\".{line}").unwrap_or_default();
+    }
+    let flags: Vec<&str> = flags.lines().collect();
     let mut held = 0;
     for seed in 0..SEEDS {
         let mut damage = Damage::new(seed, &PARTS);
@@ -149,8 +171,7 @@ fn a_damaged_flag_holds_or_changes_nothing() {
                 assert_eq!(settings, Settings::default(), "{flag:?}");
             }
         }
-        let delay = settings.autosave_delay.as_secs();
-        assert!((1..=3_600).contains(&delay), "{flag:?}: {delay}");
+        check_limits(&settings);
     }
     assert!((SEEDS / 50..SEEDS).contains(&held), "{held} held");
 }

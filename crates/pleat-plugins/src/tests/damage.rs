@@ -47,6 +47,8 @@ macro_rules! check {
         for seed in 0..SEEDS {
             let source = if seed % 2 == 0 { &payload } else { &batch };
             let bytes = Damage::new(seed, &["\0", "\0\0\0\0", "\u{e9}"]).bytes(source);
+            // The host asks for these before it reads.
+            let _ = (edit_text_size(&bytes), tree_text_size(&bytes));
             let Ok(read) = read_items::<$type>(&bytes) else {
                 continue;
             };

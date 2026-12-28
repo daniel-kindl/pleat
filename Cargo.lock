@@ -4002,6 +4002,7 @@ version = "0.0.0"
 name = "pleat-plugin-sdk"
 version = "0.0.0"
 dependencies = [
+ "pleat-fixtures",
  "pleat-plugin-api",
 ]
 

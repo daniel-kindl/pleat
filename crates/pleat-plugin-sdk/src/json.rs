@@ -273,6 +273,8 @@ fn unit(rest: &mut &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use pleat_fixtures::Damage;
+
     use super::*;
 
     #[test]
@@ -308,6 +310,61 @@ mod tests {
         }
         assert_eq!(Fields::read(b"{}")?.0.len(), 0);
         Ok(())
+    }
+
+    /// AC-044: a damaged message is refused or has its fields, which read again.
+    #[test]
+    fn a_damaged_message_is_refused_or_reads_back() {
+        let parts = [
+            "{", "}", "[", "]", "\"", ":", ",", "\\", "\\u0000", "\\ud800", "\\u00", "null", "-0",
+            " ", "\n", "\0", "\u{e9}",
+        ];
+        let source = r#"{"a":"x\n\u00e9","b":["y","\"]"],"c":[{"d":1},{}],"e":"00000001000000ff"}"#;
+        let mut taken = 0;
+        for seed in 0..20_000 {
+            let message = Damage::new(seed, &parts).text(source);
+            let Ok(fields) = Fields::read(message.as_bytes()) else {
+                continue;
+            };
+            taken += 1;
+            for key in ["a", "b", "c", "e"] {
+                // Their results do not matter here, only that there is one.
+                drop((fields.integer(key), fields.handle(key), fields.name(key)));
+                drop((fields.strings(key), fields.objects(key)));
+            }
+            let entries: Vec<_> = fields.into_entries().collect();
+            let written = entries.iter().map(|(key, value)| {
+                assert!(message.contains(value), "{message}");
+                format!("{}:{value}", string(key))
+            });
+            let written = format!("{{{}}}", written.collect::<Vec<_>>().join(","));
+            let again =
+                Fields::read(written.as_bytes()).map(|fields| fields.into_entries().collect());
+            assert_eq!(again, Ok(entries), "{message}");
+        }
+        assert!(taken > 200, "{taken} taken");
+    }
+
+    /// AC-044: each text comes back from its JSON.
+    #[test]
+    fn a_damaged_text_comes_back_from_its_json() {
+        let parts = [
+            "\"",
+            "\\",
+            "\\u0041",
+            "\u{0}",
+            "\u{1f}",
+            "\u{7f}",
+            "\u{1f600}",
+        ];
+        for seed in 0..20_000 {
+            let text = Damage::new(seed, &parts).text("a \"b\" \\ \n\u{e9}");
+            assert_eq!(
+                texts(&strings(&[&text])),
+                Some(vec![text.clone()]),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
