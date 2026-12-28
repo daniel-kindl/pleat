@@ -537,6 +537,31 @@ mod tests {
         assert!(named.has_own && named.texts.contains(&"terms".to_owned()));
     }
 
+    /// AC-043.
+    #[test]
+    fn each_direct_dependency_has_a_rationale() {
+        let rationales = include_str!("../../../docs/dependencies.md");
+        let metadata = metadata().unwrap();
+        let own = list(&metadata["packages"])
+            .iter()
+            .filter(|package| package["source"].is_null());
+        let mut count = 0;
+        for package in own {
+            for dependency in list(&package["dependencies"]) {
+                let name = string(&dependency["name"]);
+                // One without a source is of this workspace.
+                if !dependency["source"].is_null() {
+                    count += 1;
+                    assert!(
+                        rationales.contains(&format!("\n| {name} |")),
+                        "docs/dependencies.md has no row for {name}"
+                    );
+                }
+            }
+        }
+        assert!(count > 0);
+    }
+
     #[test]
     fn a_crate_that_cargo_does_not_describe_stops_the_archive() {
         let folder = folder("unknown");

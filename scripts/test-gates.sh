@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for size-gate.sh, instruction-gate.sh, perf-exception.sh, check-lock.sh
-# written-paths.sh and foreign-writes.sh. Usage: scripts/test-gates.sh
+# written-paths.sh, foreign-writes.sh and check-linkage.sh. Usage: scripts/test-gates.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -45,6 +45,16 @@ expect 1 "archive: above its ceiling" "$here/size-gate.sh" "$(packed five 500000
 expect 1 "archive: missing baseline" "$here/size-gate.sh" "$tmp/one.tar.gz" "$tmp/missing.tar.gz"
 echo broken > "$tmp/broken.tar.gz"
 expect 1 "archive: broken" "$here/size-gate.sh" "$tmp/broken.tar.gz"
+
+# check-linkage.sh: the libraries that the program may need.
+expect 0 "linkage: Linux" "$here/check-linkage.sh" --names linux libc.so.6 libxcb.so.1
+expect 0 "linkage: Windows" "$here/check-linkage.sh" --names windows KERNEL32.dll api-ms-win-core-synch-l1-2-0.dll
+for name in libxcb-pleat.so.99 libxcb.so.2 libz.so.1 libcxso.6; do
+  expect 1 "linkage: $name" "$here/check-linkage.sh" --names linux libc.so.6 "$name"
+done
+for name in api-ms-win-core-pleat.dll api-ms-win-crt-runtime-l1-1-0.dll vulkan-1.dll; do
+  expect 1 "linkage: $name" "$here/check-linkage.sh" --names windows kernel32.dll "$name"
+done
 
 # written-paths.sh: what a trace of strace says that a program wrote.
 writes() {
