@@ -317,7 +317,7 @@ impl Lines {
 mod tests {
     use pleat_plugin_sdk::{Entry, EntryKind, Node, Root};
 
-    use super::{Files, Item, MOST_LINES, Place};
+    use super::{Files, Item, MOST_LINES, MOST_READ, Place};
 
     fn root(handle: u64, name: &str, missing: bool) -> Root {
         Root {
@@ -487,6 +487,20 @@ mod tests {
             let left = count + 4 - (lines.len() - 1);
             let last = format!("!{left} more lines do not fit");
             assert_eq!(lines.last(), Some(&last));
+        }
+    }
+
+    #[test]
+    fn a_folder_keeps_no_more_entries_than_the_plugin_reads() {
+        for (count, is_cut) in [(MOST_READ, false), (MOST_READ + 1, true)] {
+            let mut files = opened();
+            let entries = (0..count).map(|index| entry(&index.to_string(), EntryKind::File));
+            files.set(&place(1, ""), entries.collect(), 1, false);
+            assert_eq!(files.open[&place(1, "")].entries.len(), MOST_READ);
+            let lines = lines(&files.draw());
+            let says = |text: &str| lines.iter().any(|line| line == text);
+            assert_eq!(says("!  Only the first 10000 entries"), is_cut);
+            assert!(says("!  1 name not in UTF-8"));
         }
     }
 }
