@@ -5,6 +5,6 @@ expect-tabs (start.txt) || c.txt | [main.txt]
 wait-for-folders notes | src
 key ctrl-shift-e
 wait-for-button ▸ notes
-expect-panel Files | ▸ notes | ▸ src
+wait-for-panel Files | ▸ notes | ▸ src
 close-window
 expect-closed
