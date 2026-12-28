@@ -1,4 +1,5 @@
-//! The reader of a plugin's file: a library for Linux or Windows, or a module.
+//! The reader of a plugin's file: a library for Linux, or a module. It refuses one
+//! for Windows early, so `section/library/tests.rs` damages those.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

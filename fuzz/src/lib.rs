@@ -1,6 +1,7 @@
 //! What the fuzz targets `host_wasm` and `host_native` share: a plugin that
 //! calls the host as the input says (`plugin.c`), and a host that runs it.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,8 +10,8 @@ use std::sync::Arc;
 use pleat_files::folder::Folder;
 use pleat_kernel::{Buffer, Selection};
 use pleat_plugins::{
-    Digest, Grants, Limits, Mode, PluginError, PluginFile, PluginHost, Policy, Quarantine,
-    RenderReason, Root, Settings, Status, Storages, Values, ViewMode,
+    Did, Digest, Grants, Limits, Mode, NodeKind, PluginError, PluginFile, PluginHost, Policy,
+    Quarantine, RenderReason, Root, Settings, Status, Storages, Values, ViewMode,
 };
 
 const TEXT: &str = "a line\nand \u{e9} \u{1f600}\r\nthe end";
@@ -25,7 +26,8 @@ const MOST: usize = 8_192;
 const IN_ACTIVATE: u8 = 1;
 const FAILS: u8 = 2;
 const IN_DEACTIVATE: u8 = 8;
-/// How many calls of the host the bits above those choose from.
+const IN_EVENTS: u8 = 128;
+/// How many calls of the host the bits between those choose from.
 const CALLS: u8 = 8;
 
 /// Compiles the plugin, with what `docs/plugin-guide.md` says.
@@ -132,6 +134,11 @@ impl Fuzzed {
         let (result, buffer) = self.call(&mut host, &edit);
         assert_eq!(result, Ok(()));
         assert_eq!(buffer.text(), TEXT.replacen('a', "x", 1));
+        // The host refuses it in a view and a panel, which is no fault.
+        for call in [3, 4] {
+            edit[0] = call << 4;
+            self.run(&mut host, &edit);
+        }
     }
 
     /// A host with the plugin, which has not started.
@@ -185,16 +192,23 @@ impl Fuzzed {
     pub fn run(&self, host: &mut PluginHost, input: &[u8]) {
         let (result, mut buffer) = self.call(host, input);
         let mode = input.first().copied().unwrap_or(0);
-        if result.is_err() {
+        // An event of a call that failed is not delivered, but one of the start is.
+        if result.is_err() && mode & IN_EVENTS == 0 {
             assert_eq!(buffer.text(), TEXT);
             assert_eq!(buffer.revision(), 0);
         }
-        // Not with steps in `activate`: a module can let the host write over its
-        // own memory there.
-        if self.is_native || mode & IN_ACTIVATE == 0 {
+        // A module can let the host write over its own memory, which holds the
+        // bit and, after other steps before these, what it reads.
+        if self.is_native {
             assert!(result.is_err() || mode & FAILS == 0);
-            let status = result.as_ref().err().and_then(PluginError::status);
-            assert_ne!(status, Some(Status::Unsupported.code()), "{result:?}");
+        }
+        let is_first = mode & (IN_ACTIVATE | IN_EVENTS) == 0 && mode >> 4 != 4;
+        if self.is_native || is_first {
+            let is_unread = matches!(
+                &result,
+                Err(PluginError::Failed { status, .. }) if *status == Status::Unsupported.code()
+            );
+            assert!(!is_unread, "{result:?}");
         }
         // The jobs can spawn others.
         for _ in 0..JOBS {
@@ -248,9 +262,36 @@ fn ask(host: &mut PluginHost, call: u8, buffer: &mut Buffer) -> Result<(), Plugi
             host.close_view(view);
             result
         }
-        4 => host.render_surface(PANEL, open, size, buffer),
+        4 => {
+            host.render_surface(PANEL, open, size, buffer)?;
+            act(host, buffer)
+        }
         5 => host.list_workspaces(WORKSPACES, buffer).map(drop),
         6 => host.open_workspace(WORKSPACES, "home", buffer).map(drop),
+        7 => {
+            let roots = [std::env::temp_dir()];
+            let saved = host.save_workspace(WORKSPACES, Some("home"), "Home", &roots, buffer);
+            saved.map(drop)
+        }
         _ => host.run_command("own.fuzz.run", buffer),
     }
+}
+
+/// Presses the first button of the panel, or enters a text in its first line.
+fn act(host: &mut PluginHost, buffer: &mut Buffer) -> Result<(), PluginError> {
+    let surfaces = host.surfaces();
+    let panel = surfaces.iter().find(|surface| surface.id == PANEL);
+    let Some(tree) = panel.and_then(|panel| panel.tree.clone()) else {
+        return Ok(());
+    };
+    let did = tree.nodes.iter().find_map(|node| match node.kind {
+        NodeKind::Button(action) => Some((action, Did::Press(action))),
+        NodeKind::Input(action) => Some((action, Did::Submit(action))),
+        _ => None,
+    });
+    let Some((action, did)) = did else {
+        return Ok(());
+    };
+    let texts = BTreeMap::from([(action, "a \u{e9}".to_owned())]);
+    host.act_in_panel(PANEL, &tree, (did, &texts), true, buffer)
 }

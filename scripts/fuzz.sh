@@ -102,6 +102,7 @@ requests=(
 answers=(
   '50 {"workspaces":[{"id":"home","title":"Home"},{"id":"b","title":"B"}]}'
   '60 {"title":"Home","roots":["/home/a","/b"]}'
+  '70 {"workspace":"home"}'
 )
 
 for file in "$golden"/*; do
@@ -112,7 +113,7 @@ for file in "$golden"/*; do
   # What the payload is, as a request and as the output of a call: 1, a transform;
   # 2, a highlighter; 3 and 4, a view and a panel.
   calls=() flags=03 kind=0
-  case "$(head -c 4 "$corpus/$name")" in
+  case "$(tr -d ' \n\0' <"$corpus/$name" | head -c 4)" in
   PEDT) kind=1 calls=(1) ;;
   PHLT) calls=(2) ;;
   PRND) kind=2 flags=12 calls=(3 4) ;;
@@ -131,13 +132,17 @@ if [[ "$target" == host_* ]]; then
   before=''
   for index in "${!requests[@]}"; do
     request=${requests[index]}
-    # In `activate`, in a command, in a job and in `deactivate`.
-    for mode in 1 0 4 8; do
+    # In `activate`, in a command, in a job, in `deactivate` and for an event.
+    for mode in 01 00 04 08 80; do
       {
-        printf '%b' "\\x0$mode"
+        printf '%b' "\\x$mode"
+        if [[ $mode == 80 ]]; then
+          step 6 00 7 '{"event":"own.fuzz.event"}'
+          step 6 00 8 '{"event":"own.fuzz.event","payload":{}}'
+        fi
         [[ -z "$before" ]] || step 6 00 "${before%% *}" "${before#* }"
         step 6 00 "${request%% *}" "${request#* }"
-        [[ $mode != 4 ]] || step 6 00 9 '{"name":"own.fuzz.job","params":{}}'
+        [[ $mode != 04 ]] || step 6 00 9 '{"name":"own.fuzz.job","params":{}}'
         look
       } >"$corpus/request-$index-$mode"
     done
@@ -150,16 +155,13 @@ fi
 
 longest=8191
 if [[ "$target" == library ]]; then
-  # The plugin of the other targets, as a file for each system.
+  # The plugin of the other targets.
   longest=32768
   clang=(clang -std=c11 -O1 -I ../include plugin.c)
   linkers=$(rustc --print target-libdir)/../bin/gcc-ld
   "${clang[@]}" -shared -fPIC -fvisibility=hidden -Wl,-z,noseparate-code -s -o "$corpus/linux"
-  "${clang[@]}" --target=x86_64-pc-windows-msvc -ffreestanding -c -o "$corpus/object"
-  "$linkers/lld-link" /dll /noentry /nologo /nodefaultlib "/out:$corpus/windows.dll" "$corpus/object"
   "${clang[@]}" --target=wasm32 -mcpu=mvp -ffreestanding -nostdlib -Wl,--no-entry \
     "-fuse-ld=$linkers/wasm-ld" -o "$corpus/module"
-  rm -f "$corpus/object" "$corpus/windows.lib"
 fi
 
 # Runs the target. More memory than this, or more time for one input, is a finding

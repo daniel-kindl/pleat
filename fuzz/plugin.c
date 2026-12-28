@@ -26,11 +26,12 @@
 #define NO_LENGTH 32u
 #define NO_BUFFER 64u
 /* The second byte of the input: where the steps run, and whether the call then
- * fails. The bits above these choose the call, for the fuzz target. */
+ * fails. The three bits before the last choose the call, for the fuzz target. */
 #define IN_ACTIVATE 1u
 #define FAILS 2u
 #define IN_JOBS 4u
 #define IN_DEACTIVATE 8u
+#define IN_EVENTS 128u
 
 /* The answer to `settings_get`, and then the steps that were in it. */
 static uint8_t input[2 * MOST + 256];
@@ -170,7 +171,13 @@ static uint32_t kind_of(const uint8_t *step) {
 static void call_host(pleat_handle call, uint32_t function, const uint8_t *step,
                       uint8_t *place, uint32_t size) {
   uint32_t size_of_result = 0;
-  uint32_t *length = (step[1] & NO_LENGTH) != 0 ? 0 : &size_of_result;
+#if defined(__wasm32__)
+  /* Address 0 is a place in the memory of a module, and this one is not. */
+  uint32_t *no_length = (uint32_t *)0xfffffffcu;
+#else
+  uint32_t *no_length = 0;
+#endif
+  uint32_t *length = (step[1] & NO_LENGTH) != 0 ? no_length : &size_of_result;
   switch (function) {
   case 0:
     pleat_input_read(call, word(step + 4), place, size, length);
@@ -279,7 +286,14 @@ static const char *const points[] = {
     "\"title\":\"T\"}",
 };
 
-static uint32_t mode(void) { return input_size >= 2 ? input[1] : 0; }
+static uint32_t mode(void) {
+  uint32_t mode = input_size >= 2 ? input[1] : 0;
+#if !defined(__wasm32__)
+  /* A native plugin starts once for all inputs, so its steps run in the call. */
+  mode &= ~(IN_ACTIVATE | IN_DEACTIVATE);
+#endif
+  return mode;
+}
 
 static pleat_status activate(pleat_handle call) {
   for (uint32_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
@@ -313,21 +327,25 @@ static pleat_status deactivate(pleat_handle call) {
 static pleat_status invoke(pleat_handle call, uint32_t kind,
                            uint32_t input_length) {
   (void)input_length;
-  if (kind == PLEAT_INVOKE_EVENT || kind == PLEAT_INVOKE_SERVICE) {
+  if (kind == PLEAT_INVOKE_SERVICE) {
     return PLEAT_OK;
   }
   /* The fuzz target takes this status for a fault of the host. */
   if (!read_input(call)) {
     return PLEAT_ERR_UNSUPPORTED;
   }
-  if (kind == PLEAT_INVOKE_JOB) {
-    if ((mode() & IN_JOBS) == 0) {
+  uint32_t others = IN_ACTIVATE | IN_DEACTIVATE;
+  int runs = (mode() & others) == 0;
+  if (kind == PLEAT_INVOKE_JOB || kind == PLEAT_INVOKE_EVENT) {
+    runs = (mode() & (kind == PLEAT_INVOKE_JOB ? IN_JOBS : IN_EVENTS)) != 0;
+    if (!runs) {
       return PLEAT_OK;
     }
-  } else {
+  }
+  if (kind != PLEAT_INVOKE_JOB) {
     read_call(call);
   }
-  if (kind == PLEAT_INVOKE_JOB || (mode() & (IN_ACTIVATE | IN_DEACTIVATE)) == 0) {
+  if (runs) {
     run(call);
   }
   /* What the call did holds or not. */
