@@ -6,7 +6,7 @@ both:
 
 - The pull request adds a row below whose "Pull request" cell is `#<number>`,
   whose Metric starts with the flagged metric (`Binary size`,
-  `Distribution size` or `Instructions`), and whose Rationale is not empty. A row for one metric does
+  `Distribution size`, `Instructions`, or the name that `pleat-bench --compare` gives), and whose Rationale is not empty. A row for one metric does
   not cover another.
 - The owner approved the current head commit: an approving review of that
   commit, or, only when the owner authored the pull request, a comment with a line

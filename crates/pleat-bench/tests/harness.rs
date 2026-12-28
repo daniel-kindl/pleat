@@ -419,6 +419,48 @@ fn launcher_rejects_bad_usage() {
     assert_eq!(status.code(), Some(2));
 }
 
+/// AC-042: a wall-clock metric that is more than 5 % worse in both runs is
+/// flagged.
+#[test]
+fn compare_flags_a_wall_clock_regression() {
+    let folder = test_dir("compare");
+    let report = |name: &str, commit: &str, started: u64, startup: f64| {
+        let mut report = run(&options("compare-run", &[Group::Size], None));
+        report.gate_evidence = true;
+        report.started_unix_s = started;
+        commit.clone_into(&mut report.manifest.candidate_commit);
+        "old".clone_into(&mut report.manifest.baseline_commit);
+        report
+            .metrics
+            .retain(|metric| metric.name == "core_binary_size");
+        "cold_startup_p95".clone_into(&mut report.metrics[0].name);
+        report.metrics[0].value = Some(startup);
+        let path = folder.join(name);
+        let text = serde_json::to_string(&report).unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(&path, text).unwrap_or_else(|error| panic!("{error}"));
+        path
+    };
+    let baseline = report("baseline.json", "old", 1, 100.0);
+    let slow = report("slow.json", "new", 2, 106.0);
+    let slow_again = report("slow-again.json", "new", 3, 107.0);
+    let normal = report("normal.json", "new", 4, 101.0);
+    let compare = |reports: &[&PathBuf]| {
+        let output = Command::new(LAUNCHER)
+            .arg("--compare")
+            .args(reports)
+            .output();
+        let output = output.unwrap_or_else(|error| panic!("launcher: {error}"));
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.code(), text)
+    };
+    let (status, text) = compare(&[&baseline, &slow, &slow_again]);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("cold_startup_p95"), "{text}");
+    assert_eq!(compare(&[&baseline, &slow_again, &normal]).0, Some(0));
+    assert_eq!(compare(&[&baseline, &normal, &slow]).0, Some(2));
+    assert_eq!(compare(&[&baseline, &slow]).0, Some(2));
+}
+
 fn session_error(before: SessionState, after: SessionState) -> String {
     let mut options = options("session", &[Group::Size], None);
     options.session_check = SessionCheck::Given { before, after };

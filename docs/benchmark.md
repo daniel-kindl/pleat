@@ -44,6 +44,26 @@ harness, never gate evidence), `--input program|os` (who types the
 keystrokes; see the editor's hooks below), `--no-session-check` (see Windows
 session state). `--help` lists them all.
 
+## Compare with the baseline
+
+For each release candidate and each pull request with the label `perf` (R-042),
+measure the candidate twice on the reference machine, one run after the other.
+Then compare both reports with the one of the accepted baseline:
+
+```sh
+target/release/pleat-bench --compare <baseline> <first run> <second run>
+```
+
+It flags each gated metric that is more than 5 % worse in both runs. Idle CPU
+must also be more than 0.1 percentage points above the baseline. Exit status: 0
+without a regression, 1 with one, 2 when the reports cannot be compared: one is
+not gate evidence, they are of different commits, or the machine, the system, the
+driver, the toolchain, the protocol or the fixtures have changed since the
+baseline. A flagged metric needs an entry in
+[perf-exceptions.md](perf-exceptions.md) and the owner's approval.
+
+## Test the harness
+
 To check the harness itself against the test target:
 
 ```sh
