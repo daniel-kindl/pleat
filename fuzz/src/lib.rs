@@ -134,7 +134,15 @@ impl Fuzzed {
         let (result, buffer) = self.call(&mut host, &edit);
         assert_eq!(result, Ok(()));
         assert_eq!(buffer.text(), TEXT.replacen('a', "x", 1));
-        // The host refuses it in a view and a panel, which is no fault.
+        // The host refuses it in a view and a panel, which is no fault. After
+        // it comes the tree that they answer with.
+        let tree = include_str!("../../docs/abi/golden/render-text.hex").lines();
+        let tree = tree.filter_map(|line| line.split('#').next());
+        let tree = tree.flat_map(str::split_whitespace);
+        let tree: Vec<_> = tree.flat_map(|byte| u8::from_str_radix(byte, 16)).collect();
+        let size = u8::try_from(tree.len()).unwrap_or(0);
+        let answer = [&[1, 0x12, 0, 0, 0, 0, 0, 0, size, 0, 0, 0], &*tree].concat();
+        edit.extend(answer);
         for call in [3, 4] {
             edit[0] = call << 4;
             let (result, _) = self.call(&mut host, &edit);

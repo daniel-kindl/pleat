@@ -103,11 +103,16 @@ static uint64_t handle_in(const uint8_t *text, uint32_t size, uint32_t index) {
   return 0;
 }
 
-/* Keeps the handle in the answer to a request. */
+/* Keeps what the answer to a request names: a handle in JSON, or the revision
+ * after an edit. */
 static void read_answer(pleat_handle call) {
   static uint8_t answer[256];
   uint32_t length = 0;
   if (pleat_result_read(call, 0, answer, sizeof(answer), &length) == PLEAT_OK) {
+    if (length >= 32 && answer[0] == 'P' && answer[3] == 'R') {
+      document[1] = (uint64_t)word(answer + 28) << 32 | word(answer + 24);
+      return;
+    }
     uint64_t handle = handle_in(answer, length, 0);
     last = handle != 0 ? handle : last;
   }
