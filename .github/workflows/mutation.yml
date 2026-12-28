@@ -20,14 +20,14 @@ jobs:
   mutants:
     name: mutants (${{ matrix.package }} ${{ matrix.shard }})
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       # The other workflows need machines too.
-      max-parallel: 10
+      max-parallel: 12
       matrix:
         package: [pleat-plugins]
-        shard: [0/12, 1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12]
+        shard: [0/16, 1/16, 2/16, 3/16, 4/16, 5/16, 6/16, 7/16, 8/16, 9/16, 10/16, 11/16, 12/16, 13/16, 14/16, 15/16]
         include:
           - { package: pleat-kernel, shard: 0/3 }
           - { package: pleat-kernel, shard: 1/3 }
@@ -49,6 +49,10 @@ jobs:
 
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      # Some tests of the host build the bundled plugins, without a network.
+      - name: Get the crates
+        run: cargo fetch --locked
 
       # Status 2: a mutant was missed. Status 3: the tests of one did not end in
       # time, as in an endless loop, so they found it.
