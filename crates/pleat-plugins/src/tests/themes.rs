@@ -183,3 +183,16 @@ fn themes_count_towards_what_a_plugin_keeps() {
     assert_eq!(host.run_command(RUN, &mut abc()), full);
     assert_eq!(host.themes().len(), 1);
 }
+
+#[test]
+fn what_a_theme_counts_is_its_texts_and_its_tokens() {
+    let color = crate::Color::parse("#000000").unwrap_or_else(|| panic!("no color"));
+    let theme = crate::Theme {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        appearance: crate::Appearance::Dark,
+        tokens: vec![("n".repeat(11), color), ("n".repeat(13), color)],
+    };
+    let tokens = 2 * size_of::<(String, crate::Color)>() + 11 + 13;
+    assert_eq!(theme.size(), 5 + 7 + tokens);
+}

@@ -214,7 +214,7 @@ fn a_smaller_message_limit_holds_for_native_code() {
 
 /// What the command of the fixture in `mode` ends with, and the text of
 /// "abc" after it.
-fn run_fixture(mode: u32) -> (Result<(), PluginError>, String) {
+pub(super) fn run_fixture(mode: u32) -> (Result<(), PluginError>, String) {
     let mut host = host(written(&format!("fixture-{mode}"), fixture(mode)));
     assert_eq!(host.diagnostics(), []);
     let mut buffer = abc();

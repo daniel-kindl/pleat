@@ -1012,3 +1012,49 @@ fn the_handle_of_a_provider_in_quarantine_is_stale() {
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
     assert!(quarantine.contains(A));
 }
+
+#[test]
+fn a_service_search_counts_the_services_of_plugins_that_have_not_started() {
+    assert_eq!(lazy(&[super::sample()]).service_count(), 0);
+    let files = [waiting(A, "", "1.2.0"), waiting(B, "", "1.2.0")];
+    assert_eq!(lazy(&files).service_count(), 2);
+}
+
+/// Its manifest names the service, but no trigger that would start it.
+#[test]
+fn a_service_of_a_plugin_that_cannot_start_for_it_is_not_found() {
+    let mut finds = Code::default();
+    finds.command = finds.find(ECHO, "^1");
+    let silent = Code {
+        contributes: format!(r#", "services": [{{"id": "{ECHO}", "version": "1.2.0"}}]"#),
+        ..Code::default()
+    };
+    let mut host = lazy(&[finds.build(UPPER), silent.build(A)]);
+    let found = host.run_command(RUN, &mut abc());
+    assert_eq!(found, Err(failed(Status::NotFound, "")));
+}
+
+#[test]
+fn a_plugin_that_stops_leaves_the_handles_of_other_services() {
+    let mut code = Code::default();
+    let find = code.find(ECHO, "*");
+    let call = code.call("run", "{}");
+    code.command = format!(
+        "(if (i64.eqz (i64.load (i32.const 7000))) (then {find} (return (i32.const 0)))) {call}"
+    );
+    let other = waiting(B, "", "1.2.0");
+    let mut host = lazy(&[code.build(UPPER), waiting(A, "", "1.2.0"), other]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    host.disable(B, &mut abc());
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+}
+
+/// The budget is for providers; what the user asked for does not count.
+#[test]
+fn a_start_for_the_user_costs_the_providers_nothing() {
+    let mut host = lazy(&[super::sample()]);
+    let failed = host.start_for_any(&[Trigger::Command(RUN)]);
+    assert_eq!(failed, []);
+    assert_eq!(host.stores_created(), 1);
+    assert_eq!(host.provider_fuel, 0);
+}

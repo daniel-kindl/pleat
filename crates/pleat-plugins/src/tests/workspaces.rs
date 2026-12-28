@@ -489,3 +489,14 @@ fn a_root_is_an_absolute_path_of_its_system() {
         }
     }
 }
+
+#[test]
+fn a_question_may_fill_the_message_limit() {
+    let mut host = started(&[answering(r#"{"workspaces":[]}"#).build(UPPER)]);
+    let question = format!(r#"{{"provider":"{SPACES}","action":"list"}}"#);
+    host.plugins[0].limits.message = question.len();
+    assert_eq!(host.list_workspaces(SPACES, &mut abc()), Ok(Vec::new()));
+    host.plugins[0].limits.message = question.len() - 1;
+    let refused = host.list_workspaces(SPACES, &mut abc());
+    assert!(matches!(refused, Err(PluginError::Input(_))), "{refused:?}");
+}

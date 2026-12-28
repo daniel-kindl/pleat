@@ -279,6 +279,18 @@ mod tests {
     }
 
     #[test]
+    fn a_crlf_over_the_size_stays_in_the_chunk_of_its_cr() {
+        assert_eq!(chunks(&Tiny::from_text("abc\r\nxy")), ["abc\r\n", "xy"]);
+    }
+
+    #[test]
+    fn an_edit_fills_the_rest_of_its_chunk_from_the_next_one() {
+        let mut storage = Tiny::from_text("abcdefgh");
+        storage.splice(1..3, "");
+        assert_eq!(chunks(&storage), ["adef", "gh"]);
+    }
+
+    #[test]
     fn an_edit_that_joins_cr_and_lf_across_chunks_keeps_them_together() {
         let mut storage = Tiny::from_text("abc\rxyz\ndef");
         // Removing `xyz` puts the CR before the LF: one CRLF, one break.

@@ -260,3 +260,39 @@ fn damaged_libraries_do_not_panic() {
         }
     }
 }
+
+/// `file` with `flags` in the header of its first section.
+fn elf_flagged(flags: u64) -> Vec<u8> {
+    let mut file = elf(&[(b".pleatmd", false, &native_blob())]);
+    let table = u64::from_le_bytes(file[40..48].try_into().unwrap_or_default());
+    // The header after the null one, and its flags after name and type.
+    let at = usize::try_from(table).unwrap_or(0) + 64 + 8;
+    file[at..at + 8].copy_from_slice(&flags.to_le_bytes());
+    file
+}
+
+#[test]
+fn a_manifest_section_that_runs_or_is_compressed_is_refused() {
+    let reason = "the manifest section `.pleatmd` is not read-only data";
+    assert!(read_ok(&elf_flagged(2), &Target::LINUX));
+    // Executable, and compressed.
+    for flags in [2 | 4, 2 | 0x800] {
+        assert_eq!(
+            refusal(&elf_flagged(flags), &Target::LINUX),
+            refused(Status::InvalidArgument, reason)
+        );
+    }
+}
+
+#[test]
+fn a_manifest_section_of_a_dll_must_be_initialized_data() {
+    let mut file = pe(&[(b".pleatmd", false, &native_blob())]);
+    // The flags end the header of the section, which follows the others.
+    let at = PE_HEADER + 4 + 20 + 240 + 36;
+    file[at..at + 4].copy_from_slice(&0x4000_0000_u32.to_le_bytes());
+    let reason = "the manifest section `.pleatmd` is not read-only data";
+    assert_eq!(
+        refusal(&file, &Target::WINDOWS),
+        refused(Status::InvalidArgument, reason)
+    );
+}

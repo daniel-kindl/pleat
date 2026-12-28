@@ -524,3 +524,52 @@ fn a_plugin_hears_of_other_folders() {
     let status = failed.err().and_then(|error| error.status());
     assert_eq!(status, Some(Status::NotFound.code()));
 }
+
+#[test]
+fn a_list_of_the_folders_costs_fuel_for_each_and_for_its_bytes() {
+    let places = [Place::new("fuel-one"), Place::new("fuel-two")];
+    let window = Window::new(places.iter().map(Place::root).collect());
+    assert_eq!(window.roots.count(), 2);
+    let mut call = window.call(0);
+    call.set_fuel(10_000);
+    let roots = ask(&mut call, ROOTS, "{}").unwrap_or_else(|status| panic!("{status:?}"));
+    let needed = 2 * 20 + roots.len() as u64 / 8;
+    assert_eq!(call.fuel(), Some(10_000 - needed));
+}
+
+#[test]
+fn an_entry_fits_a_message_up_to_its_last_byte() {
+    let place = Place::new("boundary");
+    place.add("a", "");
+    let window = Window::new(vec![place.root()]);
+    let entry = r#"{"name":"a","kind":"file","size":0}"#;
+    // The entry, what comes before it, a comma, and the rest of the answer.
+    let needed = r#"{"entries":["#.len() + 1 + entry.len() + 64;
+    for (limit, fits) in [(needed, true), (needed - 1, false)] {
+        let mut call = window.call(0);
+        let roots = ask(&mut call, ROOTS, "{}").unwrap_or_else(|status| panic!("{status:?}"));
+        let root = roots.split(r#""root":""#).nth(1).unwrap_or_default();
+        let root = u64::from_str_radix(&root[..16], 16).unwrap_or_else(|error| panic!("{error}"));
+        let mut call = call.with_message_limit(limit);
+        let listed = read(&mut call, root, "", "null");
+        let expected = if fits {
+            Ok(format!(
+                r#"{{"entries":[{entry}],"skipped":0,"more":false}}"#
+            ))
+        } else {
+            Err(Status::LimitExceeded)
+        };
+        assert_eq!(listed, expected);
+    }
+}
+
+#[test]
+fn a_folder_that_stays_missing_is_no_change() {
+    let missing = || Root {
+        path: PathBuf::from("gone"),
+        folder: None,
+    };
+    let roots = Roots::default();
+    assert!(roots.set(vec![missing()]));
+    assert!(!roots.set(vec![missing()]));
+}

@@ -333,3 +333,51 @@ fn damaged_files_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn what_a_command_counts_is_the_bytes_of_its_texts() {
+    let command = super::Command {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        shortcut: Some("s".repeat(11)),
+    };
+    assert_eq!(command.size(), 5 + 7 + 11);
+}
+
+#[test]
+fn what_a_file_type_counts_is_its_texts_and_its_lists() {
+    let file_type = super::FileType {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        language: "l".repeat(11),
+        extensions: vec!["e".repeat(13)],
+        names: vec!["n".repeat(17)],
+    };
+    let lists = 2 * size_of::<String>() + 13 + 17;
+    assert_eq!(file_type.size(), 5 + 7 + 11 + lists);
+}
+
+#[test]
+fn what_a_renderer_counts_is_its_texts_and_its_lists() {
+    let renderer = super::Renderer {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        languages: vec!["l".repeat(11)],
+        modes: Vec::new(),
+        styles: vec!["s".repeat(13)],
+    };
+    let lists = 2 * size_of::<String>() + 11 + 13;
+    assert_eq!(renderer.size(), 5 + 7 + lists);
+}
+
+#[test]
+fn a_name_in_capitals_is_no_identifier() {
+    assert!(super::is_identifier("example.upper"));
+    assert!(!super::is_identifier("Example.upper"));
+}
+
+#[test]
+fn a_section_as_long_as_a_header_is_read_as_one() {
+    let file = with_section(b"\0asm\x01\0\0\0".to_vec(), &[0; 16]);
+    assert_eq!(file_status(&file), Some(Status::BadMagic));
+}
