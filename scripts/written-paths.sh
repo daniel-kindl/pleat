@@ -23,6 +23,8 @@ awk '
     # A socket has a file only with this.
     if (name == "bind" && call !~ /sun_path="/) return
     sub(/\) += [^"]*$/, "", call)
+    # The rest of these are no paths: names and values of attributes.
+    if (name ~ /xattr$/ || name ~ /^fch(mod|own)$/) sub(/, .*/, "", call)
     while (match(call, /<[^>]*>|"[^"]*"/)) {
       token = substr(call, RSTART + 1, RLENGTH - 2)
       if (substr(call, RSTART, 1) == "<") {
