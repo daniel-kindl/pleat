@@ -149,7 +149,7 @@ edits() {
   local documents=$work/edits end=$'close-window\nexpect-closed'
   [[ ${twice:-} != yes ]] || end=$'key ctrl-shift-n\nwait-for-windows 2\nwait-for-other-frame\nquit'
   rm -rf "$documents"
-  mkdir "$documents"
+  mkdir -p "$documents/notes"
   printf 'pub fn one() {}\n' >"$documents/one.rs"
   printf '# Two\n\nwords\n' >"$documents/two.md"
   printf '%s\n' "$2" 'open one.rs' 'type x ' 'key ctrl-s' 'expect-status Saved' "$end" \
@@ -243,7 +243,7 @@ if [[ $program == pleat && ! -w $installation ]]; then
     chmod u+w "$installation/$folder"
     touch -d 2020-01-01 "$installation/$folder"
   done
-  keep=yes edits left-count $'expect-status Pleat cannot write to its folder\nwait-for-color #e0a458 pub\nkey ctrl-shift-p\ntype save workspace\nkey enter\nexpect-palette Save with Pleat\ntype Mine\nkey enter\nexpect-status Saved the workspace Mine'
+  keep=yes edits left-count $'expect-status Pleat cannot write to its folder\nwait-for-color #e0a458 pub\nkey ctrl-shift-o\nchoose-folder notes\nwait-for-folders >notes\nkey escape\nkey ctrl-shift-p\ntype save workspace\nkey enter\nexpect-palette Save with Pleat\ntype Mine\nkey enter\nexpect-status Saved the workspace Mine'
   years=$(for folder in data/recovery data/plugins logs; do date -r "$installation/$folder" +%Y; done | sort -u)
   if [[ $(<"$installation/data/startup") != ... || $years != 2020 ]]; then
     echo "smoke-archive: FAIL (left-count): Pleat wrote to its folder" >&2
