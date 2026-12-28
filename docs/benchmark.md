@@ -12,13 +12,22 @@ From the repository root:
 ```sh
 cargo run --release --locked -p pleat-fixtures
 cargo build --release --locked -p pleat-bench
-target/release/pleat-bench --app <program> \
+scripts/package.sh target/dist
+tar -x -f target/dist/pleat-*.tar.gz -C target/dist
+target/release/pleat-bench --app target/dist/pleat-<version>-linux-x64/pleat \
+  --distribution target/dist/pleat-<version>-linux-x64 \
+  --archive target/dist/pleat-<version>-linux-x64.tar.gz \
   --set candidate_commit=<sha> --set baseline_commit=<sha>
 ```
 
 The report goes to `target/bench/report.json`; a summary goes to standard
 output. Exit status: 0 when every metric was measured and is within its limit,
 1 when a metric failed or is above its limit, 2 for a usage or setup error.
+
+Measure the program in the unpacked archive, as above: only there it has the
+settings and the bundled plugins that users get. With a program that is not
+in `--distribution`, the harness starts it with the default settings and no
+plugins, and the report is not gate evidence.
 
 Options: `--only <groups>` (`size,startup,idle,keystrokes,render,scroll,open`),
 `--distribution <dir>` and `--archive <file>` for the distribution sizes,

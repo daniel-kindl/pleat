@@ -21,7 +21,8 @@ usage: pleat-bench --app <program> [options]
                            scroll,open
   --evict <method>         vmtouch | none | command (default: vmtouch on Linux)
   --evict-command <line>   shell command run before each cold run (implies --evict command)
-  --distribution <dir>     extracted distribution, for the distribution size
+  --distribution <dir>     extracted distribution, for the distribution size; the
+                           program in it runs with its settings and plugins
   --archive <file>         distribution archive, for the reported archive size
   --set <field>=<value>    manifest field, such as candidate_commit or display_mode
   --quick                  short protocol values for testing the harness (not gate evidence)

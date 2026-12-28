@@ -5,7 +5,9 @@
 # its limit does not fail this check: the quick protocol on a headless display
 # is never gate evidence. On X11, which has no presentation feedback, it checks
 # instead that pleat refuses the benchmark.
-# Usage: scripts/bench-hooks.sh <pleat binary> <pleat-bench binary>
+# Usage: scripts/bench-hooks.sh <pleat binary> <pleat-bench binary> [distribution]
+# With the folder of the distribution, which holds the binary, Pleat runs with
+# its bundled plugins.
 # Needs the fixtures in target/fixtures (cargo run --release --locked -p
 # pleat-fixtures, or the pleat-fixtures binary) and python3. Run it on the
 # display under test, for example: scripts/display-check.sh weston
@@ -31,7 +33,7 @@ if [[ -z ${WAYLAND_DISPLAY:-} && -n ${DISPLAY:-} ]]; then
 fi
 
 status=0
-"$bench" --app "$pleat" --quick --evict none --only startup,idle,keystrokes,render,scroll,open \
+"$bench" --app "$pleat" ${3:+--distribution "$3"} --quick --evict none --only startup,idle,keystrokes,render,scroll,open \
   --out "$work/report.json" || status=$?
 # 0: every metric within its limit; 1: a metric failed or is above its limit.
 if ((status > 1)); then

@@ -414,11 +414,7 @@ impl Runner<'_> {
         command
             .env(EVENTS_ENV, &events)
             .env("PLEAT_RECOVERY_DIR", &recovery)
-            .env("PLEAT_STARTUP_FILE", recovery.join("startup"))
-            // Not there: the settings are the defaults, without plugins.
-            .env("PLEAT_CONFIG_FILE", recovery.join("pleat.toml"))
-            .env("PLEAT_PLUGIN_FOLDER", recovery.join("plugins"))
-            .env("PLEAT_LOG_DIR", recovery.join("logs"))
+            .envs(own_files(self.options, &recovery))
             .env(MODE_ENV, mode.as_str())
             .env(COUNT_ENV, protocol.keystrokes.to_string())
             .env(INPUT_ENV, self.options.input.as_str())
@@ -921,6 +917,31 @@ fn os_latencies(inputs: &[u64], presented: &[u64]) -> Result<Vec<u64>, String> {
         .collect()
 }
 
+/// Whether the measured program is the one in the distribution, so it has the
+/// settings and the bundled plugins that users get.
+fn is_in_distribution(options: &Options) -> bool {
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = options.app.parent().map(real);
+    folder.is_some() && folder == options.distribution.as_deref().map(real)
+}
+
+/// Where a run keeps its files, by variable: in `recovery`, and not next to the
+/// program, so each run starts the same.
+fn own_files(options: &Options, recovery: &Path) -> Vec<(&'static str, PathBuf)> {
+    let mut files = vec![
+        ("PLEAT_STARTUP_FILE", recovery.join("startup")),
+        ("PLEAT_LOG_DIR", recovery.join("logs")),
+        ("PLEAT_PLUGIN_DATA", recovery.join("plugin-data")),
+        ("PLEAT_QUARANTINE_FILE", recovery.join("quarantine.toml")),
+    ];
+    if !is_in_distribution(options) {
+        // Not there: the settings are the defaults, without plugins.
+        files.push(("PLEAT_CONFIG_FILE", recovery.join("pleat.toml")));
+        files.push(("PLEAT_PLUGIN_FOLDER", recovery.join("plugins")));
+    }
+    files
+}
+
 /// Why the runs of `options` with these `metrics` are not gate evidence,
 /// beyond the commits and the session state.
 fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
@@ -933,6 +954,9 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     }
     if options.app.file_stem().and_then(|stem| stem.to_str()) != Some("pleat") {
         reasons.push("the measured program is not the pleat binary".to_owned());
+    }
+    if !is_in_distribution(options) {
+        reasons.push("the program is not in --distribution, so it has no plugins".to_owned());
     }
     if options.groups.len() != Group::ALL.len() {
         reasons.push("not every metric group ran".to_owned());
@@ -959,15 +983,14 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn in_program_keystrokes_are_not_gate_evidence() {
-        let mut options = Options {
-            app: PathBuf::from("target/release/pleat"),
+    fn gate_options() -> Options {
+        Options {
+            app: PathBuf::from("target/dist/pleat"),
             protocol: Protocol::spec(),
             groups: Group::ALL.into_iter().collect(),
             fixtures: PathBuf::from("target/fixtures"),
             eviction: Eviction::Vmtouch,
-            distribution: None,
+            distribution: Some(PathBuf::from("target/dist")),
             archive: None,
             work_dir: PathBuf::from("target/bench"),
             ready_timeout: Duration::from_secs(1),
@@ -976,7 +999,33 @@ mod tests {
             child_env: Vec::new(),
             session_check: SessionCheck::Detect,
             input: Input::Program,
+        }
+    }
+
+    #[test]
+    fn only_the_program_of_the_distribution_has_its_plugins() {
+        let settings = ["PLEAT_CONFIG_FILE", "PLEAT_PLUGIN_FOLDER"];
+        let replaced = |options: &Options| {
+            let files = own_files(options, Path::new("store"));
+            assert!(files.iter().all(|(_, path)| path.starts_with("store")));
+            settings.map(|name| files.iter().any(|(variable, _)| *variable == name))
         };
+        let mut options = gate_options();
+        options.input = Input::Os;
+        assert_eq!(replaced(&options), [false; 2]);
+        for distribution in [None, Some(PathBuf::from("target/other"))] {
+            options.distribution = distribution;
+            assert_eq!(replaced(&options), [true; 2]);
+            assert_eq!(
+                evidence_reasons(&options, &[]),
+                ["the program is not in --distribution, so it has no plugins"]
+            );
+        }
+    }
+
+    #[test]
+    fn in_program_keystrokes_are_not_gate_evidence() {
+        let mut options = gate_options();
         assert_eq!(
             evidence_reasons(&options, &[]),
             ["keystrokes are injected in the program, not through the OS"]
