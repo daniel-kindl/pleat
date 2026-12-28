@@ -25,6 +25,7 @@ wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "s
 
 [dev-dependencies]
 cc = "1.13.0"
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
 wat = "1.264.0"
 
 [lints]

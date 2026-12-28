@@ -17,6 +17,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 
 # Writes the HTML that the CommonMark suite compares.
 [dev-dependencies]
+pleat-fixtures = { path = "../../crates/pleat-fixtures", version = "0.0.0" }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 
 [lints]
