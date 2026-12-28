@@ -231,6 +231,19 @@ if [[ $program == pleat && ! -w $installation ]]; then
     echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
     exit 1
   fi
+  # The count of a failed start may still be written. It shows neither a folder that
+  # takes files nor, after good starts, failed ones.
+  unpack "$work/left-count"
+  installation=$work/left-count/$name
+  mkdir "$installation/data"
+  printf . >"$installation/data/startup"
+  chmod -R a-w "$installation"
+  chmod u+w "$installation/data/startup"
+  edits left-count 'expect-status Pleat cannot write to its folder'
+  if [[ -s $installation/data/startup ]]; then
+    echo "smoke-archive: FAIL (left-count): the good start counts as a failed one" >&2
+    exit 1
+  fi
   # Only data/ refuses files: the settings and the logs are kept.
   unpack "$work/no-data"
   installation=$work/no-data/$name

@@ -50,8 +50,7 @@ impl Startup {
             Self {
                 file: None,
                 failed_before: 0,
-                is_read_only: folder
-                    .is_some_and(|data| data.ancestors().take(2).all(refuses_files)),
+                is_read_only: folder.is_some_and(|data| is_read_only(&data)),
             }
         })
     }
@@ -60,13 +59,16 @@ impl Startup {
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        // One that a crash left can be writable in a folder that is not.
+        let is_left = file.exists();
         let mut opened = OpenOptions::new().append(true).create(true).open(&file)?;
         let failed_before = opened.metadata()?.len();
         opened.write_all(b".")?;
+        let is_read_only = is_left && file.parent().is_some_and(is_read_only);
         Ok(Self {
             file: Some(file),
             failed_before,
-            is_read_only: false,
+            is_read_only,
         })
     }
 
@@ -85,7 +87,7 @@ impl Startup {
     /// The window is there.
     pub fn ready(mut self) {
         if let Some(file) = self.file.take() {
-            report(&file, std::fs::remove_file(&file));
+            report(&file, clear(&file));
         }
     }
 
@@ -101,13 +103,27 @@ impl Drop for Startup {
             return;
         };
         let restored = if self.failed_before == 0 {
-            std::fs::remove_file(&file)
+            clear(&file)
         } else {
-            let opened = OpenOptions::new().write(true).open(&file);
-            opened.and_then(|opened| opened.set_len(self.failed_before))
+            set_count(&file, self.failed_before)
         };
         report(&file, restored);
     }
+}
+
+/// Forgets the failed starts, also where the file cannot go.
+fn clear(file: &Path) -> io::Result<()> {
+    std::fs::remove_file(file).or_else(|_| set_count(file, 0))
+}
+
+fn set_count(file: &Path, count: u64) -> io::Result<()> {
+    let opened = OpenOptions::new().write(true).open(file)?;
+    opened.set_len(count)
+}
+
+/// Whether neither `data` nor the installation that it is in takes a file.
+fn is_read_only(data: &Path) -> bool {
+    data.ancestors().take(2).all(refuses_files)
 }
 
 /// Whether no new file can be in `folder`, as one try shows.
