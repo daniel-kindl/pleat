@@ -10,6 +10,9 @@ const TOLERANCE: f64 = 1.05;
 /// near 0 the noise is more than 5 %.
 const IDLE_CPU_POINTS: f64 = 0.1;
 
+/// Far below what any metric can tell apart.
+const ROUNDING: f64 = 1e-9;
+
 /// A metric that is worse than the baseline in both runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Regression {
@@ -79,7 +82,10 @@ pub fn regressions(baseline: &Report, runs: [&Report; 2]) -> Result<Vec<Regressi
 }
 
 fn is_worse(name: &str, baseline: f64, value: f64) -> bool {
-    value > baseline * TOLERANCE && (name != "idle_cpu" || value - baseline > IDLE_CPU_POINTS)
+    // 0.4 - 0.3 is a little more than 0.1 as a number of a computer.
+    let is_above = |value: f64, limit: f64| value - limit > ROUNDING;
+    is_above(value, baseline * TOLERANCE)
+        && (name != "idle_cpu" || is_above(value, baseline + IDLE_CPU_POINTS))
 }
 
 fn value(report: &Report, metric: &Metric) -> Result<f64, String> {
@@ -194,6 +200,12 @@ mod tests {
         assert_eq!(names((100.0, 0.19), (100.0, 0.19)), none);
         assert_eq!(names((100.0, 0.21), (100.0, 0.21)), ["idle_cpu"]);
         assert_eq!(names((100.0, 0.21), (100.0, 0.19)), none);
+        // 0.1 points above, not more.
+        for baseline in [0.1, 0.2, 0.3, 0.4] {
+            assert!(!is_worse("idle_cpu", baseline, baseline + 0.1));
+        }
+        assert!(!is_worse("idle_cpu", 0.3, 0.4));
+        assert!(is_worse("idle_cpu", 0.3, 0.401));
     }
 
     #[test]

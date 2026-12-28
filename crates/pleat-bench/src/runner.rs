@@ -165,6 +165,9 @@ pub struct Options {
     pub eviction: Eviction,
     /// Extracted distribution directory, for the distribution size.
     pub distribution: Option<PathBuf>,
+    /// The `pleat.toml` that the package gives the plugins of `distribution`, so
+    /// each is on and starts as it does for a user.
+    pub package_settings: Option<String>,
     /// Compressed distribution archive, for the reported archive size.
     pub archive: Option<PathBuf>,
     /// Directory for event files.
@@ -948,19 +951,11 @@ fn is_in_distribution(options: &Options) -> bool {
     folder.is_some() && folder == distribution.as_deref()
 }
 
-/// Whether the settings in `folder` turn on each bundled plugin, as the ones of
-/// the package do.
-fn has_each_plugin_on(folder: &Path) -> bool {
-    let settings = fs::read_to_string(folder.join(BUNDLED[0])).unwrap_or_default();
-    let modes = settings
-        .lines()
-        .filter_map(|line| line.strip_prefix("mode = "));
-    modes.filter(|mode| *mode != "\"disabled\"").count() == BUNDLED.len() - 1
-}
-
 /// Whether a variable of this process changes what Pleat does. Those of the
 /// test program are for it.
 fn is_setting_of_pleat(name: &str) -> bool {
+    // Windows does not tell capital letters from small ones.
+    let name = name.to_ascii_uppercase();
     name.starts_with("PLEAT_") && !name.starts_with("PLEAT_BENCH_TARGET_")
 }
 
@@ -997,11 +992,16 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     if !is_in_distribution(options) {
         reasons.push("the program is not in --distribution, so it has no plugins".to_owned());
     } else if let Some(folder) = &options.distribution {
-        let missing = BUNDLED.iter().filter(|file| !folder.join(file).is_file());
-        reasons.extend(missing.map(|file| format!("the distribution has no {file}")));
-        if !has_each_plugin_on(folder) {
-            reasons.push("pleat.toml does not turn on each bundled plugin".to_owned());
+        let missing: Vec<_> = BUNDLED
+            .iter()
+            .filter(|file| !folder.join(file).is_file())
+            .map(|file| format!("the distribution has no {file}"))
+            .collect();
+        let settings = fs::read_to_string(folder.join(BUNDLED[0])).ok();
+        if missing.is_empty() && (settings.is_none() || settings != options.package_settings) {
+            reasons.push("pleat.toml is not the one of the package".to_owned());
         }
+        reasons.extend(missing);
     }
     if options.groups.len() != Group::ALL.len() {
         reasons.push("not every metric group ran".to_owned());
@@ -1032,13 +1032,14 @@ mod tests {
     fn distribution(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("pleat-{}-{name}", std::process::id()));
         fs::create_dir_all(folder.join("plugins")).unwrap_or_else(|error| panic!("{error}"));
-        for file in BUNDLED {
-            fs::write(folder.join(file), "").unwrap_or_else(|error| panic!("{error}"));
+        let write = |file: &str, bytes: &[u8]| {
+            fs::write(folder.join(file), bytes).unwrap_or_else(|error| panic!("{error}"));
+        };
+        for file in &BUNDLED[1..] {
+            write(file, b"");
         }
-        let settings = "mode = \"lazy\"\n".repeat(BUNDLED.len() - 1);
-        for (file, text) in [("pleat", ""), (BUNDLED[0], &settings)] {
-            fs::write(folder.join(file), text).unwrap_or_else(|error| panic!("{error}"));
-        }
+        write(BUNDLED[0], b"mode = \"lazy\"");
+        write("pleat", b"");
         folder
     }
 
@@ -1050,6 +1051,7 @@ mod tests {
             fixtures: PathBuf::from("target/fixtures"),
             eviction: Eviction::Vmtouch,
             distribution: Some(distribution.to_owned()),
+            package_settings: Some("mode = \"lazy\"".to_owned()),
             archive: None,
             work_dir: PathBuf::from("target/bench"),
             ready_timeout: Duration::from_secs(1),
@@ -1105,18 +1107,31 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_that_is_off_is_not_the_default_profile() {
+    fn other_settings_are_not_the_default_profile() {
         let folder = distribution("off");
         let mut options = gate_options(&folder);
         options.input = Input::Os;
-        let modes = ["lazy", "lazy", "disabled", "eager", "lazy"];
-        let settings: String = modes.map(|mode| format!("mode = \"{mode}\"\n")).concat();
-        fs::write(folder.join(BUNDLED[0]), settings).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            evidence_reasons(&options, &[]),
-            ["pleat.toml does not turn on each bundled plugin"]
-        );
+        assert_eq!(evidence_reasons(&options, &[]), Vec::<String>::new());
+        for settings in [Some("mode = \"eager\"".to_owned()), None] {
+            options.package_settings = settings;
+            assert_eq!(
+                evidence_reasons(&options, &[]),
+                ["pleat.toml is not the one of the package"]
+            );
+        }
         let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_variable_for_pleat_is_found_in_any_case() {
+        for (name, expected) in [
+            ("PLEAT_CONFIG_FILE", true),
+            ("Pleat_Config_File", true),
+            ("PLEAT_BENCH_TARGET_FAULT", false),
+            ("PATH", false),
+        ] {
+            assert_eq!(is_setting_of_pleat(name), expected, "{name}");
+        }
     }
 
     /// The archive has the files that a run asks for.

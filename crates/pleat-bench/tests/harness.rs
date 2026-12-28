@@ -54,6 +54,7 @@ fn options(label: &str, groups: &[Group], fault: Option<&str>) -> Options {
         fixtures: fixtures().to_path_buf(),
         eviction: Eviction::None,
         distribution: None,
+        package_settings: None,
         archive: None,
         work_dir: test_dir(label),
         ready_timeout: Duration::from_secs(20),

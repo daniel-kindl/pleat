@@ -194,6 +194,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
             Eviction::None
         },
         distribution: None,
+        package_settings: None,
         archive: None,
         work_dir: PathBuf::from("target/bench"),
         ready_timeout: Duration::from_secs(30),
@@ -268,6 +269,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
     }
     // Not searched in PATH: the program is the file that is checked and measured.
     let app = app.ok_or("--app is required")?;
+    // A folder without such plugins has none, and the report then says why.
+    let plugins = options.distribution.as_ref().map(|one| one.join("plugins"));
+    options.package_settings = plugins.and_then(|one| pleat_package::settings::of(&one).ok());
     options.app = std::path::absolute(app).map_err(|error| format!("--app: {error}"))?;
     if options.eviction == Eviction::Command(String::new()) {
         return Err("--evict command needs --evict-command <line>".to_owned());

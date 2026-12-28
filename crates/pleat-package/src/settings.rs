@@ -15,6 +15,10 @@ const HEAD: &str = "\
 
 /// The text of a `pleat.toml` that trusts every plugin in `folder`, with all
 /// that each one asks for.
+///
+/// # Errors
+///
+/// Says which file cannot be read or is no bundled plugin.
 pub fn of(folder: &Path) -> Result<String, String> {
     let failed =
         |path: &Path, error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
