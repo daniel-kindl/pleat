@@ -205,6 +205,8 @@ fn change(cx: &mut App, change: impl FnOnce(&mut KnownFolders)) {
 mod tests {
     use std::path::PathBuf;
 
+    use pleat_fixtures::Damage;
+
     use super::{KnownFolders, MOST, Trust, Unusable};
 
     /// An absolute path on each system.
@@ -239,6 +241,37 @@ mod tests {
                 "{provider} {name}"
             );
         }
+    }
+
+    /// AC-044: a damaged file is not used, or gives folders that Pleat can write
+    /// and read again.
+    #[test]
+    fn a_damaged_file_is_not_used_or_comes_back() {
+        let parts = [
+            "[",
+            "]",
+            "[[opened]]\n",
+            "[[shown]]\n",
+            "=",
+            "\"",
+            "\n",
+            "\\",
+            "\0",
+            "2",
+            "\u{e9}",
+            " ",
+            "path_bytes = \"2f6\"\n",
+        ];
+        let text = known().to_text();
+        let mut used = 0;
+        for seed in 0..20_000 {
+            let text = Damage::new(seed, &parts).text(&text);
+            if let Ok(known) = KnownFolders::parse(&text) {
+                used += 1;
+                assert_eq!(KnownFolders::parse(&known.to_text()), Ok(known), "{text}");
+            }
+        }
+        assert!(used > 200, "{used} used");
     }
 
     #[test]

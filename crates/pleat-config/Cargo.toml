@@ -14,5 +14,8 @@ pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse"] }
 
+[dev-dependencies]
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
+
 [lints]
 workspace = true

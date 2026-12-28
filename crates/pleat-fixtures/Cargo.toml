@@ -1,6 +1,6 @@
 [package]
 name = "pleat-fixtures"
-description = "Deterministic, seeded generator for the Pleat benchmark fixtures (fixtures-v1)"
+description = "Deterministic, seeded generator for the Pleat benchmark fixtures (fixtures-v1) and of damaged inputs for tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
