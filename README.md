@@ -18,7 +18,8 @@ cargo build --workspace --release --locked
 The binary is `target/release/pleat` (`pleat.exe` on Windows).
 
 `scripts/package.sh <folder>` builds the portable archive for this system: the
-program, the bundled plugins and a `pleat.toml` under which they run.
+program, the bundled plugins, a `pleat.toml` under which they run and the licenses
+of everything in it.
 
 ## Configuration
 
