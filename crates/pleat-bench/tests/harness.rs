@@ -176,9 +176,17 @@ fn premature_exit_fails_the_idle_metrics() {
 }
 
 #[test]
-fn a_problem_in_the_log_fails_the_idle_metrics() {
-    let report = run(&options("log", &[Group::Idle], Some("log-problem")));
-    assert_failed(&report, "idle_cpu", "logged a problem");
+fn a_problem_in_the_log_fails_the_metrics_of_its_run() {
+    let groups = [Group::Startup, Group::Idle, Group::Keystrokes, Group::Open];
+    let report = run(&options("log", &groups, Some("log-problem")));
+    for name in [
+        "cold_startup_p95",
+        "idle_cpu",
+        "keystroke_to_display_p95",
+        "open_100mb_p95",
+    ] {
+        assert_failed(&report, name, "logged a problem");
+    }
 }
 
 /// The program of a distribution takes the settings and the plugins of its own
@@ -430,6 +438,18 @@ fn compare_flags_a_wall_clock_regression() {
         report.started_unix_s = started;
         commit.clone_into(&mut report.manifest.candidate_commit);
         "old".clone_into(&mut report.manifest.baseline_commit);
+        // Not every machine that runs the tests has the tools that detect these.
+        for name in [
+            "os_build",
+            "cpu",
+            "memory",
+            "gpu",
+            "gpu_driver",
+            "display_mode",
+            "toolchain",
+        ] {
+            assert!(report.manifest.set(name, "known".to_owned()), "{name}");
+        }
         report
             .metrics
             .retain(|metric| metric.name == "core_binary_size");

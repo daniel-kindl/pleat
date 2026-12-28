@@ -266,7 +266,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    options.app = app.ok_or("--app is required")?;
+    // Not searched in PATH: the program is the file that is checked and measured.
+    let app = app.ok_or("--app is required")?;
+    options.app = std::path::absolute(app).map_err(|error| format!("--app: {error}"))?;
     if options.eviction == Eviction::Command(String::new()) {
         return Err("--evict command needs --evict-command <line>".to_owned());
     }

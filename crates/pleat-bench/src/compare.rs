@@ -1,7 +1,7 @@
 //! Whether a candidate is slower than the accepted baseline (spec R-042): a
 //! metric that is more than 5 % worse in each of two runs, one after the other.
 
-use crate::report::{Metric, Report};
+use crate::report::{Metric, Report, UNAVAILABLE};
 
 /// How much worse a metric may be, as a factor.
 const TOLERANCE: f64 = 1.05;
@@ -50,6 +50,9 @@ pub fn regressions(baseline: &Report, runs: [&Report; 2]) -> Result<Vec<Regressi
         if run.manifest.baseline_commit != baseline.manifest.candidate_commit {
             return Err("a run names another baseline commit".to_owned());
         }
+        if let Some(name) = unknown_condition(run) {
+            return Err(format!("{name} is not known: give it with --set"));
+        }
         if let Some(name) = changed_condition(baseline, run) {
             return Err(format!(
                 "{name} is not that of the baseline: measure the baseline again"
@@ -86,6 +89,25 @@ fn value(report: &Report, metric: &Metric) -> Result<f64, String> {
         .ok_or_else(|| format!("a report has no value for {}", metric.name))
 }
 
+/// A condition that `run` could not detect. Two unknown ones look the same, so
+/// a change would not be seen; the one of a baseline differs from a known one.
+fn unknown_condition(run: &Report) -> Option<&'static str> {
+    let manifest = &run.manifest;
+    let conditions = [
+        ("os_build", &manifest.os_build),
+        ("cpu", &manifest.cpu),
+        ("memory", &manifest.memory),
+        ("gpu", &manifest.gpu),
+        ("gpu_driver", &manifest.gpu_driver),
+        ("display_mode", &manifest.display_mode),
+        ("toolchain", &manifest.toolchain),
+    ];
+    let unknown = conditions
+        .into_iter()
+        .find(|(_, value)| *value == UNAVAILABLE);
+    unknown.map(|(name, _)| name)
+}
+
 /// What the benchmark protocol of the spec names as a reason to measure the
 /// baseline again, if it is not the same.
 fn changed_condition(baseline: &Report, run: &Report) -> Option<&'static str> {
@@ -99,6 +121,7 @@ fn changed_condition(baseline: &Report, run: &Report) -> Option<&'static str> {
         ("display_mode", old.display_mode == new.display_mode),
         ("toolchain", old.toolchain == new.toolchain),
         ("fixture_hashes", old.fixture_hashes == new.fixture_hashes),
+        ("cache_eviction", old.cache_eviction == new.cache_eviction),
         ("protocol", baseline.protocol == run.protocol),
     ];
     let changed = conditions.into_iter().find(|(_, is_same)| !is_same);
@@ -192,7 +215,7 @@ mod tests {
     #[test]
     fn reports_that_do_not_belong_together_are_refused() {
         type Change = fn(&mut [Report; 3]);
-        let changes: [(Change, &str); 9] = [
+        let changes: [(Change, &str); 8] = [
             (|all| all[0].gate_evidence = false, "the baseline report is"),
             (|all| all[2].gate_evidence = false, "the second report is"),
             (
@@ -203,10 +226,6 @@ mod tests {
             (
                 |all| all[1].manifest.baseline_commit = "other".to_owned(),
                 "another baseline",
-            ),
-            (
-                |all| all[1].manifest.gpu_driver = "other".to_owned(),
-                "gpu_driver is not",
             ),
             (|all| all[2].protocol = Protocol::quick(), "protocol is not"),
             (|all| all[2].metrics[0].value = None, "no value for cold"),
@@ -225,6 +244,50 @@ mod tests {
                 error.as_ref().is_some_and(|error| error.contains(reason)),
                 "{reason}: {error:?}"
             );
+        }
+    }
+
+    #[test]
+    fn each_condition_of_the_baseline_must_be_known_and_the_same() {
+        let set = |manifest: &mut Manifest, name: &str, value: &str| match name {
+            "cache_eviction" => value.clone_into(&mut manifest.cache_eviction),
+            "fixture_hashes" => {
+                let entry = ("a".to_owned(), value.to_owned());
+                manifest.fixture_hashes = [entry].into();
+            }
+            name => assert!(manifest.set(name, value.to_owned()), "{name}"),
+        };
+        let detected = [
+            "os_build",
+            "cpu",
+            "memory",
+            "gpu",
+            "gpu_driver",
+            "display_mode",
+            "toolchain",
+        ];
+        for name in detected
+            .into_iter()
+            .chain(["cache_eviction", "fixture_hashes"])
+        {
+            let mut all = [
+                report("old", 1, 100.0, 0.1),
+                report("new", 2, 100.0, 0.1),
+                report("new", 3, 100.0, 0.1),
+            ];
+            set(&mut all[2].manifest, name, "other");
+            let error = regressions(&all[0], [&all[1], &all[2]]).err();
+            let expected =
+                format!("{name} is not that of the baseline: measure the baseline again");
+            assert_eq!(error, Some(expected));
+            if detected.contains(&name) {
+                for one in &mut all {
+                    set(&mut one.manifest, name, UNAVAILABLE);
+                }
+                let error = regressions(&all[0], [&all[1], &all[2]]).err();
+                let expected = format!("{name} is not known: give it with --set");
+                assert_eq!(error, Some(expected));
+            }
         }
     }
 }

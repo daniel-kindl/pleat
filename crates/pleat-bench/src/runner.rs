@@ -508,6 +508,7 @@ impl Runner<'_> {
                 "startup {startup} ns exceeds the observed {observed} ns: the wall clock moved"
             ));
         }
+        launch.no_problem_in_log()?;
         Ok(startup)
     }
 
@@ -694,6 +695,7 @@ impl Runner<'_> {
         // catches it, so a program that crashes on completion fails the run.
         thread::sleep(EXIT_GRACE);
         launch.alive()?;
+        launch.no_problem_in_log()?;
         Ok(events)
     }
 
@@ -759,6 +761,7 @@ impl Runner<'_> {
         })?;
         thread::sleep(EXIT_GRACE);
         launch.alive()?;
+        launch.no_problem_in_log()?;
         os_latencies(
             &inputs,
             &Self::values(&events, "keystroke", "present_mono_ns")?,
@@ -938,12 +941,21 @@ const BUNDLED: [&str; 6] = [
 /// Whether the measured program is the one in the distribution, so it has the
 /// settings and the plugins of that folder. A link to another program is not.
 fn is_in_distribution(options: &Options) -> bool {
-    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let real = |path: &Path| fs::canonicalize(path).ok();
+    let distribution = options.distribution.as_deref().and_then(real);
     let app = real(&options.app);
-    app.parent().is_some_and(|folder| {
-        let distribution = options.distribution.as_deref().map(real);
-        distribution.is_some_and(|distribution| distribution == folder)
-    })
+    let folder = app.as_deref().and_then(Path::parent);
+    folder.is_some() && folder == distribution.as_deref()
+}
+
+/// Whether the settings in `folder` turn on each bundled plugin, as the ones of
+/// the package do.
+fn has_each_plugin_on(folder: &Path) -> bool {
+    let settings = fs::read_to_string(folder.join(BUNDLED[0])).unwrap_or_default();
+    let modes = settings
+        .lines()
+        .filter_map(|line| line.strip_prefix("mode = "));
+    modes.filter(|mode| *mode != "\"disabled\"").count() == BUNDLED.len() - 1
 }
 
 /// Whether a variable of this process changes what Pleat does. Those of the
@@ -987,6 +999,9 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     } else if let Some(folder) = &options.distribution {
         let missing = BUNDLED.iter().filter(|file| !folder.join(file).is_file());
         reasons.extend(missing.map(|file| format!("the distribution has no {file}")));
+        if !has_each_plugin_on(folder) {
+            reasons.push("pleat.toml does not turn on each bundled plugin".to_owned());
+        }
     }
     if options.groups.len() != Group::ALL.len() {
         reasons.push("not every metric group ran".to_owned());
@@ -1013,12 +1028,16 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// A new folder with the files of a distribution, without the program.
+    /// A new folder with the files of a distribution.
     fn distribution(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("pleat-{}-{name}", std::process::id()));
         fs::create_dir_all(folder.join("plugins")).unwrap_or_else(|error| panic!("{error}"));
         for file in BUNDLED {
             fs::write(folder.join(file), "").unwrap_or_else(|error| panic!("{error}"));
+        }
+        let settings = "mode = \"lazy\"\n".repeat(BUNDLED.len() - 1);
+        for (file, text) in [("pleat", ""), (BUNDLED[0], &settings)] {
+            fs::write(folder.join(file), text).unwrap_or_else(|error| panic!("{error}"));
         }
         folder
     }
@@ -1076,13 +1095,28 @@ mod tests {
     fn a_link_to_another_program_is_not_the_distribution() {
         let folder = distribution("link");
         let other = distribution("other");
-        fs::write(other.join("pleat"), "").unwrap_or_else(|error| panic!("{error}"));
+        fs::remove_file(folder.join("pleat")).unwrap_or_else(|error| panic!("{error}"));
         let link = std::os::unix::fs::symlink(other.join("pleat"), folder.join("pleat"));
         link.unwrap_or_else(|error| panic!("{error}"));
         assert!(!is_in_distribution(&gate_options(&folder)));
         assert!(is_in_distribution(&gate_options(&other)));
         let _ = fs::remove_dir_all(folder);
         let _ = fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn a_plugin_that_is_off_is_not_the_default_profile() {
+        let folder = distribution("off");
+        let mut options = gate_options(&folder);
+        options.input = Input::Os;
+        let modes = ["lazy", "lazy", "disabled", "eager", "lazy"];
+        let settings: String = modes.map(|mode| format!("mode = \"{mode}\"\n")).concat();
+        fs::write(folder.join(BUNDLED[0]), settings).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            evidence_reasons(&options, &[]),
+            ["pleat.toml does not turn on each bundled plugin"]
+        );
+        let _ = fs::remove_dir_all(folder);
     }
 
     /// The archive has the files that a run asks for.

@@ -30,8 +30,8 @@ output. Exit status: 0 when every metric was measured and is within its limit,
 1 when a metric failed or is above its limit, 2 for a usage or setup error.
 
 Measure the program in the unpacked archive, as above: only there it has the
-settings and the bundled plugins that users get. A missing one, or a warning
-in the log of Pleat, is not gate evidence. The harness does not pass on the
+settings and the bundled plugins that users get. A missing one, one that `pleat.toml` turns off, or a warning
+in the log of Pleat in any run, is not gate evidence. The harness does not pass on the
 `PLEAT_` variables of its own environment. With a program that is not
 in `--distribution`, the harness starts it with the default settings and no
 plugins, and the report is not gate evidence.
@@ -47,7 +47,8 @@ session state). `--help` lists them all.
 ## Compare with the baseline
 
 For each release candidate and each pull request with the label `perf` (R-042),
-measure the candidate twice on the reference machine, one run after the other.
+measure the candidate twice on the reference machine, one run after the other,
+each with its own `--out <file>`.
 Then compare both reports with the one of the accepted baseline:
 
 ```sh
@@ -58,9 +59,18 @@ It flags each gated metric that is more than 5 % worse in both runs. Idle CPU
 must also be more than 0.1 percentage points above the baseline. Exit status: 0
 without a regression, 1 with one, 2 when the reports cannot be compared: one is
 not gate evidence, they are of different commits, or the machine, the system, the
-driver, the toolchain, the protocol or the fixtures have changed since the
-baseline. A flagged metric needs an entry in
-[perf-exceptions.md](perf-exceptions.md) and the owner's approval.
+driver, the toolchain, the protocol, the cache eviction or the fixtures have
+changed since the baseline. A condition that a report has as `unavailable` is
+not comparable: give it with `--set`.
+
+A flagged metric needs an entry in [perf-exceptions.md](perf-exceptions.md) and
+the owner's approval. CI has no reference machine, so run its check by hand for
+each flagged metric. The pull request does not merge while it fails:
+
+```sh
+git diff origin/main HEAD -- docs/perf-exceptions.md |
+  scripts/perf-exception.sh check <number> <metric> <owner> <head sha> <author>
+```
 
 ## Test the harness
 

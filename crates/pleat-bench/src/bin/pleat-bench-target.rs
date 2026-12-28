@@ -7,9 +7,10 @@
 //! `exit-early` (exits soon after ready), `hang` (never done), `short` (one
 //! event fewer than requested), `truncated` (scrolls for a tenth of the time),
 //! `exit-after-done` (exits right after done), `bad-clock` (a ready time before
-//! the launch) or `spawn-child` (starts an idle copy of itself and appends its
-//! PID to the file named by `PLEAT_BENCH_TARGET_CHILD_PIDS`). Several faults
-//! are comma-separated, such as `exit-early,spawn-child`.
+//! the launch), `log-problem` (logs a warning), `own-settings` (exits at once if
+//! a variable names other settings or plugins) or `spawn-child` (starts an idle
+//! copy of itself and appends its PID to the file named by
+//! `PLEAT_BENCH_TARGET_CHILD_PIDS`). Several faults are comma-separated, such as `exit-early,spawn-child`.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -66,6 +67,11 @@ fn run() -> Result<(), String> {
         spawn_child(&path)?;
     }
     let io_error = |error: io::Error| format!("{path}: {error}");
+    if fault("log-problem") {
+        let logs = PathBuf::from(env("PLEAT_LOG_DIR").ok_or("PLEAT_LOG_DIR is not set")?);
+        std::fs::create_dir_all(&logs).map_err(io_error)?;
+        std::fs::write(logs.join("a.jsonl"), "{\"level\":\"warning\"}\n").map_err(io_error)?;
+    }
     let mut events = EventWriter::create(&request.events, start).map_err(io_error)?;
     if !fault("no-ready") {
         if fault("bad-clock") {
@@ -75,11 +81,6 @@ fn run() -> Result<(), String> {
         } else {
             events.ready().map_err(io_error)?;
         }
-    }
-    if fault("log-problem") {
-        let logs = PathBuf::from(env("PLEAT_LOG_DIR").ok_or("PLEAT_LOG_DIR is not set")?);
-        std::fs::create_dir_all(&logs).map_err(io_error)?;
-        std::fs::write(logs.join("a.jsonl"), "{\"level\":\"warning\"}\n").map_err(io_error)?;
     }
     if fault("exit-early") {
         thread::sleep(Duration::from_millis(200));
