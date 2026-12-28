@@ -102,12 +102,11 @@ start() {
   echo "smoke: ok ($compositor, $case)"
 }
 
-# Runs a start and looks at every path that it writes, where strace is. Pleat may
-# write its own files, the documents and what R-001 leaves out: the caches of the
-# graphics driver and of the fonts, and the devices, of which /dev/shm is a folder
-# for files. Usage: audited <folder of the documents> <command>...
+# Runs a start and looks at every path that it writes, where strace is: only its
+# own files and the documents one.rs and two.md. Usage: audited <folder of the
+# documents> <command>...
 audited() {
-  local documents=$1 cache=${XDG_CACHE_HOME:-${HOME:-}/.cache} path others=()
+  local documents=$1
   shift
   # Git for Windows has another program of this name.
   if [[ $program != pleat ]] || ! command -v strace >/dev/null; then
@@ -118,22 +117,9 @@ audited() {
   traced=(strace -f -qq -y -s 4096 -e "trace=%file,bind,fchmod,fchown,fsetxattr,fremovexattr" -o "$work/trace")
   "$@"
   traced=()
-  "$here/written-paths.sh" "$work/trace" | sort -u >"$work/writes"
-  if ! grep -q -F "$documents/" "$work/writes"; then
-    echo "smoke-archive: FAIL (writes): the trace has no document" >&2
-    exit 1
-  fi
-  while IFS= read -r path; do
-    case $path in
-      */../* | */.. | /dev/shm*) others+=("$path") ;;
-      "$installation" | "$installation"/* | "$documents"/* | /dev/* | /proc/self/*) ;;
-      "$cache" | "$cache"/fontconfig | "$cache"/fontconfig/* | "$cache"/mesa_shader_cache*) ;;
-      *) others+=("$path") ;;
-    esac
-  done <"$work/writes"
-  if ((${#others[@]} > 0)); then
+  if ! "$here/foreign-writes.sh" "$work/trace" "$installation" "${XDG_CACHE_HOME:-${HOME:-}/.cache}" \
+    "$documents/one.rs" "$documents/two.md" >&2; then
     echo "smoke-archive: FAIL (writes): pleat wrote outside its folder" >&2
-    printf '%s\n' "${others[@]}" >&2
     exit 1
   fi
 }
@@ -143,7 +129,7 @@ printf 'pub fn one() {}\n' >"$work/documents/one.rs"
 printf '# Two\n\nwords\n' >"$work/documents/two.md"
 printf 'hay needle\n' >"$work/documents/notes/a.txt"
 keep=yes audited "$work/documents" start archive-first "$work/documents/one.rs"
-if [[ -e $work/writes ]] && ! grep -q -F "$installation/data/" "$work/writes"; then
+if [[ -e $work/trace ]] && ! "$here/written-paths.sh" "$work/trace" | grep -F "$installation/data/" >/dev/null; then
   echo "smoke-archive: FAIL (writes): the trace has not the files of Pleat" >&2
   exit 1
 fi

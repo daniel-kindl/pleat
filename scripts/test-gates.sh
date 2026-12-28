@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for size-gate.sh, instruction-gate.sh, perf-exception.sh, check-lock.sh
-# and written-paths.sh. Usage: scripts/test-gates.sh
+# written-paths.sh and foreign-writes.sh. Usage: scripts/test-gates.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -61,6 +61,26 @@ writes "calls of two threads" "/b " '7 mkdir("/a", 0777 <unfinished ...>
 7 <... mkdir resumed>) = -1 EEXIST (File exists)
 8 <... mkdir resumed>) = 0'
 writes "a call without an end" "/a " '7 rmdir("/a" <unfinished ...>'
+
+# foreign-writes.sh: what Pleat in /p may write, with the document /d/one.rs.
+foreign() {
+  local want="$1" name="$2" path
+  shift 2
+  {
+    echo '7 rename("/d/.pleat-7-0.pleat-save", "/d/one.rs") = 0'
+    for path in "$@"; do echo "7 mkdir(\"$path\", 0777) = 0"; done
+  } > "$tmp/trace"
+  expect "$want" "foreign: $name" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
+}
+foreign 0 "a save"
+foreign 0 "its own files, caches and devices" /p /p/data/a /home/.cache/fontconfig/a \
+  /home/.cache/mesa_shader_cache_db/a /dev/dri/card0
+for path in /d /d/two.rs /d/one.rs.bak /d/.pleat-recovery /d/sub/.pleat-7-0.pleat-save /pleat \
+  /p/../a /dev/shm/a /home/.cache/pleat /home/.config/fontconfig/a /tmp/a a; do
+  foreign 1 "$path" "$path"
+done
+echo '7 mkdir("/p/data", 0777) = 0' > "$tmp/trace"
+expect 1 "foreign: no save" "$here/foreign-writes.sh" "$tmp/trace" /p /home/.cache /d/one.rs
 
 # instruction-gate.sh, with a stub for cargo that acts as iai-callgrind: a
 # base run (--save-baseline=base) stores BASE_IR under --home; a head run with
