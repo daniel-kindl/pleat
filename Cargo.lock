@@ -3843,6 +3843,7 @@ dependencies = [
  "gpui_platform",
  "pleat-config",
  "pleat-files",
+ "pleat-fixtures",
  "pleat-images",
  "pleat-instance",
  "pleat-instrument",

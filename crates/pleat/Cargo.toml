@@ -28,3 +28,6 @@ pleat-workers = { path = "../pleat-workers", version = "0.0.0" }
 toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.13.3"
+
+[dev-dependencies]
+pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }

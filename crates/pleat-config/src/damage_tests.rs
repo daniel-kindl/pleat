@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pleat_fixtures::Damage;
 
-use super::{KEYS, Key, PLUGIN_KEYS, Problem, read, read_theme, read_values};
+use super::{KEYS, Key, PLUGIN_KEYS, Problem, Settings, read, read_theme, read_values};
 
 const SEEDS: u64 = 20_000;
 /// What means something in TOML or to Pleat.
@@ -130,4 +130,27 @@ fn damaged_settings_of_a_plugin_are_json_or_name_a_line() {
         }
         Err(errors) => (errors, false),
     });
+}
+
+#[test]
+fn a_damaged_flag_holds_or_changes_nothing() {
+    let settings_text = lines(KEYS);
+    let flags: Vec<&str> = settings_text.lines().collect();
+    let mut held = 0;
+    for seed in 0..SEEDS {
+        let mut damage = Damage::new(seed, &PARTS);
+        let flag = flags[damage.below(flags.len())];
+        let flag = damage.text(flag);
+        let mut settings = Settings::default();
+        match settings.set(&flag) {
+            Ok(_) => held += 1,
+            Err(reason) => {
+                assert!(!reason.is_empty(), "{flag:?}");
+                assert_eq!(settings, Settings::default(), "{flag:?}");
+            }
+        }
+        let delay = settings.autosave_delay.as_secs();
+        assert!((1..=3_600).contains(&delay), "{flag:?}: {delay}");
+    }
+    assert!((SEEDS / 50..SEEDS).contains(&held), "{held} held");
 }

@@ -101,8 +101,6 @@ impl<'a> Damage<'a> {
     fn place(&mut self, bytes: &[u8], start: usize, end: usize) -> usize {
         let at = start + self.below(end - start + 1);
         let inside = |at: &usize| bytes.get(*at).is_some_and(|byte| byte & 0xc0 == 0x80);
-        (at..=bytes.len())
-            .find(|at| !inside(at))
-            .unwrap_or(bytes.len())
+        (start..=at).rev().find(|at| !inside(at)).unwrap_or(start)
     }
 }

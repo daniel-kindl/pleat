@@ -143,6 +143,17 @@ fn a_damaged_quarantine_is_refused_or_has_its_plugins() {
             Ok(quarantine) => {
                 taken += 1;
                 assert_eq!(quarantine.unsaved(), None, "{text}");
+                let table: toml::Table = text.parse().unwrap_or_default();
+                let listed = table.get("plugins").and_then(toml::Value::as_array);
+                let listed = listed.into_iter().flatten().filter_map(toml::Value::as_str);
+                let listed: Vec<_> = listed.collect();
+                for id in listed
+                    .iter()
+                    .copied()
+                    .chain(["example.upper", "example.lines"])
+                {
+                    assert_eq!(quarantine.contains(id), listed.contains(&id), "{text}");
+                }
             }
             Err(reason) => assert!(!reason.is_empty(), "{text}"),
         }
