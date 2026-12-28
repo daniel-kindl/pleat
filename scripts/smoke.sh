@@ -299,7 +299,8 @@ read_only() {
   fi
   # Git Bash may write anywhere for an administrator, so another program tries:
   # once before the rule, to show that it can, and once after.
-  local try="New-Item -ItemType File -Path '$(cygpath -w "$1")\\probe'"
+  local try
+  try="New-Item -ItemType File -Path '$(cygpath -w "$1")\\probe'"
   powershell.exe -NoProfile -Command "$try" >/dev/null
   rm "$1/probe"
   MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$1")" /deny "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)" >/dev/null
