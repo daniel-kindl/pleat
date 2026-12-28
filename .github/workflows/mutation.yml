@@ -55,12 +55,14 @@ jobs:
         run: cargo fetch --locked
 
       # Status 2: a mutant was missed. Status 3: the tests of one did not end in
-      # time, as in an endless loop, so they found it.
+      # time, as in an endless loop, so they found it. One that takes memory
+      # without an end would stop the machine: each process gets 10 GB at most.
       - name: Test the mutants
         env:
           PACKAGE: ${{ matrix.package }}
           SHARD: ${{ matrix.shard }}
         run: |
+          ulimit -v 10000000
           status=0
           cargo mutants --in-place --package "$PACKAGE" --shard "$SHARD" \
             --sharding round-robin --output "$RUNNER_TEMP" || status=$?
