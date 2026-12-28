@@ -80,6 +80,8 @@ for call in fchmodat fchownat unlinkat futimesat; do
 done
 writes "a file descriptor" "/a " '7 fchmod(5</a>, 0600) = 0'
 writes "times of a file descriptor" "/a " '7 utimensat(5</a>, NULL, [UTIME_NOW, UTIME_OMIT], 0) = 0'
+writes "attributes of a file descriptor" "/a " '7 fsetxattr(5</a>, "system.posix_acl_access", "\2\0", 28, 0) = 0'
+writes "attributes of a path" "/a " '7 setxattr("/a", "user.b", "c", 1, 0) = 0'
 writes "a socket with a file" "/a " '7 bind(5<socket:[1]>, {sa_family=AF_UNIX, sun_path="/a"}, 110) = 0'
 writes "a socket without a file" "" '7 bind(5<socket:[1]>, {sa_family=AF_UNIX, sun_path=@"a"}, 110) = 0'
 writes "an unknown call" "/a " '7 paint("/a") = 0'
