@@ -760,6 +760,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::symlink;
         use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
 
         use super::*;
 
@@ -844,7 +845,11 @@ mod tests {
                     }
                 });
                 let (mut own, mut listed) = (0, 0);
-                for _ in 0..20_000 {
+                // The other thread may get no time at first, on a busy computer.
+                let end = Instant::now() + Duration::from_secs(60);
+                let mut tries = 0;
+                while tries < 20_000 || (own == 0 || listed == 0) && Instant::now() < end {
+                    tries += 1;
                     match read(&folder, "now/file") {
                         Ok(text) => {
                             own += 1;
