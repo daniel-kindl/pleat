@@ -5,7 +5,43 @@
 # Windows: only DLLs that a new Windows 11 has, so no Visual C++ runtime (static
 # CRT).
 # Usage: scripts/check-linkage.sh <binary>
+#        scripts/check-linkage.sh --names <linux|windows> <name>..., for the tests
 set -euo pipefail
+
+# Fails if one of the names, one on a line, is not a library that R-003 allows.
+# Look a new DLL up in the documentation of Windows before it comes in here.
+known() {
+  local system="$1" names="$2" allowed others
+  case "$system" in
+    linux) allowed='libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-x86-64.so.2
+      libgcc_s.so.1 libvulkan.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0
+      libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libfontconfig.so.1 libfreetype.so.6' ;;
+    windows)
+      allowed='api-ms-win-core-synch-l1-2-0.dll api-ms-win-core-winrt-error-l1-1-0.dll
+      api-ms-win-core-winrt-l1-1-0.dll api-ms-win-shcore-scaling-l1-1-1.dll advapi32.dll
+      bcryptprimitives.dll combase.dll comctl32.dll d3d11.dll dcomp.dll dwmapi.dll dwrite.dll dxgi.dll
+      gdi32.dll icuuc.dll imm32.dll kernel32.dll ntdll.dll ole32.dll oleaut32.dll shell32.dll
+      uiautomationcore.dll user32.dll userenv.dll winmm.dll'
+      # Windows does not tell the case of a name.
+      names="${names,,}"
+      ;;
+    *)
+      echo "error: unknown system $system" >&2
+      return 1
+      ;;
+  esac
+  if others="$(grep -vxFf <(tr -s ' ' '\n' <<< "$allowed") <<< "$names")"; then
+    echo "error: not a library that R-003 allows: $(echo "$others" | tr '\n' ' ')" >&2
+    return 1
+  fi
+}
+
+if [[ "${1:-}" == --names ]]; then
+  system="${2:?usage: check-linkage.sh --names <linux|windows> <name>...}"
+  shift 2
+  known "$system" "$(printf '%s\n' "$@")"
+  exit
+fi
 
 binary="${1:?usage: check-linkage.sh <binary>}"
 host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -19,11 +55,7 @@ case "$host" in
       exit 1
     fi
     echo "needed libraries: $(echo "$libraries" | tr '\n' ' ')"
-    allowed='^(lib(c|m|dl|pthread|rt)\.so\.[0-9]+|ld-linux-x86-64\.so\.2|libgcc_s\.so\.1|libvulkan\.so\.1|libxkbcommon(-x11)?\.so\.0|libwayland-client\.so\.0|libX11(-xcb)?\.so\.[0-9]+|libxcb(-[a-z]+)?\.so\.[0-9]+|libfontconfig\.so\.1|libfreetype\.so\.6)$'
-    if others="$(grep -vE "$allowed" <<< "$libraries")"; then
-      echo "error: binary needs a library that is not in R-003: $(echo "$others" | tr '\n' ' ')" >&2
-      exit 1
-    fi
+    known linux "$libraries"
     max_glibc="2.35"
     versions="$("$tools/llvm-readobj" --dyn-syms "$binary" | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | sed 's/GLIBC_//' | sort -uV)"
     if [[ -z "$versions" ]]; then
@@ -48,12 +80,7 @@ case "$host" in
       echo "error: binary imports the Visual C++ runtime; link the CRT statically" >&2
       exit 1
     fi
-    # Look a new name up in the documentation of Windows before it comes in here.
-    allowed='^(api-ms-win-(core|shcore)-[a-z0-9-]+|advapi32|bcryptprimitives|combase|comctl32|d3d11|dcomp|dwmapi|dwrite|dxgi|gdi32|icuuc|imm32|kernel32|ntdll|ole32|oleaut32|shell32|uiautomationcore|user32|userenv|winmm)\.dll$'
-    if others="$(grep -ivE "$allowed" <<< "$dlls")"; then
-      echo "error: binary imports a DLL that is not known as a part of Windows 11: $(echo "$others" | tr '\n' ' ')" >&2
-      exit 1
-    fi
+    known windows "$dlls"
     ;;
   *)
     echo "error: unsupported host $host" >&2
