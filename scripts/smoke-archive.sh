@@ -103,10 +103,9 @@ start() {
 }
 
 # Runs a start and looks at every path that it writes, where strace is: only its
-# own files and the documents one.rs and two.md. Usage: audited <folder of the
-# documents> <command>...
+# own files and the document that it saves. Usage: audited <document> <command>...
 audited() {
-  local documents=$1
+  local document=$1
   shift
   # Git for Windows has another program of this name.
   if [[ $program != pleat ]] || ! command -v strace >/dev/null; then
@@ -118,7 +117,7 @@ audited() {
   "$@"
   traced=()
   if ! "$here/foreign-writes.sh" "$work/trace" "$installation" "${XDG_CACHE_HOME:-${HOME:-}/.cache}" \
-    "$documents/one.rs" "$documents/two.md" >&2; then
+    "$document" >&2; then
     echo "smoke-archive: FAIL (writes): pleat wrote outside its folder" >&2
     exit 1
   fi
@@ -128,7 +127,7 @@ mkdir -p "$work/documents/notes"
 printf 'pub fn one() {}\n' >"$work/documents/one.rs"
 printf '# Two\n\nwords\n' >"$work/documents/two.md"
 printf 'hay needle\n' >"$work/documents/notes/a.txt"
-keep=yes audited "$work/documents" start archive-first "$work/documents/one.rs"
+keep=yes audited "$work/documents/two.md" start archive-first "$work/documents/one.rs"
 if [[ -e $work/trace ]] && ! "$here/written-paths.sh" "$work/trace" | grep -F "$installation/data/" >/dev/null; then
   echo "smoke-archive: FAIL (writes): the trace has not the files of Pleat" >&2
   exit 1
@@ -227,7 +226,7 @@ if [[ $program == pleat ]]; then
   trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 fi
 if [[ $program == pleat && ! -w $installation ]]; then
-  keep=yes audited "$work/edits" edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
+  keep=yes audited "$work/edits/one.rs" edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
   if [[ $(cd "$installation" && find . -type f | LC_ALL=C sort | tr '\n' ' ') != "$expected" ]]; then
     echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
     exit 1
