@@ -1,5 +1,7 @@
 //! AC-026: each layer of the configuration, and what is wrong with it.
 
+mod damage;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 
