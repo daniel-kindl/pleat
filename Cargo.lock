@@ -4015,6 +4015,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pleat-search"
+version = "0.0.0"
+dependencies = [
+ "memchr",
+ "pleat-plugin-sdk",
+ "regex-automata",
+]
+
+[[package]]
 name = "pleat-strings"
 version = "0.0.0"
 dependencies = [

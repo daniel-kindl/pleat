@@ -882,6 +882,16 @@ Decided here:
 1. The text of an input line belongs to the user: it stays when the plugin draws a tree, unless the plugin gives the line another start.
 2. Undo and the other commands on the selection of the document do nothing in an input line. It has no undo and no selection of its own.
 3. "Stop" shows after 200 ms, since most jobs are shorter. `Escape` stops the work only while the title says "Stop"; otherwise it gives the keyboard back to the text.
+4. The panel of `search` stands on the left (`Ctrl+Shift+F`). It searches the folders of the window if there are any, or else the document, until the user chooses.
+5. A match never goes over the end of a line, and an empty match is no result.
+6. The folders `.git`, `.hg` and `.svn` are left out, and Pleat follows no link. Every other file is searched, also one that `.gitignore` names.
+7. A search in folders reads the disk, so edits that are not saved are not in it. A result opens the file at the place that it had on the disk.
+8. The panel shows columns as the status line of Pleat does.
+
+9. A lazy automaton of `regex-automata` finds the lines that have a match, and an own simulation of the same expression finds the places in them. Both count what they do and can stop at each byte, so each expression can search each line, and "Stop" keeps the results. A test compares the simulation with the one of the library.
+
+Not in 13e: replacing, a history of searches, and results that follow edits: another text needs another search.
+Limits: an expression that is larger than 1 MB when it is compiled is refused. The time for a line with a match grows with the length of the line and with the size of the expression, so one like `a{1000}` takes hours in a line of 16 MB. An expression that looks at the rest of the line for each match, like `a.*b|a`, takes a time that grows with the square of the length. The user can stop it at any time. Making the engine is one step, which takes some tenths of a second for a large expression like `\w{60}`. A stop in it starts the plugin again, without its results and options. The paths of the files with a result take 14 MB at most, each without what it shares with the one before: a million files with usual names fit, and else the search stops and says so.
 
 Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
 

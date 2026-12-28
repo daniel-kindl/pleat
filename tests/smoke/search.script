@@ -1,0 +1,67 @@
+# The bundled plugin `search` with the keyboard alone: the folders of the window, then
+# the document (plan increment 13e, R-032a and AC-039a).
+
+key ctrl-shift-o
+choose-folder folder
+wait-for-folders >folder
+key ctrl-shift-f
+wait-for-panel In: folders of the window
+type needle
+expect-button needle
+key enter
+wait-for-panel 3 results in 2 files | a.txt | 1:5 | hay needle | 2:1 | needles | b/c.txt | 1:3 | é needle
+# The options come before the results.
+key down
+expect-button In: folders of the window
+key down
+key down
+key down
+expect-button 1:5 hay needle
+key down
+key down
+expect-button 1:3 é needle
+key enter
+expect-no-button
+expect-tabs start.txt | [c.txt]
+expect-selection 3 9
+key ctrl-shift-f
+expect-button needle
+key down
+key down
+key down
+key down
+key enter
+expect-tabs start.txt | c.txt | [a.txt]
+expect-selection 4 10
+# The document, with an expression.
+key ctrl-shift-f
+key down
+key enter
+wait-for-panel In: this document
+wait-for-panel 2 results | 1:5 | hay needle | 2:1 | needles
+key down
+key enter
+wait-for-panel ■ Regular expression
+key up
+key up
+type (
+key enter
+wait-for-panel unclosed group
+key backspace
+type s$
+key enter
+wait-for-panel 1 result | 2:1 | needles
+key down
+key down
+key down
+key down
+key enter
+expect-no-button
+expect-selection 11 18
+expect-unmodified
+# The shortcut closes the panel that has the keyboard.
+key ctrl-shift-f
+key ctrl-shift-f
+expect-no-panel
+expect-no-button
+close

@@ -2,6 +2,7 @@
 //! it. The SDK reads the fields that the ABI defines; the objects that
 //! plugins define stay text, for whatever reader the plugin has.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use pleat_plugin_api::{Refusal as Error, Status};
@@ -30,7 +31,7 @@ pub fn strings(texts: &[impl AsRef<str>]) -> String {
 }
 
 /// The fields of a message, each value as it is written.
-pub struct Fields<'a>(Vec<(String, &'a str)>);
+pub struct Fields<'a>(Vec<(Cow<'a, str>, &'a str)>);
 
 impl<'a> Fields<'a> {
     /// The fields of the object `json`. The host wrote it, so only what is
@@ -54,7 +55,7 @@ impl<'a> Fields<'a> {
             let (key, after) = split_value(rest)?;
             let value = after.trim_start().strip_prefix(':')?.trim_start();
             let (value, after) = split_value(value)?;
-            fields.push((unquoted(key)?, value));
+            fields.push((plain(key)?, value));
             let after = after.trim_start();
             if after.starts_with('}') {
                 return Some(Self(fields));
@@ -65,7 +66,8 @@ impl<'a> Fields<'a> {
 
     /// The keys, each with its value as it is written.
     pub fn into_entries(self) -> impl Iterator<Item = (String, &'a str)> {
-        self.0.into_iter()
+        let entries = self.0.into_iter();
+        entries.map(|(key, value)| (key.into_owned(), value))
     }
 
     /// The string of each key.
@@ -73,7 +75,7 @@ impl<'a> Fields<'a> {
         let strings = self.0.into_iter().map(|(key, value)| {
             let text = unquoted(value);
             let text = text.ok_or_else(|| broken(&format!("has no string as {key:?}")))?;
-            Ok((key, text))
+            Ok((key.into_owned(), text))
         });
         strings.collect()
     }
@@ -95,6 +97,11 @@ impl<'a> Fields<'a> {
         unquoted(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
     }
 
+    /// The same for a short one of a few that the ABI names.
+    pub fn name(&self, key: &str) -> Result<Cow<'a, str>, Error> {
+        plain(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
+    }
+
     /// The strings in the array that `key` has.
     pub fn strings(&self, key: &str) -> Result<Vec<String>, Error> {
         texts(self.raw(key)?).ok_or_else(|| broken(&format!("has no strings as {key:?}")))
@@ -102,9 +109,19 @@ impl<'a> Fields<'a> {
 
     /// The objects in the array that `key` has.
     pub fn objects(&self, key: &str) -> Result<Vec<Self>, Error> {
-        let items = array(self.raw(key)?);
-        let objects = items.and_then(|items| items.into_iter().map(Self::parse).collect());
-        objects.ok_or_else(|| broken(&format!("has no objects as {key:?}")))
+        self.each_object(key)?.collect()
+    }
+
+    /// The same, each one read when it is its turn.
+    pub fn each_object(
+        &self,
+        key: &str,
+    ) -> Result<impl Iterator<Item = Result<Self, Error>>, Error> {
+        let wrong = move |key: &str| broken(&format!("has no objects as {key:?}"));
+        let items = array(self.raw(key)?).ok_or_else(|| wrong(key))?;
+        let key = key.to_owned();
+        let items = items.into_iter();
+        Ok(items.map(move |item| Self::parse(item).ok_or_else(|| wrong(&key))))
     }
 
     /// The integer that `key` has.
@@ -150,45 +167,71 @@ fn array(json: &str) -> Option<Vec<&str>> {
 }
 
 /// The value at the start of `json`, and what follows it.
+///
+/// A listing of a folder has some hundred thousand bytes. The fuel of a plugin pays for
+/// the whole body of a loop in each round, so those that go through bytes are small.
 fn split_value(json: &str) -> Option<(&str, &str)> {
-    let mut depth = 0_usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (at, byte) in json.bytes().enumerate() {
-        let ends = match byte {
-            _ if escaped => {
-                escaped = false;
-                false
-            }
-            b'\\' if in_string => {
-                escaped = true;
-                false
-            }
-            b'"' => {
-                in_string = !in_string;
-                !in_string && depth == 0
-            }
-            _ if in_string => false,
-            b'{' | b'[' => {
-                depth += 1;
-                false
-            }
-            b'}' | b']' if depth > 0 => {
-                depth -= 1;
-                depth == 0
-            }
+    let bytes = json.as_bytes();
+    let end = match bytes.first()? {
+        b'"' => string_end(bytes, 1)?,
+        b'{' | b'[' => nested_end(bytes)?,
+        _ => {
             // The end of a number or a word is not a part of it.
-            b',' | b'}' | b']' | b':' | b' ' | b'\t' | b'\r' | b'\n' if depth == 0 => {
-                return (at > 0).then(|| json.split_at(at));
+            let ends = |byte| matches!(byte, b',' | b'}' | b']' | b':' | b' ' | b'\t'..=b'\r');
+            let end = bytes.iter().position(|byte| ends(*byte))?;
+            (end > 0).then_some(end)?
+        }
+    };
+    // The byte before or the one after is ASCII, so a character starts there.
+    json.split_at_checked(end)
+}
+
+/// Where the string ends whose text begins at `at`.
+#[inline(never)]
+fn string_end(bytes: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        let rest = bytes.get(at..)?;
+        at += rest.iter().position(|byte| matches!(byte, b'"' | b'\\'))?;
+        if bytes[at] == b'"' {
+            return Some(at + 1);
+        }
+        // What follows the backslash belongs to it.
+        at += 2;
+    }
+}
+
+/// Where the object or the array ends that is at the start.
+#[inline(never)]
+fn nested_end(bytes: &[u8]) -> Option<usize> {
+    let mut depth = 1_usize;
+    let mut at = 1;
+    loop {
+        let rest = bytes.get(at..)?;
+        at += rest
+            .iter()
+            .position(|byte| matches!(byte, b'"' | b'{' | b'}' | b'[' | b']'))?;
+        match bytes[at] {
+            b'"' => {
+                at = string_end(bytes, at + 1)?;
+                continue;
             }
-            _ => false,
-        };
-        if ends {
-            // The byte is ASCII, so the next one starts a character.
-            return Some(json.split_at(at + 1));
+            b'{' | b'[' => depth += 1,
+            _ => depth -= 1,
+        }
+        at += 1;
+        if depth == 0 {
+            return Some(at);
         }
     }
-    None
+}
+
+/// The text of a short JSON string, which most often stands there as it is.
+fn plain(json: &str) -> Option<Cow<'_, str>> {
+    let text = json.strip_prefix('"')?.strip_suffix('"')?;
+    if text.as_bytes().contains(&b'\\') {
+        return unquoted(json).map(Cow::Owned);
+    }
+    Some(Cow::Borrowed(text))
 }
 
 /// The text of a JSON string.
@@ -248,6 +291,8 @@ mod tests {
             "n":12,"\u0068":"00000001000000ff","none":null,"e":{} } "#;
         let fields = Fields::read(json)?;
         assert_eq!(fields.string("event")?, "a.b");
+        assert_eq!(fields.name("event")?, "a.b");
+        assert_eq!(Fields::read(br#"{"k":"f\u0069le"}"#)?.name("k")?, "file");
         assert_eq!(fields.raw("payload")?, r#"{"a":"}\"","b":[{},1.50]}"#);
         assert_eq!(fields.integer("n")?, 12);
         assert_eq!(fields.handle("h")?, 0x0000_0001_0000_00ff);
@@ -327,6 +372,9 @@ mod tests {
             "{\"a\":1,",
             "{\"a\":\"",
             "{\"a\":\"\\",
+            "{\"a\":\"\\\"",
+            "{\"a\":[\"]",
+            "{\"a\":[{]",
             "{\"a\":[1}",
             "{\"a\" 1}",
             "{:1}",

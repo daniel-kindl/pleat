@@ -68,6 +68,7 @@ Text has at least 4.5:1 on its background, in both themes. A focused control has
 - 2026-12-27, proposed: a panel of a plugin can stand on the left, below the document list, and propose a shortcut. The shortcut opens the panel with the keyboard in it, takes the keyboard there, or closes the panel that has it. The arrow keys go from button to button, `Enter` presses one, and `Esc` gives the keyboard back to the text.
 - 2026-12-27, proposed: a panel can have lines that the user types in, with a border that has the accent color while the keyboard is there. The arrow keys up and down go on to the next button or line. While a plugin works for longer than 200 ms, the title of its panel ends with "Stop", which `Esc` also runs.
 - 2026-12-27, proposed: the file explorer stands on the left (`Ctrl+Shift+E`). It shows folders before files, with ▸ and ▾ for a closed and an open one, and what cannot open in the muted color.
+- 2026-12-27, proposed: the search stands on the left (`Ctrl+Shift+F`): the input line, three options with □ and ■, the count, the pages, and then each file in the accent color with its results.
 - 2026-12-27, approved: the file of a later launch opens as a tab in the window used last.
 - 2026-12-27, proposed: `Ctrl+Shift+N` opens a new window with an untitled document.
 - 2026-12-27, proposed: in source code, keywords and titles have the accent color, types and keys the color of types, strings, numbers and code in Markdown the color of strings, and comments the muted color.

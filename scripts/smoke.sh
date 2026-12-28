@@ -26,7 +26,7 @@ set -euo pipefail
 
 binary=${1:?usage: smoke.sh <pleat binary>}
 here=$(cd "$(dirname "$0")" && pwd)
-for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm file-explorer.wasm; do
+for sample in uppercase.wasm lines.wasm sdk.wasm pictures.wasm spaces.wasm c.wasm syntax-highlight.wasm markdown.wasm workspace.wasm file-explorer.wasm search.wasm; do
   if [[ ! -f $(dirname "$binary")/$sample ]]; then
     echo "smoke: FAIL: no $sample next to $binary (see the usage above)" >&2
     exit 1
@@ -134,6 +134,7 @@ plugin_table() {
     markdown.wasm) id=pleat.markdown ;;
     workspace.wasm) id=pleat.workspace ;;
     file-explorer.wasm) id=pleat.file-explorer ;;
+    search.wasm) id=pleat.search ;;
   esac
   printf '[plugins."%s"]\ndigest = "%s"\ngrants = ["%s"]\n' "$id" "$2" "${3//,/\", \"}"
 }
@@ -1496,6 +1497,15 @@ if [[ $compositor != Wayland || -n ${PLEAT_WESTON_X_DISPLAY:-} ]]; then
     run_case plugin-input-paste "$work/input-paste.txt" "$work/input-paste-expected.txt" "$here/../tests/smoke/plugin-input-paste.script"
 fi
 rm -r "$work/config"
+
+# The bundled plugin search finds a word in a folder and in a document (plan
+# increment 13e, R-032a, AC-039a).
+mkdir -p "$work/search/folder/b"
+printf 'start\n' >"$work/search/start.txt"
+printf 'hay needle\nneedles\n' >"$work/search/folder/a.txt"
+printf '\303\251 needle\n' >"$work/search/folder/b/c.txt"
+mode=eager plugin=search.wasm grants=document.read,workspace.read,ui.render,jobs.spawn,events.subscribe \
+  run_case search "$work/search/start.txt" "$work/search/start.txt" "$here/../tests/smoke/search.script"
 
 # Several panels and custom surfaces of two plugins (plan increment 12m, R-017,
 # AC-017).

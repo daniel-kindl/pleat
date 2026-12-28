@@ -164,7 +164,8 @@ impl Folder {
         is_same(&self.root, &other.root).unwrap_or(false)
     }
 
-    /// The first `most` entries after the name `after` of the folder at `path`.
+    /// The first `most` entries after the name `after` of the folder at `path`. If
+    /// there are more, it has at least one, which says where to go on.
     /// Asks before each entry whether it `is_stopped`.
     ///
     /// # Errors
@@ -183,44 +184,15 @@ impl Folder {
                 folder = folder.enter(name)?;
             }
         }
-        let mut listing = Listing::default();
-        // The greatest name first, so the ones that are too many go.
-        let mut first = BinaryHeap::new();
-        for entry in std::fs::read_dir(folder.path())? {
-            if is_stopped() {
-                return Err(Problem::Stopped);
+        let mut after = after.map(str::to_owned);
+        loop {
+            let (listing, last) = list_part(&folder, after.as_deref(), most, &mut is_stopped)?;
+            if !listing.more || !listing.entries.is_empty() || last.is_none() {
+                return Ok(listing);
             }
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                listing.skipped += 1;
-                continue;
-            };
-            if after.is_some_and(|after| *name <= *after) {
-                continue;
-            }
-            first.push(name);
-            if first.len() > most {
-                first.pop();
-                listing.more = true;
-            }
+            // All of this part is gone by now.
+            after = last;
         }
-        for name in first.into_sorted_vec() {
-            if is_stopped() {
-                return Err(Problem::Stopped);
-            }
-            // It can be gone by now.
-            let Ok(metadata) = std::fs::symlink_metadata(folder.path().join(&name)) else {
-                continue;
-            };
-            let kind = kind_of(&metadata);
-            let size = if kind == EntryKind::File {
-                metadata.len()
-            } else {
-                0
-            };
-            listing.entries.push(Entry { name, kind, size });
-        }
-        Ok(listing)
     }
 
     /// Opens the regular file at `path` for reading, without waiting for a pipe.
@@ -238,6 +210,55 @@ impl Folder {
         }
         open_file(&folder, name)
     }
+}
+
+/// One part of the entries of a folder, and the last name in it, also if that one is
+/// gone.
+fn list_part(
+    folder: &Step,
+    after: Option<&str>,
+    most: usize,
+    mut is_stopped: impl FnMut() -> bool,
+) -> Result<(Listing, Option<String>), Problem> {
+    let mut listing = Listing::default();
+    // The greatest name first, so the ones that are too many go.
+    let mut first = BinaryHeap::new();
+    for entry in std::fs::read_dir(folder.path())? {
+        if is_stopped() {
+            return Err(Problem::Stopped);
+        }
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            listing.skipped += 1;
+            continue;
+        };
+        if after.is_some_and(|after| *name <= *after) {
+            continue;
+        }
+        first.push(name);
+        if first.len() > most {
+            first.pop();
+            listing.more = true;
+        }
+    }
+    let last = first.peek().cloned();
+    for name in first.into_sorted_vec() {
+        if is_stopped() {
+            return Err(Problem::Stopped);
+        }
+        // It can be gone by now.
+        let Ok(metadata) = std::fs::symlink_metadata(folder.path().join(&name)) else {
+            continue;
+        };
+        let kind = kind_of(&metadata);
+        let size = if kind == EntryKind::File {
+            metadata.len()
+        } else {
+            0
+        };
+        listing.entries.push(Entry { name, kind, size });
+    }
+    Ok((listing, last))
 }
 
 /// The part of `file` from `offset` on, at most `length` bytes. Before each 64 KiB
@@ -693,6 +714,29 @@ mod tests {
         }
         assert!(Folder::open(&place.0.join("in/folder/file")).is_err());
         assert!(Folder::open(&place.0.join("none")).is_err());
+    }
+
+    /// The files of the first parts go between the look at the names and that at each.
+    #[test]
+    fn a_part_that_is_gone_is_not_the_end() {
+        let place = Place::new("gone");
+        for index in 0..7 {
+            place.add(&format!("in/{index}"), "");
+        }
+        let asked = Cell::new(0);
+        let listing = place.open().list(&path(""), None, 2, || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 8 {
+                for index in 0..5 {
+                    let file = place.0.join(format!("in/{index}"));
+                    std::fs::remove_file(file).unwrap_or_else(|error| panic!("{error}"));
+                }
+            }
+            false
+        });
+        let listing = listing.unwrap_or_else(|problem| panic!("{problem:?}"));
+        assert!(!listing.more);
+        assert_eq!(names(Ok(listing)), ["5", "6"]);
     }
 
     #[test]

@@ -11,6 +11,10 @@ use pleat_plugin_api::{
 use crate::json::{Fields, string, strings};
 use crate::{Mode, Node, binding};
 
+/// How many entries of a folder are read before the next question whether the call is
+/// cancelled.
+const ENTRIES_AT_A_TIME: usize = 256;
+
 /// Pleat during one call into the plugin. Only the thread of the call can use
 /// it.
 #[derive(Debug)]
@@ -595,7 +599,8 @@ impl Host {
     ///
     /// [`Status::StaleHandle`] if the window does not have the folder any more,
     /// [`Status::NotFound`] if nothing is at `path`, and [`Status::Denied`] if
-    /// the path has a link in it or the system refuses it.
+    /// the path has a link in it or the system refuses it. [`Status::Cancelled`] if
+    /// Pleat does not need the result of this call any more.
     pub fn read_folder(
         &self,
         root: u64,
@@ -606,20 +611,26 @@ impl Host {
         let input = format!(r#"{{"root":"{root:016x}","path":{path},"after":{after}}}"#);
         let found = self.request(request::FOLDER_READ, input.as_bytes())?;
         let fields = Fields::read(&found)?;
-        let entries = fields.objects("entries")?.into_iter().map(|entry| {
-            Ok(Entry {
+        let mut entries = Vec::new();
+        for (index, entry) in fields.each_object("entries")?.enumerate() {
+            // There may be thousands, which take long.
+            if index % ENTRIES_AT_A_TIME == 0 && self.is_cancelled() {
+                return Err(Error::new(Status::Cancelled, String::new()));
+            }
+            let entry = entry?;
+            entries.push(Entry {
                 name: entry.string("name")?,
-                kind: match &*entry.string("kind")? {
+                kind: match &*entry.name("kind")? {
                     "file" => EntryKind::File,
                     "folder" => EntryKind::Folder,
                     "link" => EntryKind::Link,
                     _ => EntryKind::Other,
                 },
                 size: entry.integer("size")?,
-            })
-        });
+            });
+        }
         Ok(Listing {
-            entries: entries.collect::<Result<_, Error>>()?,
+            entries,
             skipped: fields.integer("skipped")?,
             more: fields.raw("more")? == "true",
         })
