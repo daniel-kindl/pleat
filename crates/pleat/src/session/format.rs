@@ -220,12 +220,12 @@ fn read_folder(table: &Table) -> Option<FolderState> {
     Some(FolderState {
         path: read_path(table)?,
         opened,
-        real: read_real(table)?,
+        real: read_real(table).ok()?,
     })
 }
 
-/// The real path beside the one of a folder, if there is one. None if it is broken.
-pub(super) fn read_real(table: &Table) -> Option<Option<PathBuf>> {
+/// The real path beside the one of a folder, if there is one.
+pub(super) fn read_real(table: &Table) -> Result<Option<PathBuf>, Unusable> {
     let mut real = Table::new();
     for key in ["path", "path_bytes"] {
         if let Some(value) = table.get(real_key(key)) {
@@ -233,9 +233,9 @@ pub(super) fn read_real(table: &Table) -> Option<Option<PathBuf>> {
         }
     }
     if real.is_empty() {
-        return Some(None);
+        return Ok(None);
     }
-    read_path(&real).map(Some)
+    read_path(&real).map(Some).ok_or(Unusable::Broken)
 }
 
 /// Puts the real path beside the one of a folder.

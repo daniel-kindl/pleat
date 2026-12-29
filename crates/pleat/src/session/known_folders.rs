@@ -150,7 +150,7 @@ fn keep_newest<T>(list: &mut Vec<T>) {
 fn read_opened(table: &Table) -> Option<Opened> {
     Some(Opened {
         path: format::read_path(table)?,
-        real: format::read_real(table)?,
+        real: format::read_real(table).ok()?,
     })
 }
 
