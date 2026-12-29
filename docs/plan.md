@@ -709,7 +709,7 @@ Decided here:
 
 - A provider only names a folder (decision 3 of plugin API 0.2). If the user opened exactly this path himself before, it opens at once and plugins with `workspace.read` can read it. Otherwise a dialog shows the path and the provider. After "Show" the folder is in the list, without access for plugins, until the user opens it with "Open folder…". So a workspace file from somebody else gives no plugin a file.
 - What a workspace may read is kept with the folder, also in the session: a folder that came back as "shown" is not readable after a restart either.
-- Pleat trusts the path that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does, and only a program that already writes to his files can do it for him. A plugin cannot.
+- Pleat trusts the place that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does. A link is no such folder (owner decision 2026-12-29). When the user opens a folder, the look that this starts keeps where it is without a link on the way. If the path leads elsewhere later, since a link took the place of the folder or of one around it, or a link leads to another folder, the list says "leads elsewhere" and no plugin reads it until the user opens it again. If that look cannot find it out, as on some RAM drives of Windows or when the folder is gone by then, or if it did not end before Pleat closed, no plugin reads the folder until the user opens it again. The list says "missing" while nothing is there, and else "cannot be checked". The same holds once for each folder that was opened before this rule. The window that takes the result of a look compares it with the place that is kept at that moment, since another window can have learned it meanwhile. Limit: the rule is about folders that plugins read: a document that the user opened, and the images beside it, are read again by the path of the document, also through a link.
 - The dialog has all unknown folders of the workspace at once, with "Show", "Leave out" and "Cancel". It starts on "Leave out". Each path is whole, on lines of its own with a number, and the list scrolls. A control character and a character that changes the direction of text stand as their code. The dialog names the plugin by its identifier, not only by the title that it gave itself.
 - To find out whether the user opened or confirmed a path, Pleat compares it byte by byte, and follows no link before that. In the list of a window, `a/b`, `a/./b` and `a//b` are one folder, since they name one place on every system.
 - A window has the workspace that it opened, unless the user left a folder out: to save it under its name would drop that folder. Then "Save workspace…" makes a new one, as it does when the provider does not know the workspace any more.
@@ -721,6 +721,7 @@ version = 1
 
 [[opened]] # by the user, the one used last at the end
 path = "/home/user/notes" # or path_bytes, as for a tab
+real = "/home/user/notes" # or real_bytes: without a link on the way, when the user opened it; a version of Pleat without this key ignores it
 
 [[shown]] # what the user said "Show" to
 provider = "pleat.workspace.workspaces"
@@ -729,7 +730,7 @@ path = "/srv/shared"
 
 Each of the two lists has at most 1,000 folders; the oldest goes, and Pleat asks again. If the file is broken or has another version, nothing is known, and it is kept as `folders.toml.old`. So is a file, also `session.toml`, with more than 64 MB. One process runs for an installation (8f). If two installations or computers share one `data/`, the last one that writes wins, and Pleat asks again for a folder of the other one.
 
-In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1:
+In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1. The key `real` came later (owner decision 2026-12-29):
 
 ```toml
 workspace = { provider = "pleat.workspace.workspaces", id = "home", title = "Home" }
@@ -737,6 +738,7 @@ workspace = { provider = "pleat.workspace.workspaces", id = "home", title = "Hom
 [[windows.folders]]
 path = "/home/user/notes"
 opened = true # by the user; else only shown
+real = "/home/user/notes" # or real_bytes, as in folders.toml: it counts when the list there has dropped the folder
 ```
 
 Not in 12n: a tree of the files, which is the plugin `file-explorer` (13); a workspace that also has its documents and panes, as the session of the window has them.

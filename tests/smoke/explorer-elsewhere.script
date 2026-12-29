@@ -1,0 +1,17 @@
+# After explorer-again, a link took the place of the folder `notes`. The explorer
+# does not read its target until the user opens the folder again.
+
+wait-for-folders notes (leads elsewhere) | src
+key ctrl-shift-e
+wait-for-button ▸ src
+wait-for-panel Files | notes (missing) | ▸ src
+# The folder of the document in the other pane has `notes`.
+click-pane 0
+key ctrl-shift-o
+choose-folder notes
+wait-for-folders >notes | src
+wait-for-panel Files | ▸ notes | ▸ src
+click-panel ▸ notes
+wait-for-panel ▾ notes |     secret.txt | ▸ src
+close-window
+expect-closed

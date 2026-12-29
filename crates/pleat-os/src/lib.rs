@@ -116,6 +116,17 @@ pub fn file_id(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
     platform::file_id(file)
 }
 
+/// Where an open file or folder is now, without a link on the way:
+/// `GetFinalPathNameByHandleW`. It is spelled as `std::fs::canonicalize` does.
+///
+/// # Errors
+///
+/// The OS error.
+#[cfg(windows)]
+pub fn path_of(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+    platform::path_of(file)
+}
+
 /// The volume serial number and the file id of the file at `path` itself:
 /// a symbolic link or other reparse point there is not followed, so it has
 /// its own id, never the id of the file it points to.
