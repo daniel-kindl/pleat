@@ -363,3 +363,26 @@ pub mod reason {
         name_not_utf_8(name) = "the name {name} is not valid UTF-8";
     }
 }
+
+// The signed release manifest.
+texts! {
+    NO_RELEASE_KEY = "this build has no release key, so nothing can be checked against it";
+    NO_RELEASE_MANIFEST = "release-manifest.toml is missing or cannot be read";
+    NO_RELEASE_SIGNATURE = "release-manifest.toml.minisig is missing or cannot be read";
+    MALFORMED_RELEASE_SIGNATURE =
+        "release-manifest.toml.minisig is no pre-hashed minisign signature";
+    UNKNOWN_RELEASE_KEY = "release-manifest.toml is not signed with the release key";
+    CHANGED_RELEASE_MANIFEST = "release-manifest.toml is not the file that was signed";
+    unknown_release_format(format) =
+        "release-manifest.toml has format {format}, which this Pleat does not know";
+    MALFORMED_RELEASE_MANIFEST = "release-manifest.toml is not as Pleat writes it";
+    bad_release_path(path) = "release-manifest.toml has a path that Pleat refuses: {path}";
+    RELEASE_FILE_CHANGED = "is not the file of the release";
+    RELEASE_FILE_MISSING = "is missing";
+    RELEASE_FILE_NOT_A_FILE = "is no file";
+    RELEASE_FILE_OUTSIDE = "is a link that leaves the folder of Pleat";
+    release_file_unreadable(error) = "cannot be read: {error}";
+    release_entry_refused(path) = "{path}: a release can hold only files and folders, with names in UTF-8";
+    release_name_twice(name) = "{name}: two files of the release have this name";
+    release_file_failed(path, error) = "{path}: {error}";
+}
