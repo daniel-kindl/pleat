@@ -78,7 +78,7 @@ impl Drop for Reads {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicIsize;
+    use std::sync::atomic::{AtomicIsize, Ordering};
 
     use pleat_plugin_api::Status;
 
@@ -104,5 +104,19 @@ mod tests {
         assert!(begin(2).is_ok());
         drop(second);
         assert!(begin(2).is_ok());
+    }
+
+    #[test]
+    fn a_call_that_is_given_up_while_it_reads_counts_as_hung() {
+        static HUNG: Hung = Hung(AtomicIsize::new(0));
+        let mut call = crate::call::tests::call("abc");
+        call.reading = Reading::among(&HUNG);
+        let of_call = call.reading();
+        let reads = call.reading.begin();
+        assert!(reads.is_ok());
+        of_call.give_up();
+        assert_eq!(HUNG.0.load(Ordering::Relaxed), 1);
+        drop(reads);
+        assert_eq!(HUNG.0.load(Ordering::Relaxed), 0);
     }
 }

@@ -321,3 +321,28 @@ fn native_trust_is_for_one_digest() {
     assert_eq!(check(true, other), Err(Distrust::Modified));
     assert_eq!(check(false, right), Err(Distrust::Native));
 }
+
+#[test]
+fn a_refused_text_says_what_it_is_not() {
+    let digest = "no".parse::<Digest>().map_err(|error| error.to_string());
+    let publisher = "no".parse::<Publisher>().map(drop);
+    let publisher = publisher.map_err(|error| error.to_string());
+    assert_eq!(
+        (digest, publisher),
+        (
+            Err("this is not a SHA-256 of 64 hexadecimal digits".to_owned()),
+            Err("this is not an Ed25519 public key of minisign".to_owned()),
+        )
+    );
+}
+
+#[test]
+fn distrust_says_its_reason() {
+    assert_eq!(
+        Distrust::NoDigest.to_string(),
+        "no SHA-256 is recorded for it"
+    );
+    let native =
+        "it is native code, which can do all that Pleat can, and it is not trusted for that";
+    assert_eq!(Distrust::Native.to_string(), native);
+}

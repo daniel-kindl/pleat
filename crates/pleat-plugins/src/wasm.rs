@@ -571,3 +571,27 @@ pub(crate) mod polls {
         MOST.take()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use wasmi::ResourceLimiter as _;
+    use wasmi::errors::TableError;
+
+    use super::Usage;
+    use crate::Limits;
+
+    #[test]
+    fn a_table_that_did_not_grow_takes_no_elements() {
+        let mut usage = Usage {
+            limits: Limits::default(),
+            table_elements: 0,
+            before: 0,
+            exhausted: None,
+        };
+        assert!(matches!(usage.table_growing(0, 3, None), Ok(true)));
+        assert!(matches!(usage.table_growing(3, 7, None), Ok(true)));
+        let error = TableError::GrowOutOfBounds;
+        assert!(usage.table_grow_failed(&error).is_ok());
+        assert_eq!(usage.table_elements, 3);
+    }
+}
