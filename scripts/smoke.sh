@@ -12,6 +12,8 @@
 # uppercase.so or uppercase.dll:
 # cargo run -p pleat-plugins --example sample-c -- target/release/c.wasm
 # cargo run -p pleat-plugins --example sample-c -- target/release/uppercase.so
+# and the one that ends Pleat with a fault, fault.so or fault.dll:
+# cargo run -p pleat-plugins --example sample-c -- target/release/fault.so
 # and the example of the SDK, examples/rust-plugin, compiled to sdk.wasm:
 # scripts/build-example.sh target/release/sdk.wasm
 # And the plugin whose panel shows images, with the same script:
@@ -1688,6 +1690,9 @@ if grep -r 's3cr3t' "$work/crash-logs"; then
   echo "smoke: FAIL (crash-report): the report or the log has the text of the document" >&2
   exit 1
 fi
+
+# The report of a crash that is no panic (plan increment 14h).
+"$here/smoke-faults.sh" "$binary"
 
 # Every common workflow with the keyboard alone (plan increment 14e, R-039a, a
 # part of AC-039a). The search comes with the bundled plugins (13). The case

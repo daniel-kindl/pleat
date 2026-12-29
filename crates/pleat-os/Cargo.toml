@@ -1,6 +1,6 @@
 [package]
 name = "pleat-os"
-description = "OS calls of Pleat that need unsafe code: the shared monotonic clock, OS-level key injection, the file calls of the atomic save and the user at the other end of a local connection"
+description = "OS calls of Pleat that need unsafe code: the shared monotonic clock, OS-level key injection, the file calls of the atomic save, the user at the other end of a local connection and the report of a fault"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,11 @@ publish.workspace = true
 libc = "0.2.191"
 pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 
+# Exact versions: they run while the process ends (plan increment 14h).
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+crash-context = "=0.8.1"
+crash-handler = { version = "=0.8.1", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = [
   "Win32_Foundation",
@@ -20,8 +25,10 @@ windows-sys = { version = "0.101.0", features = [
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
+  "Win32_System_LibraryLoader",
   "Win32_System_Performance",
   "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
 ] }

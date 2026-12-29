@@ -165,7 +165,9 @@ These wait for the next start, and the window names them:
 
 What goes wrong is in `logs/` in the folder of Pleat, one line of JSON for each entry. The entries name files, plugins and kinds of errors. They have no text of a document or of the clipboard, and of the settings only the names of files, such as that of a theme. Pleat sends them nowhere.
 
-When Pleat crashes, it writes a report there, `crash-<time>-<process>-<count>.txt`: the version, the system, the place in the source and the calls that led there. The message of the crash is in it only if it is a constant of the source, since another one can quote a document. A crash inside a native plugin, or one that the system forces, leaves no report.
+When Pleat crashes, it writes a report there, `crash-<time>-<process>-<count>.txt`: the version, the system, the place in the source and the calls that led there. The message of the crash is in it only if it is a constant of the source, since another one can quote a document.
+
+A crash that Pleat cannot catch that way, such as one inside a native plugin, leaves `crash-<time>-<process>-fault.txt`, with the time of the start: the version, the system, where the program and each native plugin were in memory, the kind of the crash, the address of the code and, for a wrong access, the address that it wanted. The next start names the report in the log. Pleat writes it while it breaks, so now and then there is none. While Pleat runs, it keeps the file without a crash in it, and deletes it at the end.
 
 A change of `logs.days` or `logs.size` applies within an hour.
 

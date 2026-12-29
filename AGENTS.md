@@ -74,7 +74,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   binary: `cargo run --locked -p pleat-plugins --example sample-wasm --
   target/release/uppercase.wasm`, the same for `lines.wasm`, whose panel F4
   opens, the same with `--example sample-c`
-  for `c.wasm` and for `uppercase.so` (`uppercase.dll` on Windows), and
+  for `c.wasm`, `uppercase.so` and `fault.so` (`.dll` on Windows), and
   `scripts/build-example.sh target/release/sdk.wasm`, and the same for
   `pictures.wasm`. The suite installs them
   itself, in new folders. To run one yourself, follow "Run it" in
@@ -99,6 +99,9 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   Before a pull request leaves draft, run the suite locally on both Xvfb
   and Weston: X11 and Wayland differ in focus and window activation, and a
   case can pass on one and fail on the other.
+- Faults (AC-040, plan 14h): `scripts/smoke-faults.sh <pleat binary> [<runs>]`,
+  which the smoke suite runs once. With more runs it counts the missing reports
+  and the hangs of each fault.
 - One process per installation (R-047): a second launch of the same binary
   hands its file to the running one. A launch with `PLEAT_SMOKE_SCRIPT` or
   `PLEAT_BENCH_EVENTS` never does: it fails while another pleat of the same
@@ -173,11 +176,14 @@ glibc 2.35 base) and Windows, plus actionlint and a gitleaks secret scan.
   the owner 2026-12-21, plan increment 8b), and, under the same OK, the
   peer of a local connection (plan increment 8f: `SO_PEERCRED` on Linux; on
   Windows named pipes with a security descriptor for the current user, and
-  the comparison of the pipe's owner with that user). Each unsafe block does
+  the comparison of the pipe's owner with that user), and the report of a fault
+  (owner, 2026-12-29, plan increment 14h: the handler of `crash-handler`, what
+  an exception on Windows points to, and where a library is in memory there).
+  Each unsafe block does
   one call and has a `SAFETY` comment (Clippy `undocumented_unsafe_blocks`).
   Reason: OS-level key injection, a clock both processes read, a file
-  replacement that keeps the file's attributes and access list, and the user
-  at the other end of a connection have no safe API in std.
+  replacement that keeps the file's attributes and access list, the user
+  at the other end of a connection and a fault have no safe API in std.
   Keep its lint list in step with `[workspace.lints]`.
 - `unsafe` code in `crates/pleat-native` (owner, 2026-12-22, plan increment
   9d), with the same lints as `pleat-os`: it loads the libraries of native

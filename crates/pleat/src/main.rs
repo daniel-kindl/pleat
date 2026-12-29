@@ -42,6 +42,7 @@ use startup::Startup;
 fn main() -> ExitCode {
     let code = run();
     log::finish();
+    log::no_fault();
     code
 }
 

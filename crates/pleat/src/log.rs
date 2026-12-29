@@ -4,6 +4,7 @@
 
 use std::backtrace::Backtrace;
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -106,6 +107,9 @@ struct Own {
 
 static LOG: OnceLock<Own> = OnceLock::new();
 
+/// The report of a fault that this process has begun.
+static FAULT_REPORT: OnceLock<PathBuf> = OnceLock::new();
+
 /// From now on, this process has a log. Nothing is written yet, and nothing is
 /// deleted before [`keep`].
 pub fn start() {
@@ -122,8 +126,9 @@ pub fn start() {
     });
     match writer {
         Ok(writer) => {
-            LOG.get_or_init(|| Own { log, writer });
+            let own = LOG.get_or_init(|| Own { log, writer });
             report_panics();
+            report_faults(&own.log);
         }
         Err(error) => eprintln!("pleat: there is no log: {error}"),
     }
@@ -134,6 +139,29 @@ pub fn start() {
 pub fn finish() {
     if let Some(own) = LOG.get() {
         own.writer.finish();
+    }
+}
+
+/// Begins the report of a crash that is no panic (plan increment 14h), such as
+/// one in a native plugin. A folder that cannot be written gets none, and
+/// nothing is said: the log says it if there is something to write.
+fn report_faults(log: &Log) {
+    let Ok((file, path)) = log.begin_fault_report(SystemTime::now(), env!("CARGO_PKG_VERSION"))
+    else {
+        return;
+    };
+    let _ = FAULT_REPORT.set(path);
+    if pleat_os::fault::report_to(file).is_err() {
+        no_fault();
+    }
+}
+
+/// There was no fault, so its report goes: the process ends as it should, or with
+/// a panic, which has a report of its own.
+pub fn no_fault() {
+    if let Some(path) = FAULT_REPORT.get() {
+        // The next start deletes it otherwise.
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -154,6 +182,8 @@ fn report_panics() {
         let calls = format!("main: {main:p}\n{:#}", Backtrace::force_capture());
         let said = match own.log.crash(SystemTime::now(), &crash, &calls) {
             Ok(report) => {
+                // The end after this is an abort, which the first report explains.
+                no_fault();
                 let name = report.file_name().unwrap_or_default().to_string_lossy();
                 error("Pleat crashed", &[("report", Field::Name(&name))]);
                 format!("a report of the crash is in {}", report.display())
@@ -178,10 +208,19 @@ pub fn keep(settings: &Settings) {
     }
 }
 
-/// Deletes old logs now and then, as long as the app runs.
+/// Names the reports of faults that an earlier process left, and deletes old
+/// logs now and then, as long as the app runs.
 pub fn delete_old(cx: &App) {
     let background = cx.background_executor().clone();
     let look = async move {
+        if let Some(own) = LOG.get() {
+            for report in own.log.new_fault_reports(SystemTime::now()) {
+                error(
+                    "an earlier Pleat crashed",
+                    &[("report", Field::Name(&report))],
+                );
+            }
+        }
         while let Some(own) = LOG.get() {
             if let Err(error) = own.log.prune(SystemTime::now()) {
                 say_once(&error);

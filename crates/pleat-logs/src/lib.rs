@@ -7,6 +7,7 @@
 //! as an error of a plugin, which can quote what the plugin read.
 
 mod crash;
+mod fault;
 mod time;
 
 use std::collections::HashMap;
@@ -246,7 +247,8 @@ impl Log {
 
     /// Deletes the files that are too old or too many, the oldest first, also
     /// that of this process, which then begins another. Each file that
-    /// Pleat did not write stays.
+    /// Pleat did not write stays, and so does the report of a fault that a running
+    /// process may still need.
     ///
     /// # Errors
     /// The folder cannot be read, or a file cannot be deleted. The other files
@@ -264,7 +266,8 @@ impl Log {
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
-            let is_own = |name: &&str| is_log(name) || crash::is_report(name);
+            let is_own =
+                |name: &&str| is_log(name) || crash::is_report(name) || fault::is_report(name);
             let Some(name) = name.to_str().filter(is_own) else {
                 continue;
             };
@@ -291,7 +294,11 @@ impl Log {
             if !is_old && size <= limits.size {
                 continue;
             }
-            match std::fs::remove_file(self.folder.join(&name)) {
+            let path = self.folder.join(&name);
+            if fault::is_report(&name) && fault::is_in_use(&path) {
+                continue;
+            }
+            match std::fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => result = Err(error),
                 _ => size -= length,
             }
