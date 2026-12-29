@@ -56,6 +56,7 @@ mod manifest;
 mod metrics;
 mod native;
 mod quarantine;
+pub mod release;
 mod roots;
 mod running;
 mod runtime;
