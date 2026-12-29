@@ -368,4 +368,11 @@ mod tests {
             assert_eq!(status(json), Some(Status::BadJson), "{json:?}");
         }
     }
+
+    #[test]
+    fn a_minus_zero_inside_a_string_stays_as_it_was_written() {
+        let parsed = parse(r#"{"a":",-0","b":-0}"#);
+        let entries = parsed.unwrap_or_else(|refusal| panic!("{refusal}"));
+        assert!(matches!(&entries[0].1, Value::String(text) if text == ",-0"));
+    }
 }

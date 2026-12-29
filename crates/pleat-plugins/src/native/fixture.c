@@ -285,6 +285,11 @@ static pleat_status fixture_invoke(pleat_handle call, uint32_t kind,
     return kind == PLEAT_INVOKE_SERVICE ? reflect(call) : 1;
   case 45:
     return ask_service(call);
+  case 46: /* A buffer as long as the message gets all of it. */
+    host->request(call, 1, bytes, 4, &length);
+    host->error_get(call, NULL, 0, &length);
+    status = host->error_get(call, large, length, &length);
+    return length > 0 && status == PLEAT_OK ? PLEAT_OK : 1;
   default:
     return invoke(call, kind, input_length);
   }

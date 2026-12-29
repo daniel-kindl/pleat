@@ -2,7 +2,7 @@
 
 use pleat_kernel::{Buffer, Selection};
 
-use super::events::{Code, grants_but, host_with, problems, started};
+use super::events::{Code, grants_but, host_with, patient, problems, started};
 use super::{RUN, abc, named_files, trusted};
 use crate::{
     Limit, Limits, Mode, PluginError, PluginHost, Policy, Problem, Quarantine, Settings, Status,
@@ -398,4 +398,24 @@ fn the_messages_say_what_is_wrong() {
         text(PluginError::SelectionTooLong(1_000)),
         "the selection does not fit in the plugin's message limit of 1000 bytes"
     );
+}
+
+/// The user waits for the transform, and nobody for the job.
+#[test]
+fn a_transform_takes_the_plugin_from_its_job() {
+    let mut code = marks(&format!("{AIM} {ANSWER}"));
+    code.job = "(loop $on (br_if $on (i32.eqz (call $is_cancelled (local.get $call)))))".to_owned();
+    let spawn = code.request(0x0207, r#"{"name":"example.upper.long","params":{}}"#);
+    code.activate += &spawn;
+    let mut host = patient(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let call = host.start_job(&buffer);
+    let call = call.unwrap_or_else(|| panic!("no job"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(move || call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    assert_eq!(host.run_transform(MARK, &mut buffer), Ok(()));
+    assert!(worker.join().is_ok());
 }

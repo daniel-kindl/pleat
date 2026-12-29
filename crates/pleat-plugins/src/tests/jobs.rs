@@ -6,6 +6,7 @@ use pleat_kernel::Buffer;
 
 use super::abc;
 use super::events::{Code, ECHO, grants_but, host_with};
+use crate::call::StagedJob;
 use crate::{
     Diagnostic, JobCall, JobState, Limit, Limits, PluginError, PluginHost, Problem, Quarantine,
     RenderReason, Settings, Status,
@@ -776,4 +777,118 @@ fn a_service_handle_ends_with_the_instance_that_a_job_loses() {
         matches!(refused, Err(PluginError::Failed { status: got, .. }) if got == status),
         "{refused:?}"
     );
+}
+
+fn two_plugins() -> PluginHost {
+    super::host(&[
+        super::sample(),
+        super::named(&super::sample(), "example.other"),
+    ])
+}
+
+/// The plugins and names of the event calls that wait.
+fn due(host: &mut PluginHost) -> Vec<(usize, String)> {
+    let mut due = Vec::new();
+    while let Some((plugin, name, _)) = host.jobs.next_due() {
+        due.push((plugin, name));
+    }
+    due
+}
+
+fn waiting_job(handle: u64) -> StagedJob {
+    StagedJob {
+        handle,
+        name: "n".to_owned(),
+        params: "{}".to_owned(),
+        is_stopped: false,
+    }
+}
+
+#[test]
+fn a_new_event_of_pleat_replaces_only_the_same_one_of_the_same_plugin() {
+    let mut host = two_plugins();
+    assert_eq!(host.jobs.due(), 0);
+    for (plugin, event) in [(0, "a"), (1, "a"), (0, "b"), (0, "a")] {
+        host.jobs.notify(plugin, event, "{}");
+    }
+    assert_eq!(host.jobs.due(), 3);
+    let expected = [(1, "a"), (0, "b"), (0, "a")];
+    let expected = expected.map(|(plugin, name)| (plugin, name.to_owned()));
+    assert_eq!(due(&mut host), expected);
+}
+
+#[test]
+fn a_plugin_that_stops_takes_only_its_own_events() {
+    let mut host = two_plugins();
+    host.jobs.notify(0, "a", "{}");
+    host.jobs.notify(1, "a", "{}");
+    host.jobs
+        .spawn(vec![(0, waiting_job(1)), (1, waiting_job(2))]);
+    host.cancel_jobs(0);
+    assert_eq!(due(&mut host), [(1, "a".to_owned())]);
+    let left = [0, 1].map(|plugin| host.jobs.queued_of(plugin).len());
+    assert_eq!(left, [0, 1]);
+}
+
+#[test]
+fn a_plugin_cancels_only_the_job_that_it_names() {
+    let mut host = two_plugins();
+    let jobs = [(0, 1), (0, 2), (1, 3)];
+    let jobs = jobs.map(|(plugin, handle)| (plugin, waiting_job(handle)));
+    host.jobs.spawn(jobs.into());
+    host.cancel_queued(0, &[2, 3]);
+    let waiting = |plugin| {
+        let jobs = host.jobs.queued_of(plugin).into_iter();
+        jobs.map(|(handle, _)| handle).collect::<Vec<_>>()
+    };
+    assert_eq!((waiting(0), waiting(1)), (vec![1], vec![3]));
+}
+
+#[test]
+fn the_state_of_a_panel_is_that_of_the_jobs_of_its_plugin() {
+    // One job, so none waits while it runs.
+    let mut code = plugin(1, UNTIL_CANCELLED);
+    let input = r#"{"point":"panel","id":"example.upper.panel","title":"P","styles":[]}"#;
+    code.activate = code.request(REGISTER, input);
+    let mut other = with_panel("");
+    other.data = other.data.replace(UPPER, "example.other");
+    let files = [code.build(UPPER), other.build("example.other")];
+    let limits = |_: &str| Limits {
+        background_fuel: 10_000_000_000,
+        ..Limits::default()
+    };
+    let mut host = host_with(&files, &Quarantine::default(), limits);
+    let mut buffer = abc();
+    host.start(&mut buffer);
+    run(&mut host, &mut buffer);
+    let worker = begin(next(&mut host, &buffer));
+    let state = |id| host.job_state(id);
+    assert_eq!(state("example.upper.panel"), JobState::Working);
+    assert_ne!(state("example.other.panel"), JobState::Working);
+    host.cancel_jobs(0);
+    assert!(worker.join().is_ok());
+}
+
+/// An event of Pleat that comes while the events of an action are delivered
+/// is one of them.
+#[test]
+fn an_event_of_a_job_that_an_event_cancels_arrives_in_the_same_action() {
+    let mut code = plugin(1, "");
+    let keep = keep_it();
+    code.command += &keep;
+    code.activate = code.subscribe("example.other.said");
+    code.event = format!(
+        "(if (i64.eqz (i64.load (i32.const 7000)))
+           (then (i64.store (i32.const 7000) (i64.const 1)) {} (return (i32.const 0))))",
+        cancel_kept()
+    ) + ECHO;
+    let mut other = Code::default();
+    other.command = other.publish("example.other.said", "{}");
+    let files = [code.build(UPPER), other.build("example.other")];
+    let mut host = host_with(&files, &Quarantine::default(), |_| Limits::default());
+    let mut buffer = abc();
+    host.start(&mut buffer);
+    run(&mut host, &mut buffer);
+    assert_eq!(host.run_command("example.other.run", &mut buffer), Ok(()));
+    assert_eq!(heard(&host), (vec![cancelled()], vec![]));
 }
