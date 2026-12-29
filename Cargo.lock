@@ -1738,7 +1738,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1803,7 +1803,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1814,7 +1814,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1824,7 +1824,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1841,7 +1841,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -1856,7 +1856,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "async-task",
@@ -1895,7 +1895,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -1916,7 +1916,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -1948,7 +1948,6 @@ dependencies = [
  "wayland-client",
  "wayland-cursor",
  "wayland-protocols",
- "wayland-protocols-plasma",
  "wayland-protocols-wlr",
  "x11rb",
  "xkbcommon",
@@ -1959,7 +1958,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -1998,7 +1997,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2028,7 +2027,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2056,7 +2055,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2064,7 +2063,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2080,7 +2079,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2107,7 +2106,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2122,7 +2121,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "schemars",
  "serde",
@@ -2132,7 +2131,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "heapless",
  "rayon",
@@ -2141,7 +2140,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/daniel-kindl/gpui?rev=d31cdd854769f631bddcfdd5e7e0b30404f4016e#d31cdd854769f631bddcfdd5e7e0b30404f4016e"
+source = "git+https://github.com/daniel-kindl/gpui?rev=03b839c85845362d2285b6b7da31f1b682123a5a#03b839c85845362d2285b6b7da31f1b682123a5a"
 dependencies = [
  "anyhow",
  "log",
@@ -5902,19 +5901,6 @@ dependencies = [
  "bitflags",
  "wayland-backend",
  "wayland-client",
- "wayland-scanner",
-]
-
-[[package]]
-name = "wayland-protocols-plasma"
-version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
-dependencies = [
- "bitflags",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
  "wayland-scanner",
 ]
 
