@@ -375,8 +375,9 @@ fn folders(shell: &Shell, window: &Window) -> Result<String, String> {
         let mark = if focused == Some(line) { ">" } else { "" };
         let around = folder.around.map(|around| format!(" in {around}"));
         let around = around.unwrap_or_default();
-        let missing = if folder.is_missing { " (missing)" } else { "" };
-        Ok(format!("{mark}{}{around}{missing}", folder.name))
+        let problem = folder.problem.map(|problem| format!(" ({problem})"));
+        let problem = problem.unwrap_or_default();
+        Ok(format!("{mark}{}{around}{problem}", folder.name))
     });
     let folders = folders.collect::<Result<Vec<_>, _>>()?;
     Ok(if folders.is_empty() {

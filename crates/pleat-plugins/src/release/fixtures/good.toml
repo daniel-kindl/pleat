@@ -1,0 +1,16 @@
+format = 1
+version = "1.2.3"
+commit = "0123456789abcdef0123456789abcdef01234567"
+system = "linux-x64"
+
+[[files]]
+path = "LICENSE"
+sha256 = "28205deb8f09f6388b662a3bf25b5214ea7f3f22032a5bc4031edac7de585a20"
+
+[[files]]
+path = "pleat"
+sha256 = "221dd9a75970db077b86f8a4b7a3ea9645dad8c532e27f8cae0fbd940674fa0f"
+
+[[files]]
+path = "plugins/search.wasm"
+sha256 = "50974d4ef5f6f765963153c2eb9cb1de03fc7f56c0ab6e667f8773e2527e5b93"

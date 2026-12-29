@@ -4,7 +4,8 @@
 # plugin must do its work. Then the folder moves, and the settings, the session
 # and the workspace must be there (spec R-001, R-002; plan increment 15a). Last,
 # each bundled plugin is turned off, deleted and put back, and the installation
-# is read-only (15c).
+# is read-only (15c). Before all that, the release manifest and pleat --verify
+# (15e).
 #
 # Usage: scripts/smoke-archive.sh <archive of scripts/package.sh>
 # Runs on the display of the environment, as scripts/smoke.sh does: wrap it in
@@ -62,7 +63,9 @@ if [[ $(ls "$work/first") != "$name" ]]; then
 fi
 installation=$work/first/$name
 files=$(cd "$installation" && find . -type f | LC_ALL=C sort | tr '\n' ' ')
-expected="./LICENSE ./THIRD-PARTY-NOTICES.txt ./$program ./pleat.toml ./plugins/file-explorer.wasm ./plugins/markdown.wasm ./plugins/search.wasm ./plugins/syntax-highlight.wasm ./plugins/workspace.wasm "
+signature=
+[[ ! -f $installation/release-manifest.toml.minisig ]] || signature="./release-manifest.toml.minisig "
+expected="./LICENSE ./THIRD-PARTY-NOTICES.txt ./$program ./pleat.toml ./plugins/file-explorer.wasm ./plugins/markdown.wasm ./plugins/search.wasm ./plugins/syntax-highlight.wasm ./plugins/workspace.wasm ./release-manifest.toml $signature"
 if [[ $files != "$expected" ]]; then
   echo "smoke-archive: FAIL: the archive holds other files: $files" >&2
   exit 1
@@ -81,6 +84,73 @@ done
 if grep -q '^cc [0-9]' "$installation/THIRD-PARTY-NOTICES.txt"; then
   echo "smoke-archive: FAIL: the notices name a crate that only builds others" >&2
   exit 1
+fi
+
+# The release manifest lists each file but itself, its signature and pleat.toml,
+# with its SHA-256 (AC-038a).
+listed=$(sed -n 's/^path = "\(.*\)"$/\1/p;s/^sha256 = "\(.*\)"$/\1/p' "$installation/release-manifest.toml" |
+  paste -d ' ' - - | awk '{ print $2 "  " $1 }')
+found=$(cd "$installation" && find . -type f ! -name pleat.toml ! -name 'release-manifest.toml*' |
+  sed 's|^\./||' | LC_ALL=C sort | while read -r file; do
+  printf '%s  %s\n' "$(sha256sum <"$file" | cut -d ' ' -f 1)" "$file"
+done)
+if [[ $listed != "$found" ]]; then
+  echo "smoke-archive: FAIL (manifest): the release manifest does not have the files" >&2
+  diff <(echo "$listed") <(echo "$found") >&2
+  exit 1
+fi
+
+# pleat --verify needs no display and writes nothing. Usage: verify <status> <words>
+verify() {
+  local status=0 before after
+  before=$(cd "$installation" && find . | LC_ALL=C sort)
+  env -u DISPLAY -u WAYLAND_DISPLAY timeout 60 "$installation/$program" --verify >"$work/verify.log" 2>&1 || status=$?
+  cat "$work/verify.log"
+  after=$(cd "$installation" && find . | LC_ALL=C sort)
+  if ((status != $1)) || ! grep -q -F "$2" "$work/verify.log" || [[ $before != "$after" ]]; then
+    echo "smoke-archive: FAIL (verify): status $status, expected $1 and: $2" >&2
+    exit 1
+  fi
+}
+if [[ ! -f $here/../docs/trust/release-key.pub ]]; then
+  verify 1 'this build has no release key'
+elif [[ -z $signature ]]; then
+  verify 1 'release-manifest.toml.minisig is missing'
+else
+  verify 0 'files are as signed'
+  cp "$installation/LICENSE" "$work/LICENSE"
+  echo changed >>"$installation/LICENSE"
+  verify 1 'LICENSE: is not the file of the release'
+  cp "$work/LICENSE" "$installation/LICENSE"
+fi
+echo "smoke: ok (verify)"
+
+# What anyone can check with minisign, with a key of this run (AC-038a).
+if command -v minisign >/dev/null; then
+  mkdir "$work/sign"
+  # minisign 2 makes keys of another kind unless it is told: -E.
+  edwards=()
+  [[ $(minisign -h 2>&1 || true) != *'Ed25519 key'* ]] || edwards=(-E)
+  for key in release other; do
+    minisign -G -W "${edwards[@]}" -p "$work/sign/$key.pub" -s "$work/sign/$key.key" >/dev/null
+  done
+  cp "$installation/release-manifest.toml" "$work/sign/manifest"
+  minisign -S -s "$work/sign/release.key" -m "$work/sign/manifest" -x "$work/sign/signature" >/dev/null
+  accepts() {
+    minisign -V -q -p "$work/sign/$1.pub" -m "$work/sign/manifest" -x "$work/sign/signature" >/dev/null 2>&1
+  }
+  if ! accepts release || accepts other; then
+    echo "smoke-archive: FAIL (minisign): the signature of the manifest" >&2
+    exit 1
+  fi
+  echo '# changed' >>"$work/sign/manifest"
+  if accepts release; then
+    echo "smoke-archive: FAIL (minisign): a changed manifest was accepted" >&2
+    exit 1
+  fi
+  echo "smoke: ok (minisign)"
+else
+  echo "smoke: skipped (minisign): not installed"
 fi
 
 mkdir "$work/steps"
