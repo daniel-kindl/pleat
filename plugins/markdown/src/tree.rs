@@ -164,7 +164,10 @@ impl Drawing {
             }
             Event::SoftBreak => self.words(" "),
             Event::HardBreak => self.words("\n"),
-            Event::Rule => self.block(Node::border(1, Vec::new())),
+            Event::Rule => {
+                self.end_paragraph();
+                self.block(Node::border(1, Vec::new()));
+            }
             Event::TaskListMarker(is_done) => {
                 let mark = if is_done { "\u{2611}" } else { "\u{2610}" };
                 if let Some(Part {
@@ -182,7 +185,11 @@ impl Drawing {
 
     fn start(&mut self, tag: Tag) {
         match tag {
-            Tag::Heading { level, .. } => self.heading = Some(number(level)),
+            Tag::Heading { level, .. } => {
+                // The text of an item has no paragraph of its own if no space is around it.
+                self.end_paragraph();
+                self.heading = Some(number(level));
+            }
             Tag::BlockQuote(_) => self.begin(Kind::Quote),
             Tag::CodeBlock(kind) => {
                 self.end_paragraph();

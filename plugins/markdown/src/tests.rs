@@ -145,6 +145,26 @@ fn each_part_of_a_text_has_its_look() {
             item("\u{2610}", vec![paragraph("e")]),
         ])],
     );
+    // What comes after the text of an item without a space.
+    let title = Node::styled(
+        "b",
+        TextStyle::PLAIN
+            .and(TextStyle::BOLD)
+            .and(TextStyle::heading(1)),
+    );
+    check(
+        "- a\n  # b\n- c\n  ***",
+        vec![Node::column(vec![
+            item(
+                "\u{2022}",
+                vec![paragraph("a"), Node::paragraph(vec![title])],
+            ),
+            item(
+                "\u{2022}",
+                vec![paragraph("c"), Node::border(1, Vec::new())],
+            ),
+        ])],
+    );
     let cell = |text| Node::column(vec![Node::paragraph(vec![text])]);
     check(
         "| a | b |\n| --- | :-: |\n| c |\n| d | e | f |",
