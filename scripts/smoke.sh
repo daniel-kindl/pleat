@@ -1780,6 +1780,14 @@ printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>\n' >"$w
 printf '# One\n\nTwo *three* and\nfour www.five.org.\n\n1. six\n2. seven\n\n- [x] eight\n\n| a | b |\n| - | - |\n| c | ~~d~~ |\n\n![e](a%%20b.svg)\n\n![f](https://example.invalid/g.png)\n\n<script>alert(1)</script>\n\n    code\n\nlast  \nline' >"$work/markdown/text.md"
 { printf 'x'; cat "$work/markdown/text.md"; } >"$work/markdown-expected.md"
 plugin=markdown.wasm grants=document.read,ui.render without_network markdown "$work/markdown/text.md" "$work/markdown-expected.md" "$here/../tests/smoke/markdown.script"
+# A document of 100,000 lines (plan increment 13f, AC-035).
+{
+  printf 'See [the end][last].\n\n'
+  awk 'BEGIN { for (i = 0; i < 24999; i++) printf "Words %05d\n\n- item\n\n", i }'
+  printf 'The last words.\n\n[last]: x'
+} >"$work/markdown-large.md"
+{ printf 'x'; cat "$work/markdown-large.md"; } >"$work/markdown-large-expected.md"
+plugin=markdown.wasm grants=document.read,ui.render run_case markdown-large "$work/markdown-large.md" "$work/markdown-large-expected.md" "$here/../tests/smoke/markdown-large.script"
 printf '# One\n\n- two\n' >"$work/text-no-view.txt"
 { printf 'x'; cat "$work/text-no-view.txt"; } >"$work/text-no-view-expected.txt"
 plugin=markdown.wasm grants=document.read,ui.render mode=eager run_case text-no-view "$work/text-no-view.txt" "$work/text-no-view-expected.txt" "$here/../tests/smoke/text-no-view.script"
