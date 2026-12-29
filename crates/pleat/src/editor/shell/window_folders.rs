@@ -672,7 +672,9 @@ mod tests {
         };
         check(opened(&*path), unknown);
         // The system refused it.
-        check(opened(&*path), |_| Seen::without(&ErrorKind::PermissionDenied.into()));
+        check(opened(&*path), |_| {
+            Seen::without(&ErrorKind::PermissionDenied.into())
+        });
         // One from a session that does not say it.
         check(Folder::new(state(&*path), 0), |seen| seen);
     }
