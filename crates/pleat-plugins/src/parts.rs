@@ -1,12 +1,16 @@
 //! Views that a renderer draws in parts (`docs/abi/v1.md`, section 11.15): the
 //! renderer says where the parts of a document are, and draws one at a time.
 
+mod index;
+
 use pleat_kernel::Buffer;
 use pleat_plugin_api::{MAX_PARTS, MAX_RENDER_NAMES};
 
 use crate::call::{Document, Transaction};
 use crate::jobs::{AskedTree, Asks, JobCall, RenderTarget};
 use crate::surfaces::Rendering;
+pub use index::{KnownPart, PartIndex, Parts};
+
 use crate::{PluginError, PluginHost, RenderReason, Tree, ViewId, json};
 
 /// A place between two parts of a document.

@@ -1,0 +1,391 @@
+use std::collections::HashMap;
+
+use pleat_kernel::{Buffer, TextChange};
+
+use super::{Part, Parts};
+use crate::parts::{Outline, PartIndex};
+
+/// Where a language of a few lines can be cut: after an empty line, or after each
+/// line of a block between two lines `~`. A line `=ab` gives the name `a` the
+/// value `b`, and `?a` looks it up.
+fn outline(text: &str, asked: &Outline, most: usize) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut start = asked.start.offset;
+    let mut state = asked.start.state.clone();
+    while parts.len() < most {
+        let part = part(text, start, state.as_deref(), asked);
+        start += part.length;
+        state.clone_from(&part.state);
+        let is_known = asked
+            .ends
+            .iter()
+            .any(|end| end.offset == start && end.state == state);
+        parts.push(part);
+        if is_known || start == text.len() {
+            break;
+        }
+    }
+    parts
+}
+
+fn part(text: &str, start: usize, state: Option<&str>, asked: &Outline) -> Part {
+    let rest = &text[start..];
+    let mut is_open = state.is_some();
+    let mut at = 0;
+    // The last place that is right, and what goes on there.
+    let mut cut = None;
+    for line in rest.split_inclusive('\n') {
+        if cut.is_some() && at + line.len() > asked.bytes {
+            break;
+        }
+        at += line.len();
+        if line == "~\n" {
+            is_open = !is_open;
+        }
+        if line == "\n" || is_open {
+            cut = Some((at, is_open));
+            if asked.ends.iter().any(|end| end.offset == start + at) {
+                break;
+            }
+        }
+    }
+    let is_end = at == rest.len();
+    let (length, is_open) = cut.unwrap_or((at, is_open));
+    // It looked at the line that it did not take.
+    let next = rest[at..].split_inclusive('\n').next().map_or(0, str::len);
+    let names = |mark: char| {
+        let lines = rest[..length].split('\n');
+        lines.filter_map(move |line| line.strip_prefix(mark))
+    };
+    let mut defines: Vec<(String, String)> = Vec::new();
+    for line in names('=').filter(|line| line.len() == 2 && line.is_ascii()) {
+        let (name, value) = line.split_at(1);
+        if defines.iter().all(|(known, _)| known != name) {
+            defines.push((name.to_owned(), value.to_owned()));
+        }
+    }
+    Part {
+        length,
+        seen: if is_end { rest.len() + 1 } else { at + next },
+        state: is_open.then(|| "~".to_owned()),
+        defines,
+        uses: names('?').map(str::to_owned).collect(),
+    }
+}
+
+fn all(parts: &Parts) -> Vec<PartIndex> {
+    std::iter::successors(Some(parts.at(0)), |index| parts.after(*index)).collect()
+}
+
+/// Asks until nothing is wrong. Returns how many parts the answers had.
+fn settle(parts: &mut Parts, text: &str, most: usize) -> usize {
+    let mut count = 0;
+    while let Some(asked) = parts.question(24, 4) {
+        let answer = outline(text, &asked, most);
+        count += answer.len();
+        assert!(count < 2 * text.len() + 100, "it does not end");
+        parts.answer(answer);
+    }
+    count
+}
+
+/// The state of the text at `offset`, read from its beginning.
+fn state_at(text: &str, offset: usize) -> Option<String> {
+    let marks = text[..offset].split_inclusive('\n');
+    (marks.filter(|line| *line == "~\n").count() % 2 == 1).then(|| "~".to_owned())
+}
+
+/// What is known is as a reader of the whole text finds it.
+fn check(parts: &mut Parts, text: &str, drawn: &mut HashMap<u64, (String, Option<String>)>) {
+    let mut start = 0;
+    let mut values: HashMap<String, String> = HashMap::new();
+    let places = all(parts);
+    for index in &places {
+        let known = parts.get(*index);
+        assert_eq!(known.start, start);
+        assert!(known.is_right && !known.is_changed, "{known:?}");
+        assert!(known.length > 0 || text.is_empty(), "{known:?}");
+        start += known.length;
+        for line in text[known.start..start].split('\n') {
+            if let Some(line) = line
+                .strip_prefix('=')
+                .filter(|line| line.len() == 2 && line.is_ascii())
+            {
+                let (name, value) = line.split_at(1);
+                values
+                    .entry(name.to_owned())
+                    .or_insert_with(|| value.to_owned());
+            }
+        }
+    }
+    assert_eq!(start, text.len());
+    for index in places {
+        let known = parts.get(index);
+        let own = &text[known.start..known.start + known.length];
+        let render = parts.render(index);
+        assert_eq!(
+            (render.start.offset, render.length),
+            (known.start, known.length)
+        );
+        assert_eq!(render.start.state, state_at(text, known.start), "{own:?}");
+        // What was drawn under a number shows the same text still.
+        let shown = (own.to_owned(), render.start.state);
+        let before = drawn.entry(known.id).or_insert_with(|| shown.clone());
+        assert_eq!(*before, shown);
+        for name in own.split('\n').filter_map(|line| line.strip_prefix('?')) {
+            let found = render.names.iter().find(|(known, _)| known == name);
+            assert_eq!(found.map(|(_, value)| value), values.get(name), "{name}");
+        }
+        assert_eq!(parts.at(known.start).start, known.start);
+    }
+}
+
+#[test]
+fn random_edits_leave_the_parts_of_the_new_text() {
+    let pieces = [
+        "a",
+        "b\n",
+        "\n",
+        "\n\n",
+        "~\n",
+        "~",
+        "=ab\n",
+        "=ac\n",
+        "=b1\n",
+        "?a\n",
+        "?b\n",
+        "\u{e9}",
+        "cc\n\ndd\n\n",
+        "",
+    ];
+    for seed in 0..60 {
+        let mut random: u64 = seed;
+        let mut below = |limit: usize| {
+            // The generator of Knuth's MMIX; its high bits are the good ones.
+            random = random.wrapping_mul(6_364_136_223_846_793_005);
+            random = random.wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(random >> 33).unwrap_or(0) % limit
+        };
+        let text: String = (0..below(80))
+            .map(|_| pieces[below(pieces.len())])
+            .collect();
+        let mut buffer = Buffer::from_text(&text);
+        buffer.take_changes();
+        let mut parts = Parts::new(buffer.len());
+        let mut drawn = HashMap::new();
+        for _ in 0..60 {
+            // Sometimes several edits before the renderer answers, or only a part of
+            // the answers.
+            for _ in 0..below(4) {
+                let mut place = || {
+                    let mut offset = below(buffer.len() + 1);
+                    while !buffer.text().is_char_boundary(offset) {
+                        offset -= 1;
+                    }
+                    offset
+                };
+                let (from, to) = (place(), place());
+                let range = from.min(to)..from.max(to).min(from.min(to) + 12);
+                let range = if buffer.text().is_char_boundary(range.end) {
+                    range
+                } else {
+                    range.start..range.start
+                };
+                let result = match below(8) {
+                    0 => {
+                        buffer.undo();
+                        Ok(())
+                    }
+                    1 => {
+                        buffer.redo();
+                        Ok(())
+                    }
+                    2 => buffer.replace(0..buffer.len(), pieces[below(pieces.len())]),
+                    3 => {
+                        let last = buffer.len()..buffer.len();
+                        let edits = [last, range, 0..0];
+                        buffer.replace_all(edits.map(|range| (range, "z\n\n".to_owned())))
+                    }
+                    _ => buffer.replace(range, pieces[below(pieces.len())]),
+                };
+                result.unwrap_or_else(|error| panic!("{error}"));
+            }
+            for change in buffer.take_changes().unwrap_or_default() {
+                parts.change(change);
+            }
+            let text = buffer.text();
+            if below(3) == 0 {
+                if let Some(asked) = parts.question(24, 4) {
+                    parts.answer(outline(&text, &asked, 1 + below(3)));
+                }
+                continue;
+            }
+            settle(&mut parts, &text, 1 + below(5));
+            check(&mut parts, &text, &mut drawn);
+        }
+    }
+}
+
+/// A document of short paragraphs, all of whose parts are known.
+fn paragraphs(count: usize) -> (Buffer, Parts) {
+    let mut buffer = Buffer::from_text(&"aaaa\n\n".repeat(count));
+    buffer.take_changes();
+    let mut parts = Parts::new(buffer.len());
+    settle(&mut parts, &buffer.text(), 1_000);
+    (buffer, parts)
+}
+
+fn edit(buffer: &mut Buffer, parts: &mut Parts, range: std::ops::Range<usize>, text: &str) {
+    let result = buffer.replace(range, text);
+    result.unwrap_or_else(|error| panic!("{error}"));
+    for change in buffer.take_changes().unwrap_or_default() {
+        parts.change(change);
+    }
+}
+
+#[test]
+fn an_edit_asks_for_the_parts_around_it_alone() {
+    let (mut buffer, mut parts) = paragraphs(20_000);
+    let count = all(&parts).len();
+    let numbers = |parts: &Parts| -> Vec<u64> {
+        let places = all(parts).into_iter();
+        places.map(|index| parts.get(index).id).collect()
+    };
+    for at in [60_002, 0, 119_998] {
+        let before = numbers(&parts);
+        edit(&mut buffer, &mut parts, at..at, "bb");
+        let text = buffer.text();
+        assert!(settle(&mut parts, &text, 1_000) <= 3, "at {at}");
+        let after = numbers(&parts);
+        let kept = before.iter().filter(|id| after.contains(id)).count();
+        assert!(kept + 2 >= count, "{kept} of {count}");
+    }
+    // Two places far from each other, as after a replacement of all.
+    edit(&mut buffer, &mut parts, 600..600, "b");
+    edit(&mut buffer, &mut parts, 90_000..90_000, "b");
+    let text = buffer.text();
+    assert!(settle(&mut parts, &text, 1_000) <= 6);
+}
+
+/// What opens goes on through the document, and what closes it again does too.
+#[test]
+fn a_block_that_opens_changes_all_after_it() {
+    let (mut buffer, mut parts) = paragraphs(500);
+    edit(&mut buffer, &mut parts, 600..600, "~\n");
+    // The part before the edit saw the line that is new.
+    assert_eq!(parts.right_until(), Some(576));
+    let text = buffer.text();
+    let count = settle(&mut parts, &text, 1_000);
+    assert!(count > 90, "{count}");
+    check(&mut parts, &text, &mut HashMap::new());
+    assert_eq!(parts.right_until(), None);
+}
+
+#[test]
+fn the_first_value_of_a_name_counts() {
+    let text =
+        "?a\n?b\n\naaaaaaaaaaaaaaaaaaaaaaaaaa\n\n=a1\n\nbbbbbbbbbbbbbbbbbbbbbbbbbb\n\n=a2\n\n";
+    let mut buffer = Buffer::from_text(text);
+    buffer.take_changes();
+    let mut parts = Parts::new(buffer.len());
+    settle(&mut parts, text, 1);
+    let names = |parts: &mut Parts| parts.render(parts.at(0)).names;
+    let value = |value: &str| vec![("a".to_owned(), value.to_owned())];
+    assert_eq!(names(&mut parts), value("1"));
+    let version = parts.values_version();
+    // The first one goes: the old value stays until the renderer has answered.
+    let at = text.find("=a1").unwrap_or(0);
+    edit(&mut buffer, &mut parts, at..at + 1, "x");
+    assert_eq!(names(&mut parts), value("1"));
+    settle(&mut parts, &buffer.text(), 1);
+    assert_eq!(names(&mut parts), value("2"));
+    assert_ne!(parts.values_version(), version);
+    let version = parts.values_version();
+    edit(&mut buffer, &mut parts, 0..0, "x\n");
+    settle(&mut parts, &buffer.text(), 1);
+    assert_eq!(parts.values_version(), version);
+}
+
+#[test]
+fn a_new_part_stands_in_for_the_old_one_with_its_height() {
+    let (mut buffer, mut parts) = paragraphs(100);
+    let index = parts.at(240);
+    let old = parts.get(index);
+    parts.set_height(index, 50.);
+    edit(&mut buffer, &mut parts, 241..241, "b");
+    let changed = parts.get(parts.at(240));
+    assert_eq!((changed.id, changed.height), (old.id, Some(50.)));
+    assert!(changed.is_changed && !changed.is_right);
+    let asked = parts.question(24, 4).unwrap_or_else(|| panic!("nothing"));
+    let pairs = parts.answer(outline(&buffer.text(), &asked, 1_000));
+    let new = parts.get(parts.at(240));
+    assert_eq!(pairs, [(old.id, new.id)]);
+    assert_eq!((new.height, new.is_right), (Some(50.), true));
+    parts.forget_heights();
+    assert_eq!(parts.get(parts.at(240)).height, None);
+}
+
+#[test]
+fn a_document_of_too_many_parts_is_cut() {
+    let text = "aaaa\n\n".repeat(1_000);
+    let mut buffer = Buffer::from_text(&text);
+    buffer.take_changes();
+    for (count, size) in [(100, usize::MAX), (usize::MAX, 6_400)] {
+        let mut parts = Parts::with_limits(buffer.len(), count, size);
+        settle(&mut parts, &text, 30);
+        assert!(parts.is_cut());
+        let places = all(&parts);
+        assert_eq!(places.len(), 100);
+        // The last one is the rest of the text.
+        let known = parts.get(places[99]);
+        assert_eq!((known.start, known.is_right), (99 * 24, false));
+        assert_eq!(known.start + known.length, text.len());
+        // An edit before it is followed still, and one that makes room goes on.
+        parts.change(TextChange {
+            start: 0,
+            removed: 6,
+            inserted: 0,
+        });
+        settle(&mut parts, &text[6..], 30);
+        assert!(parts.is_cut());
+        parts.change(TextChange {
+            start: 0,
+            removed: 5_400,
+            inserted: 0,
+        });
+        settle(&mut parts, &text[5_406..], 30);
+        assert!(!parts.is_cut());
+        assert_eq!(parts.right_until(), None);
+    }
+}
+
+#[test]
+fn the_parts_before_and_after_one_are_its_neighbors() {
+    let (_, parts) = paragraphs(5_000);
+    let places = all(&parts);
+    assert!(places.len() > 1_000);
+    let mut back = vec![parts.at(usize::MAX)];
+    while let Some(index) = parts.before(back[back.len() - 1]) {
+        back.push(index);
+    }
+    back.reverse();
+    assert_eq!(back, places);
+}
+
+#[test]
+fn another_instance_gives_the_parts_anew() {
+    let text = "=ab\n\n~\none\ntwo\nthree\nfour\nfive\nsix\n~\n\n?a\n\n".repeat(5);
+    let mut parts = Parts::new(text.len());
+    let count = settle(&mut parts, &text, 4);
+    let old = all(&parts).len();
+    parts.doubt();
+    // They keep their places, but none counts.
+    assert_eq!(all(&parts).len(), old);
+    assert_eq!(parts.right_until(), Some(0));
+    let asked = parts
+        .question(24, 4)
+        .map(|asked| (asked.start.state, asked.ends));
+    assert_eq!(asked, Some((None, Vec::new())));
+    assert_eq!(settle(&mut parts, &text, 4), count);
+    check(&mut parts, &text, &mut HashMap::new());
+}

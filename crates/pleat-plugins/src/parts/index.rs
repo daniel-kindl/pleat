@@ -1,0 +1,729 @@
+//! What Pleat knows of the parts of a document (`docs/abi/v1.md`, section 11.15):
+//! where they are, which of them an edit made wrong, and the names that they
+//! define. It knows no window and no plugin.
+//!
+//! The parts lie in chunks with sums, and a part knows its length and not its
+//! place, so an edit costs the changed parts and a look at each chunk.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use pleat_kernel::TextChange;
+use pleat_plugin_api::MAX_PARTS;
+
+use super::{Outline, Part, PartPlace, PartRender};
+
+/// How many parts a chunk has after it was cut.
+const CHUNK: usize = 256;
+/// The most parts of a document.
+const MAX_COUNT: usize = 1_000_000;
+/// The most bytes for them, with their states and names.
+const MAX_SIZE: usize = 64_000_000;
+/// What a part counts at least.
+const PART_SIZE: usize = 64;
+
+/// The names of a part. Most parts have none.
+#[derive(Debug, Default)]
+struct Names {
+    defines: Vec<(Rc<str>, Rc<str>)>,
+    uses: Vec<Box<str>>,
+}
+
+/// A part, or a stretch of text whose parts are not known.
+#[derive(Debug)]
+struct Entry {
+    id: u64,
+    length: usize,
+    /// How many bytes from its beginning say what it is.
+    seen: usize,
+    /// What goes on at its beginning.
+    state: Option<Box<str>>,
+    names: Option<Box<Names>>,
+    /// How high the last frame that had it drew it.
+    height: Option<f32>,
+    /// The renderer gave it, and no edit changed what it saw since.
+    is_right: bool,
+    /// Its text or its state are others than those that the renderer drew.
+    is_changed: bool,
+}
+
+impl Entry {
+    /// A stretch of `length` bytes that the renderer has to look at.
+    fn unknown(id: u64, length: usize, state: Option<Box<str>>) -> Self {
+        Self {
+            id,
+            length,
+            seen: 0,
+            state,
+            names: None,
+            height: None,
+            is_right: false,
+            is_changed: true,
+        }
+    }
+
+    fn defines(&self) -> &[(Rc<str>, Rc<str>)] {
+        self.names.as_ref().map_or(&[], |names| &names.defines)
+    }
+
+    fn uses(&self) -> &[Box<str>] {
+        self.names.as_ref().map_or(&[], |names| &names.uses)
+    }
+
+    fn size(&self) -> usize {
+        let defines = self.defines().iter();
+        let defines = defines.map(|(name, value)| name.len() + value.len() + 2 * PART_SIZE);
+        let uses = self.uses().iter().map(|name| name.len() + PART_SIZE / 2);
+        let state = self.state.as_ref().map_or(0, |state| state.len());
+        // What stands for these numbers: a part itself and the room that a list and
+        // a map take for each text.
+        PART_SIZE + state + defines.sum::<usize>() + uses.sum::<usize>()
+    }
+
+    /// Begins with another state than it had.
+    fn begin_with(&mut self, state: Option<Box<str>>) {
+        if self.state != state {
+            self.state = state;
+            self.is_right = false;
+            self.is_changed = true;
+        }
+    }
+}
+
+/// Some parts that follow each other, with their sums.
+#[derive(Debug, Default)]
+struct Chunk {
+    entries: Vec<Entry>,
+    bytes: usize,
+    size: usize,
+    /// How far from its beginning the right ones of it saw.
+    reach: usize,
+    has_wrong: bool,
+    has_defines: bool,
+}
+
+impl Chunk {
+    fn of(entries: Vec<Entry>) -> Self {
+        let mut chunk = Self {
+            entries,
+            ..Self::default()
+        };
+        chunk.count();
+        chunk
+    }
+
+    fn count(&mut self) {
+        (self.bytes, self.size, self.reach) = (0, 0, 0);
+        (self.has_wrong, self.has_defines) = (false, false);
+        for entry in &self.entries {
+            if entry.is_right {
+                self.reach = self.reach.max(self.bytes.saturating_add(entry.seen));
+            }
+            self.bytes += entry.length;
+            self.size += entry.size();
+            self.has_wrong |= !entry.is_right;
+            self.has_defines |= !entry.defines().is_empty();
+        }
+    }
+}
+
+/// Where a part is among the others. It holds until they change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartIndex {
+    chunk: usize,
+    entry: usize,
+    start: usize,
+}
+
+impl PartIndex {
+    /// The first byte of the part.
+    #[must_use]
+    pub const fn start(self) -> usize {
+        self.start
+    }
+}
+
+/// A part of the document as Pleat keeps it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KnownPart {
+    /// The same number has the same state and text, unless it
+    /// [`is_changed`](Self::is_changed).
+    pub id: u64,
+    /// Its first byte.
+    pub start: usize,
+    /// How many bytes it has.
+    pub length: usize,
+    /// How high it was drawn.
+    pub height: Option<f32>,
+    /// Whether the renderer gave it for the text as it is. If not, it is an old
+    /// part, or a stretch whose parts nobody knows.
+    pub is_right: bool,
+    /// Whether an edit changed what it shows.
+    pub is_changed: bool,
+}
+
+/// The parts of a document. See the module.
+#[derive(Debug)]
+pub struct Parts {
+    chunks: Vec<Chunk>,
+    length: usize,
+    next_id: u64,
+    /// The value of each name that counts: that of the first part that defines it.
+    values: HashMap<Rc<str>, Rc<str>>,
+    /// A part that defined something changed.
+    has_old_values: bool,
+    /// Counts the changes of `values`.
+    values_version: u64,
+    /// The last stretch, if it is not asked for: there is no room for more parts.
+    full_from: Option<u64>,
+    max_count: usize,
+    max_size: usize,
+}
+
+impl Parts {
+    /// Nothing is known of a text of `length` bytes.
+    #[must_use]
+    pub fn new(length: usize) -> Self {
+        Self::with_limits(length, MAX_COUNT, MAX_SIZE)
+    }
+
+    fn with_limits(length: usize, max_count: usize, max_size: usize) -> Self {
+        Self {
+            chunks: vec![Chunk::of(vec![Entry::unknown(0, length, None)])],
+            length,
+            next_id: 1,
+            values: HashMap::new(),
+            has_old_values: false,
+            values_version: 0,
+            full_from: None,
+            max_count,
+            max_size,
+        }
+    }
+
+    /// The chunk that has the byte `offset`, and where it begins. The end of the
+    /// text is in the last one.
+    fn chunk_at(&self, offset: usize) -> (usize, usize) {
+        let mut start = 0;
+        for (index, chunk) in self.chunks.iter().enumerate() {
+            if offset < start + chunk.bytes || index + 1 == self.chunks.len() {
+                return (index, start);
+            }
+            start += chunk.bytes;
+        }
+        (0, 0)
+    }
+
+    /// The part that has the byte `offset`; the last one for the end of the text.
+    #[must_use]
+    pub fn at(&self, offset: usize) -> PartIndex {
+        let (chunk, mut start) = self.chunk_at(offset);
+        let entries = &self.chunks[chunk].entries;
+        for (index, entry) in entries.iter().enumerate() {
+            if offset < start + entry.length || index + 1 == entries.len() {
+                return PartIndex {
+                    chunk,
+                    entry: index,
+                    start,
+                };
+            }
+            start += entry.length;
+        }
+        PartIndex {
+            chunk,
+            entry: 0,
+            start,
+        }
+    }
+
+    /// The part after another one.
+    #[must_use]
+    pub fn after(&self, index: PartIndex) -> Option<PartIndex> {
+        let start = index.start + self.entry(index).length;
+        if index.entry + 1 < self.chunks[index.chunk].entries.len() {
+            return Some(PartIndex {
+                entry: index.entry + 1,
+                start,
+                ..index
+            });
+        }
+        (index.chunk + 1 < self.chunks.len()).then_some(PartIndex {
+            chunk: index.chunk + 1,
+            entry: 0,
+            start,
+        })
+    }
+
+    /// The part before another one.
+    #[must_use]
+    pub fn before(&self, index: PartIndex) -> Option<PartIndex> {
+        let (chunk, entry) = match (index.chunk, index.entry) {
+            (0, 0) => return None,
+            (chunk, 0) => (chunk - 1, self.chunks[chunk - 1].entries.len() - 1),
+            (chunk, entry) => (chunk, entry - 1),
+        };
+        let start = index.start - self.chunks[chunk].entries[entry].length;
+        Some(PartIndex {
+            chunk,
+            entry,
+            start,
+        })
+    }
+
+    fn entry(&self, index: PartIndex) -> &Entry {
+        &self.chunks[index.chunk].entries[index.entry]
+    }
+
+    /// What is known of a part.
+    #[must_use]
+    pub fn get(&self, index: PartIndex) -> KnownPart {
+        let entry = self.entry(index);
+        KnownPart {
+            id: entry.id,
+            start: index.start,
+            length: entry.length,
+            height: entry.height,
+            is_right: entry.is_right,
+            is_changed: entry.is_changed,
+        }
+    }
+
+    /// Keeps how high a part was drawn.
+    pub fn set_height(&mut self, index: PartIndex, height: f32) {
+        self.chunks[index.chunk].entries[index.entry].height = Some(height);
+    }
+
+    /// Forgets the heights: the view has another width.
+    pub fn forget_heights(&mut self) {
+        let entries = self.chunks.iter_mut().flat_map(|chunk| &mut chunk.entries);
+        for entry in entries {
+            entry.height = None;
+        }
+    }
+
+    /// Another instance of the plugin answers from now on, so nothing that is known
+    /// counts. The parts stay in their places until there are others.
+    pub fn doubt(&mut self) {
+        for chunk in &mut self.chunks {
+            for entry in &mut chunk.entries {
+                entry.is_right = false;
+                entry.is_changed = true;
+            }
+            chunk.count();
+        }
+        self.full_from = None;
+        // The first part of a document begins with nothing.
+        if let Some(first) = self.chunks.first_mut().and_then(|c| c.entries.first_mut()) {
+            first.state = None;
+        }
+    }
+
+    /// Whether the document goes on after the last part that there is room for.
+    #[must_use]
+    pub fn is_cut(&self) -> bool {
+        let last = self.chunks.last().and_then(|chunk| chunk.entries.last());
+        self.full_from.is_some() && last.map(|entry| entry.id) == self.full_from
+    }
+
+    /// Follows a change of the text. Each part whose text that it saw changed is
+    /// wrong now, and the others move.
+    ///
+    /// # Panics
+    ///
+    /// The change is not one of this text.
+    pub fn change(&mut self, change: TextChange) {
+        let end = change.start + change.removed;
+        assert!(end <= self.length, "the change is outside the text");
+        let target = self.at(change.start);
+        self.length = self.length - change.removed + change.inserted;
+        // An insertion at the beginning of a part changes this part.
+        let is_after = |start: usize| {
+            if change.removed == 0 {
+                start > change.start
+            } else {
+                start >= end
+            }
+        };
+        let mut start = 0;
+        let mut last = target.chunk;
+        for (index, chunk) in self.chunks.iter_mut().enumerate() {
+            let next = start + chunk.bytes;
+            if is_after(start) && index > target.chunk {
+                break;
+            }
+            if index >= target.chunk || start.saturating_add(chunk.reach) > change.start {
+                let mut at = start;
+                for (place, entry) in chunk.entries.iter_mut().enumerate() {
+                    let length = entry.length;
+                    if at.saturating_add(entry.seen) > change.start && !is_after(at) {
+                        entry.is_right = false;
+                    }
+                    let overlap = end.min(at + length).saturating_sub(change.start.max(at));
+                    entry.length -= overlap;
+                    entry.is_changed |= overlap > 0;
+                    if (index, place) == (target.chunk, target.entry) {
+                        entry.length += change.inserted;
+                        entry.is_changed = true;
+                        entry.is_right = false;
+                    }
+                    at += length;
+                }
+                if index < target.chunk {
+                    chunk.count();
+                }
+                last = last.max(index);
+            }
+            start = next;
+        }
+        self.join(target.chunk, last);
+        let size: usize = self.chunks.iter().map(|chunk| chunk.size).sum();
+        let count: usize = self.chunks.iter().map(|chunk| chunk.entries.len()).sum();
+        if size < self.max_size / 10 * 9 && count < self.max_count / 10 * 9 {
+            // There is room for more of them again.
+            self.full_from = None;
+        }
+    }
+
+    /// Drops the parts without text in the chunks from `first` to `last`. What was
+    /// after one of them begins now where it began.
+    fn join(&mut self, first: usize, last: usize) {
+        // The one after them may begin otherwise, and the one before them says
+        // whether that counts.
+        let first = first.saturating_sub(1);
+        let last = (last + 1).min(self.chunks.len() - 1);
+        let is_empty = self.length == 0;
+        let mut has_old_values = false;
+        self.rebuild(first, last, |entries| {
+            let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
+            let mut dropped: Option<Option<Box<str>>> = None;
+            for mut entry in entries.drain(..) {
+                if let Some(state) = dropped.take() {
+                    entry.begin_with(state);
+                }
+                let is_only = is_empty && kept.is_empty();
+                if entry.length > 0 || is_only {
+                    kept.push(entry);
+                    continue;
+                }
+                has_old_values |= !entry.defines().is_empty();
+                // After a wrong part nobody knows how the next one begins.
+                let is_known = kept
+                    .last()
+                    .map_or(first == 0, |before: &Entry| before.is_right);
+                if is_known {
+                    dropped = Some(entry.state);
+                }
+            }
+            *entries = kept;
+        });
+        self.has_old_values |= has_old_values;
+    }
+
+    /// Changes the entries of the chunks from `first` to `last`, and cuts them anew.
+    fn rebuild<T>(
+        &mut self,
+        first: usize,
+        last: usize,
+        change: impl FnOnce(&mut Vec<Entry>) -> T,
+    ) -> T {
+        let old = self.chunks.splice(first..=last, std::iter::empty());
+        let mut entries: Vec<Entry> = old.flat_map(|chunk| chunk.entries).collect();
+        let result = change(&mut entries);
+        let mut chunks = Vec::new();
+        while entries.len() > 2 * CHUNK {
+            let rest = entries.split_off(CHUNK);
+            chunks.push(Chunk::of(std::mem::replace(&mut entries, rest)));
+        }
+        if !entries.is_empty() {
+            chunks.push(Chunk::of(entries));
+        }
+        self.chunks.splice(first..first, chunks);
+        result
+    }
+
+    /// The first wrong part.
+    fn first_wrong(&self) -> Option<PartIndex> {
+        let mut start = 0;
+        let chunk = self.chunks.iter().position(|chunk| {
+            if !chunk.has_wrong {
+                start += chunk.bytes;
+            }
+            chunk.has_wrong
+        })?;
+        for (entry, known) in self.chunks[chunk].entries.iter().enumerate() {
+            if !known.is_right {
+                return Some(PartIndex {
+                    chunk,
+                    entry,
+                    start,
+                });
+            }
+            start += known.length;
+        }
+        None
+    }
+
+    /// Where the first wrong part begins: all before it are right.
+    #[must_use]
+    pub fn right_until(&self) -> Option<usize> {
+        self.first_wrong().map(|first| first.start)
+    }
+
+    /// What to ask the renderer next for parts of at most `bytes` and `lines`; none
+    /// if all are right.
+    #[must_use]
+    pub fn question(&self, bytes: usize, lines: usize) -> Option<Outline> {
+        let first = self.first_wrong()?;
+        if self.is_cut() && self.after(first).is_none() {
+            return None;
+        }
+        let start = PartPlace {
+            offset: first.start,
+            state: self.state(first),
+        };
+        let mut ends = Vec::new();
+        let mut next = self.after(first);
+        while let Some(index) = next.filter(|_| ends.len() < MAX_PARTS) {
+            if self.entry(index).is_right {
+                ends.push(PartPlace {
+                    offset: index.start,
+                    state: self.state(index),
+                });
+            }
+            next = self.after(index);
+        }
+        Some(Outline {
+            start,
+            bytes,
+            lines,
+            ends,
+        })
+    }
+
+    fn state(&self, index: PartIndex) -> Option<String> {
+        let state = self.entry(index).state.as_ref();
+        state.map(ToString::to_string)
+    }
+
+    /// Takes the answer to the last [`question`](Self::question), whose text has not
+    /// changed since. Returns the parts that stand in for older ones: the old number
+    /// and the new one. What an old one shows can stay until the new one is drawn.
+    ///
+    /// # Panics
+    ///
+    /// The answer is not one to that question.
+    pub fn answer(&mut self, parts: Vec<Part>) -> Vec<(u64, u64)> {
+        let Some(first) = self.first_wrong() else {
+            return Vec::new();
+        };
+        let end = first.start + parts.iter().map(|part| part.length).sum::<usize>();
+        assert!(end <= self.length, "the parts are outside the text");
+        self.take_values(first, &parts);
+        let last = self.chunk_at(end).0.max(first.chunk);
+        let mut next_id = self.next_id;
+        let pairs = self.rebuild(first.chunk, last, |entries| {
+            let rest = entries.split_off(first.entry);
+            let (new, pairs) = replaced(rest, parts, first.start..end, &mut next_id);
+            entries.extend(new);
+            pairs
+        });
+        self.next_id = next_id;
+        self.cut();
+        pairs
+    }
+
+    /// Follows the names that `parts` define, which take the place of what is at
+    /// `first`.
+    fn take_values(&mut self, first: PartIndex, parts: &[Part]) {
+        let here = &self.chunks[first.chunk].entries[first.entry..];
+        let mut later = self.chunks[first.chunk + 1..].iter();
+        let is_last = here.iter().all(|entry| entry.defines().is_empty())
+            && !later.any(|chunk| chunk.has_defines);
+        if !is_last {
+            self.has_old_values = true;
+        }
+        if self.has_old_values {
+            return;
+        }
+        // Nothing after them defines a name, so they only add some.
+        for (name, value) in parts.iter().flat_map(|part| &part.defines) {
+            if !self.values.contains_key(name.as_str()) {
+                self.values
+                    .insert(name.as_str().into(), value.as_str().into());
+                self.values_version += 1;
+            }
+        }
+    }
+
+    /// Finds the value of each name anew if a part that defined one changed.
+    fn refresh_values(&mut self) {
+        if !std::mem::take(&mut self.has_old_values) {
+            return;
+        }
+        let mut values = HashMap::new();
+        let chunks = self.chunks.iter().filter(|chunk| chunk.has_defines);
+        for (name, value) in chunks.flat_map(|c| &c.entries).flat_map(Entry::defines) {
+            values
+                .entry(Rc::clone(name))
+                .or_insert_with(|| Rc::clone(value));
+        }
+        if values != self.values {
+            self.values = values;
+            self.values_version += 1;
+        }
+    }
+
+    /// Another number after each change of a value of a name.
+    pub fn values_version(&mut self) -> u64 {
+        self.refresh_values();
+        self.values_version
+    }
+
+    /// What the renderer needs to draw a part: also the names that it uses and that
+    /// have a value.
+    pub fn render(&mut self, index: PartIndex) -> PartRender {
+        self.refresh_values();
+        let entry = self.entry(index);
+        let mut names: Vec<(String, String)> = Vec::new();
+        for name in entry.uses() {
+            let is_new = names.iter().all(|(known, _)| **known != **name);
+            if let Some(value) = self.values.get(&**name).filter(|_| is_new) {
+                names.push((name.to_string(), value.to_string()));
+            }
+        }
+        PartRender {
+            start: PartPlace {
+                offset: index.start,
+                state: self.state(index),
+            },
+            length: entry.length,
+            names,
+        }
+    }
+
+    /// Gives up the last parts if there are too many.
+    fn cut(&mut self) {
+        let mut count: usize = self.chunks.iter().map(|chunk| chunk.entries.len()).sum();
+        let mut size: usize = self.chunks.iter().map(|chunk| chunk.size).sum();
+        if count <= self.max_count && size <= self.max_size {
+            return;
+        }
+        let mut length = 0;
+        let mut state = None;
+        // One more takes the place of those that go, and the first one stays.
+        while count >= self.max_count || size + PART_SIZE > self.max_size {
+            let Some(chunk) = self.chunks.last_mut() else {
+                break;
+            };
+            let Some(entry) = chunk.entries.pop() else {
+                self.chunks.pop();
+                continue;
+            };
+            count -= 1;
+            size -= entry.size();
+            length += entry.length;
+            self.has_old_values |= !entry.defines().is_empty();
+            state = entry.state;
+        }
+        let tail = Entry::unknown(self.next_id, length, state);
+        self.full_from = Some(tail.id);
+        self.next_id += 1;
+        if let Some(chunk) = self.chunks.last_mut() {
+            chunk.entries.push(tail);
+            chunk.count();
+        } else {
+            self.chunks.push(Chunk::of(vec![tail]));
+        }
+    }
+}
+
+/// The entries `old`, the first of which begins at `range.start`, with `parts` in
+/// place of those in `range`. Returns also the pairs of [`Parts::answer`].
+fn replaced(
+    old: Vec<Entry>,
+    parts: Vec<Part>,
+    range: Range<usize>,
+    next_id: &mut u64,
+) -> (Vec<Entry>, Vec<(u64, u64)>) {
+    let mut old = old.into_iter().peekable();
+    let mut at = range.start;
+    // What is in the range, each with its beginning.
+    let mut covered = Vec::new();
+    while let Some(entry) =
+        old.next_if(|entry| at + entry.length <= range.end && (at < range.end || entry.length == 0))
+    {
+        let start = at;
+        at += entry.length;
+        covered.push((start, entry));
+    }
+    let mut state = match (covered.first(), old.peek()) {
+        (Some((_, entry)), _) | (None, Some(entry)) => entry.state.clone(),
+        (None, None) => None,
+    };
+    let mut covered = covered.into_iter().peekable();
+    let mut start = range.start;
+    let mut entries = Vec::with_capacity(parts.len() + old.len());
+    // The numbers and heights of old parts that are gone, and the places of new ones.
+    let (mut gone, mut new) = (Vec::new(), Vec::new());
+    for part in parts {
+        while let Some((_, entry)) = covered.next_if(|(before, _)| *before < start) {
+            gone.push((entry.id, entry.height));
+        }
+        let same = covered.next_if(|(before, entry)| {
+            *before == start
+                && !entry.is_changed
+                && entry.length == part.length
+                && entry.state == state
+        });
+        let (id, height) = same.map_or_else(
+            || {
+                new.push(entries.len());
+                *next_id += 1;
+                (*next_id - 1, None)
+            },
+            |(_, entry)| (entry.id, entry.height),
+        );
+        start += part.length;
+        let next = part.state.map(String::into_boxed_str);
+        let defines = part.defines.into_iter();
+        let defines = defines.map(|(name, value)| (name.into(), value.into()));
+        let names = Names {
+            defines: defines.collect(),
+            uses: part.uses.into_iter().map(String::into_boxed_str).collect(),
+        };
+        let has_names = !names.defines.is_empty() || !names.uses.is_empty();
+        entries.push(Entry {
+            id,
+            length: part.length,
+            seen: part.seen,
+            state: std::mem::replace(&mut state, next),
+            names: has_names.then(|| Box::new(names)),
+            height,
+            is_right: true,
+            is_changed: false,
+        });
+    }
+    gone.extend(covered.map(|(_, entry)| (entry.id, entry.height)));
+    if let Some(mut entry) = old.next() {
+        if at < range.end {
+            // The beginning of this one is in the new parts, and what it shows too.
+            gone.push((entry.id, entry.height));
+            entry = Entry::unknown(*next_id, entry.length - (range.end - at), None);
+            *next_id += 1;
+        }
+        entry.begin_with(state);
+        entries.push(entry);
+    }
+    entries.extend(old);
+    let pairs = gone.into_iter().zip(new).map(|((id, height), place)| {
+        // It will have about the same one.
+        entries[place].height = height;
+        (id, entries[place].id)
+    });
+    let pairs = pairs.collect();
+    (entries, pairs)
+}
+
+#[cfg(test)]
+mod tests;
