@@ -32,7 +32,7 @@ texts! {
 texts! {
     does_not_load(reason) = "the plugin does not load: {reason}";
     not_configured(digest) =
-        "the plugin does not run: pleat.toml has no table for it. The SHA-256 of its file is {digest}";
+        "the plugin does not run: pleat.toml has no table for it. The SHA-256 of its file is {digest}. It shows that the file did not change, not who made it";
     did_not_start(error) = "the plugin did not start: {error}";
     did_not_start_again(error) = "the plugin stopped and did not start again: {error}";
     failed_to_stop(error) = "the plugin failed as it stopped: {error}";

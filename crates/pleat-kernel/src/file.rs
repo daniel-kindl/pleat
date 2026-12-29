@@ -5,6 +5,8 @@
 use std::io;
 use std::path::Path;
 
+use pleat_strings::kernel as strings;
+
 use crate::{TextBuffer, TextStorage};
 
 impl<S: TextStorage> TextBuffer<S> {
@@ -17,12 +19,8 @@ impl<S: TextStorage> TextBuffer<S> {
     /// [`io::ErrorKind::InvalidData`] if it is not UTF-8.
     pub fn open(path: &Path) -> io::Result<Self> {
         let bytes = std::fs::read(path)?;
-        let text = String::from_utf8(bytes).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the file is not UTF-8; other encodings are not supported yet",
-            )
-        })?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, strings::NOT_UTF_8))?;
         Ok(Self::from_text(&text))
     }
 

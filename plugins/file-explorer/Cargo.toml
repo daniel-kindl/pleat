@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pleat-plugin-sdk = { path = "../../crates/pleat-plugin-sdk", version = "0.0.0" }
+pleat-strings = { path = "../../crates/pleat-strings", version = "0.0.0" }
 
 [lints]
 workspace = true

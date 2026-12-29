@@ -91,6 +91,7 @@
 //! - `compose <text>`: an input method composes `text` at the selection,
 //!   through the window's text input handler, as marked text.
 //! - `commit`: the input method commits the composed text as it is.
+//! - `cancel`: the user cancels the composition, and the composed text goes.
 //! - `wait-for-click`: prints `smoke: waiting for a click` and waits until
 //!   the text receives a mouse press from outside the driver: real input,
 //!   which Wayland requires before a client may take the clipboard.
@@ -186,6 +187,7 @@ pub enum Step {
     Resize(u32, u32),
     Compose(String),
     Commit,
+    Cancel,
     WaitForClick,
     ExpectMarkedPieces(usize),
     Open(String),
@@ -278,6 +280,7 @@ impl fmt::Display for Step {
             Self::Resize(width, height) => write!(formatter, "resize {width} {height}"),
             Self::Compose(text) => write!(formatter, "compose {text}"),
             Self::Commit => write!(formatter, "commit"),
+            Self::Cancel => write!(formatter, "cancel"),
             Self::WaitForClick => write!(formatter, "wait-for-click"),
             Self::Open(path) => write!(formatter, "open {path}"),
             Self::ExpectMarkedPieces(count) => write!(formatter, "expect-marked-pieces {count}"),
@@ -542,6 +545,7 @@ fn number_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
 fn bare_step(text: &str) -> Option<Step> {
     Some(match text {
         "commit" => Step::Commit,
+        "cancel" => Step::Cancel,
         "wait-for-click" => Step::WaitForClick,
         "wait-for-render" => Step::WaitForRender,
         "expect-unmodified" => Step::ExpectUnmodified,
@@ -584,7 +588,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-button Key 1\nwait-for-button Key 2\nexpect-no-button\nclick-panel a b\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\ncancel\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-button Key 1\nwait-for-button Key 2\nexpect-no-button\nclick-panel a b\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -614,6 +618,7 @@ mod tests {
                 Step::Compose("Xק".to_owned()),
                 Step::ExpectMarkedPieces(2),
                 Step::Commit,
+                Step::Cancel,
                 Step::WaitForClick,
                 Step::Open("missing/file.txt".to_owned()),
                 Step::ExpectStatus("Read-only: x".to_owned()),

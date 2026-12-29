@@ -428,7 +428,11 @@ jobs:
         run: |
           chmod +x bin/pleat bin/pleat-bench bin/pleat-fixtures
           bin/pleat-fixtures
-          scripts/display-check.sh "$DISPLAY_MODE" scripts/bench-hooks.sh bin/pleat bin/pleat-bench
+          # With its bundled plugins, as users get it.
+          mkdir unpacked
+          tar -x -f bin/dist/pleat-*.tar.gz -C unpacked
+          folder=$(echo unpacked/pleat-*)
+          scripts/display-check.sh "$DISPLAY_MODE" scripts/bench-hooks.sh "$folder/pleat" bin/pleat-bench "$folder"
 
   smoke-container:
     name: smoke (${{ matrix.name }}, weston)

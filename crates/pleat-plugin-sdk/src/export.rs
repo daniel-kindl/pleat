@@ -9,6 +9,7 @@ use pleat_plugin_api::{
     write_batch,
 };
 
+use crate::strings;
 use crate::{
     Action, Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status,
     WorkspaceCall,
@@ -62,9 +63,6 @@ macro_rules! plugin {
         };
     };
 }
-
-/// Why the calls after a panic or a trap fail.
-const ENDED: &str = "the plugin stopped in the middle of an earlier call: restart Pleat to use it";
 
 /// The plugin while it is active.
 pub struct Slot<P>(Mutex<Option<P>>);
@@ -129,7 +127,7 @@ impl<P: Plugin> Slot<P> {
                 invoke::ACTION => plugin.action(host, &Action::read(&input)?),
                 _ => Err(Error::new(
                     Status::Unsupported,
-                    format!("the SDK does not know the invocation {kind}"),
+                    strings::unknown_invocation(&kind),
                 )),
             }
         })
@@ -143,7 +141,7 @@ impl<P: Plugin> Slot<P> {
         let result = catch_unwind(AssertUnwindSafe(|| {
             // A panic leaves the lock poisoned. A trap of a WASM module
             // leaves it locked, since nothing ran after it.
-            let mut slot = self.0.try_lock().map_err(|_| failed(ENDED))?;
+            let mut slot = self.0.try_lock().map_err(|_| failed(strings::ENDED))?;
             body(&mut slot, &host)
         }));
         let result = result.unwrap_or_else(|panic| {
@@ -151,10 +149,7 @@ impl<P: Plugin> Slot<P> {
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
-            let error = failed(&format!(
-                "the plugin panicked: {}",
-                message.unwrap_or("no message")
-            ));
+            let error = failed(&strings::panicked(&message.unwrap_or(strings::NO_MESSAGE)));
             // Dropping it runs code of the plugin too, which may panic again.
             if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(panic))) {
                 std::mem::forget(again);
@@ -225,7 +220,7 @@ fn transform<P: Plugin>(plugin: &mut P, host: &Host, input: &[u8]) -> Result<Vec
 }
 
 fn active<T>(plugin: Option<T>) -> Result<T, Error> {
-    plugin.ok_or_else(|| failed("the plugin is not active"))
+    plugin.ok_or_else(|| failed(strings::NOT_ACTIVE))
 }
 
 fn failed(reason: &str) -> Error {

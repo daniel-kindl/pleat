@@ -20,6 +20,7 @@ use pleat_plugin_sdk::{
     Action, ActionKind, Error, Event, FinishedJob, Host, Job, Node, Plugin, Range, Render, Side,
     Status, TextPlace, View, plugin,
 };
+use pleat_strings::search as strings;
 use results::{PAGE, Source};
 use search::{Search, State};
 
@@ -140,9 +141,9 @@ impl Finder {
             _ => {
                 let mut search = Search::in_folders(query, &[]);
                 let problem = if self.options.in_folders {
-                    "No folder is open"
+                    strings::NO_FOLDER
                 } else {
-                    "The document is read-only"
+                    strings::READ_ONLY
                 };
                 search.end(State::Failed(problem.to_owned()));
                 search
@@ -245,7 +246,7 @@ fn shown(bytes: &[u8], is_cut: bool) -> String {
 impl Plugin for Finder {
     fn activate(host: &Host) -> Result<Self, Error> {
         let view = View {
-            title: "Search",
+            title: strings::TITLE,
             styles: &panel::STYLES,
             document_bound: false,
         };
@@ -360,7 +361,7 @@ impl Plugin for Finder {
             Err(Status::Cancelled) => self.show(host),
             Err(status) => {
                 if let Some(search) = &mut self.search {
-                    search.end(State::Failed(format!("The search failed: {status:?}")));
+                    search.end(State::Failed(strings::failed(&format_args!("{status:?}"))));
                 }
                 self.draw(host)
             }

@@ -7,6 +7,8 @@ use std::fmt::Write;
 
 use pleat_plugin_api::{Refusal as Error, Status};
 
+use crate::strings;
+
 /// `text` as a JSON string.
 pub fn string(text: &str) -> String {
     let mut json = String::from("\"");
@@ -41,8 +43,8 @@ impl<'a> Fields<'a> {
     ///
     /// It is no such object.
     pub fn read(json: &'a [u8]) -> Result<Self, Error> {
-        let json = std::str::from_utf8(json).map_err(|_| broken("is not UTF-8"))?;
-        Self::parse(json).ok_or_else(|| broken("is not a JSON object"))
+        let json = std::str::from_utf8(json).map_err(|_| broken(strings::NOT_UTF_8))?;
+        Self::parse(json).ok_or_else(|| broken(strings::NOT_AN_OBJECT))
     }
 
     fn parse(json: &'a str) -> Option<Self> {
@@ -74,7 +76,7 @@ impl<'a> Fields<'a> {
     pub fn strings_by_key(self) -> Result<Vec<(String, String)>, Error> {
         let strings = self.0.into_iter().map(|(key, value)| {
             let text = unquoted(value);
-            let text = text.ok_or_else(|| broken(&format!("has no string as {key:?}")))?;
+            let text = text.ok_or_else(|| broken(&strings::no_string(&format_args!("{key:?}"))))?;
             Ok((key.into_owned(), text))
         });
         strings.collect()
@@ -88,23 +90,24 @@ impl<'a> Fields<'a> {
     /// The value of `key` as it is written.
     pub fn raw(&self, key: &str) -> Result<&'a str, Error> {
         let field = self.0.iter().find(|(found, _)| found == key);
-        let (_, value) = field.ok_or_else(|| broken(&format!("has no {key:?}")))?;
+        let (_, value) = field.ok_or_else(|| broken(&strings::no_key(&format_args!("{key:?}"))))?;
         Ok(value)
     }
 
     /// The string that `key` has.
     pub fn string(&self, key: &str) -> Result<String, Error> {
-        unquoted(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
+        unquoted(self.raw(key)?)
+            .ok_or_else(|| broken(&strings::no_string(&format_args!("{key:?}"))))
     }
 
     /// The same for a short one of a few that the ABI names.
     pub fn name(&self, key: &str) -> Result<Cow<'a, str>, Error> {
-        plain(self.raw(key)?).ok_or_else(|| broken(&format!("has no string as {key:?}")))
+        plain(self.raw(key)?).ok_or_else(|| broken(&strings::no_string(&format_args!("{key:?}"))))
     }
 
     /// The strings in the array that `key` has.
     pub fn strings(&self, key: &str) -> Result<Vec<String>, Error> {
-        texts(self.raw(key)?).ok_or_else(|| broken(&format!("has no strings as {key:?}")))
+        texts(self.raw(key)?).ok_or_else(|| broken(&strings::no_strings(&format_args!("{key:?}"))))
     }
 
     /// The objects in the array that `key` has.
@@ -117,7 +120,7 @@ impl<'a> Fields<'a> {
         &self,
         key: &str,
     ) -> Result<impl Iterator<Item = Result<Self, Error>>, Error> {
-        let wrong = move |key: &str| broken(&format!("has no objects as {key:?}"));
+        let wrong = move |key: &str| broken(&strings::no_objects(&format_args!("{key:?}")));
         let items = array(self.raw(key)?).ok_or_else(|| wrong(key))?;
         let key = key.to_owned();
         let items = items.into_iter();
@@ -127,13 +130,13 @@ impl<'a> Fields<'a> {
     /// The integer that `key` has.
     pub fn integer(&self, key: &str) -> Result<u64, Error> {
         let integer = self.raw(key)?.parse();
-        integer.map_err(|_| broken(&format!("has no integer as {key:?}")))
+        integer.map_err(|_| broken(&strings::no_integer(&format_args!("{key:?}"))))
     }
 
     /// The handle that `key` has: 16 hexadecimal digits.
     pub fn handle(&self, key: &str) -> Result<u64, Error> {
         u64::from_str_radix(&self.string(key)?, 16)
-            .map_err(|_| broken(&format!("has no handle as {key:?}")))
+            .map_err(|_| broken(&strings::no_handle(&format_args!("{key:?}"))))
     }
 }
 
@@ -145,7 +148,7 @@ pub fn texts(json: &str) -> Option<Vec<String>> {
 
 /// The host breaks the ABI.
 fn broken(reason: &str) -> Error {
-    Error::new(Status::Internal, format!("a message of the host {reason}"))
+    Error::new(Status::Internal, strings::host_message(&reason))
 }
 
 /// The values in a JSON array, each as it is written.

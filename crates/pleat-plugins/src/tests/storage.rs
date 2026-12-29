@@ -278,3 +278,24 @@ fn a_text_with_values_reads_as_it_was_written() {
         assert!(StoredValues::parse(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn a_transaction_may_stage_as_many_bytes_as_a_storage_holds() {
+    let mut staged = crate::storage::Staged::default();
+    assert!(staged.add(r#"{"ab":"hello"}"#).is_ok());
+    let size = "ab".len() + r#""hello""#.len();
+    let fits = |most: usize| staged.check_size(4_096 + most).is_ok();
+    assert_eq!((fits(size), fits(size - 1)), (true, false));
+}
+
+#[test]
+fn a_storage_is_changed_until_its_values_are_taken() {
+    let storages = Storages::default();
+    let mut staged = crate::storage::Staged::default();
+    assert!(staged.add(r#"{"a":1}"#).is_ok());
+    let merged = storages.merge(std::iter::once((UPPER, MESSAGE, &staged)));
+    merged.unwrap_or_else(|error| panic!("{error}")).keep();
+    assert!(storages.is_changed());
+    assert_eq!(storages.take_changed().len(), 1);
+    assert!(!storages.is_changed());
+}

@@ -54,6 +54,7 @@ fn options(label: &str, groups: &[Group], fault: Option<&str>) -> Options {
         fixtures: fixtures().to_path_buf(),
         eviction: Eviction::None,
         distribution: None,
+        package_settings: None,
         archive: None,
         work_dir: test_dir(label),
         ready_timeout: Duration::from_secs(20),
@@ -112,11 +113,12 @@ fn full_quick_run_reports_every_metric() {
     assert!(metric(&report, "idle_cpu").value.is_some());
     assert_eq!(metric(&report, "distribution_size").status, Status::Skipped);
     // Quick values, no eviction, the test target, no baseline commit, no
-    // distribution size, a given session state and in-program keystrokes.
+    // distribution size, a program outside a distribution, a given session
+    // state and in-program keystrokes.
     assert!(!report.gate_evidence);
     assert_eq!(
         report.not_gate_evidence_reasons.len(),
-        7,
+        8,
         "{:?}",
         report.not_gate_evidence_reasons
     );
@@ -172,6 +174,48 @@ fn premature_exit_fails_the_idle_metrics() {
     let report = run(&options("exit-early", &[Group::Idle], Some("exit-early")));
     assert_failed(&report, "idle_memory_max", "exited");
     assert_failed(&report, "idle_cpu", "exited");
+}
+
+#[test]
+fn a_problem_in_the_log_fails_the_metrics_of_its_run() {
+    let groups = [Group::Startup, Group::Idle, Group::Keystrokes, Group::Open];
+    let report = run(&options("log", &groups, Some("log-problem")));
+    for name in [
+        "cold_startup_p95",
+        "idle_cpu",
+        "keystroke_to_display_p95",
+        "open_100mb_p95",
+    ] {
+        assert_failed(&report, name, "logged a problem");
+    }
+}
+
+/// The program of a distribution takes the settings and the plugins of its own
+/// folder, also where the user has set others.
+#[test]
+fn a_distribution_ignores_the_variables_of_the_user() {
+    let folder = Path::new(TARGET).parent().unwrap_or(Path::new("."));
+    let run = |distribution: &[&std::ffi::OsStr]| {
+        let status = Command::new(LAUNCHER)
+            .args(["--app", TARGET, "--quick", "--evict", "none"])
+            .args(["--only", "startup", "--no-session-check"])
+            .arg("--fixtures")
+            .arg(fixtures())
+            .arg("--out")
+            .arg(test_dir("variables").join("report.json"))
+            .args(distribution)
+            .env("PLEAT_BENCH_TARGET_FAULT", "own-settings")
+            .env("PLEAT_CONFIG_FILE", "elsewhere.toml")
+            .env("PLEAT_PLUGIN_FOLDER", "elsewhere")
+            .status();
+        status.unwrap_or_else(|error| panic!("launcher: {error}"))
+    };
+    assert_eq!(
+        run(&["--distribution".as_ref(), folder.as_os_str()]).code(),
+        Some(0)
+    );
+    // Without one, the harness gives it other settings.
+    assert_eq!(run(&[]).code(), Some(1));
 }
 
 #[test]
@@ -382,6 +426,60 @@ fn launcher_rejects_bad_usage() {
         .status()
         .unwrap_or_else(|error| panic!("launcher: {error}"));
     assert_eq!(status.code(), Some(2));
+}
+
+/// AC-042: a wall-clock metric that is more than 5 % worse in both runs is
+/// flagged.
+#[test]
+fn compare_flags_a_wall_clock_regression() {
+    let folder = test_dir("compare");
+    let report = |name: &str, commit: &str, started: u64, startup: f64| {
+        let mut report = run(&options("compare-run", &[Group::Size], None));
+        report.gate_evidence = true;
+        report.started_unix_s = started;
+        commit.clone_into(&mut report.manifest.candidate_commit);
+        "old".clone_into(&mut report.manifest.baseline_commit);
+        // Not every machine that runs the tests has the tools that detect these.
+        for name in [
+            "os_build",
+            "cpu",
+            "memory",
+            "gpu",
+            "gpu_driver",
+            "display_mode",
+            "toolchain",
+        ] {
+            assert!(report.manifest.set(name, "known".to_owned()), "{name}");
+        }
+        report
+            .metrics
+            .retain(|metric| metric.name == "core_binary_size");
+        "cold_startup_p95".clone_into(&mut report.metrics[0].name);
+        report.metrics[0].value = Some(startup);
+        let path = folder.join(name);
+        let text = serde_json::to_string(&report).unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(&path, text).unwrap_or_else(|error| panic!("{error}"));
+        path
+    };
+    let baseline = report("baseline.json", "old", 1, 100.0);
+    let slow = report("slow.json", "new", 2, 106.0);
+    let slow_again = report("slow-again.json", "new", 3, 107.0);
+    let normal = report("normal.json", "new", 4, 101.0);
+    let compare = |reports: &[&PathBuf]| {
+        let output = Command::new(LAUNCHER)
+            .arg("--compare")
+            .args(reports)
+            .output();
+        let output = output.unwrap_or_else(|error| panic!("launcher: {error}"));
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.code(), text)
+    };
+    let (status, text) = compare(&[&baseline, &slow, &slow_again]);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("cold_startup_p95"), "{text}");
+    assert_eq!(compare(&[&baseline, &slow_again, &normal]).0, Some(0));
+    assert_eq!(compare(&[&baseline, &normal, &slow]).0, Some(2));
+    assert_eq!(compare(&[&baseline, &slow]).0, Some(2));
 }
 
 fn session_error(before: SessionState, after: SessionState) -> String {

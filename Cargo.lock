@@ -2966,9 +2966,9 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memmap2"
@@ -3864,6 +3864,7 @@ dependencies = [
  "pleat-fixtures",
  "pleat-instrument",
  "pleat-os",
+ "pleat-package",
  "serde",
  "serde_json",
  "sha2",
@@ -3885,6 +3886,7 @@ name = "pleat-file-explorer"
 version = "0.0.0"
 dependencies = [
  "pleat-plugin-sdk",
+ "pleat-strings",
 ]
 
 [[package]]
@@ -3939,6 +3941,7 @@ name = "pleat-kernel"
 version = "0.0.0"
 dependencies = [
  "pleat-fixtures",
+ "pleat-strings",
  "ropey",
  "sha2",
  "unicode-segmentation",
@@ -3967,6 +3970,7 @@ version = "0.0.0"
 dependencies = [
  "pleat-fixtures",
  "pleat-plugin-sdk",
+ "pleat-strings",
  "pulldown-cmark",
 ]
 
@@ -3985,6 +3989,7 @@ name = "pleat-os"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "pleat-strings",
  "windows-sys 0.101.0",
 ]
 
@@ -4037,6 +4042,7 @@ version = "0.0.0"
 dependencies = [
  "memchr",
  "pleat-plugin-sdk",
+ "pleat-strings",
  "regex-automata",
 ]
 
@@ -4066,6 +4072,7 @@ name = "pleat-workspace"
 version = "0.0.0"
 dependencies = [
  "pleat-plugin-sdk",
+ "pleat-strings",
 ]
 
 [[package]]

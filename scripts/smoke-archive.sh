@@ -35,6 +35,23 @@ case "$(uname -s)" in
     [[ -z ${WAYLAND_DISPLAY:-} ]] || compositor=Wayland
     ;;
 esac
+# On Windows, something can hold a file for a moment after Pleat has ended. That may
+# not be a process that Pleat left. Usage: move <from> <to>
+move() {
+  local tries=1
+  [[ $program != pleat.exe ]] || tries=10
+  until mv "$1" "$2"; do
+    if [[ $program == pleat.exe ]] && tasklist | grep -i '^pleat'; then
+      echo "smoke-archive: FAIL: pleat still runs" >&2
+      exit 1
+    fi
+    if ((--tries == 0)); then
+      echo "smoke-archive: FAIL: cannot move $1" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+}
 unpack "$work/first"
 name=$(basename "$archive")
 name=${name%.zip}
@@ -138,10 +155,17 @@ if [[ $(head -n 1 "$work/documents/two.md") != 'x# Two' ]]; then
 fi
 
 mkdir "$work/second"
-mv "$installation" "$work/second/moved"
+move "$installation" "$work/second/moved"
 installation=$work/second/moved
 printf '\n[ui]\ntheme = "pleat-light"\n' >>"$installation/pleat.toml"
+# This start has no network, where the system lets a user make a namespace.
+if [[ $program == pleat ]] && unshare --user --map-current-user --net true 2>/dev/null; then
+  traced=(unshare --user --map-current-user --net)
+else
+  echo "smoke: skipped (offline): this system gives a user no namespace of the network"
+fi
 keep=yes start archive-moved
+traced=()
 
 # Runs steps on the file one.rs of a new folder, types there and saves. With
 # twice=yes, a second window opens before the end. Usage: edits <case> <steps>
@@ -204,7 +228,7 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
   fi
   edits "$plugin-disabled" "$without"
   cp "$work/pleat.toml" "$installation/pleat.toml"
-  mv "$installation/plugins/$plugin.wasm" "$work/"
+  move "$installation/plugins/$plugin.wasm" "$work/"
   # Each window looks for the plugins, and the log says it once.
   twice=yes edits "$plugin-deleted" "$without"
   if [[ $(said_to_be_gone "$plugin") != 1 ]]; then
@@ -212,13 +236,13 @@ for plugin in syntax-highlight markdown workspace file-explorer search; do
     cat "$installation"/logs/*.jsonl >&2
     exit 1
   fi
-  mv "$work/$plugin.wasm" "$installation/plugins/"
+  move "$work/$plugin.wasm" "$installation/plugins/"
   edits "$plugin-restored" "$with"
 done
 
 # A read-only installation says what it does not keep, still saves documents and
-# stays as it was (AC-001). Root may write everywhere, and so may the user of
-# Windows whatever the attributes of a folder say.
+# stays as it was (AC-001). Root may write everywhere. On Windows a rule of the
+# folder denies it, also to an administrator.
 unpack "$work/read-only"
 installation=$work/read-only/$name
 if [[ $program == pleat ]]; then
@@ -255,6 +279,26 @@ if [[ $program == pleat && ! -w $installation ]]; then
   mkdir "$installation/data"
   chmod a-w "$installation/data"
   logged=yes edits no-data $'expect-status Recovery is off\nexpect-status-not Pleat cannot write to its folder'
+elif [[ $program != pleat ]]; then
+  folder=$(cygpath -w "$installation")
+  # Git Bash may write anywhere for an administrator, so another program tries:
+  # once before the rule, to show that it can, and once after.
+  try="New-Item -ItemType File -Path '$folder\\probe'"
+  powershell.exe -NoProfile -Command "$try" >/dev/null
+  rm "$installation/probe"
+  trap 'MSYS_NO_PATHCONV=1 icacls "$folder" /remove:d "*S-1-1-0" >/dev/null; rm -rf "$work"' EXIT
+  MSYS_NO_PATHCONV=1 icacls "$folder" /deny "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)" >/dev/null
+  powershell.exe -NoProfile -Command "$try" >/dev/null 2>&1 || true
+  if [[ -e $installation/probe ]]; then
+    echo "smoke-archive: FAIL (read-only): the folder is not read-only" >&2
+    exit 1
+  fi
+  keep=yes edits read-only $'expect-status Pleat cannot write to its folder\nexpect-status-not Recovery is off\nwait-for-color #e0a458 pub'
+  MSYS_NO_PATHCONV=1 icacls "$folder" /remove:d "*S-1-1-0" >/dev/null
+  if [[ $(cd "$installation" && find . -type f | LC_ALL=C sort | tr '\n' ' ') != "$expected" ]]; then
+    echo "smoke-archive: FAIL (read-only): the installation has other files" >&2
+    exit 1
+  fi
 else
   echo "smoke: skipped (read-only): this user can write everywhere"
 fi

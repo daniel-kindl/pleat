@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use pleat_plugin_api::{Refusal as Error, Status};
 
 use crate::json::{Fields, string, strings};
+use crate::strings;
 
 /// An event that the plugin subscribed to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +79,7 @@ impl FinishedJob {
         let status = fields.raw("status")?;
         let status = status
             .parse()
-            .map_err(|_| Error::new(Status::BadJson, "the status is no integer".to_owned()))?;
+            .map_err(|_| Error::new(Status::BadJson, strings::NO_STATUS.to_owned()))?;
         let result = if status == 0 {
             Ok(fields.raw("output")?.to_owned())
         } else {
@@ -190,7 +191,7 @@ impl Render {
             other => {
                 return Err(Error::new(
                     Status::Unsupported,
-                    format!("the SDK does not know the reason {other:?} to render"),
+                    strings::unknown_reason(&format_args!("{other:?}")),
                 ));
             }
         };
@@ -201,7 +202,7 @@ impl Render {
             let mode = modes.find(|mode| mode.name() == name).ok_or_else(|| {
                 Error::new(
                     Status::Unsupported,
-                    format!("the SDK does not know the mode {name:?} of a view"),
+                    strings::unknown_mode(&format_args!("{name:?}")),
                 )
             })?;
             Some(RenderView {
@@ -258,11 +259,11 @@ impl Action {
             kind => {
                 return Err(Error::new(
                     Status::Unsupported,
-                    format!("the SDK does not know the kind {kind:?} of an action"),
+                    strings::unknown_action_kind(&format_args!("{kind:?}")),
                 ));
             }
         };
-        let no_number = || Error::new(Status::BadJson, "the action has no number".to_owned());
+        let no_number = || Error::new(Status::BadJson, strings::NO_ACTION_NUMBER.to_owned());
         let action = u16::try_from(fields.integer("action")?).map_err(|_| no_number())?;
         let texts = Fields::read(fields.raw("texts")?.as_bytes())?;
         let texts = texts.strings_by_key()?.into_iter().map(|(key, text)| {
@@ -368,7 +369,7 @@ impl WorkspaceCall {
             other => {
                 return Err(Error::new(
                     Status::Unsupported,
-                    format!("the SDK does not know the action {other:?} of a workspace"),
+                    strings::unknown_workspace_action(&format_args!("{other:?}")),
                 ));
             }
         };

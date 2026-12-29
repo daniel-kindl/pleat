@@ -83,6 +83,24 @@ impl Launch {
             .ok_or_else(|| "no ready event".to_owned())
     }
 
+    /// Fails if Pleat logged a warning or an error, such as a plugin that does
+    /// not load: the run then measured something else.
+    pub(super) fn no_problem_in_log(&self) -> Result<(), String> {
+        let Ok(files) = fs::read_dir(self.recovery.join("logs")) else {
+            return Ok(());
+        };
+        for file in files.flatten() {
+            let text = fs::read_to_string(file.path()).unwrap_or_default();
+            let problem = text.lines().find(|line| {
+                line.contains(r#""level":"warning""#) || line.contains(r#""level":"error""#)
+            });
+            if let Some(problem) = problem {
+                return Err(format!("the program logged a problem: {problem}"));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn alive(&mut self) -> Result<(), String> {
         match self.child.try_wait() {
             Ok(None) => Ok(()),
