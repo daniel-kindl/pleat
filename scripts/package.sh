@@ -53,7 +53,7 @@ cp "${CARGO_TARGET_DIR:-target}/release/$program" LICENSE "$folder/"
 scripts/build-plugins.sh "$folder/plugins"
 # The manifest must not name a commit for files that are not of it.
 commit=$(git rev-parse HEAD)
-git diff --quiet HEAD -- || commit=$commit-dirty
+[[ -z $(git status --porcelain) ]] || commit=$commit-dirty
 cargo run --quiet --locked -p pleat-package -- "$folder" "$commit"
 if [[ -n $key ]]; then
   # A comment of its own: the one of minisign has the time, so that the same
