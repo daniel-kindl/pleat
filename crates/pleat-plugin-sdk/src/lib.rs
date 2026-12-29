@@ -79,6 +79,15 @@
 //! library cannot start anew, so every later call fails until Pleat starts
 //! again; one that is built with `panic = "abort"` ends Pleat instead.
 
+// The part of the table of UI strings (R-039a) for the texts of this crate. It
+// is built in from `pleat-strings`, as this crate may depend on the plugin API
+// alone.
+#[macro_use]
+#[path = "../../pleat-strings/src/texts.rs"]
+mod texts;
+#[path = "../../pleat-strings/src/plugin_sdk.rs"]
+mod strings;
+
 mod binding;
 mod export;
 mod host;
@@ -132,7 +141,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// The command fails, and none of its effects happen.
     fn command(&mut self, host: &Host, command: &Command) -> Result<(), Error> {
         let _ = (host, command);
-        Err(missing("commands"))
+        Err(missing(strings::COMMANDS))
     }
 
     /// Finds the styles of a part of a document for a highlighter that the
@@ -154,7 +163,7 @@ pub trait Plugin: Send + Sized + 'static {
         request: &HighlightRequest,
     ) -> Result<Vec<HighlightSpan>, Error> {
         let _ = (host, request);
-        Err(missing("highlighters"))
+        Err(missing(strings::HIGHLIGHTERS))
     }
 
     /// Runs a text transform that the plugin registered on the selected text.
@@ -166,7 +175,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// The text stays as it is.
     fn transform(&mut self, host: &Host, transform: &Transform) -> Result<Vec<Change>, Error> {
         let _ = (host, transform);
-        Err(missing("transforms"))
+        Err(missing(strings::TRANSFORMS))
     }
 
     /// Draws a panel or a surface that the plugin registered.
@@ -176,7 +185,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// It shows what it did before.
     fn render(&mut self, host: &Host, render: &Render) -> Result<Node, Error> {
         let _ = (host, render);
-        Err(missing("panels"))
+        Err(missing(strings::PANELS))
     }
 
     /// Hears that the user pressed a button in a panel of the plugin. It can do
@@ -188,7 +197,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// Pleat says so, and none of the call's effects happen.
     fn action(&mut self, host: &Host, action: &Action) -> Result<(), Error> {
         let _ = (host, action);
-        Err(missing("buttons"))
+        Err(missing(strings::BUTTONS))
     }
 
     /// Answers a call of a service that the plugin registered, with a JSON
@@ -201,7 +210,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// the status.
     fn service(&mut self, host: &Host, call: &ServiceCall) -> Result<String, Error> {
         let _ = (host, call);
-        Err(missing("services"))
+        Err(missing(strings::SERVICES))
     }
 
     /// Receives an event that the plugin subscribed to.
@@ -211,7 +220,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// Pleat reports it, and none of the call's effects happen.
     fn event(&mut self, host: &Host, event: &Event) -> Result<(), Error> {
         let _ = (host, event);
-        Err(missing("events"))
+        Err(missing(strings::EVENTS))
     }
 
     /// Runs a job that the plugin spawned, on another thread than the windows',
@@ -226,7 +235,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// the message.
     fn job(&mut self, host: &Host, job: &Job) -> Result<String, Error> {
         let _ = (host, job);
-        Err(missing("jobs"))
+        Err(missing(strings::JOBS))
     }
 
     /// Hears that a job of the plugin has ended or was cancelled. It needs no
@@ -248,7 +257,7 @@ pub trait Plugin: Send + Sized + 'static {
     /// Pleat says so, and none of the call's effects happen.
     fn workspace(&mut self, host: &Host, call: &WorkspaceCall) -> Result<WorkspaceAnswer, Error> {
         let _ = (host, call);
-        Err(missing("workspaces"))
+        Err(missing(strings::WORKSPACES))
     }
 
     /// Ends the plugin.
@@ -264,7 +273,7 @@ pub trait Plugin: Send + Sized + 'static {
 
 /// The error of a plugin that registered what it does not answer.
 fn missing(what: &str) -> Error {
-    Error::new(Status::Unsupported, format!("the plugin has no {what}"))
+    Error::new(Status::Unsupported, strings::has_no(&what))
 }
 
 /// What the expansion of [`plugin!`] uses. Not a part of the SDK.

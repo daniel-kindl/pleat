@@ -14,15 +14,83 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
-/// The crates whose texts are in the table.
-const CRATES: &[&str] = &[
-    "pleat",
-    "pleat-config",
-    "pleat-files",
-    "pleat-images",
-    "pleat-instance",
-    "pleat-native",
-    "pleat-plugins",
+/// The crates whose texts are in the table: the folder of each, seen from the
+/// folder `crates`, and its part of the table. A crate whose texts are all
+/// names has no part.
+const CRATES: &[(&str, Option<&str>)] = &[
+    ("pleat", Some("shell")),
+    ("pleat-config", Some("config")),
+    ("pleat-files", Some("files")),
+    ("pleat-images", Some("images")),
+    ("pleat-instance", Some("instance")),
+    ("pleat-kernel", Some("kernel")),
+    ("pleat-native", Some("native")),
+    ("pleat-os", Some("os")),
+    ("pleat-plugin-api", Some("plugin_api")),
+    ("pleat-plugin-sdk", Some("plugin_sdk")),
+    ("pleat-plugins", Some("plugins")),
+    ("pleat-workers", None),
+    ("../plugins/file-explorer", Some("file_explorer")),
+    ("../plugins/markdown", Some("markdown")),
+    ("../plugins/search", Some("search")),
+    ("../plugins/syntax-highlight", None),
+    ("../plugins/workspace", Some("workspace")),
+];
+
+/// The other members of the workspace, which have no text for a user, each with
+/// the reason.
+const WITHOUT_TEXTS: &[(&str, &str)] = &[
+    ("pleat-bench", "the benchmark, a tool of a developer"),
+    (
+        "pleat-fixtures",
+        "writes the files that tests and benchmarks read",
+    ),
+    (
+        "pleat-instrument",
+        "the events of the benchmark: its messages are about variables that only the benchmark sets",
+    ),
+    (
+        "pleat-kernel-bench",
+        "the instruction benchmarks of the kernel",
+    ),
+    (
+        "pleat-logs",
+        "the log and the report of a crash, which a developer reads",
+    ),
+    (
+        "pleat-package",
+        "writes files of the archive when it is built, and does not run in Pleat",
+    ),
+    ("pleat-strings", "the table itself"),
+];
+
+/// Literals that stay where they are, each with its file. All of one file have
+/// one reason.
+const KEPT: &[(&str, &str)] = &[
+    // The injection of keys, which only the benchmark uses (plan increment 4d).
+    (
+        "pleat-os/src/lib.rs",
+        "OS-level key injection needs Linux or Windows",
+    ),
+    ("pleat-os/src/linux.rs", "/dev/uinput: {error}"),
+    ("pleat-os/src/linux.rs", "/dev/uinput {name}: {}"),
+    (
+        "pleat-os/src/linux.rs",
+        "the monotonic clock cannot be read",
+    ),
+    (
+        "pleat-os/src/windows.rs",
+        "the performance counter cannot be read",
+    ),
+    (
+        "pleat-os/src/windows.rs",
+        "SendInput took {sent} of {count} events: {}",
+    ),
+    // Paths and security descriptors, in the form that Windows takes.
+    ("pleat-os/src/windows.rs", r"\\?\UNC\"),
+    ("pleat-os/src/windows.rs", r"\\.\pipe\{name}"),
+    ("pleat-os/src/windows.rs", "D:P(A;;FA;;;OW)(A;;FA;;;SY)"),
+    ("pleat-os/src/windows.rs", "O:{user}D:P(A;;GA;;;{user})"),
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages
@@ -37,8 +105,9 @@ const LEFT_OUT: &[&str] = &[
     "pleat/src/synthetic.rs",
 ];
 
-/// What is the same in each language: encodings and fonts, a part of a file of
-/// Pleat and of one of Linux.
+/// What is the same in each language: encodings, fonts and programming
+/// languages, a part of a file of Pleat and of one of Linux, and words that
+/// code is compared with.
 const NAMES: &[&str] = &[
     "UTF-8",
     "UTF-16LE",
@@ -74,6 +143,16 @@ const NAMES: &[&str] = &[
     "{MAGIC}\\npath {path}\\nencoding {}\\nbom {}\\n",
     "VmRSS:",
     " kB",
+    // The names of the languages that the bundled plugins read.
+    "Rust",
+    "Markdown",
+    "TOML",
+    "JSON",
+    // A keyword of Rust, which the highlighter looks for.
+    "Self",
+    // How `regex-automata` begins the line with its message, which the search
+    // cuts off.
+    "error: ",
 ];
 
 /// Fields of a struct that only a test reads: what the reference says about a
@@ -330,7 +409,7 @@ fn sources(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
 fn all_sources() -> Result<Vec<(String, String)>, String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    for name in CRATES {
+    for (name, _) in CRATES {
         let folder = crates.join(name).join("src");
         sources(&folder, &mut files).map_err(|error| format!("{name}: {error}"))?;
     }
@@ -347,6 +426,7 @@ fn all_sources() -> Result<Vec<(String, String)>, String> {
 #[test]
 fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
     let mut wrong = Vec::new();
+    let mut kept = BTreeSet::new();
     for (name, source) in all_sources()? {
         if LEFT_OUT.iter().any(|left_out| {
             name == *left_out || left_out.ends_with('/') && name.starts_with(left_out)
@@ -354,13 +434,52 @@ fn each_text_for_the_user_stands_in_the_table() -> Result<(), String> {
             continue;
         }
         for (line, text) in texts(&source).map_err(|error| format!("{name}: {error}"))? {
-            wrong.push(format!("{name}:{line}: {text:?}"));
+            match KEPT.iter().position(|&place| place == (&*name, &*text)) {
+                Some(place) => {
+                    kept.insert(place);
+                }
+                None => wrong.push(format!("{name}:{line}: {text:?}")),
+            }
         }
     }
     assert!(
         wrong.is_empty(),
         "move each text for the user to crates/pleat-strings:\n{}",
         wrong.join("\n")
+    );
+    let gone: Vec<_> = (0..KEPT.len())
+        .filter(|place| !kept.contains(place))
+        .map(|place| KEPT[place])
+        .collect();
+    assert!(gone.is_empty(), "take out of KEPT: {gone:?}");
+    Ok(())
+}
+
+/// So the check is complete: a new crate or plugin has to be in one of the two
+/// lists.
+#[test]
+fn each_member_of_the_workspace_is_in_a_list() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut members = Vec::new();
+    for (folder, prefix) in [("crates", ""), ("plugins", "../plugins/")] {
+        let entries = fs::read_dir(root.join(folder)).map_err(|error| error.to_string())?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry.path().join("Cargo.toml").is_file() {
+                let name = entry.file_name();
+                members.push(format!("{prefix}{}", name.to_string_lossy()));
+            }
+        }
+    }
+    let checked = CRATES.iter().map(|&(name, _)| name);
+    let mut listed: Vec<_> = checked
+        .chain(WITHOUT_TEXTS.iter().map(|&(name, _)| name))
+        .collect();
+    members.sort();
+    listed.sort_unstable();
+    assert_eq!(
+        members, listed,
+        "each member belongs in CRATES or WITHOUT_TEXTS"
     );
     Ok(())
 }
@@ -441,8 +560,10 @@ fn unused(part: &str, name: &str, all: &[(String, String)]) -> Result<Vec<Place>
 fn each_text_of_the_table_is_used() -> Result<(), String> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let all = all_sources()?;
-    for name in CRATES {
-        let part = name.strip_prefix("pleat-").unwrap_or("shell");
+    for (name, part) in CRATES {
+        let Some(part) = part else {
+            continue;
+        };
         let table = fs::read_to_string(folder.join(part).with_extension("rs"));
         let table = table.map_err(|error| format!("{part}: {error}"))?;
         let unused = unused(&table, name, &all).map_err(|error| format!("{part}: {error}"))?;

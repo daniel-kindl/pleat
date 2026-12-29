@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use pleat_plugin_sdk::Node;
+use pleat_strings::search as strings;
 
 use crate::results::{MOST_HITS, PAGE, Source};
 use crate::search::{Search, State};
@@ -49,9 +50,9 @@ pub fn draw(
 ) -> Node {
     let mark = |is_on| if is_on { "\u{25a0}" } else { "\u{25a1}" };
     let scope = if options.in_folders {
-        "In: folders of the window"
+        strings::IN_FOLDERS
     } else {
-        "In: this document"
+        strings::IN_DOCUMENT
     };
     let choice = |action, text: String| {
         let text = Node::text(text).style(MUTED);
@@ -62,8 +63,8 @@ pub fn draw(
     let mut nodes = vec![
         Node::input(QUERY, ""),
         choice(SCOPE, scope.to_owned()),
-        choice(EXPRESSION, format!("{expression} Regular expression")),
-        choice(CASE, format!("{case} Match case")),
+        choice(EXPRESSION, strings::regular_expression(&expression)),
+        choice(CASE, strings::match_case(&case)),
     ];
     if let Some(search) = search {
         nodes.push(state(search));
@@ -74,7 +75,7 @@ pub fn draw(
         }
         if search.more_problems > 0 {
             let count = grouped(search.more_problems);
-            let text = format!("{count} more were not searched");
+            let text = strings::not_searched(&count);
             nodes.push(Node::text(text).style(WARNING));
         }
     }
@@ -83,27 +84,20 @@ pub fn draw(
 
 fn state(search: &Search) -> Node {
     let results = &search.results;
-    let count = counted(results.len(), "result");
+    let count = counted(results.len(), strings::RESULT, strings::RESULTS);
     let (text, style) = match &search.state {
-        State::Runs => (format!("Searching\u{2026} {count}"), MUTED),
-        State::Done if results.len() == 0 => ("No results".to_owned(), MUTED),
+        State::Runs => (strings::searching(&count), MUTED),
+        State::Done if results.len() == 0 => (strings::NO_RESULTS.to_owned(), MUTED),
         State::Done if search.document.is_some() => (count, MUTED),
         State::Done => {
-            let files = counted(results.files(), "file");
-            (format!("{count} in {files}"), MUTED)
+            let files = counted(results.files(), strings::FILE, strings::FILES);
+            (strings::count_in_files(&count, &files), MUTED)
         }
-        State::Full if results.len() >= MOST_HITS => {
-            (format!("Stopped: there are more than {count}"), WARNING)
-        }
-        State::Full => (format!("Stopped: too many files, {count}"), WARNING),
-        State::Stopped => (format!("Stopped: {count}"), MUTED),
-        State::Old if search.document.is_some() => {
-            ("The text has changed: search again".to_owned(), WARNING)
-        }
-        State::Old => (
-            format!("{count}. The folders have changed: search again"),
-            WARNING,
-        ),
+        State::Full if results.len() >= MOST_HITS => (strings::stopped_over(&count), WARNING),
+        State::Full => (strings::stopped_files(&count), WARNING),
+        State::Stopped => (strings::stopped(&count), MUTED),
+        State::Old if search.document.is_some() => (strings::TEXT_CHANGED.to_owned(), WARNING),
+        State::Old => (strings::folders_changed(&count), WARNING),
         State::Failed(problem) => (cut(problem), WARNING),
     };
     Node::text(text).style(style)
@@ -115,19 +109,14 @@ fn add_pages(nodes: &mut Vec<Node>, search: &Search, first: usize) {
         return;
     }
     let end = count.min(first + PAGE);
-    let place = format!(
-        "{}\u{2013}{} of {}",
-        grouped(first + 1),
-        grouped(end),
-        grouped(count)
-    );
+    let place = strings::page(&grouped(first + 1), &grouped(end), &grouped(count));
     nodes.push(Node::text(place).style(MUTED));
     let button = |action, text| Node::button(action, vec![Node::text(text).style(ACCENT)]);
     if first > 0 {
-        nodes.push(button(PREVIOUS, "Previous page"));
+        nodes.push(button(PREVIOUS, strings::PREVIOUS_PAGE));
     }
     if end < count {
-        nodes.push(button(NEXT, "Next page"));
+        nodes.push(button(NEXT, strings::NEXT_PAGE));
     }
 }
 
@@ -167,9 +156,9 @@ fn cut(text: &str) -> String {
     format!("\u{2026}{}", &text[start..])
 }
 
-fn counted(count: usize, what: &str) -> String {
-    let more = if count == 1 { "" } else { "s" };
-    format!("{} {what}{more}", grouped(count))
+fn counted(count: usize, one: &str, many: &str) -> String {
+    let what = if count == 1 { one } else { many };
+    format!("{} {what}", grouped(count))
 }
 
 /// A number with a comma between its thousands.

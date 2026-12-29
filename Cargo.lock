@@ -3886,6 +3886,7 @@ name = "pleat-file-explorer"
 version = "0.0.0"
 dependencies = [
  "pleat-plugin-sdk",
+ "pleat-strings",
 ]
 
 [[package]]
@@ -3940,6 +3941,7 @@ name = "pleat-kernel"
 version = "0.0.0"
 dependencies = [
  "pleat-fixtures",
+ "pleat-strings",
  "ropey",
  "sha2",
  "unicode-segmentation",
@@ -3968,6 +3970,7 @@ version = "0.0.0"
 dependencies = [
  "pleat-fixtures",
  "pleat-plugin-sdk",
+ "pleat-strings",
  "pulldown-cmark",
 ]
 
@@ -3986,6 +3989,7 @@ name = "pleat-os"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "pleat-strings",
  "windows-sys 0.101.0",
 ]
 
@@ -4038,6 +4042,7 @@ version = "0.0.0"
 dependencies = [
  "memchr",
  "pleat-plugin-sdk",
+ "pleat-strings",
  "regex-automata",
 ]
 
@@ -4067,6 +4072,7 @@ name = "pleat-workspace"
 version = "0.0.0"
 dependencies = [
  "pleat-plugin-sdk",
+ "pleat-strings",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@
 //! far ahead costs the square of a line. What they do is counted, so that a job can end
 //! in time.
 
+use pleat_strings::search as strings;
 use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::syntax;
 
@@ -68,7 +69,7 @@ impl Matcher {
             let last = error.lines().last().unwrap_or_default();
             last.trim_start_matches("error: ").to_owned()
         })?;
-        let too_large = || "the expression is too large".to_owned();
+        let too_large = || strings::EXPRESSION_TOO_LARGE.to_owned();
         let limits = thompson::Config::new()
             .nfa_size_limit(Some(MOST_COMPILED))
             .which_captures(WhichCaptures::None);

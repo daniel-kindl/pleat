@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::MAX_ERROR_LENGTH;
+use crate::{MAX_ERROR_LENGTH, strings};
 
 /// The error statuses of the ABI (section 4). Their numbers are the values
 /// that cross the boundary; 0 is success.
@@ -103,7 +103,7 @@ impl Refusal {
     /// The same refusal for item `index` of a batch.
     #[must_use]
     pub fn in_item(self, index: usize) -> Self {
-        Self::new(self.status, format!("item {index}: {}", self.reason))
+        Self::new(self.status, strings::item(&index, &self.reason))
     }
 
     /// The ABI's status for it.
