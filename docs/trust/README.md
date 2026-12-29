@@ -15,9 +15,9 @@ no release has been made. Until then a build has no release key, and
 
 ## Check a download
 
-Get the public key from somewhere else than the download: this folder in the
-repository, or the release page. The key is its own fingerprint: the line of 56
-characters that begins with `RW`.
+Get the public key from this folder in the repository, not from the archive. The
+release page shows it too, so compare the two. The key is its own fingerprint: the
+line of 56 characters that begins with `RW`.
 
 The stronger check uses only minisign. Download the archive,
 `release-manifest.toml` and `release-manifest.toml.minisig` from the release
