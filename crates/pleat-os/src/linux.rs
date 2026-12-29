@@ -7,6 +7,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
+use pleat_strings::os as strings;
+
 /// `_IOW('U', 100, int)` and `_IOW('U', 101, int)` from `linux/uinput.h`.
 const UI_SET_EVBIT: libc::Ioctl = 0x4004_5564;
 const UI_SET_KEYBIT: libc::Ioctl = 0x4004_5565;
@@ -237,7 +239,7 @@ pub fn is_own_user(stream: &std::os::unix::net::UnixStream) -> std::io::Result<b
         return Err(std::io::Error::last_os_error());
     }
     if usize::try_from(size) != Ok(expected) {
-        return Err(std::io::Error::other("the peer's credentials are cut off"));
+        return Err(std::io::Error::other(strings::PEER_CUT_OFF));
     }
     #[allow(unsafe_code)]
     // SAFETY: geteuid takes no argument, has no precondition and cannot fail.

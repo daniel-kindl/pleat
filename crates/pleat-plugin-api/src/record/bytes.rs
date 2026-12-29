@@ -1,6 +1,6 @@
 //! Reads and writes the bytes of a record: its header, numbers and spans.
 
-use crate::{ABI_VERSION, Refusal, Status};
+use crate::{ABI_VERSION, Refusal, Status, strings};
 
 pub const HEADER_SIZE: usize = 16;
 
@@ -26,16 +26,16 @@ impl<'a> View<'a> {
         what: &'static str,
     ) -> Result<Self, Refusal> {
         let view = Self { bytes, what };
-        let size_error = || view.refuse(Status::BadSize, "has a bad size");
+        let size_error = || view.refuse(Status::BadSize, strings::BAD_SIZE);
         let header = bytes.get(..HEADER_SIZE).ok_or_else(size_error)?;
         if header[..4] != magic {
-            return Err(view.refuse(Status::BadMagic, "has a wrong magic number"));
+            return Err(view.refuse(Status::BadMagic, strings::BAD_MAGIC));
         }
         if header[4..6] != ABI_VERSION.to_le_bytes() {
-            return Err(view.refuse(Status::BadVersion, "has another ABI version"));
+            return Err(view.refuse(Status::BadVersion, strings::OTHER_ABI));
         }
         if header[6..8] != [0; 2] || header[12..] != [0; 4] {
-            return Err(view.invalid("has a reserved field that is not 0"));
+            return Err(view.invalid(strings::RESERVED_FIELD));
         }
         if bytes.len() < fixed || word(bytes, 8) != Some(bytes.len()) {
             return Err(size_error());
@@ -55,12 +55,7 @@ impl<'a> View<'a> {
     pub fn count(&self, at: usize, limit: usize) -> Result<usize, Refusal> {
         word(self.bytes, at)
             .filter(|&count| count <= limit)
-            .ok_or_else(|| {
-                self.refuse(
-                    Status::LimitExceeded,
-                    &format!("has more than {limit} entries"),
-                )
-            })
+            .ok_or_else(|| self.refuse(Status::LimitExceeded, &strings::more_entries(&limit)))
     }
 
     /// The little-endian `u64` at `at`, which lies inside the fixed part or
@@ -88,13 +83,13 @@ impl<'a> View<'a> {
                 .and_then(|end| self.bytes.get(start..end)),
             _ => None,
         };
-        bytes.ok_or_else(|| self.refuse(Status::BadLength, "names text outside its data"))
+        bytes.ok_or_else(|| self.refuse(Status::BadLength, strings::TEXT_OUTSIDE))
     }
 
     /// The rules of section 3.3 for a protocol string.
     pub fn protocol(&self, text: &str) -> Result<(), Refusal> {
         if text.starts_with('\u{feff}') || text.contains('\0') {
-            return Err(self.invalid("holds text with a byte order mark or a U+0000"));
+            return Err(self.invalid(strings::BOM_OR_ZERO));
         }
         Ok(())
     }
@@ -102,7 +97,7 @@ impl<'a> View<'a> {
     /// Refuses a field without the identifier it must have.
     pub fn identifier(&self, text: &str) -> Result<(), Refusal> {
         if text.is_empty() {
-            return Err(self.invalid("has no identifier"));
+            return Err(self.invalid(strings::NO_IDENTIFIER));
         }
         Ok(())
     }
@@ -112,18 +107,17 @@ impl<'a> View<'a> {
     pub fn place(&self) -> Result<(u64, u64, u64), Refusal> {
         let (revision, start, end) = (self.long(24), self.long(32), self.long(40));
         if revision == 0 {
-            return Err(self.invalid("has revision 0"));
+            return Err(self.invalid(strings::REVISION_0));
         }
         if start > end {
-            return Err(self.invalid("starts after it ends"));
+            return Err(self.invalid(strings::STARTS_AFTER_END));
         }
         Ok((revision, start, end))
     }
 
     /// Step 8.
     pub fn utf8(&self, text: &'a [u8]) -> Result<&'a str, Refusal> {
-        std::str::from_utf8(text)
-            .map_err(|_| self.refuse(Status::InvalidUtf8, "holds text that is not UTF-8"))
+        std::str::from_utf8(text).map_err(|_| self.refuse(Status::InvalidUtf8, strings::NOT_UTF_8))
     }
 }
 

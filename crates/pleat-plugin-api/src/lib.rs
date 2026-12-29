@@ -6,6 +6,14 @@
 //! comes with it. Every read is checked: a malformed record is refused with
 //! the status that the document names and is never read past its end.
 
+// The part of the table of UI strings (R-039a) for the reasons of this crate.
+// It is built in from `pleat-strings`, as this crate may have no dependency.
+#[macro_use]
+#[path = "../../pleat-strings/src/texts.rs"]
+mod texts;
+#[path = "../../pleat-strings/src/plugin_api.rs"]
+mod strings;
+
 mod record;
 mod status;
 

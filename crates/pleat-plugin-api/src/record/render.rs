@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::Record;
 use super::bytes::{View, Writer, word};
-use crate::{MAX_INPUT_LINES, MAX_INPUT_TEXT, MAX_RENDER_NODES, Refusal, Status};
+use crate::{MAX_INPUT_LINES, MAX_INPUT_TEXT, MAX_RENDER_NODES, Refusal, Status, strings};
 
 const RENDER_TREE_SIZE: usize = 48;
 const RENDER_NODE_SIZE: usize = 24;
@@ -197,11 +197,11 @@ impl<'a> RenderTree<'a> {
     /// The bytes of each node's text, not read yet: steps 1 to 7 of section
     /// 3.4.
     pub(super) fn texts(bytes: &'a [u8]) -> Result<Vec<&'a [u8]>, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, RENDER_TREE_SIZE, "the tree")?;
+        let view = View::new(bytes, Self::MAGIC, RENDER_TREE_SIZE, strings::THE_TREE)?;
         let count = view.count(40, MAX_RENDER_NODES)?;
         let data = RENDER_TREE_SIZE + count * RENDER_NODE_SIZE;
         if data > bytes.len() {
-            return Err(view.refuse(Status::BadLength, "ends inside its nodes"));
+            return Err(view.refuse(Status::BadLength, strings::ENDS_IN_NODES));
         }
         let nodes = (RENDER_TREE_SIZE..data).step_by(RENDER_NODE_SIZE);
         nodes.map(|node| view.span(node + 16, data)).collect()
@@ -215,17 +215,17 @@ impl<'a> Record<'a> for RenderTree<'a> {
         let texts = Self::texts(bytes)?;
         let view = View {
             bytes,
-            what: "the tree",
+            what: strings::THE_TREE,
         };
         let texts: Vec<&str> = texts
             .into_iter()
             .map(|text| view.utf8(text))
             .collect::<Result<_, _>>()?;
         if word(bytes, 44) != Some(0) {
-            return Err(view.invalid("has a reserved field that is not 0"));
+            return Err(view.invalid(strings::RESERVED_FIELD));
         }
         if texts.is_empty() {
-            return Err(view.invalid("has no nodes"));
+            return Err(view.invalid(strings::NO_NODES));
         }
         let mut tree = Self {
             surface: view.long(16),
@@ -234,7 +234,7 @@ impl<'a> Record<'a> for RenderTree<'a> {
             nodes: Vec::with_capacity(texts.len()),
         };
         if (tree.document == 0) != (tree.revision == 0) {
-            return Err(view.invalid("names a document or a revision without the other"));
+            return Err(view.invalid(strings::DOCUMENT_OR_REVISION));
         }
         // How many children each node has so far.
         let mut children = vec![0_u32; texts.len()];
@@ -248,16 +248,16 @@ impl<'a> Record<'a> for RenderTree<'a> {
                 let in_button = node.parent.is_some_and(|parent| pressed[parent]);
                 if let NodeKind::Button(action) | NodeKind::Input(action) = node.kind {
                     if in_button {
-                        return Err("is a button or an input line inside a button");
+                        return Err(strings::IN_BUTTON);
                     }
                     if !actions.insert(action) {
-                        return Err("has the action number of another node");
+                        return Err(strings::SAME_ACTION);
                     }
                 }
                 if let NodeKind::Input(_) = node.kind {
                     input_lines += 1;
                     if input_lines > MAX_INPUT_LINES {
-                        return Err("is an input line too many");
+                        return Err(strings::TOO_MANY_INPUT_LINES);
                     }
                 }
                 pressed.push(in_button || matches!(node.kind, NodeKind::Button(_)));
@@ -269,7 +269,7 @@ impl<'a> Record<'a> for RenderTree<'a> {
                             .map(|table| tree.nodes[table].kind)
                         && children[parent] > columns
                     {
-                        return Err("is a cell more than its table has columns");
+                        return Err(strings::TOO_MANY_CELLS);
                     }
                 }
                 Ok(node)
@@ -277,7 +277,7 @@ impl<'a> Record<'a> for RenderTree<'a> {
             match node {
                 Ok(node) => tree.nodes.push(node),
                 Err(reason) => {
-                    return Err(view.invalid(&format!("has node {index} that {reason}")));
+                    return Err(view.invalid(&strings::node(&index, &reason)));
                 }
             }
         }
@@ -289,11 +289,11 @@ impl<'a> Record<'a> for RenderTree<'a> {
             .filter(|(_, (_, children))| **children == 0)
         {
             let empty = match node.kind {
-                NodeKind::Paragraph => "a paragraph without a text",
-                NodeKind::Button(_) => "a button that shows nothing",
+                NodeKind::Paragraph => strings::EMPTY_PARAGRAPH,
+                NodeKind::Button(_) => strings::EMPTY_BUTTON,
                 _ => continue,
             };
-            return Err(view.invalid(&format!("has node {index} that is {empty}")));
+            return Err(view.invalid(&strings::node_is(&index, &empty)));
         }
         Ok(tree)
     }
@@ -314,8 +314,8 @@ impl<'a> RenderTree<'a> {
         let kind = match kind_and_flags & 0xffff {
             3 if let Some(style) = TextStyle::of(flags) => NodeKind::Text(style),
             4 if flags == 1 && value <= 16 => NodeKind::LeftBorder(value),
-            4 if flags == 1 => return Err("has a value that its kind does not allow"),
-            _ if flags != 0 => return Err("has a flag that its kind does not have"),
+            4 if flags == 1 => return Err(strings::BAD_VALUE),
+            _ if flags != 0 => return Err(strings::BAD_FLAG),
             1 => NodeKind::Column,
             2 => NodeKind::Row,
             4 if value <= 16 => NodeKind::Border(value),
@@ -326,9 +326,9 @@ impl<'a> RenderTree<'a> {
             8 if value == 1 && self.document != 0 => NodeKind::Image(ImageFolder::Document),
             9 if let Ok(action @ 1..) = u16::try_from(value) => NodeKind::Button(action),
             10 if let Ok(action @ 1..) = u16::try_from(value) => NodeKind::Input(action),
-            4 | 5 | 8 | 9 | 10 => return Err("has a value that its kind does not allow"),
+            4 | 5 | 8 | 9 | 10 => return Err(strings::BAD_VALUE),
             11 => NodeKind::Paragraph,
-            _ => return Err("has a kind that is unknown"),
+            _ => return Err(strings::UNKNOWN_KIND),
         };
         let valued = matches!(
             kind,
@@ -340,21 +340,21 @@ impl<'a> RenderTree<'a> {
                 | NodeKind::Input(_)
         );
         if !valued && value != 0 {
-            return Err("has a value that its kind does not allow");
+            return Err(strings::BAD_VALUE);
         }
         match kind {
             NodeKind::Text(_) => {}
             NodeKind::Image(_) => {
                 if !is_image_path(text) {
-                    return Err("has a path that is not one of an image in its folder");
+                    return Err(strings::BAD_IMAGE_PATH);
                 }
             }
             NodeKind::Input(_) => {
                 if text.len() > MAX_INPUT_TEXT || text.contains(char::is_control) {
-                    return Err("has a text that an input line cannot have");
+                    return Err(strings::BAD_INPUT_TEXT);
                 }
             }
-            _ if !text.is_empty() => return Err("has a text, which its kind does not allow"),
+            _ if !text.is_empty() => return Err(strings::TEXT_NOT_ALLOWED),
             _ => {}
         }
         let parent = match (view.int(at + 4), self.nodes.len()) {
@@ -364,7 +364,7 @@ impl<'a> RenderTree<'a> {
                 Some(parent)
                     .filter(|&parent| parent < count)
                     .map(Some)
-                    .ok_or("does not come after its parent")?
+                    .ok_or(strings::NOT_AFTER_PARENT)?
             }
         };
         let parent_kind = parent.map(|parent| self.nodes[parent].kind);
@@ -383,7 +383,7 @@ impl<'a> RenderTree<'a> {
             _ => true,
         };
         if !fits {
-            return Err("cannot be where it is");
+            return Err(strings::WRONG_PLACE);
         }
         Ok(RenderNode {
             kind,

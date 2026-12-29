@@ -8,12 +8,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use pleat_bench::report::{Protocol, Report, Status};
+use pleat_bench::compare::{Regression, regressions};
+use pleat_bench::report::{Protocol, REPORT_FORMAT, Report, Status};
 use pleat_bench::runner::{self, Eviction, Group, Options, SessionCheck};
 use pleat_instrument::Input;
 
 const USAGE: &str = "\
 usage: pleat-bench --app <program> [options]
+       pleat-bench --compare <baseline> <first run> <second run>
+
+  --compare                compares two reports of a candidate, one after the
+                           other, with the report of the accepted baseline
 
   --out <file>             report path (default target/bench/report.json)
   --fixtures <dir>         fixtures and manifest (default target/fixtures)
@@ -21,7 +26,8 @@ usage: pleat-bench --app <program> [options]
                            scroll,open
   --evict <method>         vmtouch | none | command (default: vmtouch on Linux)
   --evict-command <line>   shell command run before each cold run (implies --evict command)
-  --distribution <dir>     extracted distribution, for the distribution size
+  --distribution <dir>     extracted distribution, for the distribution size; the
+                           program in it runs with its settings and plugins
   --archive <file>         distribution archive, for the reported archive size
   --set <field>=<value>    manifest field, such as candidate_commit or display_mode
   --quick                  short protocol values for testing the harness (not gate evidence)
@@ -36,11 +42,16 @@ usage: pleat-bench --app <program> [options]
                            (not gate evidence)
 
 Exit status: 0 all metrics measured and within limits, 1 a metric failed or is
-above its limit, 2 usage or setup error.";
+above its limit, 2 usage or setup error. With --compare: 0 no regression, 1 a
+metric is more than 5 % worse in both runs, 2 the reports cannot be compared.";
 
 fn main() -> ExitCode {
     let mut stderr = io::stderr();
-    let options = match parse(std::env::args().skip(1)) {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if words.first().is_some_and(|word| word == "--compare") {
+        return compare(&words[1..]);
+    }
+    let options = match parse(words.into_iter()) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => {
             let _ = writeln!(io::stdout(), "{USAGE}");
@@ -69,6 +80,53 @@ fn main() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Prints each regression of a candidate, or that there is none.
+fn compare(paths: &[String]) -> ExitCode {
+    let found = match paths {
+        [baseline, first, second] => regressions_of([baseline, first, second]),
+        _ => Err("--compare needs three reports".to_owned()),
+    };
+    let found = match found {
+        Ok(found) => found,
+        Err(message) => {
+            let _ = writeln!(io::stderr(), "pleat-bench: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    for one in &found {
+        let [first, second] = one.runs;
+        let _ = writeln!(
+            io::stdout(),
+            "WORSE      {:<28} {:.3} {unit}, then {first:.3} and {second:.3} {unit}",
+            one.name,
+            one.baseline,
+            unit = one.unit,
+        );
+    }
+    if found.is_empty() {
+        let _ = writeln!(
+            io::stdout(),
+            "no metric is more than 5 % worse in both runs"
+        );
+        return ExitCode::SUCCESS;
+    }
+    ExitCode::from(1)
+}
+
+fn regressions_of(paths: [&String; 3]) -> Result<Vec<Regression>, String> {
+    let read = |path: &String| -> Result<Report, String> {
+        let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+        let report: Report =
+            serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
+        if report.format != REPORT_FORMAT {
+            return Err(format!("{path}: the format is not {REPORT_FORMAT}"));
+        }
+        Ok(report)
+    };
+    let [baseline, first, second] = paths;
+    regressions(&read(baseline)?, [&read(first)?, &read(second)?])
 }
 
 fn write_report(report: &Report, out: &PathBuf) -> Result<(), String> {
@@ -136,6 +194,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
             Eviction::None
         },
         distribution: None,
+        package_settings: None,
         archive: None,
         work_dir: PathBuf::from("target/bench"),
         ready_timeout: Duration::from_secs(30),
@@ -208,7 +267,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Parsed>, Strin
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    options.app = app.ok_or("--app is required")?;
+    // Not searched in PATH: the program is the file that is checked and measured.
+    let app = app.ok_or("--app is required")?;
+    // A folder without such plugins has none, and the report then says why.
+    let plugins = options.distribution.as_ref().map(|one| one.join("plugins"));
+    options.package_settings = plugins.and_then(|one| pleat_package::settings::of(&one).ok());
+    options.app = std::path::absolute(app).map_err(|error| format!("--app: {error}"))?;
     if options.eviction == Eviction::Command(String::new()) {
         return Err("--evict command needs --evict-command <line>".to_owned());
     }

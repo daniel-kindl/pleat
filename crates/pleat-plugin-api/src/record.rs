@@ -4,7 +4,7 @@
 mod bytes;
 mod render;
 
-use crate::{MAX_BATCH_COUNT, MAX_EDIT_ENTRIES, Refusal, Status};
+use crate::{MAX_BATCH_COUNT, MAX_EDIT_ENTRIES, Refusal, Status, strings};
 use bytes::{HEADER_SIZE, View, Writer, word};
 
 pub use render::{ImageFolder, NodeKind, RenderNode, RenderTree, TextStyle, is_image_path};
@@ -190,18 +190,18 @@ pub fn read_items<'a, T: Record<'a>>(bytes: &'a [u8]) -> Result<Items<T>, Refusa
             batch: false,
         });
     }
-    let batch = View::new(bytes, BATCH, BATCH_SIZE, "the batch")?;
+    let batch = View::new(bytes, BATCH, BATCH_SIZE, strings::THE_BATCH)?;
     let count = batch.count(20, MAX_BATCH_COUNT)?;
     if count == 0 {
-        return Err(batch.invalid("has no items"));
+        return Err(batch.invalid(strings::NO_ITEMS));
     }
     if bytes[16..20] != T::MAGIC {
-        return Err(batch.invalid("holds another type of record than this request takes"));
+        return Err(batch.invalid(strings::OTHER_TYPE));
     }
     let mut items = Vec::new();
     let mut at = BATCH_SIZE;
     for index in 0..count {
-        let outside = || batch.refuse(Status::BadLength, "ends inside an item");
+        let outside = || batch.refuse(Status::BadLength, strings::ENDS_IN_ITEM);
         let place = bytes.get(at..).ok_or_else(outside)?;
         let size = word(place, 8).filter(|&size| size >= HEADER_SIZE);
         let size = size.ok_or_else(outside)?;
@@ -211,13 +211,13 @@ pub fn read_items<'a, T: Record<'a>>(bytes: &'a [u8]) -> Result<Items<T>, Refusa
         at = end.next_multiple_of(8);
         let padding = bytes
             .get(end..at)
-            .ok_or_else(|| batch.refuse(Status::BadSize, "has a bad size"))?;
+            .ok_or_else(|| batch.refuse(Status::BadSize, strings::BAD_SIZE))?;
         if padding.iter().any(|&byte| byte != 0) {
-            return Err(batch.invalid("has padding that is not 0"));
+            return Err(batch.invalid(strings::BAD_PADDING));
         }
     }
     if at != bytes.len() {
-        return Err(batch.refuse(Status::BadSize, "has a bad size"));
+        return Err(batch.refuse(Status::BadSize, strings::BAD_SIZE));
     }
     Ok(Items { items, batch: true })
 }
@@ -253,7 +253,7 @@ fn text_size<'a>(
     if !bytes.starts_with(&BATCH) {
         return size(bytes).unwrap_or(0);
     }
-    let batch = View::new(bytes, BATCH, BATCH_SIZE, "the batch");
+    let batch = View::new(bytes, BATCH, BATCH_SIZE, strings::THE_BATCH);
     let Ok(count) = batch.and_then(|batch| batch.count(20, MAX_BATCH_COUNT)) else {
         return 0;
     };
@@ -278,11 +278,11 @@ fn text_size<'a>(
 impl<'a> Edit<'a> {
     /// The bytes of each text, not read yet: steps 1 to 7 of section 3.4.
     fn texts(bytes: &'a [u8]) -> Result<Vec<&'a [u8]>, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, EDIT_SIZE, "the edit")?;
+        let view = View::new(bytes, Self::MAGIC, EDIT_SIZE, strings::THE_EDIT)?;
         let count = view.count(32, MAX_EDIT_ENTRIES)?;
         let data = EDIT_SIZE + count * EDIT_ENTRY_SIZE;
         if data > bytes.len() {
-            return Err(view.refuse(Status::BadLength, "ends inside its entries"));
+            return Err(view.refuse(Status::BadLength, strings::ENDS_IN_ENTRIES));
         }
         let entries = (EDIT_SIZE..data).step_by(EDIT_ENTRY_SIZE);
         entries.map(|entry| view.span(entry + 16, data)).collect()
@@ -307,9 +307,9 @@ impl Record<'_> for Range {
     const MAGIC: [u8; 4] = *b"PRNG";
 
     fn read(bytes: &[u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, RANGE_SIZE, "the range")?;
+        let view = View::new(bytes, Self::MAGIC, RANGE_SIZE, strings::THE_RANGE)?;
         if bytes.len() != RANGE_SIZE {
-            return Err(view.refuse(Status::BadSize, "has a bad size"));
+            return Err(view.refuse(Status::BadSize, strings::BAD_SIZE));
         }
         let range = Self {
             document: view.long(16),
@@ -318,7 +318,7 @@ impl Record<'_> for Range {
             end: view.long(40),
         };
         if range.start > range.end {
-            return Err(view.invalid("starts after it ends"));
+            return Err(view.invalid(strings::STARTS_AFTER_END));
         }
         Ok(range)
     }
@@ -368,7 +368,7 @@ impl<'a> Record<'a> for Edit<'a> {
         let texts = Self::texts(bytes)?;
         let view = View {
             bytes,
-            what: "the edit",
+            what: strings::THE_EDIT,
         };
         let count = texts.len();
         let entries = (EDIT_SIZE..EDIT_SIZE + count * EDIT_ENTRY_SIZE).step_by(EDIT_ENTRY_SIZE);
@@ -377,10 +377,10 @@ impl<'a> Record<'a> for Edit<'a> {
             .map(|text| view.utf8(text))
             .collect::<Result<_, _>>()?;
         if word(bytes, 36) != Some(0) {
-            return Err(view.invalid("has a reserved field that is not 0"));
+            return Err(view.invalid(strings::RESERVED_FIELD));
         }
         if count == 0 {
-            return Err(view.invalid("has no entries"));
+            return Err(view.invalid(strings::NO_ENTRIES));
         }
         let edit = Self {
             document: view.long(16),
@@ -395,17 +395,15 @@ impl<'a> Record<'a> for Edit<'a> {
                 .collect(),
         };
         if edit.base_revision == 0 {
-            return Err(view.invalid("has base revision 0"));
+            return Err(view.invalid(strings::BASE_REVISION_0));
         }
         let mut before = 0;
         for (index, entry) in edit.replacements.iter().enumerate() {
             if entry.start > entry.end {
-                return Err(view.invalid(&format!("has entry {index} that starts after it ends")));
+                return Err(view.invalid(&strings::entry_starts_after_end(&index)));
             }
             if entry.start < before {
-                return Err(view.invalid(&format!(
-                    "has entry {index} that starts before the previous one ends"
-                )));
+                return Err(view.invalid(&strings::entry_overlaps(&index)));
             }
             before = entry.end;
         }
@@ -417,14 +415,14 @@ impl Record<'_> for Highlight {
     const MAGIC: [u8; 4] = *b"PHLT";
 
     fn read(bytes: &[u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, HIGHLIGHT_SIZE, "the highlight")?;
+        let view = View::new(bytes, Self::MAGIC, HIGHLIGHT_SIZE, strings::THE_HIGHLIGHT)?;
         let (spans, rest) = bytes[HIGHLIGHT_SIZE..].as_chunks::<HIGHLIGHT_SPAN_SIZE>();
         // Its limit is the message's, which the bytes are within.
         if !rest.is_empty() || word(bytes, 32) != Some(spans.len()) {
-            return Err(view.refuse(Status::BadLength, "does not hold as many spans as it says"));
+            return Err(view.refuse(Status::BadLength, strings::OTHER_SPAN_COUNT));
         }
         if word(bytes, 36) != Some(0) {
-            return Err(view.invalid("has a reserved field that is not 0"));
+            return Err(view.invalid(strings::RESERVED_FIELD));
         }
         let highlight = Self {
             document: view.long(16),
@@ -439,21 +437,21 @@ impl Record<'_> for Highlight {
                 .collect(),
         };
         if highlight.revision == 0 {
-            return Err(view.invalid("has revision 0"));
+            return Err(view.invalid(strings::REVISION_0));
         }
         let mut before = 0;
         for (index, span) in highlight.spans.iter().enumerate() {
             let problem = if word(&spans[index], 20) != Some(0) {
-                "has a reserved field that is not 0"
+                strings::RESERVED_FIELD
             } else if span.start >= span.end {
-                "is empty or starts after it ends"
+                strings::EMPTY_SPAN
             } else if span.start < before {
-                "starts before the previous one ends"
+                strings::OVERLAPS
             } else {
                 before = span.end;
                 continue;
             };
-            return Err(view.invalid(&format!("has span {index} that {problem}")));
+            return Err(view.invalid(&strings::span(&index, &problem)));
         }
         Ok(highlight)
     }
@@ -486,7 +484,7 @@ impl<'a> Record<'a> for TextChunk<'a> {
     const MAGIC: [u8; 4] = *b"PTXT";
 
     fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, TEXT_CHUNK_SIZE, "the text chunk")?;
+        let view = View::new(bytes, Self::MAGIC, TEXT_CHUNK_SIZE, strings::THE_TEXT_CHUNK)?;
         let chunk = Self {
             document: view.long(16),
             revision: view.long(24),
@@ -495,14 +493,14 @@ impl<'a> Record<'a> for TextChunk<'a> {
             text: view.utf8(view.span(56, TEXT_CHUNK_SIZE)?)?,
         };
         if chunk.revision == 0 {
-            return Err(view.invalid("has revision 0"));
+            return Err(view.invalid(strings::REVISION_0));
         }
         let end = chunk.start.checked_add(chunk.text.len() as u64);
         if end != Some(view.long(40)) {
-            return Err(view.invalid("does not end where its text does"));
+            return Err(view.invalid(strings::NOT_ITS_TEXT));
         }
         if end > Some(chunk.length) {
-            return Err(view.invalid("ends after its document"));
+            return Err(view.invalid(strings::AFTER_DOCUMENT));
         }
         Ok(chunk)
     }
@@ -531,16 +529,21 @@ impl Record<'_> for EditResult {
     const MAGIC: [u8; 4] = *b"PEDR";
 
     fn read(bytes: &[u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, EDIT_RESULT_SIZE, "the edit result")?;
+        let view = View::new(
+            bytes,
+            Self::MAGIC,
+            EDIT_RESULT_SIZE,
+            strings::THE_EDIT_RESULT,
+        )?;
         if bytes.len() != EDIT_RESULT_SIZE {
-            return Err(view.refuse(Status::BadSize, "has a bad size"));
+            return Err(view.refuse(Status::BadSize, strings::BAD_SIZE));
         }
         let result = Self {
             document: view.long(16),
             revision: view.long(24),
         };
         if result.revision == 0 {
-            return Err(view.invalid("has revision 0"));
+            return Err(view.invalid(strings::REVISION_0));
         }
         Ok(result)
     }
@@ -562,7 +565,7 @@ impl<'a> Record<'a> for Command<'a> {
     const MAGIC: [u8; 4] = *b"PCMD";
 
     fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, COMMAND_SIZE, "the command")?;
+        let view = View::new(bytes, Self::MAGIC, COMMAND_SIZE, strings::THE_COMMAND)?;
         // Both spans are checked before the first text (section 3.4).
         let command = view.span(48, COMMAND_SIZE)?;
         let arguments = view.span(56, COMMAND_SIZE)?;
@@ -578,10 +581,10 @@ impl<'a> Record<'a> for Command<'a> {
         view.protocol(command.arguments)?;
         view.identifier(command.command)?;
         if (command.document == 0) != (command.revision == 0) {
-            return Err(view.invalid("names a document or a revision without the other"));
+            return Err(view.invalid(strings::DOCUMENT_OR_REVISION));
         }
         if command.document == 0 && (command.anchor, command.head) != (0, 0) {
-            return Err(view.invalid("has a selection without a document"));
+            return Err(view.invalid(strings::SELECTION_WITHOUT_DOCUMENT));
         }
         Ok(command)
     }
@@ -608,7 +611,7 @@ impl<'a> Record<'a> for Transform<'a> {
     const MAGIC: [u8; 4] = *b"PTRF";
 
     fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
-        let view = View::new(bytes, Self::MAGIC, TRANSFORM_SIZE, "the transform")?;
+        let view = View::new(bytes, Self::MAGIC, TRANSFORM_SIZE, strings::THE_TRANSFORM)?;
         let transform = view.span(48, TRANSFORM_SIZE)?;
         let text = view.span(56, TRANSFORM_SIZE)?;
         let (transform, text) = (view.utf8(transform)?, view.utf8(text)?);
@@ -616,7 +619,7 @@ impl<'a> Record<'a> for Transform<'a> {
         view.identifier(transform)?;
         let (revision, start, end) = view.place()?;
         if end - start != text.len() as u64 {
-            return Err(view.invalid("does not end where its text does"));
+            return Err(view.invalid(strings::NOT_ITS_TEXT));
         }
         Ok(Self {
             document: view.long(16),
@@ -652,7 +655,7 @@ impl<'a> Record<'a> for HighlightRequest<'a> {
     const MAGIC: [u8; 4] = *b"PHRQ";
 
     fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
-        let what = "the highlight request";
+        let what = strings::THE_HIGHLIGHT_REQUEST;
         let view = View::new(bytes, Self::MAGIC, HIGHLIGHT_REQUEST_SIZE, what)?;
         let highlighter = view.span(48, HIGHLIGHT_REQUEST_SIZE)?;
         let language = view.span(56, HIGHLIGHT_REQUEST_SIZE)?;
