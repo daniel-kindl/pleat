@@ -165,6 +165,9 @@ pub struct Options {
     pub eviction: Eviction,
     /// Extracted distribution directory, for the distribution size.
     pub distribution: Option<PathBuf>,
+    /// The `pleat.toml` that the package gives the plugins of `distribution`, so
+    /// each is on and starts as it does for a user.
+    pub package_settings: Option<String>,
     /// Compressed distribution archive, for the reported archive size.
     pub archive: Option<PathBuf>,
     /// Directory for event files.
@@ -411,14 +414,16 @@ impl Runner<'_> {
         }
         let protocol = &self.options.protocol;
         let mut command = Command::new(&self.options.app);
+        // What the user set for a Pleat of their own does not count here.
+        for (name, _) in std::env::vars_os() {
+            if name.to_str().is_some_and(is_setting_of_pleat) {
+                command.env_remove(name);
+            }
+        }
         command
             .env(EVENTS_ENV, &events)
             .env("PLEAT_RECOVERY_DIR", &recovery)
-            .env("PLEAT_STARTUP_FILE", recovery.join("startup"))
-            // Not there: the settings are the defaults, without plugins.
-            .env("PLEAT_CONFIG_FILE", recovery.join("pleat.toml"))
-            .env("PLEAT_PLUGIN_FOLDER", recovery.join("plugins"))
-            .env("PLEAT_LOG_DIR", recovery.join("logs"))
+            .envs(own_files(self.options, &recovery))
             .env(MODE_ENV, mode.as_str())
             .env(COUNT_ENV, protocol.keystrokes.to_string())
             .env(INPUT_ENV, self.options.input.as_str())
@@ -506,6 +511,7 @@ impl Runner<'_> {
                 "startup {startup} ns exceeds the observed {observed} ns: the wall clock moved"
             ));
         }
+        launch.no_problem_in_log()?;
         Ok(startup)
     }
 
@@ -579,6 +585,7 @@ impl Runner<'_> {
                 && next_sample >= memory_end
             {
                 launch.alive()?;
+                launch.no_problem_in_log()?;
                 return Ok(IdleRun {
                     private,
                     resident,
@@ -691,6 +698,7 @@ impl Runner<'_> {
         // catches it, so a program that crashes on completion fails the run.
         thread::sleep(EXIT_GRACE);
         launch.alive()?;
+        launch.no_problem_in_log()?;
         Ok(events)
     }
 
@@ -756,6 +764,7 @@ impl Runner<'_> {
         })?;
         thread::sleep(EXIT_GRACE);
         launch.alive()?;
+        launch.no_problem_in_log()?;
         os_latencies(
             &inputs,
             &Self::values(&events, "keystroke", "present_mono_ns")?,
@@ -921,6 +930,52 @@ fn os_latencies(inputs: &[u64], presented: &[u64]) -> Result<Vec<u64>, String> {
         .collect()
 }
 
+/// What the distribution has next to the program, which `scripts/package.sh`
+/// puts there.
+const BUNDLED: [&str; 6] = [
+    "pleat.toml",
+    "plugins/file-explorer.wasm",
+    "plugins/markdown.wasm",
+    "plugins/search.wasm",
+    "plugins/syntax-highlight.wasm",
+    "plugins/workspace.wasm",
+];
+
+/// Whether the measured program is the one in the distribution, so it has the
+/// settings and the plugins of that folder. A link to another program is not.
+fn is_in_distribution(options: &Options) -> bool {
+    let real = |path: &Path| fs::canonicalize(path).ok();
+    let distribution = options.distribution.as_deref().and_then(real);
+    let app = real(&options.app);
+    let folder = app.as_deref().and_then(Path::parent);
+    folder.is_some() && folder == distribution.as_deref()
+}
+
+/// Whether a variable of this process changes what Pleat does. Those of the
+/// test program are for it.
+fn is_setting_of_pleat(name: &str) -> bool {
+    // Windows does not tell capital letters from small ones.
+    let name = name.to_ascii_uppercase();
+    name.starts_with("PLEAT_") && !name.starts_with("PLEAT_BENCH_TARGET_")
+}
+
+/// Where a run keeps its files, by variable: in `recovery`, and not next to the
+/// program, so each run starts the same.
+fn own_files(options: &Options, recovery: &Path) -> Vec<(&'static str, PathBuf)> {
+    let mut files = vec![
+        ("PLEAT_STARTUP_FILE", recovery.join("startup")),
+        ("PLEAT_LOG_DIR", recovery.join("logs")),
+        ("PLEAT_PLUGIN_DATA", recovery.join("plugin-data")),
+        ("PLEAT_QUARANTINE_FILE", recovery.join("quarantine.toml")),
+    ];
+    if !is_in_distribution(options) {
+        // Not there: the settings are the defaults, without plugins.
+        files.push(("PLEAT_CONFIG_FILE", recovery.join("pleat.toml")));
+        files.push(("PLEAT_PLUGIN_FOLDER", recovery.join("plugins")));
+    }
+    files
+}
+
 /// Why the runs of `options` with these `metrics` are not gate evidence,
 /// beyond the commits and the session state.
 fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
@@ -933,6 +988,20 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
     }
     if options.app.file_stem().and_then(|stem| stem.to_str()) != Some("pleat") {
         reasons.push("the measured program is not the pleat binary".to_owned());
+    }
+    if !is_in_distribution(options) {
+        reasons.push("the program is not in --distribution, so it has no plugins".to_owned());
+    } else if let Some(folder) = &options.distribution {
+        let missing: Vec<_> = BUNDLED
+            .iter()
+            .filter(|file| !folder.join(file).is_file())
+            .map(|file| format!("the distribution has no {file}"))
+            .collect();
+        let settings = fs::read_to_string(folder.join(BUNDLED[0])).ok();
+        if missing.is_empty() && (settings.is_none() || settings != options.package_settings) {
+            reasons.push("pleat.toml is not the one of the package".to_owned());
+        }
+        reasons.extend(missing);
     }
     if options.groups.len() != Group::ALL.len() {
         reasons.push("not every metric group ran".to_owned());
@@ -959,15 +1028,30 @@ fn evidence_reasons(options: &Options, metrics: &[Metric]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn in_program_keystrokes_are_not_gate_evidence() {
-        let mut options = Options {
-            app: PathBuf::from("target/release/pleat"),
+    /// A new folder with the files of a distribution.
+    fn distribution(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("pleat-{}-{name}", std::process::id()));
+        fs::create_dir_all(folder.join("plugins")).unwrap_or_else(|error| panic!("{error}"));
+        let write = |file: &str, bytes: &[u8]| {
+            fs::write(folder.join(file), bytes).unwrap_or_else(|error| panic!("{error}"));
+        };
+        for file in &BUNDLED[1..] {
+            write(file, b"");
+        }
+        write(BUNDLED[0], b"mode = \"lazy\"");
+        write("pleat", b"");
+        folder
+    }
+
+    fn gate_options(distribution: &Path) -> Options {
+        Options {
+            app: distribution.join("pleat"),
             protocol: Protocol::spec(),
             groups: Group::ALL.into_iter().collect(),
             fixtures: PathBuf::from("target/fixtures"),
             eviction: Eviction::Vmtouch,
-            distribution: None,
+            distribution: Some(distribution.to_owned()),
+            package_settings: Some("mode = \"lazy\"".to_owned()),
             archive: None,
             work_dir: PathBuf::from("target/bench"),
             ready_timeout: Duration::from_secs(1),
@@ -976,13 +1060,100 @@ mod tests {
             child_env: Vec::new(),
             session_check: SessionCheck::Detect,
             input: Input::Program,
+        }
+    }
+
+    #[test]
+    fn only_the_program_of_the_distribution_has_its_plugins() {
+        let settings = ["PLEAT_CONFIG_FILE", "PLEAT_PLUGIN_FOLDER"];
+        let replaced = |options: &Options| {
+            let files = own_files(options, Path::new("store"));
+            assert!(files.iter().all(|(_, path)| path.starts_with("store")));
+            settings.map(|name| files.iter().any(|(variable, _)| *variable == name))
         };
+        let folder = distribution("own");
+        let mut options = gate_options(&folder);
+        options.input = Input::Os;
+        assert_eq!(replaced(&options), [false; 2]);
+        // A file of it is missing.
+        fs::remove_file(folder.join(BUNDLED[3])).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            evidence_reasons(&options, &[]),
+            ["the distribution has no plugins/search.wasm"]
+        );
+        for distribution in [None, Some(PathBuf::from("target/other"))] {
+            options.distribution = distribution;
+            assert_eq!(replaced(&options), [true; 2]);
+            assert_eq!(
+                evidence_reasons(&options, &[]),
+                ["the program is not in --distribution, so it has no plugins"]
+            );
+        }
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_program_is_not_the_distribution() {
+        let folder = distribution("link");
+        let other = distribution("other");
+        fs::remove_file(folder.join("pleat")).unwrap_or_else(|error| panic!("{error}"));
+        let link = std::os::unix::fs::symlink(other.join("pleat"), folder.join("pleat"));
+        link.unwrap_or_else(|error| panic!("{error}"));
+        assert!(!is_in_distribution(&gate_options(&folder)));
+        assert!(is_in_distribution(&gate_options(&other)));
+        let _ = fs::remove_dir_all(folder);
+        let _ = fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn other_settings_are_not_the_default_profile() {
+        let folder = distribution("off");
+        let mut options = gate_options(&folder);
+        options.input = Input::Os;
+        assert_eq!(evidence_reasons(&options, &[]), Vec::<String>::new());
+        for settings in [Some("mode = \"eager\"".to_owned()), None] {
+            options.package_settings = settings;
+            assert_eq!(
+                evidence_reasons(&options, &[]),
+                ["pleat.toml is not the one of the package"]
+            );
+        }
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_variable_for_pleat_is_found_in_any_case() {
+        for (name, expected) in [
+            ("PLEAT_CONFIG_FILE", true),
+            ("Pleat_Config_File", true),
+            ("PLEAT_BENCH_TARGET_FAULT", false),
+            ("PATH", false),
+        ] {
+            assert_eq!(is_setting_of_pleat(name), expected, "{name}");
+        }
+    }
+
+    /// The archive has the files that a run asks for.
+    #[test]
+    fn the_package_has_each_bundled_file() {
+        let expected = include_str!("../../../scripts/smoke-archive.sh");
+        for file in BUNDLED {
+            assert!(expected.contains(&format!("./{file} ")), "{file}");
+        }
+    }
+
+    #[test]
+    fn in_program_keystrokes_are_not_gate_evidence() {
+        let folder = distribution("input");
+        let mut options = gate_options(&folder);
         assert_eq!(
             evidence_reasons(&options, &[]),
             ["keystrokes are injected in the program, not through the OS"]
         );
         options.input = Input::Os;
         assert_eq!(evidence_reasons(&options, &[]), Vec::<String>::new());
+        let _ = fs::remove_dir_all(folder);
     }
 
     #[test]

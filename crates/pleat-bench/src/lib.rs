@@ -6,6 +6,7 @@
 //! manifest. `pleat-bench-target` is a test program that writes the same
 //! events, so the harness can be tested before the editor exists.
 
+pub mod compare;
 pub mod environment;
 pub mod events;
 pub mod report;

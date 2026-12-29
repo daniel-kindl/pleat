@@ -6,11 +6,12 @@
 //! `THIRD-PARTY-NOTICES.txt` with the licenses of the software of others.
 
 mod notices;
-mod settings;
 
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+
+use pleat_package::settings;
 
 /// What the program in the archive is built for (R-003).
 #[cfg(windows)]
