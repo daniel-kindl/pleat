@@ -11,6 +11,7 @@
 //! backend: [`Buffer`] uses the rope, and another backend gives the same edit
 //! semantics through [`TextBuffer`] (R-006).
 
+mod changes;
 mod chunked;
 mod clipboard;
 mod file;
@@ -24,6 +25,7 @@ use std::ops::Range;
 
 use pleat_strings::kernel as strings;
 
+pub use changes::{MAX_CHANGES, TextChange};
 pub use chunked::ChunkedStorage;
 pub use clipboard::{Clipboard, MemoryClipboard};
 pub use storage::{RopeStorage, TextStorage};
@@ -224,6 +226,7 @@ pub struct TextBuffer<S> {
     /// Where the text differs first since the last
     /// [`take_first_change`](Self::take_first_change).
     first_change: Option<usize>,
+    changes: changes::Changes,
 }
 
 impl<S: Default> Default for TextBuffer<S> {
@@ -238,6 +241,7 @@ impl<S: Default> Default for TextBuffer<S> {
             undo_budget: DEFAULT_UNDO_BUDGET,
             goal: None,
             first_change: Some(0),
+            changes: changes::Changes::default(),
         }
     }
 }
@@ -391,6 +395,13 @@ impl<S: TextStorage> TextBuffer<S> {
         self.first_change.take()
     }
 
+    /// The replacements since the last call, in their order, each in the text after
+    /// the ones before it. None if they are not known: at the first call, and after
+    /// more than [`MAX_CHANGES`] of them.
+    pub fn take_changes(&mut self) -> Option<Vec<TextChange>> {
+        self.changes.take()
+    }
+
     /// Counts a change of the text that begins at `start`.
     fn change_from(&mut self, start: usize) {
         self.revision += 1;
@@ -522,6 +533,10 @@ impl<S: TextStorage> TextBuffer<S> {
             before: self.selection,
             after,
         };
+        for splice in change.splices() {
+            let (removed, inserted) = (splice.removed.len(), splice.inserted.len());
+            self.changes.note(splice.start, removed, inserted);
+        }
         self.change_from(change.start());
         self.record(change);
         Ok(())
@@ -611,6 +626,8 @@ impl<S: TextStorage> TextBuffer<S> {
         for splice in change.splices().rev() {
             let end = splice.start + splice.inserted.len();
             self.storage.splice(splice.start..end, &splice.removed);
+            let (removed, inserted) = (splice.inserted.len(), splice.removed.len());
+            self.changes.note(splice.start, removed, inserted);
         }
         self.change_from(change.start());
         self.goal = None;
@@ -629,6 +646,8 @@ impl<S: TextStorage> TextBuffer<S> {
         for splice in change.splices() {
             let end = splice.start + splice.removed.len();
             self.storage.splice(splice.start..end, &splice.inserted);
+            let (removed, inserted) = (splice.removed.len(), splice.inserted.len());
+            self.changes.note(splice.start, removed, inserted);
         }
         self.change_from(change.start());
         self.goal = None;
@@ -649,6 +668,7 @@ impl<S: TextStorage> TextBuffer<S> {
             return;
         }
         self.storage.splice(range.clone(), text);
+        self.changes.note(range.start, removed.len(), text.len());
         self.change_from(range.start);
         self.record(Change {
             first: Splice {
