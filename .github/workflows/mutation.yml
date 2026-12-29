@@ -81,6 +81,8 @@ jobs:
               --output "$RUNNER_TEMP/all" || status=$?
             results="$RUNNER_TEMP/all/mutants.out"
           fi
+          # Without the list, nothing says that no mutant was missed.
+          [[ -f "$results/missed.txt" ]]
           {
             echo "### $PACKAGE $SHARD"
             echo '```'
