@@ -1,0 +1,921 @@
+//! Finds where a document can be cut into parts (`docs/abi/v1.md`, section 11.15).
+//!
+//! Where the lines alone do not show it, the parser says where the blocks are. A cut
+//! lies at the beginning of a line where a block, an item or a row of a table begins, or
+//! inside a block of code or HTML. The parts then show the same as the whole. Only a
+//! paragraph of more than [`LONG_WORDS`] bytes gets cuts that can be seen.
+
+use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
+
+use pleat_plugin_sdk::{Part, PartPlace};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+
+use crate::names;
+use crate::scan::{self, Place};
+use crate::state::{HTML, Leaf, Level, MOST_LEVELS, State};
+use crate::tree::extensions;
+
+/// How much of the document is read at first, and at most at once.
+const FIRST_READ: usize = 16 * 1024;
+const MOST_READ: usize = 64 * 1024;
+
+/// How much of the document the parser reads for one answer, about: a call has only some
+/// fuel. To look at the lines alone costs only a part of that.
+const MOST_PARSED: usize = 64 * 1024;
+const LINES_COST: usize = 32;
+/// The most parts of an answer, and about the most bytes that their names take.
+const MOST_PARTS: usize = 1_024;
+const MOST_NAMES: usize = 400_000;
+
+/// A paragraph with more bytes is cut, and so is a table whose first line has more. An
+/// item stays whole up to this length.
+const LONG_WORDS: usize = 4_096;
+
+/// How much after a cut says at most that it is right: two lines, as the second one
+/// makes a table of the first.
+const LOOK_AHEAD: usize = 8 * 1024;
+
+/// A part of code or HTML without any place to cut it ends here.
+const LONG_PART: usize = 32 * 1024;
+
+/// A piece of the document.
+pub struct Chunk {
+    pub text: String,
+    /// How long the whole document is.
+    pub length: usize,
+}
+
+/// How long a part should be at most, and where Pleat has parts already.
+pub struct Wish<'a> {
+    pub bytes: usize,
+    pub lines: usize,
+    pub ends: &'a [PartPlace],
+}
+
+/// The parts from `start` on, where `state` goes on. `read` gives the text from a place
+/// with at most so many bytes, or an error, which this returns.
+pub fn find<E>(
+    mut read: impl FnMut(usize, usize) -> Result<Chunk, E>,
+    start: usize,
+    state: State,
+    wish: &Wish,
+) -> Result<Vec<Part>, E> {
+    let ends = wish.ends.iter();
+    let mut answer = Answer {
+        parts: Vec::new(),
+        ends: ends.map(|end| (end.offset, end.state.as_deref())).collect(),
+        at: start,
+        state,
+        names: 0,
+        read: 0,
+        is_done: false,
+    };
+    let mut size = FIRST_READ;
+    // The lines before this place did not say enough.
+    let mut parsed = None;
+    while !answer.is_done {
+        let at = answer.at;
+        // Something of the document is before each part but the first ones, and then a
+        // place between two blocks always has the same state.
+        let is_closed = answer.state == between();
+        if is_closed && parsed != Some(at) {
+            let chunk = read(at, MOST_READ)?;
+            answer.read += chunk.text.len() / LINES_COST;
+            answer.scan(&chunk, wish);
+        } else {
+            let chunk = read(at, size)?;
+            answer.read += chunk.text.len();
+            answer.parse(&chunk, wish, size >= MOST_READ);
+            if answer.at == at {
+                size = MOST_READ;
+                parsed = Some(at);
+                continue;
+            }
+        }
+        size = FIRST_READ;
+        parsed = (answer.at == at).then_some(at);
+    }
+    Ok(answer.parts)
+}
+
+/// Between two blocks of the document itself.
+const fn between() -> State {
+    State {
+        levels: Vec::new(),
+        leaf: Leaf::Closed { is_after: true },
+    }
+}
+
+/// The parts that are found so far.
+struct Answer<'a> {
+    parts: Vec<Part>,
+    /// The places that Pleat has, with their states.
+    ends: HashMap<u64, Option<&'a str>>,
+    /// Where the next part begins, and what goes on there.
+    at: usize,
+    state: State,
+    /// About how many bytes the names take.
+    names: usize,
+    /// How many bytes the parser read.
+    read: usize,
+    is_done: bool,
+}
+
+impl Answer<'_> {
+    fn is_known(&self, offset: usize, state: &State) -> bool {
+        let known = self.ends.get(&(offset as u64));
+        known.is_some_and(|known| *known == state.text().as_deref())
+    }
+
+    /// Adds the part `text`. `seen` bytes say that it is right. Without a state
+    /// `after` it, the document ends there.
+    fn push(&mut self, text: &str, seen: usize, after: Option<State>) {
+        let (defines, uses) = names::of_part(text, &self.state);
+        if !(defines.is_empty() && uses.is_empty()) || text.contains('[') {
+            self.read += text.len();
+        }
+        // A control character takes six bytes in JSON.
+        let controls = |text: &str| text.chars().filter(|c| c.is_control()).count();
+        let long = |text: &String| 8 + text.len() + 5 * controls(text);
+        let pairs = defines.iter().flat_map(|(name, value)| [name, value]);
+        self.names += pairs.chain(&uses).map(long).sum::<usize>();
+        self.parts.push(Part {
+            length: text.len() as u64,
+            seen: seen as u64,
+            state: after.as_ref().and_then(State::text),
+            defines,
+            uses,
+        });
+        self.at += text.len();
+        let Some(state) = after else {
+            self.is_done = true;
+            return;
+        };
+        self.is_done = self.parts.len() == MOST_PARTS
+            || self.names > MOST_NAMES
+            || self.read >= MOST_PARSED
+            || self.is_known(self.at, &state);
+        self.state = state;
+    }
+
+    /// Takes the parts between places that the lines alone show.
+    fn scan(&mut self, chunk: &Chunk, wish: &Wish) {
+        let text = &chunk.text;
+        let lines = lines(text);
+        let is_end = self.at + text.len() >= chunk.length;
+        let mut places = scan::places(text, &lines);
+        places.retain(|place| seen(text, &lines, place.line, is_end).is_some());
+        let (start, mut from, mut line) = (self.at, 0, 0);
+        while !self.is_done {
+            let near = |place: &Place, times: usize| {
+                let bytes = (times * wish.bytes).min(LONG_WORDS);
+                place.offset - from <= bytes && place.line - line <= times * wish.lines
+            };
+            let next = places.partition_point(|place| place.offset <= from);
+            let next = &places[next..];
+            let two = &next[..next.partition_point(|place| near(place, 2))];
+            let known = |place: &&Place| self.is_known(start + place.offset, &between());
+            let last = next[..next.partition_point(|place| near(place, 1))].last();
+            let Some(place) = two.iter().find(known).or(last).or(two.first()).copied() else {
+                return;
+            };
+            let Some(seen) = seen(text, &lines, place.line, is_end) else {
+                return;
+            };
+            let part = &text[from..place.offset];
+            self.push(part, seen - from, Some(between()));
+            (from, line) = (place.offset, place.line);
+        }
+    }
+
+    /// Takes the parts that the parser shows. With `is_most`, no larger piece can be
+    /// read.
+    fn parse(&mut self, chunk: &Chunk, wish: &Wish, is_most: bool) {
+        let is_end = self.at + chunk.text.len() >= chunk.length;
+        let scan = Scan::of(&chunk.text, &self.state, is_end);
+        let (start, mut from) = (self.at, scan.begin);
+        while !self.is_done {
+            let is_right = |cut: &Cut| self.is_known(start + cut.offset - scan.begin, &cut.state);
+            match scan.next(from, wish, is_right, is_most) {
+                Next::More => return,
+                Next::End => {
+                    let rest = &scan.text[from..];
+                    self.push(rest, rest.len() + 1, None);
+                }
+                Next::Cut(cut) => {
+                    let part = &scan.text[from..cut.offset];
+                    self.push(part, cut.seen - from, Some(cut.state));
+                    from = cut.offset;
+                    if cut.is_visible {
+                        // What is after it is read as a text that begins there.
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where the lines of a text begin. After a last line with an end, its end is one too.
+fn lines(text: &str) -> Vec<usize> {
+    let ends = text.bytes().enumerate().filter(|(_, byte)| *byte == b'\n');
+    let begin = std::iter::once(0);
+    begin.chain(ends.map(|(end, _)| end + 1)).collect()
+}
+
+/// How far the text says that a cut at the beginning of a line is right.
+fn seen(text: &str, lines: &[usize], line: usize, is_end: bool) -> Option<usize> {
+    let limit = lines[line] + LOOK_AHEAD;
+    match lines.get(line + 2) {
+        Some(end) => Some((*end).min(limit)),
+        None if limit <= text.len() => Some(limit),
+        None => is_end.then_some(text.len() + 1),
+    }
+}
+
+/// A place where the document can be cut.
+#[derive(Clone, Debug)]
+struct Cut {
+    offset: usize,
+    /// The number of its line.
+    line: usize,
+    /// In how many items it lies.
+    depth: usize,
+    state: State,
+    /// The text up to here says that the place is right.
+    seen: usize,
+    is_visible: bool,
+}
+
+enum Next {
+    Cut(Cut),
+    /// The rest of the document is one part.
+    End,
+    /// It takes more text to say it.
+    More,
+}
+
+/// What is open where the parser is.
+enum Open {
+    Quote {
+        start: usize,
+        is_after: bool,
+    },
+    /// With the number of its next item, or 0 without numbers.
+    List {
+        next: u64,
+        is_new: bool,
+    },
+    Item {
+        start: usize,
+        mark: u8,
+        /// None if it is not known, as with a tab.
+        width: Option<usize>,
+        next: u64,
+    },
+}
+
+/// The places in a piece of the document.
+struct Scan {
+    /// The piece behind the lines that open what goes on.
+    text: String,
+    /// Where the piece itself begins.
+    begin: usize,
+    is_end: bool,
+    /// Where each line begins, and maybe the end of the text.
+    lines: Vec<usize>,
+    /// Those that cannot be seen, in their order.
+    cuts: Vec<Cut>,
+    /// The first one that can.
+    visible: Option<Cut>,
+}
+
+impl Scan {
+    fn of(piece: &str, state: &State, is_end: bool) -> Self {
+        let opening = state.opening();
+        let begin = opening.len();
+        let text = opening + piece;
+        let mut scan = Self {
+            begin,
+            is_end,
+            lines: lines(&text),
+            cuts: Vec::new(),
+            visible: None,
+            text: String::new(),
+        };
+        let mut reader = Reader::new(&text, &scan, state);
+        let parser = Parser::new_ext(&text, extensions());
+        let definitions = parser.reference_definitions().iter();
+        let definitions: Vec<_> = definitions.map(|(_, link)| link.span.clone()).collect();
+        for (event, range) in parser.into_offset_iter() {
+            reader.event(&event, &range);
+        }
+        for definition in definitions {
+            reader.definition(&definition);
+        }
+        let (mut cuts, visible) = (reader.cuts, reader.visible);
+        cuts.sort_by_key(|cut| cut.offset);
+        cuts.dedup_by_key(|cut| cut.offset);
+        (scan.cuts, scan.visible, scan.text) = (cuts, visible, text);
+        scan
+    }
+
+    fn line(&self, offset: usize) -> usize {
+        self.lines.partition_point(|line| *line <= offset) - 1
+    }
+
+    /// Where the part ends that begins at `from`. `is_right` says whether Pleat has a
+    /// part at a cut. With `is_most`, no larger piece can be read.
+    fn next(
+        &self,
+        from: usize,
+        wish: &Wish,
+        is_right: impl Fn(&Cut) -> bool,
+        is_most: bool,
+    ) -> Next {
+        let line = self.line(from);
+        let is_near = |offset: usize, own: usize, times: usize| {
+            offset - from <= times * wish.bytes && own - line <= times * wish.lines
+        };
+        let window = LONG_WORDS.max(2 * wish.bytes);
+        if !self.is_end && from + window > self.text.len() && !(is_most && from == self.begin) {
+            return Next::More;
+        }
+        let most = self.visible.as_ref().map_or(usize::MAX, |cut| cut.offset);
+        let first = self.cuts.partition_point(|cut| cut.offset <= from);
+        let last = self.cuts.partition_point(|cut| cut.offset < most);
+        let cuts = &self.cuts[first..last.max(first)];
+        let near = cuts.partition_point(|cut| is_near(cut.offset, cut.line, 2));
+        if let Some(known) = cuts[..near].iter().find(|cut| is_right(cut)) {
+            return Next::Cut(known.clone());
+        }
+        let length = self.text.len();
+        let last_line = self.lines.len() - 1;
+        let ends_here = self.is_end && self.visible.is_none();
+        if ends_here && is_near(length, last_line, 1) {
+            return Next::End;
+        }
+        let near = &cuts[..cuts.partition_point(|cut| is_near(cut.offset, cut.line, 1))];
+        // The last one that lies in the fewest items.
+        let best = near.iter().rev().min_by_key(|cut| cut.depth);
+        if let Some(best) = best.filter(|cut| cut.depth == 0) {
+            return Next::Cut(best.clone());
+        }
+        // An item that is not long stays whole.
+        let whole = cuts.partition_point(|cut| cut.offset - from <= LONG_WORDS);
+        if let Some(whole) = cuts[..whole].iter().find(|cut| cut.depth == 0) {
+            return Next::Cut(whole.clone());
+        }
+        if ends_here && length - from <= LONG_WORDS {
+            return Next::End;
+        }
+        match best.or_else(|| cuts.first()).or(self.visible.as_ref()) {
+            Some(cut) if cut.offset - from <= LONG_PART => Next::Cut(cut.clone()),
+            None if ends_here && length - from <= LONG_PART => Next::End,
+            None if !(self.is_end || is_most && from == self.begin) => Next::More,
+            _ => Next::Cut(self.inside(from, LONG_PART, Vec::new(), length)),
+        }
+    }
+
+    /// A cut that can be seen, at most `most` bytes after `from`.
+    fn inside(&self, from: usize, most: usize, levels: Vec<Level>, seen: usize) -> Cut {
+        inside(
+            &self.text,
+            from,
+            most,
+            levels,
+            seen + usize::from(self.is_end),
+        )
+    }
+}
+
+/// A cut after the last space of the `most` bytes after `from`, or after its last
+/// character.
+fn inside(text: &str, from: usize, most: usize, levels: Vec<Level>, seen: usize) -> Cut {
+    let end = text.floor_char_boundary(from + most);
+    let bytes = &text.as_bytes()[from + 1..end];
+    let space = bytes
+        .iter()
+        .rposition(|byte| matches!(byte, b' ' | b'\t' | b'\n'));
+    let offset = space.map_or(end, |space| from + space + 2);
+    let is_line = text.as_bytes()[offset - 1] == b'\n';
+    Cut {
+        offset,
+        line: 0,
+        depth: 0,
+        state: State {
+            levels,
+            leaf: Leaf::Words { is_line },
+        },
+        seen: seen.max(offset),
+        is_visible: true,
+    }
+}
+
+/// Follows the events of the parser and notes the cuts.
+struct Reader<'a> {
+    text: &'a str,
+    begin: usize,
+    is_end: bool,
+    lines: &'a [usize],
+    /// The levels that the lines before the piece open.
+    opening: VecDeque<Level>,
+    leaf: Leaf,
+    open: Vec<Open>,
+    /// A block of the document itself is before this place.
+    is_after: bool,
+    /// Where the last block without others in it ended.
+    end: usize,
+    /// The text of an item without a paragraph: where it begins.
+    words: Option<usize>,
+    /// The paragraph that goes on ends here.
+    paragraph: usize,
+    /// The columns of the table that goes on.
+    columns: usize,
+    /// The blocks of the document itself, each with whether one is before it.
+    blocks: Vec<(usize, usize, bool)>,
+    cuts: Vec<Cut>,
+    visible: Option<Cut>,
+}
+
+const fn is_blank(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+impl<'a> Reader<'a> {
+    fn new(text: &'a str, scan: &'a Scan, state: &State) -> Self {
+        let is_after = state.leaf != Leaf::Closed { is_after: false } || !state.levels.is_empty();
+        Self {
+            text,
+            begin: scan.begin,
+            is_end: scan.is_end,
+            lines: &scan.lines,
+            opening: state.levels.iter().cloned().collect(),
+            leaf: state.leaf,
+            open: Vec::new(),
+            is_after,
+            end: 0,
+            words: None,
+            paragraph: 0,
+            columns: 0,
+            blocks: Vec::new(),
+            cuts: Vec::new(),
+            visible: None,
+        }
+    }
+
+    fn line(&self, offset: usize) -> usize {
+        self.lines.partition_point(|line| *line <= offset) - 1
+    }
+
+    fn line_text(&self, line: usize) -> &'a str {
+        let end = self.lines.get(line + 1).copied();
+        &self.text[self.lines[line]..end.unwrap_or(self.text.len())]
+    }
+
+    /// What goes on inside of all that is open, unless that cannot be written.
+    fn levels(&self) -> Option<Vec<Level>> {
+        let mut levels = Vec::new();
+        for open in &self.open {
+            match open {
+                Open::Quote { .. } => levels.push(Level::Quote),
+                Open::List { .. } => {}
+                Open::Item {
+                    mark, width, next, ..
+                } => levels.push(Level::Item {
+                    mark: *mark,
+                    width: (*width)?,
+                    next: *next,
+                }),
+            }
+        }
+        (levels.len() <= MOST_LEVELS).then_some(levels)
+    }
+
+    /// Where the text of the line at `start` begins that belongs to what is inside all
+    /// that is open, if the line has the marks and spaces for it.
+    fn inside(&self, start: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let mut at = start;
+        for open in &self.open {
+            match open {
+                Open::Quote { start: own, .. } => {
+                    let spaces = bytes[at..].iter().take(3).take_while(|b| **b == b' ');
+                    at += spaces.count();
+                    if *own >= start || bytes.get(at) != Some(&b'>') {
+                        return None;
+                    }
+                    at += 1;
+                    match bytes.get(at) {
+                        Some(b' ') => at += 1,
+                        // It can be a part of the space only.
+                        Some(b'\t') => return None,
+                        _ => {}
+                    }
+                }
+                Open::List { .. } => {}
+                Open::Item {
+                    start: own, width, ..
+                } => {
+                    let end = at + (*width)?;
+                    let spaces = bytes.get(at..end)?;
+                    if *own >= start || spaces.iter().any(|byte| *byte != b' ') {
+                        return None;
+                    }
+                    at = end;
+                }
+            }
+        }
+        Some(at)
+    }
+
+    fn cut(&mut self, line: usize, levels: Vec<Level>, leaf: Leaf) {
+        let offset = self.lines[line];
+        if offset <= self.begin || offset >= self.text.len() {
+            return;
+        }
+        if let Some(seen) = seen(self.text, self.lines, line, self.is_end) {
+            let items = levels.iter().filter(|l| matches!(l, Level::Item { .. }));
+            self.cuts.push(Cut {
+                offset,
+                line,
+                depth: items.count(),
+                state: State { levels, leaf },
+                seen,
+                is_visible: false,
+            });
+        }
+    }
+
+    /// The cut before what begins at `start`, if only marks are before it on its line.
+    fn cut_before(&mut self, start: usize, leaf: Leaf) {
+        let line = self.line(start);
+        let is_first = |begin: usize| {
+            let text = self.text.get(begin..start);
+            text.is_some_and(|text| text.bytes().all(|byte| byte == b' '))
+        };
+        if self.inside(self.lines[line]).is_some_and(is_first)
+            && let Some(levels) = self.levels()
+        {
+            self.cut(line, levels, leaf);
+        }
+    }
+
+    /// A block begins at `range`.
+    fn block(&mut self, range: &Range<usize>) {
+        self.words = None;
+        let is_after = match self.open.last() {
+            None => self.is_after,
+            Some(Open::Quote { is_after, .. }) => *is_after,
+            Some(_) => false,
+        };
+        if self.open.is_empty() {
+            self.blocks.push((range.start, range.end, is_after));
+        }
+        let line = self.line(range.start);
+        // A definition has no event. The next line can belong to its title.
+        let gap = self
+            .text
+            .get(self.end..self.lines[line])
+            .unwrap_or_default();
+        let is_empty = |text: &str| text.bytes().all(|byte| is_blank(byte) || byte == b'>');
+        if is_empty(gap) || line > 0 && is_empty(self.line_text(line - 1)) {
+            self.cut_before(range.start, Leaf::Closed { is_after });
+        }
+    }
+
+    /// The view shows something in the block that is open.
+    fn shown(&mut self) {
+        match self.open.last_mut() {
+            None => self.is_after = true,
+            Some(Open::Quote { is_after, .. }) => *is_after = true,
+            Some(_) => {}
+        }
+    }
+
+    /// A paragraph goes from `start` to `end`.
+    fn paragraph(&mut self, start: usize, end: usize) {
+        let start = start.max(self.begin);
+        self.paragraph = self.paragraph.max(end);
+        if self.visible.is_none() && end > start + LONG_WORDS {
+            let levels = self.levels().unwrap_or_default();
+            let seen = start + LONG_WORDS + 1;
+            self.visible = Some(inside(self.text, start, LONG_WORDS, levels, seen));
+        }
+    }
+
+    /// The width of the item at `start`, and the character of its mark.
+    fn mark(&self, start: usize) -> (u8, Option<usize>) {
+        let bytes = &self.text.as_bytes()[start..];
+        let count =
+            |from: usize, is: fn(&u8) -> bool| bytes[from..].iter().take_while(|b| is(b)).count();
+        let before = count(0, |byte| *byte == b' ');
+        let digits = count(before, u8::is_ascii_digit);
+        let end = before + digits + 1;
+        let mark = bytes.get(end - 1).copied().unwrap_or(b'-');
+        let is_mark = matches!(mark, b'-' | b'+' | b'*' | b'.' | b')');
+        if !is_mark || end > bytes.len() {
+            // A tab is before it.
+            return (b'-', None);
+        }
+        let after = count(end, |byte| *byte == b' ');
+        let width = match bytes.get(end + after) {
+            Some(b'\t') => None,
+            None | Some(b'\r' | b'\n') => Some(end + 1),
+            Some(_) if after > 4 => Some(end + 1),
+            Some(_) => Some(end + after),
+        };
+        (mark, width)
+    }
+
+    fn event(&mut self, event: &Event, range: &Range<usize>) {
+        match event {
+            Event::Start(tag) => self.start(tag, range),
+            Event::End(tag) => self.ended(*tag, range),
+            Event::Rule => {
+                self.block(range);
+                self.shown();
+                self.end = range.end;
+            }
+            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                self.inline(range);
+                if !text.is_empty() {
+                    self.shown();
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                self.inline(range);
+                self.shown();
+            }
+            _ => {}
+        }
+    }
+
+    /// Something of a paragraph, which has no event of its own in some items.
+    fn inline(&mut self, range: &Range<usize>) {
+        if range.start >= self.paragraph && matches!(self.open.last(), Some(Open::Item { .. })) {
+            let start = *self.words.get_or_insert(range.start);
+            let known = self.paragraph;
+            self.paragraph(start, range.end);
+            self.paragraph = known;
+        }
+    }
+
+    fn start(&mut self, tag: &Tag, range: &Range<usize>) {
+        match tag {
+            Tag::Paragraph | Tag::Heading { .. } => {
+                self.block(range);
+                self.paragraph(range.start, range.end);
+            }
+            Tag::BlockQuote(_) => {
+                self.block(range);
+                self.shown();
+                let mut is_after = false;
+                if self.opening.pop_front().is_some() {
+                    is_after = !self.opening.is_empty() || self.leaf != Leaf::Closed { is_after };
+                }
+                self.open.push(Open::Quote {
+                    start: range.start,
+                    is_after,
+                });
+            }
+            Tag::List(first) => {
+                self.block(range);
+                self.shown();
+                let mut next = first.unwrap_or(0);
+                if let Leaf::List(own) = self.leaf
+                    && self.opening.is_empty()
+                {
+                    // The number that the source has here may be another one.
+                    next = first.map_or(0, |_| own);
+                    self.leaf = Leaf::Closed { is_after: true };
+                }
+                self.open.push(Open::List { next, is_new: true });
+            }
+            Tag::Item => self.item(range),
+            Tag::CodeBlock(kind) => {
+                self.block(range);
+                self.shown();
+                self.code(matches!(kind, CodeBlockKind::Fenced(_)), range);
+            }
+            Tag::HtmlBlock => {
+                self.block(range);
+                self.shown();
+                let kind = html(&self.text[range.start..]);
+                self.literal(range, Leaf::Html(kind), 1);
+            }
+            Tag::Table(columns) => {
+                self.block(range);
+                self.shown();
+                self.columns = columns.len();
+                let line = self.line(range.start);
+                if self.line_text(line).len() > LONG_WORDS {
+                    // Only a longer look than a cut allows says that it is one.
+                    self.paragraph(range.start, range.end);
+                }
+                self.paragraph = range.end;
+            }
+            Tag::TableRow => self.cut_before(range.start, Leaf::Table(self.columns)),
+            Tag::Image { dest_url, .. } => {
+                self.inline(range);
+                if !dest_url.is_empty() {
+                    self.shown();
+                }
+            }
+            Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } => {
+                self.inline(range);
+            }
+            _ => {}
+        }
+    }
+
+    fn item(&mut self, range: &Range<usize>) {
+        self.words = None;
+        let opened = self.opening.pop_front();
+        let Some(Open::List { next, is_new }) = self.open.last_mut() else {
+            return;
+        };
+        if let Some(Level::Item { next: own, .. }) = opened {
+            *next = own;
+            *is_new = false;
+            let next = *next;
+            let (mark, width) = self.mark(range.start);
+            self.open.push(Open::Item {
+                start: range.start,
+                mark,
+                width,
+                next,
+            });
+            return;
+        }
+        let (number, was_new) = (*next, std::mem::replace(is_new, false));
+        let (mark, width) = self.mark(range.start);
+        if !was_new {
+            self.cut_before(range.start, Leaf::List(number));
+        }
+        let is_number = matches!(mark, b'.' | b')');
+        let after = if is_number {
+            number.saturating_add(1)
+        } else {
+            0
+        };
+        if let Some(Open::List { next, .. }) = self.open.last_mut() {
+            *next = after;
+        }
+        self.open.push(Open::Item {
+            start: range.start,
+            mark,
+            width,
+            next: after,
+        });
+    }
+
+    fn ended(&mut self, tag: TagEnd, range: &Range<usize>) {
+        match tag {
+            // It can end after a definition, which has no event.
+            TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item => {
+                self.open.pop();
+                self.words = None;
+                return;
+            }
+            TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::CodeBlock
+            | TagEnd::HtmlBlock
+            | TagEnd::Table => {}
+            _ => return,
+        }
+        self.end = self.end.max(range.end);
+    }
+
+    fn code(&mut self, is_fenced: bool, range: &Range<usize>) {
+        if !is_fenced {
+            return self.literal(range, Leaf::Code, 0);
+        }
+        let bytes = self.text.as_bytes();
+        self.paragraph = self.paragraph.max(range.end);
+        let Some(mark) = bytes.get(range.start).copied() else {
+            return;
+        };
+        let count = bytes[range.start..].iter().take_while(|b| **b == mark);
+        let line = self.lines[self.line(range.start)];
+        let indent = match (self.inside(line), self.open.last()) {
+            (Some(begin), _) => range.start.saturating_sub(begin),
+            // Its mark took the spaces.
+            (None, Some(Open::Item { start, .. })) if *start >= line => 0,
+            _ => return,
+        };
+        let leaf = Leaf::Fence {
+            mark,
+            count: count.count(),
+            indent,
+        };
+        self.literal(range, leaf, 1);
+    }
+
+    /// The cuts in a block of code or HTML, whose first `skipped` lines are only its
+    /// mark or not to be cut away. A part of it begins with a line that is not empty, so
+    /// that it shows each of its lines.
+    fn literal(&mut self, range: &Range<usize>, leaf: Leaf, skipped: usize) {
+        // Its lines are no words of an item.
+        self.paragraph = self.paragraph.max(range.end);
+        let Some(levels) = self.levels() else {
+            return;
+        };
+        let first = self.line(range.start);
+        let mut line = first + skipped;
+        // The first line of HTML shows something, but the one of a fence does not.
+        let is_open = range.start < self.begin;
+        let mut has_text = is_open || matches!(leaf, Leaf::Html(_));
+        let mut was_empty = false;
+        while let Some(start) = self.lines.get(line).copied().filter(|l| *l < range.end) {
+            let text = self.line_text(line);
+            let own = if line == first {
+                Some(range.start)
+            } else {
+                self.inside(start)
+            };
+            let content = own.map_or("", |own| {
+                &self.text[own.min(start + text.len())..start + text.len()]
+            });
+            let content = content.trim_ascii();
+            let is_empty = text.bytes().all(|byte| is_blank(byte) || byte == b'>');
+            let is_place = own.is_some() && !content.is_empty() && has_text && line > first;
+            let is_cut = is_place
+                && match leaf {
+                    // Empty lines at the end of indented code do not belong to it.
+                    Leaf::Code => !was_empty,
+                    Leaf::Fence { mark, count, .. } => {
+                        content.len() < count || content.bytes().any(|byte| byte != mark)
+                    }
+                    _ => true,
+                };
+            if is_cut {
+                self.cut(line, levels.clone(), leaf);
+            }
+            has_text |= !is_empty;
+            was_empty = is_empty;
+            line += 1;
+        }
+    }
+
+    /// The cut after a definition of the document itself, if the next line begins with
+    /// a bracket: then it is no title of it.
+    fn definition(&mut self, range: &Range<usize>) {
+        let bytes = self.text.as_bytes();
+        let rest = bytes.get(range.end..).unwrap_or_default();
+        let spaces = rest
+            .iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r'));
+        let after = range.end + spaces.count();
+        let start = match bytes.get(after) {
+            Some(b'\n') => after + 1,
+            _ if after > 0 && bytes.get(after - 1) == Some(&b'\n') => after,
+            _ => return,
+        };
+        if bytes.get(start) != Some(&b'[') {
+            return;
+        }
+        let is_inside = |offset: usize| {
+            let next = self.blocks.partition_point(|block| block.0 <= offset);
+            next > 0 && self.blocks[next - 1].1 > offset
+        };
+        if is_inside(range.start) || is_inside(start) && !self.begins(start) {
+            return;
+        }
+        let next = self.blocks.partition_point(|block| block.0 < start);
+        let is_after = self.blocks.get(next).map_or(self.is_after, |block| block.2);
+        let line = self.line(start);
+        self.cut(line, Vec::new(), Leaf::Closed { is_after });
+    }
+
+    /// Whether a block of the document itself begins here.
+    fn begins(&self, offset: usize) -> bool {
+        let blocks = &self.blocks;
+        blocks
+            .binary_search_by_key(&offset, |block| block.0)
+            .is_ok()
+    }
+}
+
+/// The kind of the block of HTML that begins `text`: what the opening is that ends as
+/// this one does.
+fn html(text: &str) -> usize {
+    let end = text.floor_char_boundary(16);
+    let beginning = text[..end].to_ascii_lowercase();
+    for (kind, name) in ["<pre", "<script", "<style", "<textarea"]
+        .iter()
+        .enumerate()
+    {
+        let rest = beginning.strip_prefix(name);
+        if rest.is_some_and(|rest| rest.bytes().next().is_none_or(|b| is_blank(b) || b == b'>')) {
+            return kind;
+        }
+    }
+    let other = [4, 5, 7]
+        .into_iter()
+        .find(|kind| text.starts_with(HTML[*kind]));
+    let last = HTML.len() - 1;
+    other.unwrap_or(if text.starts_with("<!") { 6 } else { last })
+}

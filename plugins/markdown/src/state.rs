@@ -1,0 +1,231 @@
+//! What goes on where a document is cut (`docs/abi/v1.md`, section 11.15).
+//!
+//! A part is read as a text of its own, behind some lines that open what goes on in
+//! it. So the parser reads each line of a part as it reads it in the document.
+
+use std::fmt::{self, Write as _};
+
+/// The most quotes and items that are open at a cut. A deeper block is not cut.
+pub const MOST_LEVELS: usize = 8;
+
+/// How each kind of a block of HTML begins, in the order of its number. The last one
+/// ends at an empty line.
+pub const HTML: [&str; 9] = [
+    "<pre>",
+    "<script>",
+    "<style>",
+    "<textarea>",
+    "<!--",
+    "<?",
+    "<!A",
+    "<![CDATA[",
+    "<p>",
+];
+
+/// A block with blocks in it that goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Level {
+    Quote,
+    /// An item of a list: with the character of its mark, how far its text is from
+    /// the left, and the number of the item after it.
+    Item {
+        mark: u8,
+        width: usize,
+        next: u64,
+    },
+}
+
+/// What goes on inside the levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaf {
+    /// Nothing: a block begins, and maybe it `is_after` another one.
+    Closed { is_after: bool },
+    /// A list, whose next item begins and has this number.
+    List(u64),
+    /// A fenced block of code.
+    Fence {
+        mark: u8,
+        count: usize,
+        indent: usize,
+    },
+    /// An indented block of code.
+    Code,
+    /// A block of HTML of this kind.
+    Html(usize),
+    /// A table with so many columns, whose next row begins.
+    Table(usize),
+    /// A long paragraph. The part begins at a line of it or inside one.
+    Words { is_line: bool },
+}
+
+/// What goes on at the beginning of a part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct State {
+    pub levels: Vec<Level>,
+    pub leaf: Leaf,
+}
+
+/// The beginning of a document.
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            levels: Vec::new(),
+            leaf: Leaf::Closed { is_after: false },
+        }
+    }
+}
+
+impl State {
+    /// Reads what [`text`](Self::text) wrote.
+    pub fn read(text: Option<&str>) -> Option<Self> {
+        let mut state = Self::default();
+        for word in text.unwrap_or_default().split_ascii_whitespace() {
+            let kind = word.as_bytes().first()?;
+            let rest = word.get(1..)?;
+            let numbers = |text: &str| -> Option<(usize, u64)> {
+                let (first, second) = text.split_once(':')?;
+                Some((first.parse().ok()?, second.parse().ok()?))
+            };
+            let mark = rest.as_bytes().first().copied();
+            state.leaf = match kind {
+                b'q' => {
+                    state.levels.push(Level::Quote);
+                    continue;
+                }
+                b'i' => {
+                    let (width, next) = numbers(rest.get(1..)?)?;
+                    let mark = mark?;
+                    state.levels.push(Level::Item { mark, width, next });
+                    continue;
+                }
+                b'b' => Leaf::Closed { is_after: true },
+                b'n' => Leaf::List(rest.parse().ok()?),
+                b'f' => {
+                    let (count, indent) = numbers(rest.get(1..)?)?;
+                    let (mark, indent) = (mark?, usize::try_from(indent).ok()?);
+                    Leaf::Fence {
+                        mark,
+                        count,
+                        indent,
+                    }
+                }
+                b'c' => Leaf::Code,
+                b'h' => Leaf::Html(rest.parse().ok().filter(|kind| *kind < HTML.len())?),
+                b't' => Leaf::Table(rest.parse().ok()?),
+                b'l' => Leaf::Words { is_line: true },
+                b'w' => Leaf::Words { is_line: false },
+                _ => return None,
+            };
+        }
+        Some(state)
+    }
+
+    /// The text that Pleat keeps, or nothing at the beginning of a document.
+    pub fn text(&self) -> Option<String> {
+        let mut words: Vec<String> = Vec::new();
+        words.extend(self.levels.iter().map(ToString::to_string));
+        match self.leaf {
+            Leaf::Closed { is_after: false } => {}
+            Leaf::Closed { is_after: true } => words.push("b".to_owned()),
+            Leaf::List(next) => words.push(format!("n{next}")),
+            Leaf::Fence {
+                mark,
+                count,
+                indent,
+            } => words.push(format!("f{}{count}:{indent}", char::from(mark))),
+            Leaf::Code => words.push("c".to_owned()),
+            Leaf::Html(kind) => words.push(format!("h{kind}")),
+            Leaf::Table(columns) => words.push(format!("t{columns}")),
+            Leaf::Words { is_line: true } => words.push("l".to_owned()),
+            Leaf::Words { is_line: false } => words.push("w".to_owned()),
+        }
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    /// The text that opens what goes on. An empty heading shows nothing and ends with
+    /// its line, so what comes after it begins as the first block does.
+    pub fn opening(&self) -> String {
+        let mut text = String::new();
+        // What each line has that belongs to the levels before.
+        let mut before = String::new();
+        for level in &self.levels {
+            text.push_str(&before);
+            match level {
+                Level::Quote => {
+                    text.push_str("> #\n");
+                    before.push_str("> ");
+                }
+                Level::Item { mark, width, .. } => {
+                    text.push_str(&item(*mark, *width));
+                    text.push_str("#\n");
+                    before.extend(std::iter::repeat_n(' ', *width));
+                }
+            }
+        }
+        match self.leaf {
+            Leaf::Closed { .. } | Leaf::List(_) | Leaf::Code => {}
+            Leaf::Fence {
+                mark,
+                count,
+                indent,
+            } => {
+                text.push_str(&before);
+                text.extend(std::iter::repeat_n(' ', indent));
+                text.extend(std::iter::repeat_n(char::from(mark), count));
+                text.push('\n');
+            }
+            Leaf::Html(kind) => {
+                text.push_str(&before);
+                text.push_str(HTML.get(kind).copied().unwrap_or("<p>"));
+                text.push('\n');
+            }
+            Leaf::Table(columns) => {
+                for cell in ["|a", "|-"] {
+                    text.push_str(&before);
+                    text.push_str(&cell.repeat(columns));
+                    text.push_str("|\n");
+                }
+            }
+            Leaf::Words { is_line } => {
+                text.push_str(&before);
+                text.push('a');
+                text.push(if is_line { '\n' } else { ' ' });
+            }
+        }
+        text
+    }
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Quote => formatter.write_char('q'),
+            Self::Item { mark, width, next } => {
+                write!(formatter, "i{}{width}:{next}", char::from(*mark))
+            }
+        }
+    }
+}
+
+/// A mark whose text is `width` columns from the left: at most three spaces before it
+/// and one to four after it.
+fn item(mark: u8, width: usize) -> String {
+    let is_number = matches!(mark, b'.' | b')');
+    // An item with a number has at most nine digits.
+    let digits = if is_number {
+        width.saturating_sub(8).clamp(1, 9)
+    } else {
+        0
+    };
+    let room = width.saturating_sub(digits + 1);
+    let after = room.clamp(1, 4);
+    let before = room.saturating_sub(after);
+    let (space, zero) = (" ", "0");
+    let mark = char::from(mark);
+    format!(
+        "{}{}{mark}{}",
+        space.repeat(before),
+        zero.repeat(digits),
+        space.repeat(after)
+    )
+}

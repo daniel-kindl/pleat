@@ -91,6 +91,8 @@ const KEPT: &[(&str, &str)] = &[
     ("pleat-os/src/windows.rs", r"\\.\pipe\{name}"),
     ("pleat-os/src/windows.rs", "D:P(A;;FA;;;OW)(A;;FA;;;SY)"),
     ("pleat-os/src/windows.rs", "O:{user}D:P(A;;GA;;;{user})"),
+    // The mark that begins a block of HTML in Markdown.
+    ("../plugins/markdown/src/state.rs", "<![CDATA["),
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages
