@@ -72,7 +72,17 @@ pub mod button {
 
 // The command line and the start.
 texts! {
-    USAGE = "pleat [--safe-mode] [--set KEY=VALUE]... [FILE]";
+    USAGE = "pleat [--safe-mode] [--set KEY=VALUE]... [FILE]\n       pleat --verify";
+    VERIFY_ALONE = "--verify takes no other word";
+    signed_release(version, commit, system) =
+        "Pleat {version}, commit {commit}, {system}: signed with the release key";
+    files_as_signed(count) = "{count} files are as signed";
+    NOT_CHECKED =
+        "Not checked: pleat.toml, which is yours, and files that the release does not have";
+    added_plugin(path) = "{path}: not part of the release, so not checked";
+    file_not_as_signed(path, problem) = "{path}: {problem}";
+    files_not_as_signed(count, all) = "Not verified: {count} of {all} files are not as signed";
+    not_verified(reason) = "Not verified: {reason}";
     NO_SETTING = "--set has no setting";
     setting_not_utf_8(setting) = "--set: `{setting}` is not UTF-8";
     wrong_setting(problem) = "--set: {problem}";
