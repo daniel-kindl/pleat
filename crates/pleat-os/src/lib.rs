@@ -1,13 +1,19 @@
 //! OS calls of Pleat that have no safe API: the monotonic clock that the
 //! benchmark harness and the editor share, OS-level key injection (uinput on
 //! Linux, `SendInput` on Windows; plan increment 4d), replacing a file on
-//! Windows and keeping its access list on Linux (plan increment 8b), and who
-//! is at the other end of a local connection (plan increment 8f).
+//! Windows and keeping its access list on Linux (plan increment 8b), who is at
+//! the other end of a local connection (plan increment 8f), and the report of a
+//! fault that ends the process (plan increment 14h).
 //!
 //! This is the only crate of the workspace that may use `unsafe` (project
 //! exception in `AGENTS.md`). Each unsafe block does one FFI call and states
 //! why it is sound.
 
+#[cfg(any(target_os = "linux", windows))]
+pub mod fault;
+#[cfg(not(any(target_os = "linux", windows)))]
+#[path = "fault/other.rs"]
+pub mod fault;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
