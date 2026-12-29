@@ -465,7 +465,10 @@ mod tests {
         // The link of the user leads to another folder.
         fs::remove_file(place.join("chosen"))?;
         symlink(place.join("other"), place.join("chosen"))?;
-        assert_eq!((look("around/notes"), look("chosen/notes")), (fine, elsewhere));
+        assert_eq!(
+            (look("around/notes"), look("chosen/notes")),
+            (fine, elsewhere)
+        );
         // A new folder in the place of the old one, as a new clone makes it.
         fs::remove_dir(place.join("around/notes"))?;
         assert_eq!(look("around/notes"), (true, false, false));

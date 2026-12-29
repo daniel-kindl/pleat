@@ -356,7 +356,11 @@ mod tests {
         let mut known = known();
         known.add_opened(&path("second"));
         known.add_opened(&path("notes"));
-        let opened: Vec<_> = known.opened.iter().map(|known| known.path.clone()).collect();
+        let opened: Vec<_> = known
+            .opened
+            .iter()
+            .map(|known| known.path.clone())
+            .collect();
         assert_eq!(opened, [path("second"), path("notes")]);
         for index in 0..MOST {
             known.add_opened(&path(&index.to_string()));

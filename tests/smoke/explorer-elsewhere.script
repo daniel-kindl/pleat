@@ -5,6 +5,8 @@ wait-for-folders notes (leads elsewhere) | src
 key ctrl-shift-e
 wait-for-button ▸ src
 wait-for-panel Files | notes (missing) | ▸ src
+# The folder of the document in the other pane has `notes`.
+click-pane 0
 key ctrl-shift-o
 choose-folder notes
 wait-for-folders >notes | src
