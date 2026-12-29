@@ -1073,6 +1073,21 @@ Work: `scripts/size-gate.sh` takes an archive too and counts the files in it. CI
 Verification: the tests above on Linux and Windows; CI of the first pull request after it, which has a baseline.
 Needs OK: none.
 
+#### 15e. The signed release manifest (R-038a, AC-038a)
+Depends on: 15a
+Evidence first: unit tests of each refusal, with signatures that minisign made for the tests; `scripts/smoke-archive.sh` compares the manifest of the archive with its files, runs `pleat --verify` and, where minisign is there, signs the manifest with a key of the run.
+Work:
+
+1. `release-manifest.toml`: `format = 1`, the version, the commit, the system and each file with its path, with `/`, and its SHA-256. It covers each file of the archive but `pleat.toml`, itself and its signature. `pleat-package` writes it; `pleat-package --release` writes the one of the release page, which lists the archives.
+2. `scripts/package.sh` signs it with minisign if `PLEAT_SIGNING_KEY` names the secret key.
+3. `pleat --verify` checks the signature, then what the manifest says, then each file. It names the entries of `plugins/` that the release does not have, and says that it checks no other extra file. The code is `pleat_plugins::release`.
+4. The release key is the one of `docs/trust/release-key.pub` at the build. Without the file, the build has none and verifies nothing.
+5. [trust](trust/README.md): the key, signing, the checks of a user and the change of the key.
+
+Limits: `pleat --verify` with the real key and a release that the owner signed waits for the key. A replaced program can lie, so `minisign -V` with a key from elsewhere is the stronger check.
+Verification: the tests above on Linux and Windows.
+Needs OK: the owner creates the Ed25519 release key.
+
 #### 15f. The evidence (AC-044, the libraries of AC-001)
 Depends on: 15d
 In two parts. 15f1: the rows of increment 15 in `docs/evidence.md`; `scripts/check-linkage.sh` allows only the libraries of R-003 and DLLs of Windows 11; a test finds a direct dependency without a rationale. 15f2, after 15e: `cargo mutants` on the kernel and the plugin host, and the row of each criterion that is still open.
