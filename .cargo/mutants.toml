@@ -48,8 +48,6 @@ exclude_re = [
     # The visitor takes every kind of value that JSON has, so nothing asks what
     # it expects.
     'replace <impl Visitor<.de> for Seed<._>>::expecting ',
-    # No file is as long as a length with that last byte says.
-    'section\.rs:\d+:\d+: replace > with >= in take_sized$',
     # The end of the text comes after this, so it is too long either way.
     'settings\.rs:\d+:29: replace > with >= in Call::values_of$',
     # A call that returns 0 did not fail, so no failure has this status.
