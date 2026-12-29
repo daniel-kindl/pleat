@@ -9,6 +9,7 @@ use pleat_strings::plugins as strings;
 
 use super::{Document, Highlighting};
 use crate::manifest::{Command, FileType, Highlighter, Renderer, Transform};
+use crate::parts::{Outline, PartAnswer};
 use crate::storage::Staged;
 use crate::surfaces::{Rendering, StagedTree, Surface};
 use crate::workspaces::{Answer, Question};
@@ -57,6 +58,10 @@ pub struct Transaction {
     pub found: Highlights,
     /// The surface that is rendered, if one is.
     pub(super) rendering: Option<Rendering>,
+    /// What a renderer is asked about the parts of its document, if it is.
+    pub(super) outline: Option<Outline>,
+    /// What it answered, or the tree of the part that it drew.
+    pub answer: Option<PartAnswer>,
     /// What a workspace provider is asked, if one is.
     pub(super) question: Option<Question>,
     /// What it answered.
@@ -121,6 +126,12 @@ impl Transaction {
     /// The same for the `render` invocation of a surface.
     pub const fn rendering(mut self, rendering: Rendering) -> Self {
         self.rendering = Some(rendering);
+        self
+    }
+
+    /// The same for the `outline` invocation of a renderer.
+    pub fn outlining(mut self, outline: Outline) -> Self {
+        self.outline = Some(outline);
         self
     }
 

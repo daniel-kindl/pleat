@@ -8,7 +8,7 @@ use pleat_kernel::Buffer;
 use pleat_plugin_api::{NodeKind, invoke};
 
 use crate::call::{Document, Transaction};
-use crate::jobs::{AskedTree, RenderTarget};
+use crate::jobs::{AskedTree, Asks, RenderTarget};
 use crate::{Active, JobCall, Plugin, PluginError, PluginHost, View, json};
 
 /// How many times its message limit the trees of one plugin may take in
@@ -133,6 +133,8 @@ pub struct OwnSurface {
     pub styles: usize,
     /// Whether it is a view of a renderer, which always shows its document.
     pub view: bool,
+    /// Whether it is a view that is drawn in parts, so no tree is for all of it.
+    pub in_parts: bool,
     /// Whether it is a panel, which alone can have buttons.
     pub panel: bool,
     /// The bytes of the tree it shows, until the call stages another one.
@@ -153,6 +155,7 @@ impl From<&Surface> for OwnSurface {
             handle: surface.handle,
             styles: surface.styles.len(),
             view: false,
+            in_parts: false,
             panel: surface.kind == SurfaceKind::Panel,
             shown: surface.tree.as_ref().map_or(0, Tree::size),
         }
@@ -166,6 +169,7 @@ impl OwnSurface {
             handle: view.handle?,
             styles: view.styles.len(),
             view: true,
+            in_parts: view.in_parts,
             panel: false,
             shown: view.tree.as_ref().map_or(0, Tree::size),
         })
@@ -177,6 +181,8 @@ impl OwnSurface {
 pub struct Rendering {
     pub surface: u64,
     pub document_bound: bool,
+    /// Whether it is for a part of the document.
+    pub is_part: bool,
 }
 
 /// Why a surface needs a new tree (section 11.8).
@@ -286,7 +292,9 @@ impl PluginHost {
             target: RenderTarget::Surface(id.to_owned()),
             revision: buffer.revision(),
             document_bound,
+            asks: Asks::Tree,
             is_new: false,
+            is_first: false,
         };
         self.hand_over_render(index, asked, input, transaction)
     }
@@ -308,6 +316,7 @@ impl PluginHost {
             let rendering = Rendering {
                 surface: surface.handle,
                 document_bound: surface.document_bound,
+                is_part: false,
             };
             Some((index, rendering, active))
         }) else {

@@ -146,6 +146,124 @@ pub struct RenderView {
     pub mode: Mode,
     /// The language of the document.
     pub language: String,
+    /// The part of the document to draw; none if the renderer draws all of it.
+    pub part: Option<RenderPart>,
+}
+
+/// A part of a document to draw. Its tree depends on nothing but `state`, `names`
+/// and the text of the part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderPart {
+    /// Its first byte in the document.
+    pub start: u64,
+    /// How many bytes it has.
+    pub length: u64,
+    /// What goes on at its beginning, as [`Plugin::outline`](crate::Plugin::outline)
+    /// said.
+    pub state: Option<String>,
+    /// The names that it uses and that some part defines, with their values.
+    pub names: Vec<(String, String)>,
+}
+
+/// A question for the parts of a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outline {
+    /// The handle of the view.
+    pub surface: u64,
+    /// The handle of the document.
+    pub document: u64,
+    /// Its revision.
+    pub revision: u64,
+    /// The renderer's identifier.
+    pub renderer: String,
+    /// The language of the document.
+    pub language: String,
+    /// Where the first part begins.
+    pub start: PartPlace,
+    /// How many bytes a part should have at most.
+    pub bytes: u64,
+    /// How many lines.
+    pub lines: u64,
+    /// Where parts begin that Pleat has already, in their order. A part ends at
+    /// one of them if that is a right place for it. If the state is the same there,
+    /// it is the last of the answer.
+    pub ends: Vec<PartPlace>,
+}
+
+/// A place between two parts of a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartPlace {
+    /// Its first byte.
+    pub offset: u64,
+    /// What goes on there, in words of the plugin; nothing at the beginning of a
+    /// document.
+    pub state: Option<String>,
+}
+
+impl Outline {
+    pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        let fields = Fields::read(json)?;
+        let place = |fields: &Fields, offset| {
+            Ok(PartPlace {
+                offset: fields.integer(offset)?,
+                state: fields.string_or_null("state")?,
+            })
+        };
+        let ends = fields.each_object("ends")?;
+        Ok(Self {
+            surface: fields.handle("surface")?,
+            document: fields.handle("document")?,
+            revision: fields.integer("revision")?,
+            renderer: fields.string("renderer")?,
+            language: fields.string("language")?,
+            start: place(&fields, "start")?,
+            bytes: fields.integer("bytes")?,
+            lines: fields.integer("lines")?,
+            ends: ends
+                .map(|end| place(&end?, "offset"))
+                .collect::<Result<_, Error>>()?,
+        })
+    }
+}
+
+/// A part of a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// How many bytes it has, at least 1 and at most 65,536. Only an empty document
+    /// has a part of 0.
+    pub length: u64,
+    /// How many bytes from its beginning the plugin looked at. If it found the end
+    /// of the document, that is more than there are.
+    pub seen: u64,
+    /// What goes on at its end, in at most 256 bytes.
+    pub state: Option<String>,
+    /// The names that it gives a value, at most 256 and each one once.
+    pub defines: Vec<(String, String)>,
+    /// The names that it looks up, at most 256.
+    pub uses: Vec<String>,
+}
+
+/// The answer that has `parts`.
+pub fn write_parts(parts: &[Part]) -> String {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|part| {
+            let state = part.state.as_deref();
+            let state = state.map_or_else(|| "null".to_owned(), string);
+            let defines = part.defines.iter();
+            let defines: Vec<_> = defines
+                .map(|(name, value)| format!("{}:{}", string(name), string(value)))
+                .collect();
+            format!(
+                r#"{{"length":{},"seen":{},"state":{state},"defines":{{{}}},"uses":{}}}"#,
+                part.length,
+                part.seen,
+                defines.join(","),
+                strings(&part.uses)
+            )
+        })
+        .collect();
+    format!(r#"{{"parts":[{}]}}"#, parts.join(","))
 }
 
 /// How a renderer shows a document.
@@ -205,10 +323,22 @@ impl Render {
                     strings::unknown_mode(&format_args!("{name:?}")),
                 )
             })?;
+            let part = if fields.has("part") {
+                let part = fields.object("part")?;
+                Some(RenderPart {
+                    start: part.integer("start")?,
+                    length: part.integer("length")?,
+                    state: part.string_or_null("state")?,
+                    names: part.object("names")?.strings_by_key()?,
+                })
+            } else {
+                None
+            };
             Some(RenderView {
                 renderer: fields.string("renderer")?,
                 mode,
                 language: fields.string("language")?,
+                part,
             })
         } else {
             None
@@ -534,11 +664,144 @@ mod tests {
                 renderer: "example.md.view".to_owned(),
                 mode,
                 language: "markdown".to_owned(),
+                part: None,
             };
             assert_eq!(read(name), Ok(Some(view)));
         }
         let error = read("source").err().map(|error| error.status());
         assert_eq!(error, Some(Status::Unsupported));
+    }
+
+    const PART: &str = r#"{"surface":"0000000100000005","reason":"open","width":3,"height":4,"document":"00000000000000ff","revision":7,"renderer":"example.md.view","mode":"split","language":"markdown","part":{"start":9,"length":5,"state":"\"a\"","names":{"home":"https://example.org"}}}"#;
+    const OUTLINE: &str = r#"{"surface":"0000000100000005","document":"00000000000000ff","revision":7,"renderer":"example.md.view","language":"markdown","start":9,"state":null,"bytes":1024,"lines":16,"ends":[{"offset":20,"state":null},{"offset":30,"state":"x"}]}"#;
+
+    #[test]
+    fn a_render_request_for_a_part_says_what_goes_on_and_has_its_names() {
+        let render = Render::read(PART.as_bytes());
+        let part = RenderPart {
+            start: 9,
+            length: 5,
+            state: Some("\"a\"".to_owned()),
+            names: vec![("home".to_owned(), "https://example.org".to_owned())],
+        };
+        let view = render.map(|render| render.view.and_then(|view| view.part));
+        assert_eq!(view, Ok(Some(part)));
+    }
+
+    #[test]
+    fn an_outline_is_read_and_its_parts_are_written() {
+        let place = |offset, state: Option<&str>| PartPlace {
+            offset,
+            state: state.map(str::to_owned),
+        };
+        let outline = Outline {
+            surface: 0x0000_0001_0000_0005,
+            document: 255,
+            revision: 7,
+            renderer: "example.md.view".to_owned(),
+            language: "markdown".to_owned(),
+            start: place(9, None),
+            bytes: 1024,
+            lines: 16,
+            ends: vec![place(20, None), place(30, Some("x"))],
+        };
+        assert_eq!(Outline::read(OUTLINE.as_bytes()), Ok(outline));
+        let empty = Part {
+            length: 0,
+            seen: 1,
+            state: None,
+            defines: Vec::new(),
+            uses: Vec::new(),
+        };
+        let part = Part {
+            length: 2,
+            seen: 3,
+            state: Some("\"".to_owned()),
+            defines: vec![
+                ("a".to_owned(), "b".to_owned()),
+                ("c".to_owned(), String::new()),
+            ],
+            uses: vec!["\u{e9}".to_owned(), "a".to_owned()],
+        };
+        assert_eq!(
+            write_parts(&[empty, part]),
+            concat!(
+                r#"{"parts":[{"length":0,"seen":1,"state":null,"defines":{},"uses":[]},"#,
+                r#"{"length":2,"seen":3,"state":"\"","defines":{"a":"b","c":""},"uses":["é","a"]}]}"#
+            )
+        );
+    }
+
+    #[test]
+    fn the_golden_payloads_of_parts_are_read() {
+        let outline = include_bytes!("../../../docs/abi/golden/outline-input.json");
+        let outline = Outline::read(outline).map(|outline| (outline.start.offset, outline.ends));
+        let ends = [(13, Some("block")), (40, None)].map(|(offset, state)| PartPlace {
+            offset,
+            state: state.map(str::to_owned),
+        });
+        assert_eq!(outline, Ok((8, ends.to_vec())));
+        let part = include_bytes!("../../../docs/abi/golden/render-part.json");
+        let part = Render::read(part).map(|render| render.view.and_then(|view| view.part));
+        let expected = RenderPart {
+            start: 11,
+            length: 2,
+            state: Some("block".to_owned()),
+            names: vec![("home".to_owned(), "https://example.org".to_owned())],
+        };
+        assert_eq!(part, Ok(Some(expected)));
+    }
+
+    /// The members of a place as JSON, with the name that its offset has.
+    fn place_members(name: &str, place: &PartPlace) -> String {
+        let state = place.state.as_deref();
+        let state = state.map_or_else(|| "null".to_owned(), string);
+        format!(r#""{name}":{},"state":{state}"#, place.offset)
+    }
+
+    #[test]
+    fn a_damaged_outline_or_part_is_refused_or_reads_back() {
+        check(OUTLINE, Outline::read, |outline| {
+            let ends: Vec<_> = outline
+                .ends
+                .iter()
+                .map(|end| format!("{{{}}}", place_members("offset", end)))
+                .collect();
+            format!(
+                r#"{{"surface":"{:016x}","document":"{:016x}","revision":{},"renderer":{},"language":{},{},"bytes":{},"lines":{},"ends":[{}]}}"#,
+                outline.surface,
+                outline.document,
+                outline.revision,
+                string(&outline.renderer),
+                string(&outline.language),
+                place_members("start", &outline.start),
+                outline.bytes,
+                outline.lines,
+                ends.join(",")
+            )
+        });
+        let read = |json: &[u8]| {
+            let view = Render::read(json)?.view;
+            Ok(view.and_then(|view| view.part))
+        };
+        check(PART, read, |part| {
+            let Some(part) = part else {
+                return PART.split(r#","part""#).next().unwrap_or("").to_owned() + "}";
+            };
+            let names = part.names.iter();
+            let names: Vec<_> = names
+                .map(|(name, value)| format!("{}:{}", string(name), string(value)))
+                .collect();
+            let state = part.state.as_deref();
+            let state = state.map_or_else(|| "null".to_owned(), string);
+            let (before, _) = PART.split_once(r#""part":"#).unwrap_or_default();
+            format!(
+                r#"{before}"part":{{"start":{},"length":{},"state":{state},"names":{{{}}}}}}}"#,
+                part.start,
+                part.length,
+                names.join(",")
+            )
+        });
     }
 
     /// AC-044: a damaged copy of `source` is refused, or `write` gives a

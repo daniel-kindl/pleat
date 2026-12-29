@@ -1,0 +1,12 @@
+{
+  "surface": "0000000300000001",
+  "document": "0000000100000002",
+  "revision": 7,
+  "renderer": "example.md.view",
+  "language": "markdown",
+  "start": 8,
+  "state": null,
+  "bytes": 1024,
+  "lines": 16,
+  "ends": [{ "offset": 13, "state": "block" }, { "offset": 40, "state": null }]
+}

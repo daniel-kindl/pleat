@@ -2,7 +2,7 @@
   "id": "pleat.workspace",
   "name": "Workspaces",
   "version": "0.0.0",
-  "api": "0.3",
+  "api": "0.4",
   "abi": 1,
   "kind": "wasm",
   "capabilities": ["workspace.read", "workspace.write", "storage.private"],

@@ -2,7 +2,7 @@
   "id": "pleat.file-explorer",
   "name": "File explorer",
   "version": "0.0.0",
-  "api": "0.3",
+  "api": "0.4",
   "abi": 1,
   "kind": "wasm",
   "capabilities": ["workspace.read", "ui.render", "jobs.spawn", "events.subscribe"],

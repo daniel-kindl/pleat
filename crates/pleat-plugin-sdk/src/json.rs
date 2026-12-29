@@ -100,6 +100,19 @@ impl<'a> Fields<'a> {
             .ok_or_else(|| broken(&strings::no_string(&format_args!("{key:?}"))))
     }
 
+    /// The string that `key` has, or nothing if that is `null`.
+    pub fn string_or_null(&self, key: &str) -> Result<Option<String>, Error> {
+        if self.raw(key)? == "null" {
+            return Ok(None);
+        }
+        self.string(key).map(Some)
+    }
+
+    /// The object that `key` has.
+    pub fn object(&self, key: &str) -> Result<Self, Error> {
+        Self::read(self.raw(key)?.as_bytes())
+    }
+
     /// The same for a short one of a few that the ABI names.
     pub fn name(&self, key: &str) -> Result<Cow<'a, str>, Error> {
         plain(self.raw(key)?).ok_or_else(|| broken(&strings::no_string(&format_args!("{key:?}"))))

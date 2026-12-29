@@ -1,13 +1,13 @@
 //! A plugin for the conformance tests of the SDK (AC-016): it registers one
-//! contribution at each extension point of plugin API 0.3 and shows what it
+//! contribution at each extension point of plugin API 0.4 and shows what it
 //! receives there.
 
 use pleat_plugin_sdk::{
     Action, ActionKind, Appearance, Change, Command, Edit, Error, Event, FileType, FinishedJob,
-    HighlightRequest, HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Plugin,
-    Range, Render, Renderer, Replacement, ServiceCall, Side, Status, TextPlace, TextStyle, Theme,
-    Transform, View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall, json_of_texts,
-    plugin, texts_of_json,
+    HighlightRequest, HighlightSpan, Host, ImageFolder, Job, Level, Mark, Mode, Node, Outline,
+    Part, Plugin, Range, Render, Renderer, Replacement, ServiceCall, Side, Status, TextPlace,
+    TextStyle, Theme, Transform, View, Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
+    json_of_texts, plugin, texts_of_json,
 };
 
 #[cfg(target_family = "wasm")]
@@ -46,8 +46,15 @@ impl Plugin for Points {
             languages: &["points", "rust"],
             modes: &[Mode::Preview, Mode::Split],
             styles: &["text", "code"],
+            parts: false,
         };
         host.register_renderer("example.points.view", &renderer)?;
+        let in_parts = Renderer {
+            languages: &["pieces"],
+            parts: true,
+            ..renderer
+        };
+        host.register_renderer("example.points.pieces", &in_parts)?;
         let theme = Theme {
             title: "Dusk",
             appearance: Appearance::Dark,
@@ -231,6 +238,30 @@ impl Plugin for Points {
             nodes.push(Node::image(ImageFolder::Document, "c.svg"));
         }
         Ok(Node::column(nodes))
+    }
+
+    /// Answers with a part for each of `ends`, and one that shows the question.
+    fn outline(&mut self, _: &Host, outline: &Outline) -> Result<Vec<Part>, Error> {
+        let mut start = outline.start.offset;
+        let mut parts = Vec::new();
+        for end in &outline.ends {
+            parts.push(Part {
+                length: end.offset - start,
+                seen: end.offset - start,
+                state: Some("\"other\"".to_owned()),
+                defines: vec![("a \"b\"".to_owned(), "\u{e9}".to_owned())],
+                uses: vec!["c".to_owned(), "d".to_owned()],
+            });
+            start = end.offset;
+        }
+        parts.push(Part {
+            length: 1,
+            seen: outline.bytes,
+            state: None,
+            defines: Vec::new(),
+            uses: vec![format!("{outline:?}")],
+        });
+        Ok(parts)
     }
 
     fn service(&mut self, host: &Host, call: &ServiceCall) -> Result<String, Error> {

@@ -156,7 +156,7 @@ pub mod reason {
         manifest_lacks(key) = "the manifest has no `{key}`";
         ABI_NO_INTEGER = "`abi` of the manifest is not an integer";
         needs_abi(abi, own) = "it needs plugin ABI {abi}, but this Pleat has {own}";
-        API_NO_VERSION = "`api` of the manifest is not a version such as \"0.3\"";
+        API_NO_VERSION = "`api` of the manifest is not a version such as \"0.4\"";
         needs_api(api, major, minor) = "it needs plugin API {api}, but this Pleat has {major}.{minor}";
         not_an_identifier(text) = "{text} is not an identifier";
         not_its_own(id, plugin) = "{id} does not start with \"{plugin}.\"";
@@ -241,12 +241,34 @@ pub mod reason {
         too_many_marks(limit) = "a highlighter can keep {limit} marks in one call";
         state_too_long(limit) = "the state of a mark is longer than {limit} bytes";
         misplaced_mark(index) = "mark {index} is not after the one before it, not on a character of the text, or it saw less than its offset";
+        ANSWER_OF_OUTLINE = "the answer to `outline`";
+        A_PART = "a part";
+        PART_NO_OBJECT = "a part is not an object";
+        STATE_NO_TEXT = "`state` is not a string or null";
+        NO_PARTS = "the answer has no part";
+        too_many_parts(limit) = "one answer can have {limit} parts";
+        part_too_long(index, limit) = "part {index} is longer than {limit} bytes";
+        part_state_too_long(index, limit) =
+            "the state after part {index} is longer than {limit} bytes";
+        misplaced_part(index) = "part {index} is empty, or does not end on a character of the text";
+        saw_too_little(index) =
+            "part {index} saw less than its own text, or reaches the end of the text and did not see it";
+        goes_past_a_part(index) =
+            "part {index} ends where Pleat knows the next one, but the answer goes on";
+        names_no_object(index) = "`defines` of part {index} is not an object of strings";
+        too_many_part_names(index, limit) =
+            "part {index} defines or uses more than {limit} names";
+        part_name_too_long(index, limit) =
+            "a name or a value of part {index} is longer than {limit} bytes";
         GOES_NOT_ON = "the highlighter wants to go on, but it gave colors or no mark nearer to its part";
         RENDER_EDITED = "a render cannot edit the document";
     }
 
     // A tree of a panel or a surface.
     texts! {
+        TREE_OF_A_VIEW_IN_PARTS =
+            "the renderer of this view draws the document in parts, so it can show no tree of all of it";
+        PARTS_NO_BOOLEAN = "`parts` is not true or false";
         OLD_TREE = "a tree is not of the text after the last edit";
         SURFACE_TWICE = "an earlier item has a tree for the same surface";
         OTHER_SURFACE = "the tree is for another surface or document than the render";

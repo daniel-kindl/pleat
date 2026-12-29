@@ -9,6 +9,7 @@ use pleat_strings::plugins as strings;
 
 use super::document::stale_document;
 use super::{Answer, Call, FUEL_PER_ITEM, fuel_for, item};
+use crate::parts::PartAnswer;
 use crate::surfaces::{Node, StagedTree, TREE_ROOM, Tree, tree_size};
 
 impl Call {
@@ -45,7 +46,27 @@ impl Call {
                 strings::reason::OTHER_SURFACE.to_owned(),
             ));
         }
+        if self.transaction.rendering.is_some_and(|r| r.is_part) {
+            return self.stage_part(&tree);
+        }
         self.stage_trees(&[tree], false)
+    }
+
+    /// Stages the tree of a part. Pleat keeps few of them, those near what the
+    /// user sees, so it counts by itself.
+    fn stage_part(&mut self, tree: &RenderTree<'_>) -> Answer<()> {
+        let look = self.surfaces.len() as u64;
+        self.charge(tree.nodes.len() as u64 * FUEL_PER_ITEM + look)?;
+        self.check_tree(tree)?;
+        let limit = self.message_limit.saturating_mul(TREE_ROOM);
+        if size_of_tree(tree) > limit {
+            return Err(Refusal::new(
+                Status::LimitExceeded,
+                strings::reason::trees_too_large(&limit),
+            ));
+        }
+        self.transaction.answer = Some(PartAnswer::Tree(kept_tree(tree)));
+        Ok(())
     }
 
     /// Takes the fuel for reading trees, whose texts may overlap, so they can
@@ -67,8 +88,12 @@ impl Call {
         for (index, tree) in trees.iter().enumerate() {
             let place = self.check_tree(tree);
             let place = place.map_err(|refusal| item(batch, index, refusal))?;
-            let text = tree.nodes.iter().map(|node| node.text.len()).sum();
-            let size = tree_size(tree.nodes.len(), text);
+            if self.surfaces[place].in_parts {
+                let whole = strings::reason::TREE_OF_A_VIEW_IN_PARTS.to_owned();
+                let refusal = Refusal::new(Status::Unsupported, whole);
+                return Err(item(batch, index, refusal));
+            }
+            let size = size_of_tree(tree);
             replaced += self.surfaces[place].shown;
             added = added.saturating_add(size);
             places.push((place, size));
@@ -84,21 +109,11 @@ impl Call {
         self.trees_size = kept;
         for (tree, (place, size)) in trees.iter().zip(places) {
             self.surfaces[place].shown = 0;
-            let nodes = tree.nodes.iter().map(|node| Node {
-                kind: node.kind,
-                parent: node.parent,
-                style: usize::try_from(node.style).unwrap_or(usize::MAX),
-                text: node.text.to_owned(),
-            });
             let staged = StagedTree {
                 surface: tree.surface,
                 revision: tree.revision,
                 size,
-                tree: Tree {
-                    // The buffer counts from 0.
-                    revision: tree.revision.checked_sub(1),
-                    nodes: nodes.collect(),
-                },
+                tree: kept_tree(tree),
             };
             self.transaction.trees.push((self.plugin, staged));
         }
@@ -149,5 +164,26 @@ impl Call {
             document.check(tree.document, tree.revision)?;
         }
         Ok(place)
+    }
+}
+
+/// The bytes that `tree` takes in memory as Pleat keeps it.
+fn size_of_tree(tree: &RenderTree<'_>) -> usize {
+    let text = tree.nodes.iter().map(|node| node.text.len()).sum();
+    tree_size(tree.nodes.len(), text)
+}
+
+/// `tree` as Pleat keeps it.
+fn kept_tree(tree: &RenderTree<'_>) -> Tree {
+    let nodes = tree.nodes.iter().map(|node| Node {
+        kind: node.kind,
+        parent: node.parent,
+        style: usize::try_from(node.style).unwrap_or(usize::MAX),
+        text: node.text.to_owned(),
+    });
+    Tree {
+        // The buffer counts from 0.
+        revision: tree.revision.checked_sub(1),
+        nodes: nodes.collect(),
     }
 }

@@ -35,7 +35,7 @@
 //!   "id": "example.hello",
 //!   "name": "Hello",
 //!   "version": "0.1.0",
-//!   "api": "0.3",
+//!   "api": "0.4",
 //!   "abi": 1,
 //!   "kind": "wasm",
 //!   "capabilities": ["document.edit", "commands.register"],
@@ -51,7 +51,7 @@
 //!
 //! # Extension points
 //!
-//! Plugin API 0.3 has commands with an optional shortcut, highlighters, text
+//! Plugin API 0.4 has commands with an optional shortcut, highlighters, text
 //! transforms, file types, renderers for previews, themes, workspace providers,
 //! panels, surfaces, services, events and background jobs. Each has a method of [`Host`], and
 //! what the plugin has to answer is a method of [`Plugin`]. A panel can have
@@ -101,8 +101,9 @@ pub use host::{
 };
 pub use json::{strings as json_of_texts, texts as texts_of_json};
 pub use message::{
-    Action, ActionKind, Event, FinishedJob, Job, Mode, Reason, Render, RenderView, ServiceCall,
-    Workspace, WorkspaceAction, WorkspaceAnswer, WorkspaceCall,
+    Action, ActionKind, Event, FinishedJob, Job, Mode, Outline, Part, PartPlace, Reason, Render,
+    RenderPart, RenderView, ServiceCall, Workspace, WorkspaceAction, WorkspaceAnswer,
+    WorkspaceCall,
 };
 pub use pleat_plugin_api::{
     Command, Edit, EditResult, HighlightRequest, HighlightSpan, ImageFolder, Range,
@@ -186,6 +187,23 @@ pub trait Plugin: Send + Sized + 'static {
     fn render(&mut self, host: &Host, render: &Render) -> Result<Node, Error> {
         let _ = (host, render);
         Err(missing(strings::PANELS))
+    }
+
+    /// Says where the parts of a document are, for a renderer that draws it in
+    /// [`parts`](Renderer::parts): 1 to 1,024 of them, which follow each other from
+    /// `outline.start` on. The answer can end before the document does: Pleat then
+    /// asks again from there. [`render`](Self::render) draws each part by itself.
+    ///
+    /// That a part is right depends on nothing but its state and the text that it has
+    /// [`seen`](Part::seen). If several places are right for a cut, the rest of the
+    /// question and the text after it can say which one it is.
+    ///
+    /// # Errors
+    ///
+    /// The view shows the message until the text changes.
+    fn outline(&mut self, host: &Host, outline: &Outline) -> Result<Vec<Part>, Error> {
+        let _ = (host, outline);
+        Err(missing(strings::PARTS))
     }
 
     /// Hears that the user pressed a button in a panel of the plugin. It can do

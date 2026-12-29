@@ -27,7 +27,7 @@ pub use status::{Refusal, Status};
 /// The ABI version.
 pub const ABI_VERSION: u16 = 1;
 /// The plugin API version, major and minor.
-pub const API_VERSION: (u64, u64) = (0, 3);
+pub const API_VERSION: (u64, u64) = (0, 4);
 
 /// The default limit of a message, in bytes (section 6).
 pub const MESSAGE_LIMIT: usize = 1_000_000;
@@ -59,6 +59,19 @@ pub const MAX_WORKSPACE_ROOTS: usize = 256;
 pub const MAX_MARKS: usize = 1_024;
 /// The longest state of a mark, in bytes.
 pub const MAX_MARK_STATE: usize = 256;
+/// The most parts of a document in one answer, and the most places in one
+/// question (section 11.15).
+pub const MAX_PARTS: usize = 1_024;
+/// The most bytes of text in one part.
+pub const MAX_PART_LENGTH: usize = 65_536;
+/// The most bytes in the state of a part.
+pub const MAX_PART_STATE: usize = 256;
+/// The most names that a part defines, and the most that it uses.
+pub const MAX_PART_NAMES: usize = 256;
+/// The most bytes of such a name, and of its value.
+pub const MAX_PART_NAME_LENGTH: usize = 4_096;
+/// The most bytes that all names of a part and their values have in a render.
+pub const MAX_RENDER_NAMES: usize = 262_144;
 /// The most bytes of the private storage of a plugin.
 pub const MAX_STORAGE: usize = 900_000;
 /// The most bytes of one key in it.
@@ -136,15 +149,18 @@ pub mod invoke {
     pub const WORKSPACE: u32 = 8;
     /// Tells a plugin that the user pressed a button in its panel.
     pub const ACTION: u32 = 9;
+    /// Asks a renderer where the parts of a document are.
+    pub const OUTLINE: u32 = 10;
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         ABI_VERSION, API_VERSION, MAX_FILE_PATTERN_LENGTH, MAX_FILE_PATTERNS, MAX_FOLDER_ENTRIES,
-        MAX_INPUT_LINES, MAX_INPUT_TEXT, MAX_MARK_STATE, MAX_MARKS, MAX_RENDERER_LANGUAGES,
-        MAX_STORAGE, MAX_STORAGE_KEY, MAX_STYLES, MAX_THEME_TOKENS, MAX_WORKSPACE_ROOTS,
-        MAX_WORKSPACES, invoke, request,
+        MAX_INPUT_LINES, MAX_INPUT_TEXT, MAX_MARK_STATE, MAX_MARKS, MAX_PART_LENGTH,
+        MAX_PART_NAME_LENGTH, MAX_PART_NAMES, MAX_PART_STATE, MAX_PARTS, MAX_RENDER_NAMES,
+        MAX_RENDERER_LANGUAGES, MAX_STORAGE, MAX_STORAGE_KEY, MAX_STYLES, MAX_THEME_TOKENS,
+        MAX_WORKSPACE_ROOTS, MAX_WORKSPACES, invoke, request,
     };
 
     /// The C header has the same versions and limits.
@@ -162,6 +178,12 @@ mod tests {
             ("MAX_WORKSPACE_ROOTS", MAX_WORKSPACE_ROOTS as u64),
             ("MAX_MARKS", MAX_MARKS as u64),
             ("MAX_MARK_STATE", MAX_MARK_STATE as u64),
+            ("MAX_PARTS", MAX_PARTS as u64),
+            ("MAX_PART_LENGTH", MAX_PART_LENGTH as u64),
+            ("MAX_PART_STATE", MAX_PART_STATE as u64),
+            ("MAX_PART_NAMES", MAX_PART_NAMES as u64),
+            ("MAX_PART_NAME_LENGTH", MAX_PART_NAME_LENGTH as u64),
+            ("MAX_RENDER_NAMES", MAX_RENDER_NAMES as u64),
             ("MAX_STORAGE", MAX_STORAGE as u64),
             ("MAX_STORAGE_KEY", MAX_STORAGE_KEY as u64),
             ("MAX_FOLDER_ENTRIES", MAX_FOLDER_ENTRIES as u64),
@@ -170,6 +192,7 @@ mod tests {
             ("INVOKE_JOB", u64::from(invoke::JOB)),
             ("INVOKE_WORKSPACE", u64::from(invoke::WORKSPACE)),
             ("INVOKE_ACTION", u64::from(invoke::ACTION)),
+            ("INVOKE_OUTLINE", u64::from(invoke::OUTLINE)),
             ("MAX_FILE_PATTERNS", MAX_FILE_PATTERNS as u64),
             ("MAX_FILE_PATTERN_LENGTH", MAX_FILE_PATTERN_LENGTH as u64),
         ] {

@@ -37,6 +37,7 @@ impl Plugin for Markdown {
             languages: &["markdown"],
             modes: &[Mode::Preview, Mode::Split],
             styles: &tree::STYLES,
+            parts: false,
         };
         host.register_renderer("pleat.markdown.view", &renderer)?;
         Ok(Self)

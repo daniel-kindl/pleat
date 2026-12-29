@@ -143,6 +143,8 @@ pub struct Renderer {
     pub modes: Vec<ViewMode>,
     /// The theme tokens of its styles; a node has the index of one.
     pub styles: Vec<String>,
+    /// Whether it draws a document in parts.
+    pub parts: bool,
 }
 
 impl Renderer {

@@ -6,7 +6,7 @@ use crate::manifest::CAPABILITIES;
 use crate::manifest_section::{blob, with_section};
 use crate::{Grants, Mode, PluginError, PluginHost, Policy, Quarantine, Settings, Status};
 
-/// The requests of API 0.3 with the capability of each.
+/// The requests of API 0.4 with the capability of each.
 const REQUESTS: [(&str, u32); 18] = [
     ("document.read", 0x0101),
     ("document.edit", 0x0102),

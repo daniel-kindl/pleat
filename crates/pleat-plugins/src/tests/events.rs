@@ -40,6 +40,7 @@ pub struct Code {
     pub transform: String,
     pub highlight: String,
     pub render: String,
+    pub outline: String,
     pub workspace: String,
     pub job: String,
     pub action: String,
@@ -48,6 +49,8 @@ pub struct Code {
     /// More that `contributes` has, and more triggers, in the same way.
     pub contributes: String,
     pub triggers: String,
+    /// It has three pages of memory in place of one.
+    pub is_large: bool,
 }
 
 impl Code {
@@ -89,6 +92,7 @@ impl Code {
              (if (i32.eq (local.get $kind) (i32.const 8)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 7)) (then {} (return (i32.const 0))))
              (if (i32.eq (local.get $kind) (i32.const 9)) (then {} (return (i32.const 0))))
+             (if (i32.eq (local.get $kind) (i32.const 10)) (then {} (return (i32.const 0))))
              {} (i32.const 0)",
             self.event,
             self.service,
@@ -98,6 +102,7 @@ impl Code {
             self.workspace,
             self.job,
             self.action,
+            self.outline,
             self.command
         );
         let data = format!(
@@ -107,6 +112,11 @@ impl Code {
         let text = module_text(&activate, &deactivate, &invoke)
             .replace(UPPER, id)
             .replace("(global $kept", &data);
+        let text = if self.is_large {
+            text.replace("\"memory\") 1 20", "\"memory\") 3 20")
+        } else {
+            text
+        };
         let wasm = wat::parse_str(text).unwrap_or_else(|error| panic!("{error}"));
         with_section(wasm, &blob(&self.manifest().replace(UPPER, id)))
     }
