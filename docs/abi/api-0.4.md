@@ -47,7 +47,8 @@ view fails with `PLEAT_ERR_UNSUPPORTED`.
 ```json
 {"surface": "0000000300000001", "document": "0000000100000002", "revision": 7,
  "renderer": "example.md.view", "language": "markdown",
- "start": 8192, "state": null, "bytes": 1024, "lines": 16, "ends": [9120, 10240]}
+ "start": 8192, "state": null, "bytes": 1024, "lines": 16,
+ "ends": [{"offset": 9120, "state": null}, {"offset": 10240, "state": null}]}
 ```
 
 ```json
@@ -68,15 +69,20 @@ view fails with `PLEAT_ERR_UNSUPPORTED`.
   in 11.10. So `seen` of the last part always does.
 - `bytes` and `lines` are how long a part should be at most. The plugin can make a part
   longer if it must not be cut there, but a part must fit one tree and one message.
-- `ends` are where parts ended before the last edit, moved with the text, at most 1,024 and
-  rising. The plugin ends a part at one of them if that is a right place for it, also when
-  the part could go on, and also when the part gets up to twice as long as it should be.
-  Without this rule, two new bytes would move each cut after them.
+- `ends` are where right parts begin that Pleat already has, moved with the text, with their
+  states: at most 1,024, and their offsets rise. The plugin ends a part at one of them if
+  that is a right place for it, also when the part could go on, and also when the part gets
+  up to twice as long as it should be. Without this rule, two new bytes would move each cut
+  after them. If a part ends at one of `ends` with the same state, the answer stops there:
+  Pleat knows what follows.
+- So where a part ends can depend on earlier edits, and what the view shows must not. If a
+  cut can be seen, as one inside a long paragraph, its place depends only on the text from
+  the beginning of the block on, and never on `ends`.
 - What the plugin says of a part depends on nothing but `state`, `bytes`, `lines`, `ends`
   and the `seen` bytes from its beginning. It does not depend on `start`, so Pleat can move
   the part.
 - `uses` are names that the part looks up, and `defines` are names that it gives a value,
-  such as the target of a link. A name has at most 1,024 bytes and a value at most 4,096. A
+  such as the target of a link. A name and a value have at most 4,096 bytes each. A
   part has at most 256 of each. The plugin writes a name in one way only, as Markdown
   compares labels without case. It can name something that nobody defines.
 - A wrong value fails the call as an answer that is not valid, and the view shows the error
@@ -94,11 +100,15 @@ The input is the one of 11.8 with the key `part`:
 - The output is one tree for exactly this part, with the document and the revision, as in
   11.8. It shows nothing of another part.
 - `names` has each name in `uses` of the part that a part of the document defines. If
-  several define it, the first one in the document counts.
-- The tree depends on nothing but `state`, `names` and the text that the part and its `seen`
-  cover, and not on `start`.
-- Pleat asks for one part after the other. The next one does not cancel the one before it;
-  a new revision cancels it, unless the edit left the part as it is.
+  several define it, the first one in the document counts. All of them together have at
+  most 262,144 bytes. Pleat leaves out what comes after that, in the order of `uses`, as
+  if nobody defined it.
+- The tree depends on nothing but `state`, `names` and the text of the part, and not on
+  `start` or on the text after the part. What the plugin has to know of that text is in the
+  state.
+- Pleat asks for one part after the other in a view, so none cancels another. A new revision
+  cancels the call that runs (8.6), also if its part stays right. Pleat keeps only trees
+  that are complete, and uses such a tree again as long as its part and its names are right.
 
 ## 4. What Pleat does
 
@@ -140,13 +150,15 @@ the part that is drawn.
   block goes on there. The state is null.
 - **Inside a long block,** the state says what goes on: a fenced block with its fence and
   indent, raw HTML with its kind, a list between two of its own items with its mark and the
-  next number, a table between two rows with its columns, a quote with the state of what is
-  in it, and a paragraph at a line or, without a line break, at a space or a character. The
-  drawn part looks like the piece of the whole block. Pleat's tables have columns of equal
-  width, so the rows of two parts stand below each other.
-- **Limits.** In a paragraph, marks such as `**` that a cut separates show as they are
-  written. So do deeper parts of an item of a list that is itself longer than a part. The
-  view says nothing about that.
+  next number, a table between two rows with its columns, and a quote with the state of what
+  is in it. Such a cut cannot be seen, so it can lie at one of `ends`. Pleat's tables have
+  columns of equal width, so the rows of two parts stand below each other.
+- **A paragraph, and an item of a list, stay whole up to 4,096 bytes,** also if the part gets
+  longer than it should be. A longer one is cut after each 4,096 bytes from its beginning,
+  at the last line break or space before that, or else at a character. That is a limit that
+  can be seen: the next piece begins on a new line, and marks such as `**` that the cut
+  separates show as they are written. An edit in such a paragraph draws it from there to
+  its end. In a very narrow view, one such piece can have more lines than the viewport.
 - `defines` are the definitions of links and `uses` is each text in brackets that can be a
   label, written as CommonMark compares labels.
 - The tree of a part has a limit of its own: if addresses make it too large for a message,
@@ -157,14 +169,16 @@ the part that is drawn.
 - **The same as the whole.** For each example of the CommonMark suite, for joined random
   examples and for documents of long lists, tables, quotes and blocks of code, the trees of
   the parts, joined where a block goes on, are the tree of the whole text. The cuts are
-  random ones too, given as `ends`. The cases that the limits above name are left out by a
-  rule in the test, not by hand.
+  random ones too, given as `ends`. Paragraphs and items over 4,096 bytes are left out by a
+  rule in the test, not by hand. For them, and for all others, the view after an edit is the
+  one that a fresh outline gives.
 - **After an edit.** After each of 2,000 random edits, undos and changes of several places,
   the parts of the document, drawn, give the tree of the whole new text. An edit of two
   bytes in a document of equal short paragraphs asks for the parts around it alone.
 - **AC-035.** An edit of one line in 100,000 lines asks for the outline of the changed block
   and the trees of the changed and the newly visible parts. At each place of that document,
-  at most three viewports of lines are laid out, counted as drawn lines after wrapping.
+  at most three viewports of lines are laid out, counted as drawn lines after wrapping, in
+  the preview and in a split view of half the width.
 - Golden payloads and each wrong answer, in C and Rust, WASM and native. A plugin that
   answers with one byte for each part, or with the most names, stays in the limits of what
   Pleat keeps.
