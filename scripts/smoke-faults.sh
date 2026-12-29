@@ -50,12 +50,15 @@ run() {
   printf "compositor $compositor\n$2" >"$work/steps.script"
   status=0
   rm -f "$work/startup"
-  PLEAT_CONFIG_FILE=$(native_path "$work/pleat.toml") PLEAT_PLUGIN_FOLDER=$(native_path "$work/plugins") \
-    PLEAT_LOG_DIR=$(native_path "$work/logs") PLEAT_STARTUP_FILE=$(native_path "$work/startup") \
-    PLEAT_QUARANTINE_FILE=$(native_path "$work/quarantine.toml") \
-    PLEAT_RECOVERY_DIR=$(native_path "$work/recovery") \
-    PLEAT_SMOKE_SCRIPT=$(native_path "$work/steps.script") \
-    timeout --kill-after=5 "$limit" "$binary" "$(native_path "$work/text.txt")" >"$1" 2>&1 || status=$?
+  # The shell says how the process ended.
+  {
+    PLEAT_CONFIG_FILE=$(native_path "$work/pleat.toml") PLEAT_PLUGIN_FOLDER=$(native_path "$work/plugins") \
+      PLEAT_LOG_DIR=$(native_path "$work/logs") PLEAT_STARTUP_FILE=$(native_path "$work/startup") \
+      PLEAT_QUARANTINE_FILE=$(native_path "$work/quarantine.toml") \
+      PLEAT_RECOVERY_DIR=$(native_path "$work/recovery") \
+      PLEAT_SMOKE_SCRIPT=$(native_path "$work/steps.script") \
+      timeout --kill-after=5 "$limit" "$binary" "$(native_path "$work/text.txt")" >"$1" 2>&1 || status=$?
+  } 2>/dev/null
   # The kill after a hang that no signal ends.
   ((status != 137)) || status=124
 }
