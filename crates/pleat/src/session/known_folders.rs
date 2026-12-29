@@ -70,10 +70,7 @@ impl KnownFolders {
     fn to_text(&self) -> String {
         let opened = self.opened.iter().filter_map(|folder| {
             let mut table = write_folder(&folder.path)?;
-            let real = folder.real.as_deref().and_then(format::path_entry);
-            if let Some((key, real)) = real {
-                table.insert(real_key(key).to_owned(), Value::String(real));
-            }
+            format::write_real(&mut table, folder.real.as_deref());
             Some(table)
         });
         let shown = self.shown.iter().filter_map(|(provider, path)| {
@@ -151,24 +148,10 @@ fn keep_newest<T>(list: &mut Vec<T>) {
 }
 
 fn read_opened(table: &Table) -> Option<Opened> {
-    let mut real = Table::new();
-    for key in ["path", "path_bytes"] {
-        if let Some(value) = table.get(real_key(key)) {
-            real.insert(key.to_owned(), value.clone());
-        }
-    }
-    let real = if real.is_empty() {
-        None
-    } else {
-        Some(format::read_path(&real)?)
-    };
-    let path = format::read_path(table)?;
-    Some(Opened { path, real })
-}
-
-/// The key of the real path, as [`format::path_entry`] names the one of the path.
-fn real_key(key: &str) -> &'static str {
-    if key == "path" { "real" } else { "real_bytes" }
+    Some(Opened {
+        path: format::read_path(table)?,
+        real: format::read_real(table)?,
+    })
 }
 
 fn read_shown(table: &Table) -> Option<(String, PathBuf)> {

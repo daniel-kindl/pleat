@@ -281,6 +281,7 @@ mod tests {
         folder.folders.push(FolderState {
             path: std::env::temp_dir(),
             opened: true,
+            real: None,
         });
         assert_eq!(
             windows(vec![folder.clone(), empty.clone()], None),

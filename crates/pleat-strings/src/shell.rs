@@ -137,6 +137,7 @@ texts! {
     FOLDERS = "Folders";
     FOLDER_MISSING = "missing";
     FOLDER_ELSEWHERE = "leads elsewhere";
+    FOLDER_UNCHECKED = "cannot be checked";
     NO_FOLDER = "This window has no folder";
     cannot_open_folder(path) = "Cannot open the folder {path}: Pleat cannot write down this path";
     NO_WORKSPACE_PROVIDER = "No plugin that runs keeps workspaces";

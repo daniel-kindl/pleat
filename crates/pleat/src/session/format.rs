@@ -54,6 +54,16 @@ pub struct FolderState {
     /// The user opened it. Else a provider of workspaces named it and the user
     /// let Pleat show it, which gives no plugin its files.
     pub opened: bool,
+    /// Where it was without a link on the way when the user opened it. None until
+    /// Pleat has looked.
+    pub real: Option<PathBuf>,
+}
+
+impl FolderState {
+    /// Whether `other` is the same folder of a window, wherever it is.
+    pub fn is_same(&self, other: &Self) -> bool {
+        (&self.path, self.opened) == (&other.path, other.opened)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -207,8 +217,37 @@ fn read_folder(table: &Table) -> Option<FolderState> {
         None => false,
         Some(opened) => opened.as_bool()?,
     };
-    let path = read_path(table)?;
-    Some(FolderState { path, opened })
+    Some(FolderState {
+        path: read_path(table)?,
+        opened,
+        real: read_real(table)?,
+    })
+}
+
+/// The real path beside the one of a folder, if there is one. None if it is broken.
+pub(super) fn read_real(table: &Table) -> Option<Option<PathBuf>> {
+    let mut real = Table::new();
+    for key in ["path", "path_bytes"] {
+        if let Some(value) = table.get(real_key(key)) {
+            real.insert(key.to_owned(), value.clone());
+        }
+    }
+    if real.is_empty() {
+        return Some(None);
+    }
+    read_path(&real).map(Some)
+}
+
+/// Puts the real path beside the one of a folder.
+pub(super) fn write_real(table: &mut Table, real: Option<&Path>) {
+    if let Some((key, real)) = real.and_then(path_entry) {
+        table.insert(real_key(key).to_owned(), Value::String(real));
+    }
+}
+
+/// The key of the real path, as [`path_entry`] names the one of the path.
+fn real_key(key: &str) -> &'static str {
+    if key == "path" { "real" } else { "real_bytes" }
 }
 
 /// The width of a pane is not read: all panes of a window have the same one.
@@ -289,10 +328,12 @@ fn write_window(window: &WindowState) -> Value {
 
 fn write_folder(folder: &FolderState) -> Option<Value> {
     let (key, path) = path_entry(&folder.path)?;
-    Some(Value::Table(to_table([
+    let mut table = to_table([
         (key, Value::String(path)),
         ("opened", Value::Boolean(folder.opened)),
-    ])))
+    ]);
+    write_real(&mut table, folder.real.as_deref());
+    Some(Value::Table(table))
 }
 
 fn write_pane(pane: &PaneState, width: f64) -> Value {
@@ -410,6 +451,7 @@ mod tests {
         let folder = |name, opened| FolderState {
             path: path(name),
             opened,
+            real: opened.then(|| path("real")),
         };
         let empty = WindowState {
             focus: 0,
