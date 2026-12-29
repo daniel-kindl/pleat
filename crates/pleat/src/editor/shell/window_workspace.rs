@@ -207,7 +207,8 @@ impl Shell {
                 Trust::Unknown if shows_all => false,
                 Trust::Unknown => return None,
             };
-            Some(Folder::new(FolderState { path, opened }, looks))
+            let real = session::real_path(&path, cx);
+            Some(Folder::new(FolderState { path, opened, real }, looks))
         });
         let folders = folders.collect();
         self.set_folders(folders, window, cx);

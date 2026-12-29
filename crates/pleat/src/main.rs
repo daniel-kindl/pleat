@@ -21,6 +21,7 @@ mod smoke;
 mod startup;
 mod synthetic;
 mod theme;
+mod verify;
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -72,6 +73,7 @@ fn run() -> ExitCode {
         safe_mode,
         settings: flags,
         file,
+        verify,
     } = match arguments(words) {
         Ok(arguments) => arguments,
         Err(error) => {
@@ -79,6 +81,10 @@ fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Before anything that looks for a running Pleat or writes.
+    if verify {
+        return verify::run();
+    }
     // Absolute from the start: a recovery checkpoint of the document must
     // name this file even if a later launch runs in another folder.
     let mut path = file.map(|path| std::path::absolute(&path).unwrap_or(path));
@@ -160,7 +166,12 @@ fn run() -> ExitCode {
     // task of the app may still hold the cell.
     drop(startup.take());
 
-    match outcome_report(smoke_run, outcome.borrow_mut().take()) {
+    end(smoke_run, outcome.borrow_mut().take())
+}
+
+/// Says how the app ended, and gives the status for it.
+fn end(smoke_run: bool, outcome: Option<Result<String, String>>) -> ExitCode {
+    match outcome_report(smoke_run, outcome) {
         Ok(Some(message)) => {
             eprintln!("{message}");
             ExitCode::SUCCESS
@@ -195,13 +206,17 @@ struct Arguments {
     settings: Vec<String>,
     /// The file to open.
     file: Option<PathBuf>,
+    /// Check the files of this installation and do nothing else.
+    verify: bool,
 }
 
 /// Reads the words after the program, or says what is wrong with them.
 fn arguments(mut words: impl Iterator<Item = OsString>) -> Result<Arguments, String> {
     let mut arguments = Arguments::default();
     while let Some(word) = words.next() {
-        if word == "--safe-mode" {
+        if word == "--verify" {
+            arguments.verify = true;
+        } else if word == "--safe-mode" {
             arguments.safe_mode = true;
         } else if word == "--set" {
             let setting = words.next().ok_or(strings::NO_SETTING)?;
@@ -216,6 +231,10 @@ fn arguments(mut words: impl Iterator<Item = OsString>) -> Result<Arguments, Str
         } else if arguments.file.replace(PathBuf::from(word)).is_some() {
             return Err(strings::MORE_THAN_ONE_FILE.to_owned());
         }
+    }
+    let others = arguments.safe_mode || !arguments.settings.is_empty() || arguments.file.is_some();
+    if arguments.verify && others {
+        return Err(strings::VERIFY_ALONE.to_owned());
     }
     Ok(arguments)
 }
@@ -260,6 +279,23 @@ mod tests {
             assert_eq!(parse(&given), expected(true, Some("a.txt")));
         }
         assert!(parse(&["a.txt", "b.txt"]).is_err());
+    }
+
+    #[test]
+    fn verify_is_asked_for_alone() {
+        let verify = Arguments {
+            verify: true,
+            ..Arguments::default()
+        };
+        assert_eq!(parse(&["--verify"]), Ok(verify));
+        for given in [
+            &["--verify", "a.txt"][..],
+            &["a.txt", "--verify"],
+            &["--verify", "--safe-mode"],
+            &["--set", "files.autosave=true", "--verify"],
+        ] {
+            assert!(parse(given).is_err(), "{given:?}");
+        }
     }
 
     #[test]

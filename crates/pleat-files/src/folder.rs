@@ -8,11 +8,11 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
-use linux::{Step, is_same, open_file, open_folder};
+use linux::{Step, is_same, open_file, open_folder, real_path};
 #[cfg(not(any(target_os = "linux", windows)))]
-use other::{Step, is_same, open_file, open_folder};
+use other::{Step, is_same, open_file, open_folder, real_path};
 #[cfg(windows)]
-use windows::{Step, is_same, open_file, open_folder};
+use windows::{Step, is_same, open_file, open_folder, real_path};
 
 /// The most bytes of a [`RelativePath`].
 pub const MAX_PATH_LENGTH: usize = 32_768;
@@ -156,6 +156,16 @@ impl Folder {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Where it is now, without a link on the way. The system says it of the open
+    /// folder, so what comes to its path meanwhile changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the system cannot say it.
+    pub fn real_path(&self) -> io::Result<PathBuf> {
+        real_path(&self.root)
     }
 
     /// Whether `other` is the same folder, wherever each of them was opened.
@@ -349,6 +359,18 @@ mod linux {
         Ok(id(one)? == id(other)?)
     }
 
+    pub fn real_path(folder: &File) -> io::Result<PathBuf> {
+        let path = std::fs::read_link(path_of(folder))?;
+        // A deleted folder has " (deleted)" at the end of its path, which can be the
+        // name of another one. One that is not absolute is not in the tree of files
+        // that this process sees.
+        if path.is_absolute() && folder.metadata()?.nlink() > 0 {
+            Ok(path)
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
     fn path_of(folder: &File) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()))
     }
@@ -437,6 +459,10 @@ mod windows {
         Ok(pleat_os::file_id(one)? == pleat_os::file_id(other)?)
     }
 
+    pub fn real_path(folder: &File) -> io::Result<PathBuf> {
+        pleat_os::path_of(folder)
+    }
+
     fn options(share: u32, flags: u32) -> OpenOptions {
         let mut options = OpenOptions::new();
         options.read(true).share_mode(share);
@@ -490,7 +516,7 @@ mod windows {
 mod other {
     use std::fs::File;
     use std::io;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{Folder, Problem};
 
@@ -502,6 +528,10 @@ mod other {
 
     pub fn is_same(_: &File, _: &File) -> io::Result<bool> {
         Ok(false)
+    }
+
+    pub fn real_path(_: &File) -> io::Result<PathBuf> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     impl Step {
@@ -614,6 +644,42 @@ mod tests {
             panic!("{error}");
         }
         assert_eq!(read().0, b"old");
+    }
+
+    #[test]
+    fn a_folder_says_where_it_is() -> io::Result<()> {
+        let place = Place::new("place");
+        let folder = place.open();
+        assert_eq!(folder.real_path()?, place.0.join("in").canonicalize()?);
+        Ok(())
+    }
+
+    /// Not where its path leads now.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_says_its_own_place_when_a_link_takes_its_path() -> io::Result<()> {
+        let place = Place::new("swap");
+        place.add_folder("other");
+        let folder = place.open();
+        let at = place.0.canonicalize()?;
+        fs::rename(place.0.join("in"), place.0.join("old"))?;
+        std::os::unix::fs::symlink(at.join("other"), place.0.join("in"))?;
+        assert_eq!(folder.real_path()?, at.join("old"));
+        assert_eq!(place.open().real_path()?, at.join("other"));
+        Ok(())
+    }
+
+    /// Linux gives the path of a deleted folder an end that a name can have too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_deleted_folder_has_no_place() -> io::Result<()> {
+        let place = Place::new("deleted");
+        place.add_folder("in (deleted)");
+        let folder = place.open();
+        fs::remove_dir(place.0.join("in"))?;
+        let real = folder.real_path().map_err(|error| error.kind());
+        assert_eq!(real, Err(ErrorKind::NotFound));
+        Ok(())
     }
 
     #[test]
