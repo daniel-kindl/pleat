@@ -137,6 +137,7 @@ jobs:
           scripts/build-plugins.sh target/release
           cargo run --locked -p pleat-plugins --example sample-c -- target/release/c.wasm
           cargo run --locked -p pleat-plugins --example sample-c -- "target/release/uppercase.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
+          cargo run --locked -p pleat-plugins --example sample-c -- "target/release/fault.${{ runner.os == 'Windows' && 'dll' || 'so' }}"
 
       # AC-045: the documented command, which uses the build above again.
       - name: Build the portable archive
@@ -185,6 +186,7 @@ jobs:
             target/release/search.wasm
             target/release/c.wasm
             target/release/uppercase.so
+            target/release/fault.so
             target/release/pleat-bench
             target/release/pleat-fixtures
             target/release/dist
