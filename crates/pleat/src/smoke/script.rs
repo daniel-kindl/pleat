@@ -24,6 +24,9 @@
 //!   has the view of a renderer, in the mode `split` or `preview`, and the last
 //!   frame painted these texts of it one after the other, with ` | ` between
 //!   them. In `split` it is beside the text.
+//! - `expect-view-work <trees>`: since the last such step, the renderer of the view
+//!   drew at most this many parts of the document, and no frame laid out more than
+//!   three screens of them.
 //! - `expect-no-view`: it has no view.
 //! - `render <ms>`: from now on a renderer that takes this long renders the
 //!   document, and begins again with each edit (AC-036).
@@ -228,6 +231,7 @@ pub enum Step {
     ExpectNoButton,
     ClickPanel(String),
     ExpectView(String),
+    ExpectViewWork(u64),
     WaitForView(String),
     ExpectNoView,
     ExpectNoPanel,
@@ -320,6 +324,7 @@ impl fmt::Display for Step {
             Self::WaitForButton(text) => write!(formatter, "wait-for-button {text}"),
             Self::ExpectNoButton => write!(formatter, "expect-no-button"),
             Self::ClickPanel(text) => write!(formatter, "click-panel {text}"),
+            Self::ExpectViewWork(trees) => write!(formatter, "expect-view-work {trees}"),
             Self::ExpectView(text) => write!(formatter, "expect-view {text}"),
             Self::WaitForView(text) => write!(formatter, "wait-for-view {text}"),
             Self::ExpectNoView => write!(formatter, "expect-no-view"),
@@ -530,6 +535,7 @@ fn number_step(command: &str, argument: &str) -> Option<Result<Step, String>> {
         "slow-close" => (Step::SlowClose, "milliseconds"),
         "expect-checkpoints" => (Step::ExpectCheckpoints, "a count"),
         "expect-windows" => (Step::ExpectWindows, "a count"),
+        "expect-view-work" => (Step::ExpectViewWork, "a count"),
         "wait-for-windows" => (Step::WaitForWindows, "a count"),
         _ => return None,
     };
@@ -588,7 +594,7 @@ mod tests {
 
     #[test]
     fn parses_every_step_and_skips_comments() {
-        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\ncancel\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-button Key 1\nwait-for-button Key 2\nexpect-no-button\nclick-panel a b\nexpect-view split a | b\nwait-for-view preview a\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
+        let source = "# comment\n\ncompositor Wayland\ntype Hello, é👩‍💻 \nkey ctrl-s\r\nexpect-unbound f1\nrun a.b\nexpect-palette A | B\nexpect-palette-not C\nexpect-palette-keys F2\nexpect-color text #000000\nexpect-panel-color #000000 a b\nexpect-tabs [a] | b *\nexpect-no-palette\nscroll -3\nexpect-top-line 50\nexpect-caret-visible\ncaret o4\nexpect-left o0 o4\nexpect-same o4 o12\nexpect-caret-at-right-edge\nclick o_8\nexpect-selection 2 8\nexpect-selection-pieces 2\nresize 320 200\ncompose Xק\nexpect-marked-pieces 2\ncommit\ncancel\nwait-for-click\nopen missing/file.txt\nexpect-status Read-only: x\nexpect-status-not F8\nexpect-path b.txt\nexpect-unmodified\nexpect-modified\nexpect-start Xline\nexpect-text calls: #\nexpect-text-not b\nwait 6000\nrender 500\nrender-all 100\nwait-for-render\nwait-for-checkpoint\nexpect-checkpoints 2\nblur\nslow-close 1500\nwrite-file theirs\ndelete-file\nwait-for-status changed on disk\nwait-for-status-not not protected\nwait-for-start 2 lines\nwait-for-color #000000 a b\nexpect-asked-in-view\nexpect-windows 2\nwait-for-windows 3\nexpect-window a.txt - pleat\nexpect-panel Line breaks\nexpect-panels Lines | b\nwait-for-panel a.png 2x1\nexpect-no-panel\nexpect-button Key 1\nwait-for-button Key 2\nexpect-no-button\nclick-panel a b\nexpect-view split a | b\nwait-for-view preview a\nexpect-view-work 3\nexpect-no-view\nwait-for-other-frame\nexpect-other-start on disk\nexpect-other-tabs [a] | b\nwait-for-other-status Read-only\ntype-other X y\nkey-other ctrl-w\nsave-as b c.txt\nsignal ready now\nclose\n";
         assert_eq!(
             parse(source),
             Ok(vec![
@@ -657,6 +663,7 @@ mod tests {
                 Step::ClickPanel("a b".to_owned()),
                 Step::ExpectView("split a | b".to_owned()),
                 Step::WaitForView("preview a".to_owned()),
+                Step::ExpectViewWork(3),
                 Step::ExpectNoView,
                 Step::WaitForOtherFrame,
                 Step::ExpectOtherStart("on disk".to_owned()),

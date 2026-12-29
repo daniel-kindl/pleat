@@ -231,6 +231,8 @@ texts! {
     STOPPING = "Stopping…";
     PANEL_TOO_LARGE = "This panel is too large to show";
     DOCUMENT_TOO_LARGE = "This document is too large for a view";
+    PART_TOO_LARGE = "This part of the document is too large to show";
+    DOCUMENT_GOES_ON = "The document goes on, but a view has no room for more";
     NO_PANEL_OPENED = "No panel opened";
     no_plugin_has_panel(failure) = "{failure}: no plugin that runs has one";
     NO_PANEL_FOR_READ_ONLY = "Nothing to show: the document is read-only";

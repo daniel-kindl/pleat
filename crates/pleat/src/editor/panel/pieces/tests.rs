@@ -1,0 +1,351 @@
+use pleat_kernel::Buffer;
+use pleat_plugins::{Node, NodeKind, Outline, Part, PartRender, TextStyle, Tree};
+
+use super::{Ask, MOST_TREES, Pieces, SPACE};
+
+const VIEW: (f32, f32) = (400., 200.);
+/// Each paragraph of the documents here, which is a part, and its height.
+const PARAGRAPH: &str = "some words\n\n";
+const HIGH: f32 = 30.;
+
+/// A renderer whose parts are the paragraphs. `=` in one is the name `n`, and `?`
+/// looks it up.
+fn outline(text: &str, asked: &Outline) -> Vec<Part> {
+    let mut at = asked.start.offset;
+    let mut parts = Vec::new();
+    while parts.len() < 100 {
+        let rest = &text[at..];
+        let length = rest.find("\n\n").map_or(rest.len(), |end| end + 2);
+        let own = &rest[..length];
+        let is_end = length == rest.len();
+        let defines = own.contains('=').then(|| ("n".to_owned(), own.to_owned()));
+        parts.push(Part {
+            length,
+            seen: length + usize::from(is_end),
+            state: None,
+            defines: defines.into_iter().collect(),
+            uses: own
+                .contains('?')
+                .then(|| "n".to_owned())
+                .into_iter()
+                .collect(),
+        });
+        at += length;
+        if is_end || asked.ends.iter().any(|end| end.offset == at) {
+            break;
+        }
+    }
+    parts
+}
+
+fn tree(text: &str, part: &PartRender) -> Tree {
+    let own = &text[part.start.offset..part.start.offset + part.length];
+    let names: String = part.names.iter().map(|(_, value)| value.as_str()).collect();
+    Tree {
+        revision: None,
+        nodes: vec![Node {
+            kind: NodeKind::Text(TextStyle::PLAIN),
+            parent: None,
+            style: 0,
+            text: format!("{}{names}", own.trim()),
+        }],
+    }
+}
+
+/// A view with its document, and what the renderer was asked.
+struct View {
+    buffer: Buffer,
+    pieces: Pieces,
+    asked: Vec<Ask>,
+}
+
+impl View {
+    fn of(text: &str) -> Self {
+        let mut buffer = Buffer::from_text(text);
+        buffer.take_changes();
+        let pieces = Pieces::new((1, 0), buffer.len());
+        let mut view = Self {
+            buffer,
+            pieces,
+            asked: Vec::new(),
+        };
+        view.settle();
+        view
+    }
+
+    /// What a frame shows: each text and where it begins.
+    fn frame(&mut self) -> Vec<(String, f32)> {
+        let placed = self.pieces.place(VIEW, |tree, may_be, _| {
+            tree.map_or_else(
+                || ("?".to_owned(), may_be),
+                |tree| (tree.nodes[0].text.clone(), HIGH),
+            )
+        });
+        let placed = placed.into_iter();
+        placed.map(|placed| (placed.item, placed.top)).collect()
+    }
+
+    fn answer(&mut self) -> bool {
+        let Some(ask) = self.pieces.next_question() else {
+            return false;
+        };
+        let text = self.buffer.text();
+        match &ask {
+            Ask::Outline(asked) => self.pieces.take_outline(outline(&text, asked)),
+            Ask::Part(part) => self.pieces.take_tree(tree(&text, part)),
+        }
+        self.asked.push(ask);
+        assert!(self.asked.len() < 10_000, "it does not end");
+        true
+    }
+
+    /// Frames and answers until nothing is missing.
+    fn settle(&mut self) -> Vec<(String, f32)> {
+        self.frame();
+        while self.answer() {
+            self.frame();
+        }
+        self.frame()
+    }
+
+    fn edit(&mut self, range: std::ops::Range<usize>, text: &str) {
+        let result = self.buffer.replace(range, text);
+        result.unwrap_or_else(|error| panic!("{error}"));
+        let changes = self.buffer.take_changes();
+        let key = (1, self.buffer.revision());
+        self.pieces.follow(key, changes, self.buffer.len());
+        self.asked.clear();
+    }
+
+    /// How many outlines and how many trees were asked for.
+    fn count(&self) -> (usize, usize) {
+        let is_part = |ask: &&Ask| matches!(ask, Ask::Part(_));
+        let trees = self.asked.iter().filter(is_part).count();
+        (self.asked.len() - trees, trees)
+    }
+}
+
+/// A document whose paragraphs have numbers of four digits.
+fn numbered(count: usize) -> String {
+    let lines: Vec<_> = (0..count)
+        .map(|number| format!("{number:04}\n\n"))
+        .collect();
+    lines.concat()
+}
+
+fn numbers(shown: &[(String, f32)]) -> Vec<&str> {
+    shown.iter().map(|(text, _)| text.as_str()).collect()
+}
+
+#[test]
+fn a_short_document_begins_below_its_space() {
+    let mut view = View::of(&PARAGRAPH.repeat(3));
+    let shown = view.frame();
+    let expected = [0., 1., 2.].map(|line| ("some words".to_owned(), SPACE + line * HIGH));
+    assert_eq!(shown, expected);
+    // The parts were known before the first tree.
+    assert!(matches!(view.asked[0], Ask::Outline(_)));
+    assert_eq!(view.count(), (1, 3));
+    // There is nothing to scroll.
+    for distance in [500., -500., 3.] {
+        view.pieces.scroll_by(distance);
+        assert_eq!(view.frame(), expected);
+    }
+    view.pieces.go_to_end();
+    assert_eq!(view.frame(), expected);
+}
+
+/// The end of a render can come before the next frame.
+#[test]
+fn a_frame_measures_the_first_tree_before_others_are_asked_for() {
+    let text = numbered(1_000);
+    let mut buffer = Buffer::from_text(&text);
+    buffer.take_changes();
+    let pieces = Pieces::new((1, 0), buffer.len());
+    let mut view = View {
+        buffer,
+        pieces,
+        asked: Vec::new(),
+    };
+    view.frame();
+    while view.answer() {}
+    assert_eq!(view.count().1, 1);
+    view.frame();
+    while view.answer() {}
+    assert!((7..=10).contains(&view.count().1), "{:?}", view.count());
+}
+
+#[test]
+fn a_long_document_is_shown_to_its_end() {
+    let mut view = View::of(&numbered(1_000));
+    assert_eq!(view.frame()[0], ("0000".to_owned(), SPACE));
+    // Those that are visible and the one below, but not the others.
+    let (_, trees) = view.count();
+    assert!((7..=10).contains(&trees), "{trees} trees");
+    view.pieces.go_to_end();
+    let shown = view.settle();
+    let last = shown.last().cloned();
+    assert_eq!(last, Some(("0999".to_owned(), VIEW.1 - SPACE - HIGH)));
+    let screens = view.pieces.take_work().screens;
+    assert!(screens < 2., "{screens}");
+    view.pieces.go_to_start();
+    assert_eq!(view.settle()[0], ("0000".to_owned(), SPACE));
+}
+
+#[test]
+fn each_step_shows_what_comes_next() {
+    let mut view = View::of(&numbered(200));
+    let mut before = view.settle();
+    for distance in [42., 150., 42., 190., -42., -150., -190., 1., -1.] {
+        view.pieces.scroll_by(distance);
+        let shown = view.settle();
+        for (text, top) in &shown {
+            if let Some((_, old)) = before.iter().find(|(old, _)| old == text) {
+                assert!((old - distance - top).abs() < 0.01, "{text}: {old} {top}");
+            }
+        }
+        let (first, last) = (shown[0].1, shown[shown.len() - 1].1);
+        assert!(first <= SPACE && last + HIGH >= VIEW.1, "{first} {last}");
+        let screens = view.pieces.take_work().screens;
+        assert!(screens < 3., "{screens}");
+        before = shown;
+    }
+}
+
+#[test]
+fn an_edit_asks_for_what_it_changed() {
+    let mut view = View::of(&numbered(1_000));
+    let shown = view.settle();
+    view.edit(6 * 3..6 * 3, "x");
+    // The old one stays, and the view says so.
+    assert_eq!(view.frame(), shown);
+    assert!(view.pieces.is_outdated());
+    let new = view.settle();
+    assert_eq!(
+        numbers(&new)[..5],
+        ["0000", "0001", "0002", "x0003", "0004"]
+    );
+    assert_eq!(view.count(), (1, 1));
+    assert!(!view.pieces.is_outdated());
+
+    // One far below asks for no tree, and nothing visible is old.
+    view.edit(6 * 800..6 * 800, "x");
+    assert!(!view.pieces.is_outdated());
+    assert_eq!(view.settle(), new);
+    assert_eq!(view.count(), (1, 0));
+}
+
+#[test]
+fn an_edit_above_the_view_moves_nothing() {
+    let mut view = View::of(&numbered(1_000));
+    view.pieces.scroll_by(3_000.);
+    view.settle();
+    view.pieces.scroll_by(11.);
+    let shown = view.settle();
+    assert!(numbers(&shown)[0] > "0050", "{shown:?}");
+    view.edit(6..12, "a\n\nb\n\nc\n\n");
+    assert_eq!(view.frame(), shown);
+    assert_eq!(view.settle(), shown);
+    assert_eq!(view.count(), (1, 0));
+    assert!(view.buffer.undo());
+    let changes = view.buffer.take_changes();
+    view.pieces.follow((1, 9), changes, view.buffer.len());
+    assert_eq!(view.settle(), shown);
+}
+
+#[test]
+fn a_name_changes_only_the_parts_that_use_it() {
+    let text = format!("a ?\n\n{}=1\n\n", numbered(300));
+    let mut view = View::of(&text);
+    assert_eq!(numbers(&view.frame())[..2], ["a ?=1\n\n", "0000"]);
+    view.edit(text.len() - 3..text.len() - 2, "2");
+    let shown = view.settle();
+    assert_eq!(numbers(&shown)[..2], ["a ?=2\n\n", "0000"]);
+    assert_eq!(view.count(), (1, 1));
+}
+
+#[test]
+fn another_width_keeps_the_place_and_the_trees() {
+    let mut view = View::of(&numbered(300));
+    view.pieces.scroll_by(1_000.);
+    let shown = view.settle();
+    view.asked.clear();
+    let placed = view.pieces.place((200., 200.), |tree, may_be, _| {
+        tree.map_or_else(
+            || (String::new(), may_be),
+            |tree| (tree.nodes[0].text.clone(), 2. * HIGH),
+        )
+    });
+    assert_eq!(placed[0].item, shown[0].0);
+    assert!((placed[0].top - 2. * shown[0].1).abs() < 0.01);
+    assert!(!view.answer(), "{:?}", view.asked);
+}
+
+#[test]
+fn the_view_keeps_few_trees() {
+    let mut view = View::of(&numbered(1_000));
+    for _ in 0..100 {
+        view.pieces.scroll_by(150.);
+        view.settle();
+        assert!(view.pieces.trees().count() <= MOST_TREES);
+    }
+}
+
+#[test]
+fn a_renderer_that_failed_is_asked_after_the_next_edit() {
+    let mut view = View::of(&numbered(20));
+    view.edit(0..0, "x");
+    assert!(view.pieces.next_question().is_some());
+    view.pieces.fail();
+    assert_eq!(view.pieces.next_question(), None);
+    view.edit(0..0, "y");
+    assert_eq!(view.settle()[0].0, "yx0000");
+}
+
+#[test]
+fn a_text_that_is_read_anew_keeps_its_place() {
+    let mut view = View::of(&numbered(300));
+    view.pieces.scroll_by(1_000.);
+    let shown = view.settle();
+    view.pieces.follow((1, 7), None, view.buffer.len());
+    assert_eq!(view.settle(), shown);
+    // Another document begins at its beginning.
+    view.pieces.follow((2, 0), None, view.buffer.len());
+    assert_eq!(view.settle()[0], ("0000".to_owned(), SPACE));
+}
+
+#[test]
+fn another_instance_is_asked_for_all_of_it() {
+    let mut view = View::of(&numbered(300));
+    view.pieces.scroll_by(1_000.);
+    let shown = view.settle();
+    view.asked.clear();
+    view.pieces.fail();
+    view.pieces.forget();
+    // The old trees stay until the new ones come.
+    assert_eq!(view.frame(), shown);
+    assert!(view.pieces.is_outdated());
+    assert_eq!(view.settle(), shown);
+    let (outlines, trees) = view.count();
+    assert!(outlines >= 3 && trees >= shown.len(), "{:?}", view.count());
+    assert!(!view.pieces.is_outdated());
+}
+
+/// AC-035: at each place of a long document, few parts are drawn and laid out.
+#[test]
+fn a_document_of_100_000_lines_lays_out_what_is_visible() {
+    let mut view = View::of(&numbered(50_000));
+    view.pieces.take_work();
+    for place in 0..100_u8 {
+        view.pieces.go_to_start();
+        view.pieces.scroll_by(f32::from(place) * 15_000.);
+        view.settle();
+        let work = view.pieces.take_work();
+        assert!(work.trees <= 20 && work.screens < 3., "{place}: {work:?}");
+        view.asked.clear();
+    }
+    view.edit(300_000 - 4..300_000 - 4, "x");
+    view.pieces.go_to_end();
+    view.settle();
+    assert_eq!(view.count().0, 1);
+}
