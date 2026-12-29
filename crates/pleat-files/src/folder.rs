@@ -158,6 +158,21 @@ impl Folder {
         &self.path
     }
 
+    /// Where it is without a link on the way, if its path still leads to it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the path leads elsewhere now, or if the system cannot say it.
+    pub fn real_path(&self) -> io::Result<PathBuf> {
+        let real = self.path.canonicalize()?;
+        // Something can have been replaced since it was opened.
+        if Self::open(&real)?.is_same(self) {
+            Ok(real)
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
     /// Whether `other` is the same folder, wherever each of them was opened.
     #[must_use]
     pub fn is_same(&self, other: &Self) -> bool {

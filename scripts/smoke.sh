@@ -1370,6 +1370,17 @@ for name in explorer-open explorer-again; do
     folders=$work/explorer/known.toml session=$work/explorer/session.toml \
     run_case "$name" "$work/explorer/start.txt" "$work/explorer/start.txt" "$here/../tests/smoke/$name.script"
 done
+# A link takes the place of a folder while Pleat is closed: no plugin reads its
+# target until the user opens the folder again. A link needs a privilege on Windows.
+if [[ $compositor != Windows ]]; then
+  mkdir "$work/explorer/private"
+  printf 'private\n' >"$work/explorer/private/secret.txt"
+  mv "$work/explorer/notes" "$work/explorer/old"
+  ln -s private "$work/explorer/notes"
+  alone=yes mode=eager plugin=file-explorer.wasm grants=workspace.read,ui.render,jobs.spawn,events.subscribe \
+    folders=$work/explorer/known.toml session=$work/explorer/session.toml \
+    run_case explorer-elsewhere "$work/explorer/start.txt" "$work/explorer/start.txt" "$here/../tests/smoke/explorer-elsewhere.script"
+fi
 rm -r "$work/config"
 # A session that names a file twice, once with another spelling, has one tab for it.
 {

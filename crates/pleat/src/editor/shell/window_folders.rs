@@ -29,28 +29,44 @@ pub(super) struct Folder {
 #[derive(Clone)]
 struct Look {
     is_missing: bool,
+    /// The user opened a folder that was elsewhere: a link took its place, or the
+    /// place of a folder that it lies in. The user has to say that this is right.
+    is_elsewhere: bool,
     /// For the plugins, if the user opened it.
     folder: Option<Arc<OpenFolder>>,
+    /// Where the folder is, if Pleat did not know that yet.
+    learned: Option<PathBuf>,
 }
 
 impl Look {
-    /// Looks at the folder of `state`, which `before` was opened for.
-    fn at(state: &FolderState, before: Option<Arc<OpenFolder>>) -> Self {
+    /// Looks at the folder of `state`, which `before` was opened for. It was at
+    /// `known`, without a link on the way, when the user opened it.
+    fn at(state: &FolderState, before: Option<Arc<OpenFolder>>, known: Option<&Path>) -> Self {
         let is_missing = !state.path.is_dir();
         let open = || OpenFolder::open(&state.path).ok();
         let folder = state.opened.then(open).flatten();
+        let real = folder.as_ref().and_then(|folder| folder.real_path().ok());
+        let is_elsewhere = folder.is_some() && known.is_some() && real.as_deref() != known;
+        let folder = folder.filter(|_| !is_elsewhere);
+        let learned = real.filter(|_| known.is_none());
         // Another one can have its name now.
         let is_same = |folder: &OpenFolder| before.as_ref().is_some_and(|b| b.is_same(folder));
         let folder = match folder {
             Some(folder) if is_same(&folder) => before,
             folder => folder.map(Arc::new),
         };
-        Self { is_missing, folder }
+        Self {
+            is_missing,
+            is_elsewhere,
+            folder,
+            learned,
+        }
     }
 
     fn is_same(&self, other: &Self) -> bool {
         let place = |look: &Self| look.folder.as_ref().map(Arc::as_ptr);
-        self.is_missing == other.is_missing && place(self) == place(other)
+        let problem = |look: &Self| (look.is_missing, look.is_elsewhere);
+        problem(self) == problem(other) && place(self) == place(other)
     }
 }
 
@@ -78,8 +94,14 @@ impl Folder {
         !is_same
     }
 
-    fn is_missing(&self) -> bool {
-        self.found.as_ref().is_some_and(|look| look.is_missing)
+    /// What the list says beside the name.
+    fn problem(&self) -> Option<&'static str> {
+        let look = self.found.as_ref()?;
+        if look.is_missing {
+            Some(strings::FOLDER_MISSING)
+        } else {
+            look.is_elsewhere.then_some(strings::FOLDER_ELSEWHERE)
+        }
     }
 
     /// What the plugins may read. Nothing of a folder that only a provider of
@@ -99,7 +121,8 @@ pub struct FolderLabel {
     pub name: SharedString,
     /// The folder around it, if another one has the same name.
     pub around: Option<SharedString>,
-    pub is_missing: bool,
+    /// Why no plugin can read it.
+    pub problem: Option<&'static str>,
 }
 
 impl Shell {
@@ -112,7 +135,7 @@ impl Shell {
         let labels = labels.map(|((label, around), folder)| FolderLabel {
             name: label.name,
             around,
-            is_missing: folder.is_missing(),
+            problem: folder.problem(),
         });
         labels.collect()
     }
@@ -228,7 +251,8 @@ impl Shell {
     pub(super) fn look_for_folders(&self, window: &Window, cx: &Context<Self>) {
         let folders = self.folders.iter().map(|folder| {
             let before = folder.found.as_ref().and_then(|look| look.folder.clone());
-            (folder.state.clone(), before)
+            let known = session::real_path(&folder.state.path, cx);
+            (folder.state.clone(), before, known)
         });
         let folders: Vec<_> = folders.collect();
         if folders.is_empty() {
@@ -237,8 +261,8 @@ impl Shell {
         let number = self.looks.get() + 1;
         self.looks.set(number);
         let looks = cx.background_executor().spawn(async move {
-            let looks = folders.into_iter().map(|(state, before)| {
-                let look = Look::at(&state, before);
+            let looks = folders.into_iter().map(|(state, before, known)| {
+                let look = Look::at(&state, before, known.as_deref());
                 (state, look)
             });
             looks.collect::<Vec<_>>()
@@ -250,8 +274,13 @@ impl Shell {
                 for (state, look) in looks {
                     let mut folders = shell.folders.iter_mut();
                     // The user can have changed them meanwhile.
-                    if let Some(folder) = folders.find(|folder| folder.state == state) {
-                        is_changed |= folder.take(number, look);
+                    let Some(folder) = folders.find(|folder| folder.state == state) else {
+                        continue;
+                    };
+                    let learned = look.learned.clone().filter(|_| number > folder.look);
+                    is_changed |= folder.take(number, look);
+                    if let Some(real) = learned {
+                        session::set_real_path(&state.path, &real, cx);
                     }
                 }
                 if is_changed {
@@ -313,9 +342,9 @@ impl Shell {
             }
         });
         let part = |text: SharedString| div().min_w_0().truncate().child(text);
-        let missing = label.is_missing.then(|| {
+        let problem = label.problem.map(|problem| {
             let part = div().flex_none().text_color(color(Token::Warning, cx));
-            part.child(strings::FOLDER_MISSING)
+            part.child(problem)
         });
         Self::list_line()
             .id(("folder", index))
@@ -323,7 +352,7 @@ impl Shell {
             .on_click(choose)
             .child(part(label.name).flex_1())
             .children(label.around.map(part))
-            .children(missing)
+            .children(problem)
             .child(
                 div()
                     .id(("close-folder", index))
@@ -370,13 +399,16 @@ mod tests {
         let mut folder = folder("/a");
         let missing = |is_missing| Look {
             is_missing,
+            is_elsewhere: false,
             folder: None,
+            learned: None,
         };
+        let is_missing = |folder: &Folder| folder.problem().is_some();
         // It began before the window had the folder.
-        assert!(!folder.take(1, missing(true)) && !folder.is_missing());
+        assert!(!folder.take(1, missing(true)) && !is_missing(&folder));
         assert!(folder.take(3, missing(true)));
-        assert!(!folder.take(2, missing(false)) && folder.is_missing());
-        assert!(folder.take(4, missing(false)) && !folder.is_missing());
+        assert!(!folder.take(2, missing(false)) && is_missing(&folder));
+        assert!(folder.take(4, missing(false)) && !is_missing(&folder));
         // The same again.
         assert!(!folder.take(5, missing(false)));
     }
@@ -390,16 +422,63 @@ mod tests {
                 path: path.clone(),
                 opened,
             };
-            let look = Look::at(&state, None);
+            let look = Look::at(&state, None, None);
             assert_eq!((look.is_missing, look.folder.is_some()), (false, opened));
             // Also if a look had opened it.
             let folder = OpenFolder::open(&path).ok().map(Arc::new);
             assert!(folder.is_some());
             let mut shown = Folder::new(state, 0);
-            let is_missing = false;
-            shown.take(1, Look { is_missing, folder });
+            shown.take(1, Look { folder, ..look });
             assert_eq!(shown.root().is_some(), opened);
         }
+    }
+
+    /// Neither at its own place nor at the one of a folder around it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_took_the_place_of_a_folder_is_not_followed() -> std::io::Result<()> {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let place = std::env::temp_dir().canonicalize()?;
+        let place = place.join(format!("pleat-elsewhere-{}", std::process::id()));
+        fs::create_dir_all(place.join("around/notes"))?;
+        fs::create_dir_all(place.join("other/notes"))?;
+        symlink(place.join("around"), place.join("chosen"))?;
+        let state = |path: &str| FolderState {
+            path: place.join(path),
+            opened: true,
+        };
+        let first = Look::at(&state("around/notes"), None, None);
+        let real = first.learned.clone();
+        assert_eq!(real, Some(place.join("around/notes")));
+        // The user can choose a link too.
+        let chosen = Look::at(&state("chosen/notes"), None, None);
+        assert_eq!(chosen.learned, real);
+        let look = |path| {
+            let look = Look::at(&state(path), first.folder.clone(), real.as_deref());
+            assert_eq!(look.learned, None);
+            (look.is_missing, look.is_elsewhere, look.folder.is_some())
+        };
+        let (fine, elsewhere) = ((false, false, true), (false, true, false));
+        assert_eq!((look("around/notes"), look("chosen/notes")), (fine, fine));
+        // The link of the user leads to another folder.
+        fs::remove_file(place.join("chosen"))?;
+        symlink(place.join("other"), place.join("chosen"))?;
+        assert_eq!((look("around/notes"), look("chosen/notes")), (fine, elsewhere));
+        // A new folder in the place of the old one, as a new clone makes it.
+        fs::remove_dir(place.join("around/notes"))?;
+        assert_eq!(look("around/notes"), (true, false, false));
+        fs::create_dir(place.join("around/notes"))?;
+        assert_eq!(look("around/notes"), fine);
+        for at in ["around/notes", "around"] {
+            fs::remove_dir(place.join(at))?;
+            let to = at.replace("around", "other");
+            symlink(place.join(to), place.join(at))?;
+            assert_eq!(look("around/notes"), elsewhere, "{at}");
+            fs::remove_file(place.join(at))?;
+        }
+        fs::remove_dir_all(place)
     }
 
     /// Two spellings that name one place on every system are one folder of the window.

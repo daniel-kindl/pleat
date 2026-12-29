@@ -26,9 +26,18 @@ const MOST: usize = 1_000;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct KnownFolders {
     /// The user opened them, so plugins may read them.
-    opened: Vec<PathBuf>,
+    opened: Vec<Opened>,
     /// The user let Pleat show them for this provider, by its identifier.
     shown: Vec<(String, PathBuf)>,
+}
+
+/// A folder that the user opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Opened {
+    path: PathBuf,
+    /// Where it was without a link on the way. If the path leads elsewhere later,
+    /// no plugin reads it. None until Pleat has looked.
+    real: Option<PathBuf>,
 }
 
 /// What Pleat does with a folder that a provider names.
@@ -48,7 +57,7 @@ impl KnownFolders {
         let table = format::read_version(text, VERSION)?;
         let read = || {
             Some(Self {
-                opened: format::read_each(&table, "opened", format::read_path)?,
+                opened: format::read_each(&table, "opened", read_opened)?,
                 shown: format::read_each(&table, "shown", read_shown)?,
             })
         };
@@ -59,7 +68,14 @@ impl KnownFolders {
     }
 
     fn to_text(&self) -> String {
-        let opened = self.opened.iter().filter_map(|path| write_folder(path));
+        let opened = self.opened.iter().filter_map(|folder| {
+            let mut table = write_folder(&folder.path)?;
+            let real = folder.real.as_deref().and_then(format::path_entry);
+            if let Some((key, real)) = real {
+                table.insert(real_key(key).to_owned(), Value::String(real));
+            }
+            Some(table)
+        });
         let shown = self.shown.iter().filter_map(|(provider, path)| {
             let mut table = write_folder(path)?;
             table.insert("provider".to_owned(), Value::String(provider.clone()));
@@ -79,7 +95,7 @@ impl KnownFolders {
 
     fn trust(&self, provider: &str, path: &Path) -> Trust {
         let is_same = |known: &Path| known.as_os_str() == path.as_os_str();
-        if self.opened.iter().any(|known| is_same(known)) {
+        if self.opened.iter().any(|known| is_same(&known.path)) {
             return Trust::Opened;
         }
         let mut shown = self.shown.iter();
@@ -92,9 +108,34 @@ impl KnownFolders {
 
     fn add_opened(&mut self, path: &Path) {
         self.opened
-            .retain(|known| known.as_os_str() != path.as_os_str());
-        self.opened.push(path.to_path_buf());
+            .retain(|known| known.path.as_os_str() != path.as_os_str());
+        self.opened.push(Opened {
+            path: path.to_path_buf(),
+            real: None,
+        });
         keep_newest(&mut self.opened);
+    }
+
+    fn real_path(&self, path: &Path) -> Option<&Path> {
+        let mut opened = self.opened.iter();
+        let known = opened.find(|known| known.path.as_os_str() == path.as_os_str())?;
+        known.real.as_deref()
+    }
+
+    /// Keeps the first answer until the user opens the folder again. Says whether
+    /// this is it.
+    fn set_real_path(&mut self, path: &Path, real: &Path) -> bool {
+        let mut opened = self.opened.iter_mut();
+        match opened.find(|known| known.path.as_os_str() == path.as_os_str()) {
+            Some(known) if known.real.is_some() => return false,
+            Some(known) => known.real = Some(real.to_path_buf()),
+            // Only the session knows it still.
+            None => {
+                self.add_opened(path);
+                return self.set_real_path(path, real);
+            }
+        }
+        true
     }
 
     fn add_shown(&mut self, provider: &str, path: &Path) {
@@ -107,6 +148,27 @@ impl KnownFolders {
 
 fn keep_newest<T>(list: &mut Vec<T>) {
     list.drain(..list.len().saturating_sub(MOST));
+}
+
+fn read_opened(table: &Table) -> Option<Opened> {
+    let mut real = Table::new();
+    for key in ["path", "path_bytes"] {
+        if let Some(value) = table.get(real_key(key)) {
+            real.insert(key.to_owned(), value.clone());
+        }
+    }
+    let real = if real.is_empty() {
+        None
+    } else {
+        Some(format::read_path(&real)?)
+    };
+    let path = format::read_path(table)?;
+    Some(Opened { path, real })
+}
+
+/// The key of the real path, as [`format::path_entry`] names the one of the path.
+fn real_key(key: &str) -> &'static str {
+    if key == "path" { "real" } else { "real_bytes" }
 }
 
 fn read_shown(table: &Table) -> Option<(String, PathBuf)> {
@@ -176,6 +238,21 @@ pub fn trust(provider: &str, path: &Path, cx: &App) -> Trust {
 /// The user opened a folder himself.
 pub fn opened(path: &Path, cx: &mut App) {
     change(cx, |known| known.add_opened(path));
+}
+
+/// Where the folder was, without a link on the way, when the user opened it.
+pub fn real_path(path: &Path, cx: &App) -> Option<PathBuf> {
+    let shared = cx.try_global::<Shared>()?;
+    shared.known.real_path(path).map(Path::to_path_buf)
+}
+
+/// Pleat looked at a folder for the first time since the user opened it.
+pub fn set_real_path(path: &Path, real: &Path, cx: &mut App) {
+    if real_path(path, cx).is_none() {
+        change(cx, |known| {
+            known.set_real_path(path, real);
+        });
+    }
 }
 
 /// The user lets Pleat show these folders that `provider` names.
@@ -279,7 +356,8 @@ mod tests {
         let mut known = known();
         known.add_opened(&path("second"));
         known.add_opened(&path("notes"));
-        assert_eq!(known.opened, [path("second"), path("notes")]);
+        let opened: Vec<_> = known.opened.iter().map(|known| known.path.clone()).collect();
+        assert_eq!(opened, [path("second"), path("notes")]);
         for index in 0..MOST {
             known.add_opened(&path(&index.to_string()));
             known.add_shown("a.b.c", &path(&index.to_string()));
@@ -290,9 +368,27 @@ mod tests {
         assert_eq!(known.trust("a.b.c", &path("0")), Trust::Opened);
     }
 
+    /// Until the user opens the folder again.
+    #[test]
+    fn the_first_real_path_of_a_folder_is_kept() {
+        let mut known = known();
+        assert_eq!(known.real_path(&path("notes")), None);
+        assert!(known.set_real_path(&path("notes"), &path("real")));
+        assert!(!known.set_real_path(&path("notes"), &path("other")));
+        assert_eq!(known.real_path(&path("notes")), Some(&*path("real")));
+        assert_eq!(KnownFolders::parse(&known.to_text()), Ok(known.clone()));
+        known.add_opened(&path("notes"));
+        assert_eq!(known.real_path(&path("notes")), None);
+        // One that only the session knew.
+        assert!(known.set_real_path(&path("old"), &path("old")));
+        assert_eq!(known.trust("a.b.c", &path("old")), Trust::Opened);
+        assert_eq!(known.real_path(&path("old")), Some(&*path("old")));
+    }
+
     #[test]
     fn the_folders_come_back_from_their_text() {
-        let known = known();
+        let mut known = known();
+        known.set_real_path(&path("notes"), &path("real"));
         assert_eq!(KnownFolders::parse(&known.to_text()), Ok(known));
         let none = KnownFolders::default();
         assert_eq!(KnownFolders::parse(&none.to_text()), Ok(none));
@@ -318,6 +414,7 @@ mod tests {
             "version = 1\nopened = 1",
             "version = 1\n[[opened]]\npath = \"notes\"",
             "version = 1\n[[opened]]\nname = \"notes\"",
+            "version = 1\n[[opened]]\npath = \"/notes\"\nreal = \"notes\"",
             "version = 1\n[[shown]]\npath = \"/shared\"",
         ] {
             assert_eq!(parse(text), Err(Unusable::Broken), "{text}");
@@ -331,9 +428,12 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         let mut known = known();
-        known.add_opened(OsStr::from_bytes(b"/\xfe").as_ref());
+        let folder = OsStr::from_bytes(b"/\xfe").as_ref();
+        known.add_opened(folder);
+        known.set_real_path(folder, folder);
         let text = known.to_text();
         assert!(text.contains("path_bytes = \"2ffe\""), "{text}");
+        assert!(text.contains("real_bytes = \"2ffe\""), "{text}");
         assert_eq!(KnownFolders::parse(&text), Ok(known));
     }
 }
