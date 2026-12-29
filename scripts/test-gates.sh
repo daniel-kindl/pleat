@@ -177,6 +177,8 @@ entry() { printf '%s\n' "$3" | "$here/perf-exception.sh" entry "$1" "$2"; }
 expect 0 "entry: full row" entry 42 "Binary size" "+| 2026-12-15 | #42 | Binary size, Linux x64 | 1 | 2 | +100% | first dependency |"
 expect 0 "entry: apostrophe in rationale" entry 42 "Binary size" "+| 2026-12-15 | #42 | Binary size | 1 | 2 | +100% | the owner's call |"
 expect 0 "entry: instructions row" entry 42 "Instructions" "+| 2026-12-21 | #42 | Instructions, move_by_word | 1 | 2 | +100% | reason |"
+expect 0 "entry: wall-clock row" entry 42 "cold_startup_p95" "+| 2026-12-28 | #42 | cold_startup_p95 | 1 | 2 | +100% | reason |"
+expect 1 "entry: wall-clock row without rationale" entry 42 "cold_startup_p95" "+| 2026-12-28 | #42 | cold_startup_p95 | 1 | 2 | +100% |  |"
 expect 1 "entry: bare mention" entry 42 "Binary size" "+#42"
 expect 1 "entry: empty rationale" entry 42 "Instructions" "+| 2026-12-21 | #42 | Instructions, move_by_word | 1 | 2 | +100% |  |"
 expect 1 "entry: other pull request" entry 42 "Binary size" "+| 2026-12-15 | #421 | Binary size | 1 | 2 | +100% | reason |"

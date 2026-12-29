@@ -12,6 +12,7 @@ publish.workspace = true
 pleat-fixtures = { path = "../pleat-fixtures", version = "0.0.0" }
 pleat-instrument = { path = "../pleat-instrument", version = "0.0.0" }
 pleat-os = { path = "../pleat-os", version = "0.0.0" }
+pleat-package = { path = "../pleat-package", version = "0.0.0" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
