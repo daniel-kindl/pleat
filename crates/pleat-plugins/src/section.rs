@@ -71,6 +71,14 @@ fn cut_off() -> Refusal {
 
 /// Takes a LEB128 length and that many bytes from the front of `rest`.
 fn take_sized<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let size = usize::try_from(take_length(rest)?).ok()?;
+    let (taken, after) = rest.split_at_checked(size)?;
+    *rest = after;
+    Some(taken)
+}
+
+/// Takes a LEB128 number of 32 bits from the front of `rest`.
+fn take_length(rest: &mut &[u8]) -> Option<u32> {
     let mut size: u32 = 0;
     for shift in [0, 7, 14, 21, 28] {
         let (&byte, after) = rest.split_first()?;
@@ -82,9 +90,7 @@ fn take_sized<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
         }
         size |= bits << shift;
         if byte < 0x80 {
-            let (taken, after) = rest.split_at_checked(usize::try_from(size).ok()?)?;
-            *rest = after;
-            return Some(taken);
+            return Some(size);
         }
     }
     None
@@ -143,3 +149,6 @@ fn blob_json(section: &[u8]) -> Result<&str, Refusal> {
     }
     Ok(json)
 }
+
+#[cfg(test)]
+mod tests;
