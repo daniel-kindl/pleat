@@ -31,6 +31,8 @@ impl Drop for Folder {
 
 const RELEASE: &str = "RWQ9Wv+U0BOvkm0uP+2yBf24TRchM8fQnxeyLwHKVjEVcf7cN4obXupQ";
 const OTHER: &str = "RWRKptVJB6BumBTnbu//xF+b2+viYzi0QfufrIpMIt/cj/1by0RqMADf";
+/// The system of the signed manifests, on each one that the tests run on.
+const LINUX: &str = "linux-x64";
 const GOOD: &str = include_str!("fixtures/good.toml");
 const GOOD_SIGNATURE: &str = include_str!("fixtures/good.minisig");
 
@@ -57,11 +59,11 @@ fn good() -> Folder {
 }
 
 fn refusal(folder: &Folder) -> Option<Refusal> {
-    check(folder.path(), Some(RELEASE)).err()
+    check(folder.path(), Some(RELEASE), LINUX).err()
 }
 
 fn problems(folder: &Folder) -> Vec<(String, FileProblem)> {
-    let checked = check(folder.path(), Some(RELEASE)).unwrap_or_else(|error| panic!("{error}"));
+    let checked = check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
     checked.problems
 }
 
@@ -70,12 +72,11 @@ fn an_authentic_manifest_and_its_files_are_accepted() {
     let folder = good();
     write(folder.path(), "pleat.toml", "changed by the user\n");
     write(folder.path(), "notes.txt", "of the user\n");
-    let checked = check(folder.path(), Some(RELEASE)).unwrap_or_else(|error| panic!("{error}"));
+    let checked = check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(checked.problems, []);
     assert_eq!(checked.files, 3);
     assert_eq!(checked.version, "1.2.3");
     assert_eq!(checked.commit, "0123456789abcdef0123456789abcdef01234567");
-    assert_eq!(checked.system.as_deref(), Some("linux-x64"));
     assert_eq!(checked.added_plugins, [""; 0]);
 }
 
@@ -83,7 +84,7 @@ fn an_authentic_manifest_and_its_files_are_accepted() {
 fn a_plugin_that_the_release_does_not_have_is_named() {
     let folder = good();
     write(folder.path(), "plugins/mine.wasm", "of the user\n");
-    let checked = check(folder.path(), Some(RELEASE)).unwrap_or_else(|error| panic!("{error}"));
+    let checked = check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(checked.problems, []);
     assert_eq!(checked.added_plugins, ["plugins/mine.wasm"]);
 }
@@ -133,7 +134,7 @@ fn a_link_that_leaves_the_folder_is_refused() {
 
 #[test]
 fn nothing_is_accepted_without_a_release_key() {
-    assert_eq!(check(good().path(), None).err(), Some(Refusal::NoKey));
+    assert_eq!(check(good().path(), None, LINUX).err(), Some(Refusal::NoKey));
 }
 
 #[test]
@@ -172,7 +173,7 @@ fn a_changed_manifest_an_unknown_key_and_a_wrong_signature_are_refused() {
     }
     let folder = good();
     assert_eq!(
-        check(folder.path(), Some(OTHER)).err(),
+        check(folder.path(), Some(OTHER), LINUX).err(),
         Some(Refusal::UnknownKey)
     );
 }
@@ -199,6 +200,19 @@ fn a_signed_manifest_of_another_format_or_with_a_bad_path_is_refused() {
         let folder = installation(manifest, signature);
         assert_eq!(refusal(&folder), Some(expected));
     }
+}
+
+/// A file of an installation can be changed while all files of such a manifest are
+/// there.
+#[test]
+fn a_signed_manifest_of_other_files_is_refused() {
+    let windows = check(good().path(), Some(RELEASE), "windows-x64");
+    assert_eq!(windows.err(), Some(Refusal::OtherFiles));
+    let folder = Folder::new();
+    write(folder.path(), "a.zip", "abc");
+    let archives = of_archives(&[folder.path().join("a.zip")], "1", "c");
+    let archives = archives.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(archives.check_system(LINUX), Err(Refusal::OtherFiles));
 }
 
 #[test]

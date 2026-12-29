@@ -1080,7 +1080,7 @@ Work:
 
 1. `release-manifest.toml`: `format = 1`, the version, the commit, the system and each file with its path, with `/`, and its SHA-256. It covers each file of the archive but `pleat.toml`, itself and its signature. `pleat-package` writes it; `pleat-package --release` writes the one of the release page, which lists the archives.
 2. `scripts/package.sh` signs it with minisign if `PLEAT_SIGNING_KEY` names the secret key.
-3. `pleat --verify` checks the signature, then what the manifest says, then each file. It names the entries of `plugins/` that the release does not have, and says that it checks no other extra file. The code is `pleat_plugins::release`.
+3. `pleat --verify` checks the signature, then what the manifest says, then each file. It refuses the list of the archives and one for another system, which the same key signs. It names the entries of `plugins/` that the release does not have, and says that it checks no other extra file. The code is `pleat_plugins::release`.
 4. The release key is the one of `docs/trust/release-key.pub` at the build. Without the file, the build has none and verifies nothing.
 5. [trust](trust/README.md): the key, signing, the checks of a user and the change of the key.
 

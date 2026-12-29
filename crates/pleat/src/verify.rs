@@ -21,7 +21,7 @@ struct Report {
 pub fn run() -> ExitCode {
     let program = std::env::current_exe().and_then(std::fs::canonicalize);
     let report = match program.as_deref().ok().and_then(Path::parent) {
-        Some(folder) => report(folder, release::RELEASE_KEY),
+        Some(folder) => report(folder, release::RELEASE_KEY, release::SYSTEM),
         None => Report {
             wrong: vec![strings::not_verified(&strings::PROGRAM_FOLDER_UNKNOWN)],
             ..Report::default()
@@ -42,16 +42,15 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn report(folder: &Path, key: Option<&str>) -> Report {
+fn report(folder: &Path, key: Option<&str>, system: &str) -> Report {
     let mut report = Report::default();
-    let checked = match release::check(folder, key) {
+    let checked = match release::check(folder, key, system) {
         Ok(checked) => checked,
         Err(refusal) => {
             report.wrong.push(strings::not_verified(&refusal));
             return report;
         }
     };
-    let system = checked.system.as_deref().unwrap_or_default();
     let signed = strings::signed_release(&checked.version, &checked.commit, &system);
     report.said.push(signed);
     for path in &checked.added_plugins {
@@ -102,11 +101,11 @@ mod tests {
         write("LICENSE", "the license\n");
         write("pleat", "the program\n");
         write("plugins/search.wasm", "a plugin\n");
-        let right = report(&folder, Some(KEY));
+        let right = report(&folder, Some(KEY), "linux-x64");
         write("pleat", "another program\n");
         write("plugins/mine.wasm", "of the user\n");
-        let wrong = report(&folder, Some(KEY));
-        let unsigned = report(&folder, None);
+        let wrong = report(&folder, Some(KEY), "linux-x64");
+        let unsigned = report(&folder, None, "linux-x64");
         // What is left in the temporary folder does not matter to the test.
         let _ = fs::remove_dir_all(&folder);
 

@@ -21,11 +21,6 @@ use pleat_plugins::release;
 /// What the program in the archive is built for (R-003).
 #[cfg(windows)]
 const TARGET: &str = "x86_64-pc-windows-msvc";
-/// What the manifest calls it.
-#[cfg(windows)]
-const SYSTEM: &str = "windows-x64";
-#[cfg(not(windows))]
-const SYSTEM: &str = "linux-x64";
 #[cfg(not(windows))]
 const TARGET: &str = "x86_64-unknown-linux-gnu";
 
@@ -68,7 +63,7 @@ fn run(args: impl Iterator<Item = std::ffi::OsString>) -> Result<(), String> {
         notices::of(TARGET, &packages(&plugins)?)?,
     )?;
     // Last: it lists what stands in the folder by now.
-    let manifest = release::of_folder(folder, VERSION, commit, SYSTEM)?;
+    let manifest = release::of_folder(folder, VERSION, commit, release::SYSTEM)?;
     write(release::MANIFEST, manifest.to_string())
 }
 

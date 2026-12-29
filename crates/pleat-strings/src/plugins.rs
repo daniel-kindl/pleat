@@ -376,6 +376,8 @@ texts! {
     unknown_release_format(format) =
         "release-manifest.toml has format {format}, which this Pleat does not know";
     MALFORMED_RELEASE_MANIFEST = "release-manifest.toml is not as Pleat writes it";
+    OTHER_RELEASE_FILES =
+        "release-manifest.toml is not the list of the files of Pleat for this system";
     bad_release_path(path) = "release-manifest.toml has a path that Pleat refuses: {path}";
     RELEASE_FILE_CHANGED = "is not the file of the release";
     RELEASE_FILE_MISSING = "is missing";

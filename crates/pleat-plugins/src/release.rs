@@ -26,6 +26,13 @@ pub const SETTINGS: &str = "pleat.toml";
 /// The release key of this build, if it has one.
 pub const RELEASE_KEY: Option<&str> = include!(concat!(env!("OUT_DIR"), "/release_key.rs"));
 
+/// What a manifest calls the system that this Pleat is built for.
+pub const SYSTEM: &str = if cfg!(windows) {
+    "windows-x64"
+} else {
+    "linux-x64"
+};
+
 /// The only format that this Pleat writes and reads.
 const FORMAT: i64 = 1;
 
@@ -65,6 +72,9 @@ pub enum Refusal {
     Malformed,
     /// A path that could name a file outside the folder.
     BadPath(String),
+    /// It lists the archives of a release, or the files for another system, and
+    /// so not the program that asks.
+    OtherFiles,
 }
 
 impl fmt::Display for Refusal {
@@ -80,6 +90,7 @@ impl fmt::Display for Refusal {
                 return formatter.write_str(&strings::unknown_release_format(format));
             }
             Self::Malformed => strings::MALFORMED_RELEASE_MANIFEST,
+            Self::OtherFiles => strings::OTHER_RELEASE_FILES,
             Self::BadPath(path) => {
                 return formatter.write_str(&strings::bad_release_path(&path.escape_debug()));
             }
@@ -125,8 +136,6 @@ pub struct Checked {
     pub version: String,
     /// The commit that it was built from.
     pub commit: String,
-    /// The system that it was built for.
-    pub system: Option<String>,
     /// How many files the manifest lists.
     pub files: usize,
     /// Each listed file that is not as signed.
@@ -136,12 +145,13 @@ pub struct Checked {
 }
 
 /// Checks the files in `folder` against its manifest, which `key`, the second
-/// line of a minisign public key file, must have signed. It only reads.
+/// line of a minisign public key file, must have signed for an installation on
+/// `system`. It only reads.
 ///
 /// # Errors
 ///
 /// The manifest cannot be trusted or understood, so no file was looked at.
-pub fn check(folder: &Path, key: Option<&str>) -> Result<Checked, Refusal> {
+pub fn check(folder: &Path, key: Option<&str>, system: &str) -> Result<Checked, Refusal> {
     let key = key
         .and_then(|key| PublicKey::from_base64(key).ok())
         .ok_or(Refusal::NoKey)?;
@@ -150,6 +160,7 @@ pub fn check(folder: &Path, key: Option<&str>) -> Result<Checked, Refusal> {
     // Before anything looks at what the manifest says.
     check_signature(&manifest, &signature, &key)?;
     let manifest = Manifest::read(&manifest)?;
+    manifest.check_system(system)?;
     let root = fs::canonicalize(folder).map_err(|_| Refusal::NoManifest)?;
     let problems = manifest
         .files
@@ -164,7 +175,6 @@ pub fn check(folder: &Path, key: Option<&str>) -> Result<Checked, Refusal> {
         files: manifest.files.len(),
         version: manifest.version,
         commit: manifest.commit,
-        system: manifest.system,
         problems,
     })
 }
@@ -285,6 +295,16 @@ impl Manifest {
             system,
             files,
         })
+    }
+
+    /// The same key signs the list of the archives and the files for each system.
+    /// None of these says anything about the files of this one.
+    fn check_system(&self, system: &str) -> Result<(), Refusal> {
+        if self.system.as_deref() == Some(system) {
+            Ok(())
+        } else {
+            Err(Refusal::OtherFiles)
+        }
     }
 }
 
