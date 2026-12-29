@@ -5,7 +5,7 @@ writes. `format.toml`, `malformed.toml` and `parent.toml` are what Pleat must
 refuse although the signature holds. They are checked in as they are, because a
 signature covers the exact bytes.
 
-minisign made the signatures, with two new Ed25519 key pairs whose secret keys
+minisign 2.0.1 made the signatures, with two new Ed25519 key pairs whose secret keys
 no longer exist:
 
 - `good.minisig`, `format.minisig`, `malformed.minisig`, `parent.minisig`: by
