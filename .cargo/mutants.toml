@@ -1,0 +1,55 @@
+# Mutants that `cargo mutants` need not find (spec R-044, AC-044): the code
+# behaves the same with and without the change. Each entry names its reason.
+exclude_re = [
+    # A chunk that only touches the range adds an empty piece to the returned
+    # string, which changes nothing.
+    'replace > with >= in <impl TextStorage for ChunkedStorage<MAX>>::slice$',
+    'replace < with <= in <impl TextStorage for ChunkedStorage<MAX>>::slice$',
+    # At the end of a chunk, all its line breaks count in this chunk, as they
+    # do when the next chunk is the one looked at.
+    'replace < with <= in <impl TextStorage for ChunkedStorage<MAX>>::byte_to_line$',
+    # A chunk that ends at the offset is walked without a result, and the start
+    # of the next one is returned either way. The column keeps the other `>`.
+    'chunked\.rs:\d+:36: replace > with >= in .*::utf16_to_byte$',
+    # With equal ends, both branches give the same offset.
+    'replace < with <= in Selection::start$',
+    'replace < with <= in Selection::end$',
+    # Offset 0 and the end of the text are character boundaries, so the loop
+    # stops there with or without the bound.
+    'replace > with >= in TextBuffer<S>::move_char_left$',
+    'replace < with <= in TextBuffer<S>::move_char_right$',
+    # A move by 0 lines has a target line, so this arm never sees 0.
+    'replace < with <= in TextBuffer<S>::move_vertical$',
+    # A staged change without keys changes no value and costs nothing.
+    'replace > with >= in Call::stored$',
+    # Same for every input: a backslash outside a string is not JSON, and the
+    # parser stops at it, before anything that the guard would change.
+    'replace match guard in_string with true in minus_zero_as_zero$',
+    # `compact` reads only JSON that was parsed, which has no backslash outside
+    # a string.
+    'replace match guard is_text with true in compact$',
+    # The owner of a staged job is the index of a plugin or `usize::MAX`, never
+    # the number of plugins.
+    'replace < with <= in PluginHost::commit$',
+    # The flags have no bit in common, so `^` gives what `|` gives.
+    'replace \| with \^ in in_elf$',
+    'replace \| with \^ in in_pe$',
+    # The low 8 bits of the shifted number are 0.
+    'replace \| with \^ in Color::parse$',
+    # The low 4 bits of the shifted byte are 0, and a digit has no others.
+    'replace \| with \^ in <impl FromStr for Digest>::from_str$',
+    # An equal minor version is accepted by the comparison before it.
+    'replace < with <= in Api::runs$',
+    # Only the text of `Debug` changes, which nothing reads.
+    'replace <impl fmt::Debug for Quarantine>::fmt ',
+    'replace <impl fmt::Debug for Storages>::fmt ',
+    'replace <impl fmt::Debug for PluginHost>::fmt ',
+    'replace <impl fmt::Debug for JobCall>::fmt ',
+    # The visitor takes every kind of value that JSON has, so nothing asks what
+    # it expects.
+    'replace <impl Visitor<.de> for Seed<._>>::expecting ',
+    # The end of the text comes after this, so it is too long either way.
+    'settings\.rs:\d+:29: replace > with >= in Call::values_of$',
+    # A call that returns 0 did not fail, so no failure has this status.
+    'replace < with <= in job_status$',
+]

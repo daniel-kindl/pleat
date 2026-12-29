@@ -3,9 +3,11 @@
 use std::fmt::Write as _;
 
 use pleat_kernel::{Buffer, TextStorage as _};
+use pleat_plugin_api::request;
 
 use super::events::{Code, TEXTS, grants_but, host_with, patient, problems, started};
 use super::{RUN, abc, named_files, trusted};
+use crate::call::Mark;
 use crate::{
     Highlighter, Highlights, JobCall, Limit, Limits, Mode, PluginError, PluginHost, Policy,
     Problem, Quarantine, Settings, Status, StyledRange,
@@ -731,4 +733,76 @@ fn a_highlighter_that_fails_beside_the_user_is_named_once() {
     let failed = answers(&mut host, &mut buffer);
     assert!(matches!(failed[..], [(1, Some(Err(_)))]), "{failed:?}");
     assert_eq!((buffer.text().as_str(), buffer.revision()), ("abc", 0));
+}
+
+/// A highlight is asked for at most the bytes whose spans an answer can hold.
+#[test]
+fn a_highlighter_is_asked_about_as_much_as_its_answer_can_hold() {
+    let file = highlights(&answer(&[])).build(UPPER);
+    let limits = |_: &str| Limits {
+        message: 4_000,
+        ..Limits::default()
+    };
+    let mut host = host_with(&[file], &Quarantine::default(), limits);
+    host.start(&mut Buffer::default());
+    let mut buffer = Buffer::from_text(&"x".repeat(1_000));
+    let found = all(&mut host, &mut buffer).map(|highlights| highlights.range);
+    assert_eq!(found, Ok(0..(4_000 - 40) / 24));
+}
+
+#[test]
+fn a_highlighter_beside_the_user_goes_on_from_a_mark_before_its_part() {
+    let mut code = highlights("");
+    let resume = code.request(request::HIGHLIGHT_RESUME, "{}");
+    code.highlight = resume
+        + "(drop (call $result_read (local.get $call) (i32.const 0) (i32.const 8000)
+             (i32.const 4000) (i32.const 1000)))
+           (drop (call $error_set (local.get $call) (i32.const 8000)
+             (i32.load (i32.const 1000))))
+           (return (i32.const 1))";
+    let mut host = alone(&code);
+    let mut buffer = abc();
+    let mark = Mark {
+        offset: 2,
+        seen: 3,
+        state: "s".to_owned(),
+    };
+    for (start, resumed) in [
+        (2, r#"{"offset":2,"state":"s"}"#),
+        (1, r#"{"offset":0,"state":null}"#),
+    ] {
+        let mark = Some(mark.clone());
+        let asked = host.start_highlight((SYNTAX, "rust"), start..3, 1, true, mark, &buffer);
+        asked.unwrap_or_else(|error| panic!("{error}")).run();
+        let said = PluginError::Failed {
+            status: 1,
+            message: resumed.to_owned(),
+        };
+        assert_eq!(answers(&mut host, &mut buffer), [(1, Some(Err(said)))]);
+    }
+}
+
+/// Its fuel ends it, so a command waits for it and keeps the instance.
+#[test]
+fn a_command_waits_for_a_highlighter_that_takes_longer_than_a_job_may() {
+    let slow = "(loop $on
+          (i64.store (i32.const 7200) (i64.add (i64.load (i32.const 7200)) (i64.const 1)))
+          (br_if $on (i64.lt_u (i64.load (i32.const 7200)) (i64.const 30000000))))";
+    let mut host = patient(&[highlights(slow).build(UPPER)]);
+    let mut buffer = abc();
+    let worker = begin(&mut host, 1, true, &buffer);
+    assert_eq!(host.run_command(RUN, &mut buffer), Ok(()));
+    assert!(worker.join().is_ok());
+    assert_eq!(host.stores_created(), 1);
+}
+
+#[test]
+fn a_highlighter_that_runs_beside_the_user_is_busy() {
+    let mut host = alone(&highlights(&answer(&[])));
+    let mut buffer = abc();
+    let call = host.start_highlight((SYNTAX, "rust"), 0..3, 1, true, None, &buffer);
+    let call = call.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(all(&mut host, &mut buffer), Err(PluginError::Busy));
+    call.run();
+    assert_eq!(answers(&mut host, &mut buffer).len(), 1);
 }

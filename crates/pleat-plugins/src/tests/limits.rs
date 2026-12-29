@@ -361,6 +361,18 @@ fn the_commands_of_a_plugin_together_have_a_limit() {
 }
 
 #[test]
+fn a_plugin_ends_at_the_message_that_is_too_long() {
+    let send = "(drop (memory.grow (i32.const 19)))
+        (drop (call $request (local.get $call) (i32.const 0x0101) (i32.const 0)
+          (i32.const 1000001) (i32.const 1000)))
+        (loop $on (br $on))
+        (i32.const 0)";
+    let mut host = with_fuel(&[module(ACTIVATE, send)], 50_000);
+    let limit = PluginError::Limit(Limit::Message(1_000_000));
+    assert_eq!(host.run_command(RUN, &mut abc()), Err(limit));
+}
+
+#[test]
 fn a_smaller_message_limit_holds() {
     let limits = Limits {
         message: 64,
