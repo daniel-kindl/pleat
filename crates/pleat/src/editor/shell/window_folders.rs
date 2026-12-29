@@ -23,6 +23,9 @@ pub(super) struct Folder {
     found: Option<Look>,
     /// The number of that look, or of the last one before the window had it.
     look: u64,
+    /// The user has just opened it: the next look learns its place. No other look
+    /// does, since something else can be there by then.
+    is_new: bool,
 }
 
 /// What the window knows of a folder since the last look.
@@ -83,7 +86,7 @@ impl Seen {
             Some(strings::FOLDER_MISSING)
         } else if self.folder.is_none() || is_there {
             None
-        } else if self.real.is_none() {
+        } else if self.real.is_none() || known.is_none() {
             Some(strings::FOLDER_UNCHECKED)
         } else {
             Some(strings::FOLDER_ELSEWHERE)
@@ -110,13 +113,15 @@ impl Folder {
             state,
             found: None,
             look: looks,
+            is_new: false,
         }
     }
 
     /// Takes what the look with a number saw, and says whether that is another
     /// thing than before. One that began earlier can end later, and says nothing
     /// new then. `known` is the place that Pleat keeps for the path now. Without it,
-    /// the one of the window counts, and without both the one that the look saw.
+    /// the one of the window counts. Without both, the first look since the user
+    /// opened the folder learns it.
     fn take(&mut self, look: u64, seen: Seen, known: Option<PathBuf>) -> bool {
         if look <= self.look {
             return false;
@@ -124,8 +129,10 @@ impl Folder {
         self.look = look;
         if self.state.opened {
             let real = known.or_else(|| self.state.real.take());
-            self.state.real = real.or_else(|| seen.place.clone());
+            let place = seen.place.clone().filter(|_| self.is_new);
+            self.state.real = real.or(place);
         }
+        self.is_new = false;
         let found = seen.compare(self.state.real.as_deref());
         let is_same = self.found.as_ref().is_some_and(|old| old.is_same(&found));
         self.found = Some(found);
@@ -205,7 +212,8 @@ impl Shell {
             opened: true,
             real: None,
         };
-        let folder = Folder::new(state, self.looks.get());
+        let mut folder = Folder::new(state, self.looks.get());
+        folder.is_new = true;
         if known.is_some() {
             self.folders[index] = folder;
         } else {
@@ -315,13 +323,13 @@ impl Shell {
                         continue;
                     };
                     let known = session::real_path(&state.path, cx);
-                    let is_known = known.is_some() || folder.state.real.is_some();
+                    let learns = folder.is_new && known.is_none();
                     let before = folder.state.real.clone();
                     is_changed |= folder.take(number, seen, known);
                     if before == folder.state.real {
                         continue;
                     }
-                    if let Some(real) = folder.state.real.as_ref().filter(|_| !is_known) {
+                    if let Some(real) = folder.state.real.as_ref().filter(|_| learns) {
                         session::set_real_path(&state.path, real, cx);
                     }
                     session::changed(cx);
@@ -445,6 +453,13 @@ mod tests {
         Folder::new(state(path), 1)
     }
 
+    /// One that the user has just opened.
+    fn opened(path: impl Into<PathBuf>) -> Folder {
+        let mut folder = Folder::new(state(path), 0);
+        folder.is_new = true;
+        folder
+    }
+
     #[test]
     fn an_older_look_that_ends_later_says_nothing() {
         let mut folder = folder("/a");
@@ -479,6 +494,7 @@ mod tests {
             let folder = OpenFolder::open(&path).ok().map(Arc::new);
             assert!(folder.is_some());
             let mut shown = Folder::new(state, 0);
+            shown.is_new = true;
             shown.take(1, Seen { folder, ..seen }, None);
             assert_eq!(shown.root().is_some(), opened);
             assert_eq!(shown.state.real.is_some(), opened);
@@ -522,7 +538,7 @@ mod tests {
         fs::create_dir_all(place.join("around/notes"))?;
         fs::create_dir_all(place.join("other/notes"))?;
         symlink(place.join("around"), place.join("chosen"))?;
-        let open = |path: &str| Folder::new(state(place.join(path)), 0);
+        let open = |path: &str| opened(place.join(path));
         // The user can choose a link too.
         let (mut plain, mut chosen) = (open("around/notes"), open("chosen/notes"));
         for folder in [&mut plain, &mut chosen] {
@@ -562,7 +578,7 @@ mod tests {
         fs::create_dir_all(place.join("other"))?;
         symlink(&place, place.join("link"))?;
         for path in ["notes", "link/notes"] {
-            let mut folder = Folder::new(state(place.join(path)), 0);
+            let mut folder = opened(place.join(path));
             assert_eq!(look(&mut folder, None), MISSING);
             assert_eq!(folder.state.real, Some(place.join("notes")), "{path}");
             symlink(place.join("other"), place.join("notes"))?;
@@ -580,7 +596,7 @@ mod tests {
     #[test]
     fn another_window_can_learn_the_place_during_a_look() -> std::io::Result<()> {
         let place = place("windows")?;
-        let mut folder = Folder::new(state(&*place), 0);
+        let mut folder = opened(&*place);
         let seen = Seen::at(&folder.state, None);
         assert!(folder.take(1, seen, Some("/elsewhere".into())));
         assert_eq!(folder.problem(), Some(strings::FOLDER_ELSEWHERE));
@@ -592,24 +608,29 @@ mod tests {
         std::fs::remove_dir_all(place)
     }
 
-    /// Fails closed.
+    /// Also not when a later look finds out where it is: another one can be there by
+    /// then.
     #[test]
-    fn a_folder_whose_place_the_system_cannot_say_is_not_read() {
+    fn a_folder_without_a_known_place_is_closed_until_the_user_opens_it() {
         let path = std::env::temp_dir();
-        let mut folder = Folder::new(state(&*path), 0);
-        for look in 1..3 {
-            let seen = Seen::at(&folder.state, None);
-            assert!(seen.folder.is_some());
-            let place = (look == 2).then(|| path.clone());
-            let seen = Seen {
-                real: None,
-                place,
-                ..seen
-            };
-            folder.take(look, seen, None);
-            assert_eq!(folder.problem(), Some(strings::FOLDER_UNCHECKED));
-            assert!(folder.root().is_some_and(|root| root.folder.is_none()));
-        }
+        let unknown = |seen| Seen {
+            real: None,
+            place: None,
+            ..seen
+        };
+        let check = |mut folder: Folder, first: fn(Seen) -> Seen| {
+            for look in 1..3 {
+                let seen = Seen::at(&folder.state, None);
+                assert!(seen.folder.is_some() && seen.real.is_some());
+                folder.take(look, if look == 1 { first(seen) } else { seen }, None);
+                assert_eq!(folder.problem(), Some(strings::FOLDER_UNCHECKED));
+                assert!(folder.root().is_some_and(|root| root.folder.is_none()));
+                assert_eq!(folder.state.real, None);
+            }
+        };
+        check(opened(&*path), unknown);
+        // One from a session that does not say it.
+        check(Folder::new(state(&*path), 0), |seen| seen);
     }
 
     /// Two spellings that name one place on every system are one folder of the window.

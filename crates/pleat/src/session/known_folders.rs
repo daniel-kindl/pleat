@@ -36,7 +36,7 @@ struct KnownFolders {
 struct Opened {
     path: PathBuf,
     /// Where it was without a link on the way. If the path leads elsewhere later,
-    /// no plugin reads it. None until Pleat has looked.
+    /// no plugin reads it. None until Pleat has looked: it is not trusted before.
     real: Option<PathBuf>,
 }
 
@@ -92,7 +92,7 @@ impl KnownFolders {
 
     fn trust(&self, provider: &str, path: &Path) -> Trust {
         let is_same = |known: &Path| known.as_os_str() == path.as_os_str();
-        if self.opened.iter().any(|known| is_same(&known.path)) {
+        if self.real_path(path).is_some() {
             return Trust::Opened;
         }
         let mut shown = self.shown.iter();
@@ -119,20 +119,13 @@ impl KnownFolders {
         known.real.as_deref()
     }
 
-    /// Keeps the first answer until the user opens the folder again. Says whether
-    /// this is it.
-    fn set_real_path(&mut self, path: &Path, real: &Path) -> bool {
+    /// Keeps the first answer until the user opens the folder again.
+    fn set_real_path(&mut self, path: &Path, real: &Path) {
         let mut opened = self.opened.iter_mut();
-        match opened.find(|known| known.path.as_os_str() == path.as_os_str()) {
-            Some(known) if known.real.is_some() => return false,
-            Some(known) => known.real = Some(real.to_path_buf()),
-            // Only the session knows it still.
-            None => {
-                self.add_opened(path);
-                return self.set_real_path(path, real);
-            }
+        let known = opened.find(|known| known.path.as_os_str() == path.as_os_str());
+        if let Some(known) = known {
+            known.real.get_or_insert_with(|| real.to_path_buf());
         }
-        true
     }
 
     fn add_shown(&mut self, provider: &str, path: &Path) {
@@ -229,13 +222,9 @@ pub fn real_path(path: &Path, cx: &App) -> Option<PathBuf> {
     shared.known.real_path(path).map(Path::to_path_buf)
 }
 
-/// Pleat looked at a folder for the first time since the user opened it.
+/// The first look since the user opened the folder found it there.
 pub fn set_real_path(path: &Path, real: &Path, cx: &mut App) {
-    if real_path(path, cx).is_none() {
-        change(cx, |known| {
-            known.set_real_path(path, real);
-        });
-    }
+    change(cx, |known| known.set_real_path(path, real));
 }
 
 /// The user lets Pleat show these folders that `provider` names.
@@ -278,6 +267,7 @@ mod tests {
     fn known() -> KnownFolders {
         let mut known = KnownFolders::default();
         known.add_opened(&path("notes"));
+        known.set_real_path(&path("notes"), &path("real"));
         known.add_shown("a.b.c", &path("shared"));
         known
     }
@@ -346,7 +336,9 @@ mod tests {
             .collect();
         assert_eq!(opened, [path("second"), path("notes")]);
         for index in 0..MOST {
-            known.add_opened(&path(&index.to_string()));
+            let folder = path(&index.to_string());
+            known.add_opened(&folder);
+            known.set_real_path(&folder, &folder);
             known.add_shown("a.b.c", &path(&index.to_string()));
         }
         assert_eq!((known.opened.len(), known.shown.len()), (MOST, MOST));
@@ -355,40 +347,46 @@ mod tests {
         assert_eq!(known.trust("a.b.c", &path("0")), Trust::Opened);
     }
 
-    /// Until the user opens the folder again.
+    /// Until the user opens the folder again. Without a place, it is not trusted.
     #[test]
     fn the_first_real_path_of_a_folder_is_kept() {
         let mut known = known();
-        assert_eq!(known.real_path(&path("notes")), None);
-        assert!(known.set_real_path(&path("notes"), &path("real")));
-        assert!(!known.set_real_path(&path("notes"), &path("other")));
-        assert_eq!(known.real_path(&path("notes")), Some(&*path("real")));
-        assert_eq!(KnownFolders::parse(&known.to_text()), Ok(known.clone()));
-        known.add_opened(&path("notes"));
-        assert_eq!(known.real_path(&path("notes")), None);
-        // One that only the session knew.
-        assert!(known.set_real_path(&path("old"), &path("old")));
-        assert_eq!(known.trust("a.b.c", &path("old")), Trust::Opened);
-        assert_eq!(known.real_path(&path("old")), Some(&*path("old")));
+        let notes = path("notes");
+        let trust = |known: &KnownFolders| known.trust("a.b.c", &notes);
+        known.set_real_path(&notes, &path("other"));
+        assert_eq!(known.real_path(&notes), Some(&*path("real")));
+        assert_eq!(trust(&known), Trust::Opened);
+        known.add_opened(&notes);
+        assert_eq!(known.real_path(&notes), None);
+        assert_eq!(trust(&known), Trust::Unknown);
+        known.set_real_path(&notes, &path("other"));
+        assert_eq!(known.real_path(&notes), Some(&*path("other")));
+        // Only the user can add a folder.
+        known.set_real_path(&path("new"), &path("new"));
+        assert_eq!(known.trust("a.b.c", &path("new")), Trust::Unknown);
     }
 
     #[test]
     fn the_folders_come_back_from_their_text() {
         let mut known = known();
-        known.set_real_path(&path("notes"), &path("real"));
+        known.add_opened(&path("pending"));
         assert_eq!(KnownFolders::parse(&known.to_text()), Ok(known));
         let none = KnownFolders::default();
         assert_eq!(KnownFolders::parse(&none.to_text()), Ok(none));
     }
 
-    /// The text that the first version writes: later ones have to read it.
+    /// The text that the first version writes: later ones have to read it. It does
+    /// not say where a folder was, so the user has to open it again.
     #[test]
     fn the_first_version_of_the_format_is_read() {
         let [notes, shared] = ["notes", "shared"].map(|name| path(name).display().to_string());
         let text = format!(
             "version = 1\nlater = 1\n[[opened]]\npath = '{notes}'\n[[shown]]\nprovider = \"a.b.c\"\npath = '{shared}'\n"
         );
-        assert_eq!(KnownFolders::parse(&text), Ok(known()));
+        let mut known = known();
+        known.add_opened(&path("notes"));
+        assert_eq!(known.trust("a.b.c", &path("notes")), Trust::Unknown);
+        assert_eq!(KnownFolders::parse(&text), Ok(known));
     }
 
     #[test]
