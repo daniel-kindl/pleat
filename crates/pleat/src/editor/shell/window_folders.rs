@@ -165,6 +165,13 @@ impl Folder {
     }
 }
 
+/// What the last look found for a folder of `folders` in this state. If the user has
+/// opened it at another place since, that says nothing.
+fn look_of(folders: &[Folder], state: &FolderState) -> Option<Look> {
+    let folder = folders.iter().find(|folder| folder.state == *state)?;
+    folder.found.clone()
+}
+
 /// What the list shows of a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderLabel {
@@ -283,9 +290,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         for folder in &mut folders {
-            let mut old = self.folders.iter();
-            let old = old.find(|old| old.state.is_same(&folder.state));
-            folder.found = old.and_then(|old| old.found.clone());
+            folder.found = look_of(&self.folders, &folder.state);
         }
         self.folders = folders;
         self.give_folders(window, cx);
@@ -449,7 +454,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use super::{Folder, OpenFolder, Seen};
+    use super::{Folder, OpenFolder, Seen, look_of};
     use crate::session::FolderState;
     use crate::strings;
 
@@ -649,6 +654,21 @@ mod tests {
         assert_eq!(look(&mut folder, None), ELSEWHERE);
         assert_eq!(look(&mut folder, Some(&*place)), FINE);
         std::fs::remove_dir_all(place)
+    }
+
+    /// Another window can have opened the path again, at another place.
+    #[test]
+    fn a_folder_that_was_opened_elsewhere_gets_no_old_look() {
+        let mut folder = opened(std::env::temp_dir());
+        let seen = Seen::at(&folder.state, None);
+        assert!(folder.take(1, seen, None));
+        let (state, folders) = (folder.state.clone(), [folder]);
+        assert!(look_of(&folders, &state).is_some_and(|look| look.folder.is_some()));
+        let elsewhere = FolderState {
+            real: Some("/elsewhere".into()),
+            ..state
+        };
+        assert!(look_of(&folders, &elsewhere).is_none());
     }
 
     /// Also not when a later look finds out where it is: another one can be there by
