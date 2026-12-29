@@ -361,8 +361,10 @@ mod linux {
 
     pub fn real_path(folder: &File) -> io::Result<PathBuf> {
         let path = std::fs::read_link(path_of(folder))?;
-        // Else it is not in the tree of files that this process sees.
-        if path.is_absolute() {
+        // A deleted folder has " (deleted)" at the end of its path, which can be the
+        // name of another one. One that is not absolute is not in the tree of files
+        // that this process sees.
+        if path.is_absolute() && folder.metadata()?.nlink() > 0 {
             Ok(path)
         } else {
             Err(io::ErrorKind::NotFound.into())
@@ -664,6 +666,19 @@ mod tests {
         std::os::unix::fs::symlink(at.join("other"), place.0.join("in"))?;
         assert_eq!(folder.real_path()?, at.join("old"));
         assert_eq!(place.open().real_path()?, at.join("other"));
+        Ok(())
+    }
+
+    /// Linux gives the path of a deleted folder an end that a name can have too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_deleted_folder_has_no_place() -> io::Result<()> {
+        let place = Place::new("deleted");
+        place.add_folder("in (deleted)");
+        let folder = place.open();
+        fs::remove_dir(place.0.join("in"))?;
+        let real = folder.real_path().map_err(|error| error.kind());
+        assert_eq!(real, Err(ErrorKind::NotFound));
         Ok(())
     }
 

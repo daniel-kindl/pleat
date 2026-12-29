@@ -1,6 +1,7 @@
 //! The folders of a window (plan increment 12n1, R-028): below the documents in
 //! the document list, and with the window in the session.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -61,15 +62,18 @@ enum Seen {
 impl Seen {
     /// Looks at the folder of `state`, which `before` was opened for.
     fn at(state: &FolderState, before: Option<Arc<OpenFolder>>) -> Self {
-        let open = || OpenFolder::open(&state.path).ok();
+        if !state.opened {
+            return match state.path.metadata() {
+                Ok(metadata) if metadata.is_dir() => Self::Closed,
+                Ok(_) => Self::Missing,
+                Err(error) => Self::without(&error),
+            };
+        }
         // All that is said of an open folder comes from this one handle: something
         // else can have its name a moment later.
-        let Some(folder) = state.opened.then(open).flatten() else {
-            return if state.path.is_dir() {
-                Self::Closed
-            } else {
-                Self::Missing
-            };
+        let folder = match OpenFolder::open(&state.path) {
+            Ok(folder) => folder,
+            Err(error) => return Self::without(&error),
         };
         let real = folder.real_path().ok();
         let folder = match before {
@@ -77,6 +81,15 @@ impl Seen {
             _ => Arc::new(folder),
         };
         Self::Open { folder, real }
+    }
+
+    /// The system gives no folder.
+    fn without(error: &io::Error) -> Self {
+        match error.kind() {
+            // Another thing can have its name.
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Self::Missing,
+            _ => Self::Closed,
+        }
     }
 
     fn real(&self) -> Option<&Path> {
@@ -432,6 +445,7 @@ impl Label {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -569,6 +583,23 @@ mod tests {
         fs::remove_dir_all(place)
     }
 
+    /// A file with its name is no folder either.
+    #[test]
+    fn a_missing_folder_is_no_refused_one() -> std::io::Result<()> {
+        let file = std::env::temp_dir().join(format!("pleat-no-folder-{}", std::process::id()));
+        std::fs::write(&file, "")?;
+        for path in [&file, &file.join("in"), &file.with_extension("gone")] {
+            for opened in [true, false] {
+                let state = FolderState {
+                    opened,
+                    ..state(path)
+                };
+                assert!(matches!(Seen::at(&state, None), Seen::Missing), "{state:?}");
+            }
+        }
+        std::fs::remove_file(file)
+    }
+
     /// The link can come during the look or after it.
     #[cfg(unix)]
     #[test]
@@ -641,7 +672,7 @@ mod tests {
         };
         check(opened(&*path), unknown);
         // The system refused it.
-        check(opened(&*path), |_| Seen::Closed);
+        check(opened(&*path), |_| Seen::without(&ErrorKind::PermissionDenied.into()));
         // One from a session that does not say it.
         check(Folder::new(state(&*path), 0), |seen| seen);
     }
