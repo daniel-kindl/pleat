@@ -461,7 +461,13 @@ mod tests {
     #[test]
     fn an_older_look_that_ends_later_says_nothing() {
         let mut folder = folder("/a");
-        let missing = |is_missing| if is_missing { Seen::Missing } else { Seen::Closed };
+        let missing = |is_missing| {
+            if is_missing {
+                Seen::Missing
+            } else {
+                Seen::Closed
+            }
+        };
         let is_missing = |folder: &Folder| folder.problem() == Some(strings::FOLDER_MISSING);
         // It began before the window had the folder.
         assert!(!folder.take(1, missing(true), None) && !is_missing(&folder));
