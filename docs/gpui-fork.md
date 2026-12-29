@@ -386,3 +386,12 @@ feasibility gate ([feasibility-report.md](feasibility-report.md)). The fork's
   before the panel images, over the 5 % limit. It can go when upstream has a
   feature that turns `raster-images` off. Pleat PR #85. The fork's
   `RELEASE_NOTES.md` lists it.
+
+## Later patches (after increment 15d)
+
+- **No blur protocol of older KDE.** `gpui_platform_linux` comes without
+  `wayland-protocols-plasma`: its code is generated from descriptions of protocols
+  of which some, among them `org_kde_kwin_blur`, are under LGPL-2.1-or-later (owner
+  decision 2026-12-29). Pleat has no blurred window. KDE Plasma from 6.7 on has the
+  protocol `ext-background-effect`, which stays. It can go when upstream drops the
+  protocol too. The fork's `RELEASE_NOTES.md` lists it.
