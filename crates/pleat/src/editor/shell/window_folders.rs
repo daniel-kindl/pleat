@@ -47,47 +47,56 @@ impl Look {
 /// What is at the path of a folder. Whether that is the folder that the user opened
 /// is decided when the window takes it: another window can have learned the place of
 /// the folder meanwhile.
-struct Seen {
-    is_missing: bool,
-    /// None if the user did not open it, or if the system refuses it.
-    folder: Option<Arc<OpenFolder>>,
-    /// Where that folder is, without a link on the way.
-    real: Option<PathBuf>,
+enum Seen {
+    Missing,
+    /// It is there, but the user did not open it, or the system refuses it.
+    Closed,
+    Open {
+        folder: Arc<OpenFolder>,
+        /// Where that folder is, without a link on the way.
+        real: Option<PathBuf>,
+    },
 }
 
 impl Seen {
     /// Looks at the folder of `state`, which `before` was opened for.
     fn at(state: &FolderState, before: Option<Arc<OpenFolder>>) -> Self {
-        let is_missing = !state.path.is_dir();
         let open = || OpenFolder::open(&state.path).ok();
-        let folder = state.opened.then(open).flatten();
-        let real = folder.as_ref().and_then(|folder| folder.real_path().ok());
-        // Another one can have its name now.
-        let is_same = |folder: &OpenFolder| before.as_ref().is_some_and(|b| b.is_same(folder));
-        let folder = match folder {
-            Some(folder) if is_same(&folder) => before,
-            folder => folder.map(Arc::new),
+        // All that is said of an open folder comes from this one handle: something
+        // else can have its name a moment later.
+        let Some(folder) = state.opened.then(open).flatten() else {
+            return if state.path.is_dir() {
+                Self::Closed
+            } else {
+                Self::Missing
+            };
         };
-        Self {
-            is_missing,
-            folder,
-            real,
+        let real = folder.real_path().ok();
+        let folder = match before {
+            Some(before) if before.is_same(&folder) => before,
+            _ => Arc::new(folder),
+        };
+        Self::Open { folder, real }
+    }
+
+    fn real(&self) -> Option<&Path> {
+        match self {
+            Self::Open { real, .. } => real.as_deref(),
+            Self::Missing | Self::Closed => None,
         }
     }
 
-    /// Gives the folder only if it is at `known`, where the user opened it.
-    fn compare(self, known: Option<&Path>) -> Look {
-        let is_there = self.real.is_some() && self.real.as_deref() == known;
-        let problem = if self.is_missing {
-            Some(strings::FOLDER_MISSING)
-        } else if self.folder.is_none() || is_there {
-            None
-        } else if self.real.is_none() || known.is_none() {
-            Some(strings::FOLDER_UNCHECKED)
-        } else {
-            Some(strings::FOLDER_ELSEWHERE)
+    /// Gives the folder only if it is at the place where the user opened it.
+    fn compare(self, state: &FolderState) -> Look {
+        let is_there = self.real().is_some() && self.real() == state.real.as_deref();
+        let is_known = self.real().is_some() && state.real.is_some();
+        let (problem, folder) = match self {
+            Self::Missing => (Some(strings::FOLDER_MISSING), None),
+            Self::Closed => (state.opened.then_some(strings::FOLDER_UNCHECKED), None),
+            Self::Open { folder, .. } if is_there => (None, Some(folder)),
+            Self::Open { .. } if is_known => (Some(strings::FOLDER_ELSEWHERE), None),
+            Self::Open { .. } => (Some(strings::FOLDER_UNCHECKED), None),
         };
-        let folder = self.folder.filter(|_| is_there);
         Look { problem, folder }
     }
 }
@@ -117,11 +126,11 @@ impl Folder {
         self.look = look;
         if self.state.opened {
             let real = known.or_else(|| self.state.real.take());
-            let learned = seen.real.clone().filter(|_| self.learns_at.is_some());
-            self.state.real = real.or(learned);
+            let learned = seen.real().filter(|_| self.learns_at.is_some());
+            self.state.real = real.or_else(|| learned.map(Path::to_path_buf));
         }
         self.learns_at = None;
-        let found = seen.compare(self.state.real.as_deref());
+        let found = seen.compare(&self.state);
         let is_same = self.found.as_ref().is_some_and(|old| old.is_same(&found));
         self.found = Some(found);
         !is_same
@@ -452,12 +461,8 @@ mod tests {
     #[test]
     fn an_older_look_that_ends_later_says_nothing() {
         let mut folder = folder("/a");
-        let missing = |is_missing| Seen {
-            is_missing,
-            folder: None,
-            real: None,
-        };
-        let is_missing = |folder: &Folder| folder.problem().is_some();
+        let missing = |is_missing| if is_missing { Seen::Missing } else { Seen::Closed };
+        let is_missing = |folder: &Folder| folder.problem() == Some(strings::FOLDER_MISSING);
         // It began before the window had the folder.
         assert!(!folder.take(1, missing(true), None) && !is_missing(&folder));
         assert!(folder.take(3, missing(true), None));
@@ -477,13 +482,17 @@ mod tests {
                 ..state(&*path)
             };
             let seen = Seen::at(&state, None);
-            assert_eq!((seen.is_missing, seen.folder.is_some()), (false, opened));
-            // Also if a look had opened it.
-            let folder = OpenFolder::open(&path).ok().map(Arc::new);
-            assert!(folder.is_some());
+            assert_eq!(matches!(seen, Seen::Closed), !opened);
+            assert_eq!(matches!(seen, Seen::Open { .. }), opened);
             let mut shown = Folder::new(state, 0);
             shown.learns_at = Some(1);
-            shown.take(1, Seen { folder, ..seen }, None);
+            shown.take(1, seen, None);
+            // Also if a look had opened it.
+            if let Some(found) = &mut shown.found {
+                assert_eq!((found.problem, found.folder.is_some()), (None, opened));
+                found.folder = OpenFolder::open(&path).ok().map(Arc::new);
+                assert!(found.folder.is_some());
+            }
             assert_eq!(shown.root().is_some(), opened);
             assert_eq!(shown.state.real.is_some(), opened);
         }
@@ -579,7 +588,7 @@ mod tests {
         std::fs::remove_dir(place.join("notes"))?;
         std::os::unix::fs::symlink(&place, place.join("notes"))?;
         let second = Seen::at(&folder.state, None);
-        assert_eq!(second.real.as_ref(), Some(&place));
+        assert_eq!(second.real(), Some(&*place));
         assert!(!folder.take(2, second, None));
         assert!(folder.root().is_none() && folder.state.real.is_none());
         assert!(folder.take(1, first, None));
@@ -610,11 +619,14 @@ mod tests {
     #[test]
     fn a_folder_without_a_known_place_is_closed_until_the_user_opens_it() {
         let path = std::env::temp_dir();
-        let unknown = |seen| Seen { real: None, ..seen };
+        let unknown = |seen| match seen {
+            Seen::Open { folder, .. } => Seen::Open { folder, real: None },
+            seen => seen,
+        };
         let check = |mut folder: Folder, first: fn(Seen) -> Seen| {
             for look in 1..3 {
                 let seen = Seen::at(&folder.state, None);
-                assert!(seen.folder.is_some() && seen.real.is_some());
+                assert!(seen.real().is_some());
                 folder.take(look, if look == 1 { first(seen) } else { seen }, None);
                 assert_eq!(folder.problem(), Some(strings::FOLDER_UNCHECKED));
                 assert!(folder.root().is_some_and(|root| root.folder.is_none()));
@@ -622,6 +634,8 @@ mod tests {
             }
         };
         check(opened(&*path), unknown);
+        // The system refused it.
+        check(opened(&*path), |_| Seen::Closed);
         // One from a session that does not say it.
         check(Folder::new(state(&*path), 0), |seen| seen);
     }
