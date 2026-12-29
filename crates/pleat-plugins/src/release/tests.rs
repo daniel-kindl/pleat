@@ -63,7 +63,8 @@ fn refusal(folder: &Folder) -> Option<Refusal> {
 }
 
 fn problems(folder: &Folder) -> Vec<(String, FileProblem)> {
-    let checked = check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
+    let checked =
+        check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
     checked.problems
 }
 
@@ -72,7 +73,8 @@ fn an_authentic_manifest_and_its_files_are_accepted() {
     let folder = good();
     write(folder.path(), "pleat.toml", "changed by the user\n");
     write(folder.path(), "notes.txt", "of the user\n");
-    let checked = check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
+    let checked =
+        check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(checked.problems, []);
     assert_eq!(checked.files, 3);
     assert_eq!(checked.version, "1.2.3");
@@ -84,7 +86,8 @@ fn an_authentic_manifest_and_its_files_are_accepted() {
 fn a_plugin_that_the_release_does_not_have_is_named() {
     let folder = good();
     write(folder.path(), "plugins/mine.wasm", "of the user\n");
-    let checked = check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
+    let checked =
+        check(folder.path(), Some(RELEASE), LINUX).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(checked.problems, []);
     assert_eq!(checked.added_plugins, ["plugins/mine.wasm"]);
 }
@@ -134,7 +137,10 @@ fn a_link_that_leaves_the_folder_is_refused() {
 
 #[test]
 fn nothing_is_accepted_without_a_release_key() {
-    assert_eq!(check(good().path(), None, LINUX).err(), Some(Refusal::NoKey));
+    assert_eq!(
+        check(good().path(), None, LINUX).err(),
+        Some(Refusal::NoKey)
+    );
 }
 
 #[test]
