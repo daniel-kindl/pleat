@@ -899,7 +899,7 @@ Needs OK: none. The dependency for regular expressions in 13e4 is one of the plu
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
 
-Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14i those of the plugin API, the SDK, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
+Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14h a report of a crash that is no panic; 14i those of the plugin API, the SDK, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
 
 #### 14a. Local logs (R-040, a part of AC-040)
 Depends on: 12h
@@ -929,9 +929,49 @@ Work:
 
 Decided here: a release has no names of functions, so a report has the addresses of the calls and that of `main`. With them, a build of the same version that keeps its symbols gives the names.
 
-Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a driver, a full stack or no memory left. The process cannot safely write after one, so that needs a second process that watches it, and with it a new dependency. The system may keep its own report. Also not: a message at the next start that there is a report.
+Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a driver, a full stack or no memory left. The process cannot safely write after one: a report that is there for certain needs a second process that watches it. 14h writes one from the process itself, which is there most of the time. The system may keep its own report. Also not: a message at the next start that there is a report.
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
 Needs OK: none.
+
+#### 14h. A report of a crash that is no panic (R-040, a part of AC-040)
+Status: proposed on 2026-12-27. The owner approved way A on 2026-12-29, with both crates, knowing that `crash-handler` replaces `pthread_create` of the C library in the whole program on Linux and takes locks, so that now and then there is no report or Pleat hangs. Built.
+Depends on: 14b
+The gap: a fault in a native plugin or a driver, a full stack and an abort ended Pleat without a report. A WASM plugin cannot cause them.
+
+The ways to close it, with the crates that Pleat did not have then, on Linux and Windows (crates.io, 2026-12-27):
+
+| Way | New crates | What it gives | What speaks against it |
+| --- | --- | --- | --- |
+| A. `crash-handler` 0.8.1 in the process | 2 (with `crash-context` 0.8.1) | A text with the kind of the fault and the place in the code, on both systems, also after a full stack on Linux | It runs in the process that is broken, and it takes locks of its own. Now and then there is no report, and Pleat can hang instead of ending. Its Windows part reserves no stack for itself, so a report of a full stack there is not certain. For an abort, the place is one in the C library on Linux and in the handler on Windows, not the call that ended Pleat |
+| B. A second process that writes a minidump: `minidumper` 0.11.0 with A | 18 | The calls of each thread, also when the process is badly broken | A minidump has the memory of the stacks, which can have text of the document: R-040 forbids that. `minidump-writer` can blank most of it on Linux, but `minidumper` does not turn that on, and small numbers and the memory around the fault stay. One more process runs the whole time |
+| C. The same with `minidumper-child` 0.7.1 | 18 | As B, with less code of our own | As B, with older versions of the same crates |
+| D. Our own handlers through `libc` and `windows-sys` | 0 | As A, with the same limits | About 1,600 lines of code in A for the two systems, much of it unsafe, such as the second stack of each thread, would be ours to prove |
+
+Recommended: A, for a report that is there most of the time. 14b says that a second process has to write such a report, since the broken one cannot do it safely. That stays true: A gives up the certainty, not the promise of R-040, because its report has only numbers and the names of the modules that Pleat knows. B and C are no way to go on from A: a minidump cannot keep that promise as it is. `crash-handler` is MIT or Apache-2.0, `crash-context` is MIT; both are older than 14 days.
+
+How A works: at the start Pleat opens `logs/crash-<time>-<process>-fault.txt` and writes the version and the system into it, with the place in memory of the program and of each native plugin when it is loaded. A normal end removes the file. A fault adds its kind, the address of the instruction and, for a wrong access, the address that it wanted. The code of Pleat for that allocates nothing and takes no lock; the one of `crash-handler` around it takes one. The system then ends the process as it does today, with its own report if it keeps one. The next start keeps a file that has a fault, by the rules of 14b, and removes one that has only its beginning and whose process is gone.
+Evidence first: a native test plugin that reads a wrong address, one that fills the stack, also on a thread of its own, and one that aborts, each on X11, Wayland and Windows: Pleat ends, the report is there with the kind of the fault, and with the place in the plugin except for an abort, and fixture secrets in the document, in the clipboard and on the stack are not in it. If the full stack gives no report on Windows, the plan says so as a limit.
+
+Decided here:
+
+- The process holds a lock on its file as long as it runs. So the next start knows that a process is gone, also when another one has its number now, and `logs.days` and `logs.size` delete no file that a running Pleat may still need. On a file system without locks, a file that has only its beginning stays until it is too old.
+- 14b names its report in the log when Pleat crashes. The handler cannot do that, so the next start does, once for each report, and notes it in the file. The window says nothing, as in 14b.
+- A panic ends with an abort. It has the report of 14b, so that of 14h goes.
+- The handler lets the ones before it go on, so standard error has the message of Rust about a full stack as before.
+- On Linux, a wrong access within 64 KiB of the stack pointer is called a full stack.
+
+Measured on 2026-12-29 on Linux, with 50 runs of each fault on X11 and on Wayland: 400 reports, none missing, no hang. 50 more runs on X11 with eight threads that read a wrong address at the same time, and 50 with a broken heap before the abort, gave 100 reports and no hang.
+
+Limits:
+
+- A hang or a missing report stays possible, since `crash-handler` takes a lock and, when two threads break at once, can ask for memory. The runs above did not show one.
+- On Windows only CI runs the faults. A full stack may leave no report there. An abort of a plugin that has its own C library is expected to leave none, since the handler is that of the C library of Pleat; an abort of Pleat itself does not reach the handler at all. The suite prints `not checked` for these, and fails only if the wrong address leaves none or if Pleat does not end.
+- A fault while the system loads a plugin, before its entry function, has an address, but no line says where the plugin is.
+- An address can come from memory that was written over, so the wanted address or that of the instruction can be up to 8 bytes of a text, as a number.
+- While the handler runs, `crash-handler` lets each process of the same user read the memory of Pleat, on a Linux that forbids it otherwise.
+- A kill, no memory left on Linux and a fault after the normal end leave nothing.
+Verification: the tests of `pleat-os` and `pleat-logs` on Linux and Windows; `scripts/smoke-faults.sh`, which the smoke suite runs, on X11, Wayland and Windows. Each start in it has 60 s, so that one that hangs fails.
+Needs OK: given on 2026-12-29, see above.
 
 #### 14c. Metrics and a profile (R-040)
 Depends on: 14b
