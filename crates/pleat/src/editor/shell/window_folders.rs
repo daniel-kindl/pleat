@@ -23,9 +23,9 @@ pub(super) struct Folder {
     found: Option<Look>,
     /// The number of that look, or of the last one before the window had it.
     look: u64,
-    /// The user has just opened it: the next look learns its place. No other look
-    /// does, since something else can be there by then.
-    is_new: bool,
+    /// The look that began when the user opened it, until it ends. Only this one
+    /// learns its place, since something else can be there at a later one.
+    learns_at: Option<u64>,
 }
 
 /// What the window knows of a folder since the last look.
@@ -53,8 +53,6 @@ struct Seen {
     folder: Option<Arc<OpenFolder>>,
     /// Where that folder is, without a link on the way.
     real: Option<PathBuf>,
-    /// The same, or where a folder that is not there would be.
-    place: Option<PathBuf>,
 }
 
 impl Seen {
@@ -64,7 +62,6 @@ impl Seen {
         let open = || OpenFolder::open(&state.path).ok();
         let folder = state.opened.then(open).flatten();
         let real = folder.as_ref().and_then(|folder| folder.real_path().ok());
-        let place = real.clone().or_else(|| place_of(&state.path));
         // Another one can have its name now.
         let is_same = |folder: &OpenFolder| before.as_ref().is_some_and(|b| b.is_same(folder));
         let folder = match folder {
@@ -75,7 +72,6 @@ impl Seen {
             is_missing,
             folder,
             real,
-            place,
         }
     }
 
@@ -96,15 +92,6 @@ impl Seen {
     }
 }
 
-/// Where a folder at `path` would be, without a link on the way: a link that comes
-/// there later leads elsewhere.
-fn place_of(path: &Path) -> Option<PathBuf> {
-    path.ancestors().find_map(|around| {
-        let rest = path.strip_prefix(around).ok()?;
-        Some(around.canonicalize().ok()?.join(rest))
-    })
-}
-
 impl Folder {
     /// A folder that the window gets after `looks` looks. None of these is news of
     /// it: the window may have had the same folder before.
@@ -113,26 +100,27 @@ impl Folder {
             state,
             found: None,
             look: looks,
-            is_new: false,
+            learns_at: None,
         }
     }
 
     /// Takes what the look with a number saw, and says whether that is another
     /// thing than before. One that began earlier can end later, and says nothing
     /// new then. `known` is the place that Pleat keeps for the path now. Without it,
-    /// the one of the window counts. Without both, the first look since the user
-    /// opened the folder learns it.
+    /// the one of the window counts. Without both, the look that began when the user
+    /// opened the folder learns it, and the others wait for it.
     fn take(&mut self, look: u64, seen: Seen, known: Option<PathBuf>) -> bool {
-        if look <= self.look {
+        let is_later = self.learns_at.is_some_and(|first| look > first);
+        if look <= self.look || is_later {
             return false;
         }
         self.look = look;
         if self.state.opened {
             let real = known.or_else(|| self.state.real.take());
-            let place = seen.place.clone().filter(|_| self.is_new);
-            self.state.real = real.or(place);
+            let learned = seen.real.clone().filter(|_| self.learns_at.is_some());
+            self.state.real = real.or(learned);
         }
-        self.is_new = false;
+        self.learns_at = None;
         let found = seen.compare(self.state.real.as_deref());
         let is_same = self.found.as_ref().is_some_and(|old| old.is_same(&found));
         self.found = Some(found);
@@ -213,7 +201,8 @@ impl Shell {
             real: None,
         };
         let mut folder = Folder::new(state, self.looks.get());
-        folder.is_new = true;
+        // The one that begins below.
+        folder.learns_at = Some(self.looks.get() + 1);
         if known.is_some() {
             self.folders[index] = folder;
         } else {
@@ -323,7 +312,7 @@ impl Shell {
                         continue;
                     };
                     let known = session::real_path(&state.path, cx);
-                    let learns = folder.is_new && known.is_none();
+                    let learns = folder.learns_at.is_some() && known.is_none();
                     let before = folder.state.real.clone();
                     is_changed |= folder.take(number, seen, known);
                     if before == folder.state.real {
@@ -456,7 +445,7 @@ mod tests {
     /// One that the user has just opened.
     fn opened(path: impl Into<PathBuf>) -> Folder {
         let mut folder = Folder::new(state(path), 0);
-        folder.is_new = true;
+        folder.learns_at = Some(1);
         folder
     }
 
@@ -467,7 +456,6 @@ mod tests {
             is_missing,
             folder: None,
             real: None,
-            place: None,
         };
         let is_missing = |folder: &Folder| folder.problem().is_some();
         // It began before the window had the folder.
@@ -494,7 +482,7 @@ mod tests {
             let folder = OpenFolder::open(&path).ok().map(Arc::new);
             assert!(folder.is_some());
             let mut shown = Folder::new(state, 0);
-            shown.is_new = true;
+            shown.learns_at = Some(1);
             shown.take(1, Seen { folder, ..seen }, None);
             assert_eq!(shown.root().is_some(), opened);
             assert_eq!(shown.state.real.is_some(), opened);
@@ -566,29 +554,38 @@ mod tests {
         fs::remove_dir_all(place)
     }
 
-    /// The first look gives a folder a place also if it cannot open it.
+    /// The link can come during the look or after it.
     #[cfg(unix)]
     #[test]
-    fn a_link_that_comes_after_a_first_look_without_a_folder_is_not_followed() -> std::io::Result<()>
-    {
-        use std::fs;
-        use std::os::unix::fs::symlink;
-
+    fn a_folder_that_was_not_there_when_it_was_opened_is_closed() -> std::io::Result<()> {
         let place = place("late")?;
-        fs::create_dir_all(place.join("other"))?;
-        symlink(&place, place.join("link"))?;
-        for path in ["notes", "link/notes"] {
-            let mut folder = opened(place.join(path));
-            assert_eq!(look(&mut folder, None), MISSING);
-            assert_eq!(folder.state.real, Some(place.join("notes")), "{path}");
-            symlink(place.join("other"), place.join("notes"))?;
-            assert_eq!(look(&mut folder, None), ELSEWHERE, "{path}");
-            fs::remove_file(place.join("notes"))?;
-            fs::create_dir(place.join("notes"))?;
-            assert_eq!(look(&mut folder, None), FINE, "{path}");
-            fs::remove_dir(place.join("notes"))?;
-        }
-        fs::remove_dir_all(place)
+        let mut folder = opened(place.join("notes"));
+        assert_eq!(look(&mut folder, None), MISSING);
+        assert_eq!(folder.state.real, None);
+        std::os::unix::fs::symlink(&place, place.join("notes"))?;
+        let unchecked = (Some(strings::FOLDER_UNCHECKED), false);
+        assert_eq!(look(&mut folder, None), unchecked);
+        std::fs::remove_dir_all(place)
+    }
+
+    /// A look that began later can end first, and see a link.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_look_of_the_opening_learns_the_place() -> std::io::Result<()> {
+        let place = place("overlap")?;
+        std::fs::create_dir(place.join("notes"))?;
+        let mut folder = opened(place.join("notes"));
+        let first = Seen::at(&folder.state, None);
+        std::fs::remove_dir(place.join("notes"))?;
+        std::os::unix::fs::symlink(&place, place.join("notes"))?;
+        let second = Seen::at(&folder.state, None);
+        assert_eq!(second.real.as_ref(), Some(&place));
+        assert!(!folder.take(2, second, None));
+        assert!(folder.root().is_none() && folder.state.real.is_none());
+        assert!(folder.take(1, first, None));
+        assert_eq!(folder.state.real, Some(place.join("notes")));
+        assert_eq!(look(&mut folder, None), ELSEWHERE);
+        std::fs::remove_dir_all(place)
     }
 
     /// The place that Pleat keeps when the look ends counts, not the one of its start.
@@ -615,7 +612,6 @@ mod tests {
         let path = std::env::temp_dir();
         let unknown = |seen| Seen {
             real: None,
-            place: None,
             ..seen
         };
         let check = |mut folder: Folder, first: fn(Seen) -> Seen| {
