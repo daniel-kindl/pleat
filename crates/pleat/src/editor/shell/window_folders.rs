@@ -610,10 +610,7 @@ mod tests {
     #[test]
     fn a_folder_without_a_known_place_is_closed_until_the_user_opens_it() {
         let path = std::env::temp_dir();
-        let unknown = |seen| Seen {
-            real: None,
-            ..seen
-        };
+        let unknown = |seen| Seen { real: None, ..seen };
         let check = |mut folder: Folder, first: fn(Seen) -> Seen| {
             for look in 1..3 {
                 let seen = Seen::at(&folder.state, None);
