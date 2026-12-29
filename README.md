@@ -19,7 +19,8 @@ The binary is `target/release/pleat` (`pleat.exe` on Windows).
 
 `scripts/package.sh <folder>` builds the portable archive for this system: the
 program, the bundled plugins, a `pleat.toml` under which they run and the licenses
-of everything in it.
+of everything in it, with a release manifest. `pleat --verify` checks the files
+against it; [docs/trust](docs/trust/README.md) says how releases are signed.
 
 ## Configuration
 

@@ -447,7 +447,7 @@ jobs:
           # The tags follow updates within the release, as users' systems do.
           - name: fedora-45
             image: registry.fedoraproject.org/fedora:45
-            packages: weston xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 python3
+            packages: weston xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers vulkan-tools libxkbcommon-x11 python3 minisign
           # Bazzite is a multi-GB desktop image without Weston; Weston and
           # Xvfb come from the Fedora repositories, which the image keeps
           # enabled.

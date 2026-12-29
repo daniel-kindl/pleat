@@ -33,6 +33,10 @@ With `trust.policy = "signed"`, the file needs a signature of one of `trust.publ
 
 Copy a plugin into the folder while Pleat is closed. To remove one, close Pleat and delete its file. Its table can stay.
 
+## Check the files
+
+`pleat --verify` compares the files next to the program with the signed release manifest and names each one that differs. It opens no window, changes nothing, needs no network and takes no other word. A running Pleat goes on. It ends with 0 only if the signature holds and each listed file is as signed. See [trust](trust/README.md), also for what it cannot find.
+
 ## Themes
 
 `ui.theme` names the theme: `pleat-dark`, `pleat-light`, a file of your own, or the theme of a plugin, such as `example.dusk`. The theme `dusk` is the file `themes/dusk.toml` next to `pleat.toml`:
