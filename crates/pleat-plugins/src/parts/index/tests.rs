@@ -547,3 +547,49 @@ fn many_new_definitions_at_one_place_keep_their_order() {
         }
     }
 }
+
+/// The old values count toward the same limit as the parts, whatever the plugin answers.
+#[test]
+fn the_old_values_have_room_in_the_limit() {
+    let count = 14_000;
+    let mut parts = Parts::new(count);
+    let answers = |value: &str| -> Vec<Vec<Part>> {
+        let part = |number: usize| Part {
+            length: 1,
+            seen: 1 + usize::from(number + 1 == count),
+            state: None,
+            defines: vec![(format!("name {number}"), value.repeat(4_096))],
+            uses: Vec::new(),
+        };
+        let starts = (0..count).step_by(500);
+        starts
+            .map(|start| (start..start + 500).map(part).collect())
+            .collect()
+    };
+    for value in ["a", "b"] {
+        parts.doubt();
+        for answer in answers(value) {
+            parts.answer(answer);
+            let size = parts.size() + parts.values.old_size();
+            assert!(size <= super::MAX_SIZE, "{size}");
+        }
+        assert_eq!(parts.right_until(), None);
+        for name in ["name 0", "name 13999"] {
+            assert_eq!(parts.values.get(name), Some(value.repeat(4_096).into()));
+        }
+    }
+    // Also if there is no room for all parts: those that go leave no old values.
+    let mut parts = Parts::with_limits(count, usize::MAX, 10_000_000);
+    for value in ["a", "b"] {
+        parts.doubt();
+        for answer in answers(value) {
+            if parts.question(1, 1).is_none() {
+                break;
+            }
+            parts.answer(answer);
+            let size = parts.size() + parts.values.old_size();
+            assert!(size <= 10_000_000, "{size}");
+        }
+        assert!(parts.is_cut());
+    }
+}

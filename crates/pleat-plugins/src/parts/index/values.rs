@@ -128,6 +128,11 @@ impl Values {
         self.old_size > self.kept + room
     }
 
+    /// What the old values count.
+    pub const fn old_size(&self) -> usize {
+        self.old_size
+    }
+
     /// The definitions as they are now count.
     pub fn forget_old(&mut self) {
         self.old = HashMap::new();

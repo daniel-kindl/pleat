@@ -64,7 +64,8 @@ In [v1.md](v1.md), section 11.15. The build changed these points of sections 1 t
   part above it gets its height.
 - **What it keeps.** At most 64 trees and 16 MB of them, those near the viewport. At most
   1,000,000 parts and 64 MB for them with their states and names; an entry counts at least
-  64 bytes, also an empty one. If a document needs more, the view says after the last part
+  64 bytes, also an empty one. The old values of names, which stay until all parts are
+  known, count too, and go first if there is no room. If a document needs more, the view says after the last part
   that the document goes on. With parts of 1 KiB, that is hundreds of megabytes of text.
 - Fuel, handles, revisions and a failed call are as in 11.8. A new instance, renderer or
   language begins without parts. A change between `preview` and `split`, or of the width,

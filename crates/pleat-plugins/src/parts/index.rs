@@ -21,7 +21,7 @@ mod values;
 const CHUNK: usize = 256;
 /// The most parts of a document.
 const MAX_COUNT: usize = 1_000_000;
-/// The most bytes for them, with their states and names.
+/// The most bytes for them, with their states and names, and the old values of these.
 const MAX_SIZE: usize = 64_000_000;
 /// What a part counts at least.
 const PART_SIZE: usize = 64;
@@ -547,7 +547,7 @@ impl Parts {
             start = next;
         }
         self.join(target.chunk, last);
-        let size: usize = self.chunks.iter().map(|chunk| chunk.size).sum();
+        let size = self.size();
         let count: usize = self.chunks.iter().map(|chunk| chunk.entries.len()).sum();
         if size < self.max_size / 10 * 9 && count < self.max_count / 10 * 9 {
             // There is room for more of them again.
@@ -716,6 +716,10 @@ impl Parts {
         self.next_id = next_id;
         self.values = values;
         self.cut();
+        if self.size() + self.values.old_size() > self.max_size {
+            // The old values have only the room that the parts leave.
+            self.values.forget_old();
+        }
         self.refresh_values();
         pairs
     }
@@ -813,10 +817,15 @@ impl Parts {
         names
     }
 
+    /// What the parts count, with their states and names.
+    fn size(&self) -> usize {
+        self.chunks.iter().map(|chunk| chunk.size).sum()
+    }
+
     /// Gives up the last parts if there are too many.
     fn cut(&mut self) {
         let mut count: usize = self.chunks.iter().map(|chunk| chunk.entries.len()).sum();
-        let mut size: usize = self.chunks.iter().map(|chunk| chunk.size).sum();
+        let mut size = self.size();
         if count <= self.max_count && size <= self.max_size {
             return;
         }
