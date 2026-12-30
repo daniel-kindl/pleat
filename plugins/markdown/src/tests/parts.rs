@@ -1679,6 +1679,18 @@ fn indented_code_goes_on_after_a_long_empty_line() {
     }
 }
 
+/// The parser gives a space of a tab before the mark of a quote to the text.
+#[test]
+fn a_fence_in_a_quote_behind_a_tab_has_its_indent() {
+    for tab in ["\t", " \t", "  \t", "   \t"] {
+        for mark in ["> ", ">", ">  "] {
+            let text =
+                format!("> a\n{tab}{mark}~~~\n") + &format!("{tab}{mark}b\n>    c\n").repeat(5);
+            same(&text, (1, 1));
+        }
+    }
+}
+
 /// The two characters that end a line stay together.
 #[test]
 fn a_long_paragraph_is_not_cut_in_the_end_of_a_line() {

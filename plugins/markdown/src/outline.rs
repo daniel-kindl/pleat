@@ -1177,7 +1177,16 @@ impl<'a> Reader<'a> {
         };
         let count = bytes[range.start..].iter().take_while(|b| **b == mark);
         let line = self.lines[self.line(range.start)];
-        let (_, indent) = self.indent(line, range.start);
+        let (_, mut indent) = self.indent(line, range.start);
+        let before = self.text[line..range.start].rsplit_once('>');
+        let before = before.filter(|(_, after)| !after.is_empty());
+        let spaces = before.and_then(|(before, _)| before.strip_suffix('\t'));
+        let is_tab = spaces.is_some_and(|own| own.len() < 4 && own.bytes().all(|b| b == b' '));
+        if is_tab && matches!(self.open.as_slice(), [Open::Quote { .. }]) {
+            // The parser takes three spaces of the tab for the quote, and gives the last one to
+            // what is in it, if a space after the mark is there for the quote.
+            indent += 1;
+        }
         let leaf = Leaf::Fence {
             mark,
             count: count.count(),
