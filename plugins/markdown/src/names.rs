@@ -13,6 +13,8 @@ use crate::tree::extensions;
 /// What Pleat takes of a part.
 const MOST_NAMES: usize = 256;
 const MOST_LENGTH: usize = 4_096;
+/// The end of an address that is longer.
+const CUT: char = '\u{2026}';
 
 /// The one way to write a label: the parser compares them without case, with the same
 /// table.
@@ -49,6 +51,18 @@ pub fn parser<'a>(
     Parser::new_with_broken_link_callback(text, extensions(), Some(known))
 }
 
+/// The address of a definition. Only an image shows it. One that is too long gets a mark at
+/// its end, so it is the address of nothing else.
+fn address(own: &str) -> String {
+    if own.len() <= MOST_LENGTH {
+        return own.to_owned();
+    }
+    let end = own.floor_char_boundary(MOST_LENGTH - CUT.len_utf8());
+    let mut address = own[..end].to_owned();
+    address.push(CUT);
+    address
+}
+
 /// The names that a part defines, with their addresses, and those that it looks up.
 pub fn of_part(source: &str, state: &State) -> (Vec<(String, String)>, Vec<String>) {
     if !source.contains('[') {
@@ -63,10 +77,7 @@ pub fn of_part(source: &str, state: &State) -> (Vec<(String, String)>, Vec<Strin
     let parser = Parser::new_with_broken_link_callback(&text, extensions(), Some(missing));
     let definitions = parser.reference_definitions().iter();
     let mut found: Vec<_> = definitions
-        .map(|(label, link)| {
-            let end = link.dest.floor_char_boundary(MOST_LENGTH);
-            (link.span.start, name(label), link.dest[..end].to_owned())
-        })
+        .map(|(label, link)| (link.span.start, name(label), address(&link.dest)))
         .collect();
     found.sort_unstable();
     for event in parser {

@@ -50,6 +50,7 @@ pub fn draw(
         if index % LOOK == 0 && is_cancelled() {
             return None;
         }
+        let event = with_address(event, addresses);
         let room = MOST_TEXT.saturating_sub(drawing.text);
         if drawing.nodes > MOST_NODES || event_size(&event) > room {
             has_room = false;
@@ -61,7 +62,7 @@ pub fn draw(
             break;
         }
         drawing.text += event_size(&event);
-        drawing.event(with_address(event, addresses));
+        drawing.event(event);
         if drawing.is_full {
             break;
         }

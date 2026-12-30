@@ -28,8 +28,8 @@ const LINES_COST: usize = 32;
 const MOST_PARTS: usize = 1_024;
 const MOST_NAMES: usize = 400_000;
 
-/// How much after a cut says at most that it is right: two lines, as the second one
-/// makes a table of the first.
+/// How much of the text after a cut is there at least if the two lines that say that it is
+/// right do not end in the largest piece.
 const LOOK_AHEAD: usize = 8 * 1024;
 
 /// From which length on a text without a better place is cut.
@@ -83,8 +83,15 @@ pub fn find_within<E>(
     let ends = wish.ends.iter();
     let mut answer = Answer {
         parts: Vec::new(),
-        ends: ends.map(|end| (end.offset, end.state.as_deref())).collect(),
+        ends: ends
+            .clone()
+            .map(|end| (end.offset, end.state.as_deref()))
+            .collect(),
         at: start,
+        closed: ends
+            .filter(|end| end.state == between().text())
+            .map(|end| end.offset)
+            .collect(),
         state,
         names: 0,
         read: 0,
@@ -133,6 +140,8 @@ struct Answer<'a> {
     parts: Vec<Part>,
     /// The places that Pleat has, with their states.
     ends: HashMap<u64, Option<&'a str>>,
+    /// Those between two blocks of the document itself, which rise.
+    closed: Vec<u64>,
     /// Where the next part begins, and what goes on there.
     at: usize,
     state: State,
@@ -148,6 +157,14 @@ impl Answer<'_> {
     fn is_known(&self, offset: usize, state: &State) -> bool {
         let known = self.ends.get(&(offset as u64));
         known.is_some_and(|known| *known == state.text().as_deref())
+    }
+
+    /// Whether Pleat has a place between two blocks inside of `part`.
+    fn has_place_in(&self, part: Range<usize>) -> bool {
+        let next = self.closed.partition_point(|at| *at <= part.start as u64);
+        self.closed
+            .get(next)
+            .is_some_and(|at| *at < part.end as u64)
     }
 
     /// Adds the part `text`. `seen` bytes say that it is right. Without a state
@@ -187,7 +204,7 @@ impl Answer<'_> {
         let lines = lines(text);
         let is_end = self.at + text.len() >= chunk.length;
         let mut places = scan::places(text, &lines);
-        places.retain(|place| seen(text, &lines, place.line, is_end).is_some());
+        places.retain(|place| seen(text, &lines, place.line, is_end, true).is_some());
         let (start, mut from, mut line) = (self.at, 0, 0);
         while !self.is_done {
             let near = |place: &Place, times: usize| {
@@ -202,9 +219,13 @@ impl Answer<'_> {
             let Some(place) = two.iter().find(known).or(last).or(two.first()).copied() else {
                 return;
             };
-            let Some(seen) = seen(text, &lines, place.line, is_end) else {
+            let Some(seen) = seen(text, &lines, place.line, is_end, true) else {
                 return;
             };
+            if self.has_place_in(start + from..start + place.offset) {
+                // The lines do not say whether it is right, but the parser does.
+                return;
+            }
             let part = &text[from..place.offset];
             self.push(part, seen - from, Some(between()));
             (from, line) = (place.offset, place.line);
@@ -215,7 +236,7 @@ impl Answer<'_> {
     /// read.
     fn parse(&mut self, chunk: &Chunk, wish: &Wish, is_most: bool) {
         let is_end = self.at + chunk.text.len() >= chunk.length;
-        let scan = Scan::of(&chunk.text, &self.state, is_end, self.limits);
+        let scan = Scan::of(&chunk.text, &self.state, (is_end, is_most), self.limits);
         let (start, mut from) = (self.at, scan.begin);
         while !self.is_done {
             let is_right = |cut: &Cut| self.is_known(start + cut.offset - scan.begin, &cut.state);
@@ -246,13 +267,14 @@ fn lines(text: &str) -> Vec<usize> {
     begin.chain(ends.map(|(end, _)| end + 1)).collect()
 }
 
-/// How far the text says that a cut at the beginning of a line is right.
-fn seen(text: &str, lines: &[usize], line: usize, is_end: bool) -> Option<usize> {
-    let limit = lines[line] + LOOK_AHEAD;
+/// How far the text says that a cut at the beginning of a line is right: two lines, as the
+/// second one makes a table of the first. Nothing if they go on after the text and more of
+/// it can be read; with `is_most`, that is less than what follows here.
+fn seen(text: &str, lines: &[usize], line: usize, is_end: bool, is_most: bool) -> Option<usize> {
     match lines.get(line + 2) {
-        Some(end) => Some((*end).min(limit)),
-        None if limit <= text.len() => Some(limit),
-        None => is_end.then_some(text.len() + 1),
+        Some(end) => Some(*end),
+        None if is_end => Some(text.len() + 1),
+        None => (is_most && lines[line] + LOOK_AHEAD <= text.len()).then_some(text.len()),
     }
 }
 
@@ -309,6 +331,8 @@ struct Scan {
     lines: Vec<usize>,
     /// Those that cannot be seen, in their order.
     cuts: Vec<Cut>,
+    /// Where a cut is that takes more text to say whether it is right, and all after it.
+    unsure: Option<usize>,
     /// The first one that can.
     visible: Option<Cut>,
     literals: Vec<Literal>,
@@ -444,7 +468,8 @@ impl Literal {
 }
 
 impl Scan {
-    fn of(piece: &str, state: &State, is_end: bool, limits: Limits) -> Self {
+    /// With `is_most`, no larger piece can be read.
+    fn of(piece: &str, state: &State, (is_end, is_most): (bool, bool), limits: Limits) -> Self {
         let opening = state.opening();
         let begin = opening.len();
         let text = opening + piece;
@@ -453,6 +478,7 @@ impl Scan {
             is_end,
             lines: lines(&text),
             cuts: Vec::new(),
+            unsure: None,
             visible: None,
             literals: Vec::new(),
             is_after: false,
@@ -460,7 +486,7 @@ impl Scan {
             text: String::new(),
             limits,
         };
-        let mut reader = Reader::new(&text, &scan, state);
+        let mut reader = Reader::new(&text, &scan, state, is_most);
         let is_after = reader.is_after;
         let parser = Parser::new_ext(&text, extensions());
         let definitions = parser.reference_definitions().iter();
@@ -471,13 +497,14 @@ impl Scan {
         for definition in definitions {
             reader.definition(&definition);
         }
-        let (mut cuts, visible) = (reader.cuts, reader.visible);
+        let (mut cuts, visible, unsure) = (reader.cuts, reader.visible, reader.unsure);
         cuts.sort_by_key(|cut| cut.offset);
         cuts.dedup_by_key(|cut| cut.offset);
         let first = reader.blocks.first().map(|block| block.0);
         (scan.literals, scan.is_after) = (reader.literals, is_after);
         scan.first = first;
-        (scan.cuts, scan.visible, scan.text) = (cuts, visible, text);
+        (scan.cuts, scan.visible, scan.unsure) = (cuts, visible, unsure);
+        scan.text = text;
         scan
     }
 
@@ -499,7 +526,8 @@ impl Scan {
             offset - from <= times * wish.bytes && own - line <= times * wish.lines
         };
         let window = self.limits.words.max(2 * wish.bytes);
-        if !self.is_end && from + window > self.text.len() && !(is_most && from == self.begin) {
+        let known = self.unsure.unwrap_or(self.text.len());
+        if !self.is_end && from + window > known && !(is_most && from == self.begin) {
             return Next::More;
         }
         let most = self.visible.as_ref().map_or(usize::MAX, |cut| cut.offset);
@@ -628,6 +656,8 @@ struct Reader<'a> {
     text: &'a str,
     begin: usize,
     is_end: bool,
+    /// No larger piece can be read.
+    is_most: bool,
     lines: &'a [usize],
     /// The levels that the lines before the piece open.
     opening: VecDeque<Level>,
@@ -648,6 +678,8 @@ struct Reader<'a> {
     /// The blocks of the document itself, each with whether one is before it.
     blocks: Vec<(usize, usize, bool)>,
     cuts: Vec<Cut>,
+    /// As in [`Scan`].
+    unsure: Option<usize>,
     visible: Option<Cut>,
     literals: Vec<Literal>,
     /// What the piece begins in.
@@ -675,12 +707,13 @@ const fn is_blank(byte: u8) -> bool {
 }
 
 impl<'a> Reader<'a> {
-    fn new(text: &'a str, scan: &'a Scan, state: &State) -> Self {
+    fn new(text: &'a str, scan: &'a Scan, state: &State, is_most: bool) -> Self {
         let is_after = state.leaf != Leaf::Closed { is_after: false } || !state.levels.is_empty();
         Self {
             text,
             begin: scan.begin,
             is_end: scan.is_end,
+            is_most,
             lines: &scan.lines,
             opening: state.levels.iter().cloned().collect(),
             depth: state.levels.len(),
@@ -693,6 +726,7 @@ impl<'a> Reader<'a> {
             columns: 0,
             blocks: Vec::new(),
             cuts: Vec::new(),
+            unsure: None,
             visible: None,
             literals: Vec::new(),
             within: state.within,
@@ -808,7 +842,12 @@ impl<'a> Reader<'a> {
         if offset <= self.begin || offset >= self.text.len() || !leaf.is_valid() {
             return;
         }
-        if let Some(seen) = seen(self.text, self.lines, line, self.is_end) {
+        let seen = seen(self.text, self.lines, line, self.is_end, self.is_most);
+        if seen.is_none() {
+            let first = self.unsure.unwrap_or(offset);
+            self.unsure = Some(first.min(offset));
+        }
+        if let Some(seen) = seen {
             let items = levels.iter().filter(|l| matches!(l, Level::Item { .. }));
             self.cuts.push(Cut {
                 offset,

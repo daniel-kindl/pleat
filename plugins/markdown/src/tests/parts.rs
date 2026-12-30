@@ -1729,6 +1729,84 @@ fn a_name_is_looked_up_in_all_parts() {
     same(&text, (BYTES, LINES));
 }
 
+/// The first definition of an image can have a longer address than the one of its part.
+#[test]
+fn images_with_a_long_address_of_another_part_have_room() {
+    let filler = "words\n\n".repeat(400);
+    let images = "![][a] ".repeat(17);
+    let text = format!("[a]: {}\n\n{filler}{images}\n\n[a]: x\n", "b".repeat(4_000));
+    let parts = outline(&text, (BYTES, LINES), Vec::new());
+    let last = &parts[parts.len() - 1];
+    assert!(text[last.range()].contains(&images));
+    let mut size = 0;
+    let shown = draw(&text, last, &values(&parts));
+    let mut open = vec![&shown];
+    while let Some(node) = open.pop() {
+        size += node.content().len();
+        open.extend(node.children());
+    }
+    assert!((10_000..=65_536).contains(&size), "{size}");
+}
+
+/// An address that is too long for a name is not another one.
+#[test]
+fn a_cut_address_has_a_mark() {
+    let address = |length: usize| {
+        let text = format!("[a]: {}\n", "\u{e9}".repeat(length / 2));
+        let parts = outline(&text, (BYTES, LINES), Vec::new());
+        parts[0].part.defines[0].1.clone()
+    };
+    assert_eq!(address(4_096), "\u{e9}".repeat(2_048));
+    assert_eq!(address(4_098), "\u{e9}".repeat(2_046) + "\u{2026}");
+}
+
+/// The second line after a cut can say at its end that it is no table.
+#[test]
+fn a_long_line_that_is_no_table_any_more_is_seen() {
+    for (before, after) in [("a\n", ""), ("a\n", "\n\nb\n"), ("- a\n\n  b\n  ", "\n")] {
+        for length in [9_000, 14_500, 20_000, 40_000] {
+            let row = before.len() + "|h|\n".len();
+            let mut text = format!("{before}|h|\n");
+            if before.starts_with('-') {
+                text.push_str("  ");
+            }
+            text = format!("{text}|{}|{after}", "-".repeat(length));
+            let mut parts = outline(&text, (BYTES, LINES), Vec::new());
+            let at = row + length - 10;
+            edit(&mut text, &mut parts, at..at + 1, "x");
+            let parts = outline(&text, (BYTES, LINES), parts);
+            let fresh = outline(&text, (BYTES, LINES), Vec::new());
+            assert_eq!(
+                joined(&text, &parts),
+                joined(&text, &fresh),
+                "{before:?} {length}"
+            );
+        }
+    }
+}
+
+/// A part ends where Pleat has one, also where only the parser sees that it is right.
+#[test]
+fn a_place_without_an_empty_line_is_kept() {
+    let start = PartPlace {
+        offset: 0,
+        state: Some("b".to_owned()),
+    };
+    let end = |offset| PartPlace {
+        offset,
+        ..start.clone()
+    };
+    let text = "# a\n# b\n\nc\n";
+    for ends in [vec![end(4)], vec![end(4), end(9)]] {
+        let parts = ask(text, &start, (BYTES, LINES), &ends);
+        let lengths: Vec<_> = parts.iter().map(|part| part.length).collect();
+        assert_eq!(lengths, [4], "{ends:?}");
+    }
+    // This one is in a paragraph.
+    let parts = ask("a\nb\n\nc\n", &start, (BYTES, LINES), &[end(2)]);
+    assert_eq!(parts.iter().map(|part| part.length).sum::<u64>(), 7);
+}
+
 /// The view passes over a part that shows nothing.
 #[test]
 fn definitions_show_nothing() {

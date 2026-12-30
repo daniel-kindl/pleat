@@ -1,6 +1,8 @@
 //! The drawing of a document in parts (plan increment 13f): the visible trees
 //! stand below each other, and only these are laid out.
 
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, Pixels, ScrollEvent, SharedString,
     Window, canvas, div, point, prelude::*, px, size,
@@ -49,7 +51,7 @@ impl Panel {
         match answer {
             PartAnswer::Outline(parts) => pieces.take_outline(parts),
             PartAnswer::Tree(tree) => {
-                let new = pictures::names(&tree.nodes);
+                let new: HashSet<_> = pictures::names(&tree.nodes).into_iter().collect();
                 pieces.take_tree(tree);
                 self.follow_pictures(|name| !new.contains(name), !new.is_empty(), cx);
             }
