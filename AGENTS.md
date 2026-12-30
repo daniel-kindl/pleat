@@ -59,6 +59,8 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   clang, `cargo-fuzz` and `RUSTUP_TOOLCHAIN` set to the nightly toolchain that
   `.github/workflows/fuzz.yml` names. That workflow runs each target for one
   hour; start it by hand after a change to the ABI or to how the host reads it.
+  `scripts/fuzz.sh balance` needs only clang: it checks that what the host
+  allocates for a plugin is released.
   `fuzz/` is not in the workspace; `scripts/check-sdk.sh` has its format and
   lints.
 - Linux build dependencies: GPUI needs the headers of the R-003 system

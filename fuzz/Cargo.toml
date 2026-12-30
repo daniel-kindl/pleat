@@ -16,6 +16,10 @@ pleat-kernel = { path = "../crates/pleat-kernel" }
 pleat-plugin-api = { path = "../crates/pleat-plugin-api" }
 pleat-plugins = { path = "../crates/pleat-plugins" }
 
+# Counts what is allocated and released.
+[dev-dependencies]
+dhat = "0.3.3"
+
 [[bin]]
 name = "records"
 path = "fuzz_targets/records.rs"

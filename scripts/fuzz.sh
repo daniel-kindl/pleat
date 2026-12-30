@@ -2,22 +2,29 @@
 # Fuzzes one entry point of the plugin ABI under AddressSanitizer (AC-021). A
 # finding ends it with an error. Most leave their input in fuzz/artifacts; a leak
 # at the end does not. One host runs all inputs of a native plugin, so an input can
-# need the ones before it.
+# need the ones before it. `balance` runs the first payloads of the host targets
+# some times without AddressSanitizer: what they allocate has to be released.
 #
-# Usage: scripts/fuzz.sh <target> <seconds>
+# Usage: scripts/fuzz.sh <target> <seconds> | balance
 #   <target>  records, manifest, library, or a function of the host as a WASM or
 #             a native plugin calls it, such as host_wasm:request
 #
-# Needs Linux, cargo-fuzz, clang and a nightly toolchain in RUSTUP_TOOLCHAIN.
+# Needs Linux and clang, and all but `balance` need cargo-fuzz and a nightly
+# toolchain in RUSTUP_TOOLCHAIN.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../fuzz"
 
 target=${1%%:*}
-seconds=$2
+seconds=${2:-}
 export PLEAT_FUZZ_FUNCTION=${1#*:}
 [[ "$1" == *:* ]] || PLEAT_FUZZ_FUNCTION=request
 golden=../docs/abi/golden
 corpus="corpus/$target-$PLEAT_FUZZ_FUNCTION"
+if [[ "$target" == balance ]]; then
+  # The payloads of a host target, and no others.
+  target=host_balance
+  rm -rf "$corpus"
+fi
 mkdir -p "$corpus"
 
 # Prints the bytes of a golden payload.
@@ -153,6 +160,11 @@ if [[ "$target" == host_* ]]; then
   for answer in "${answers[@]}"; do
     { printf '%b' "\\x${answer%% *}" && step 1 00 0 "${answer#* }"; } >"$corpus/answer-${answer%% *}"
   done
+fi
+
+if [[ "$target" == host_balance ]]; then
+  PLEAT_FUZZ_CORPUS=$PWD/$corpus cargo test --locked --test balance
+  exit
 fi
 
 longest=8191
