@@ -395,3 +395,23 @@ feasibility gate ([feasibility-report.md](feasibility-report.md)). The fork's
   decision 2026-12-29). Pleat has no blurred window. KDE Plasma from 6.7 on has the
   protocol `ext-background-effect`, which stays. It can go when upstream drops the
   protocol too. The fork's `RELEASE_NOTES.md` lists it.
+
+## Later patches (before the first release)
+
+- **Color glyphs of `COLR` version 1 (Linux).** Fedora and Bazzite have Noto Color
+  Emoji in this format only, and Swash 0.2.11, which GPUI draws glyphs with, reads
+  only version 0. So each emoji was an empty gap. `gpui_renderer_wgpu` now draws these
+  glyphs itself, with `skrifa` and `tiny-skia`; both were dependencies of GPUI
+  already. It can go when Swash draws version 1 (`zed-industries/gpui` issue 86). The
+  fork's `RELEASE_NOTES.md` lists it. Limits:
+  - A character that the font of the text has too, such as U+2764 (heart) or U+26A0
+    (warning sign), stays in one color, also with a variation selector for color.
+  - What a glyph draws in the color of the text is gray, as with version 0.
+  - Gradients are mixed in sRGB with straight alpha. The OpenType specification asks for
+    linear light with premultiplied alpha, but Chromium and Pango do it like Pleat
+    (measured on 2026-12-30 with the test font), and emoji fonts are made for them.
+  - A font is untrusted input, so there is a limit for the work and for the memory of one
+    glyph: 65,536 paints and color stops, 2^30 pixels for all of them together, 128 MiB of
+    layers and clips, and 4,096 pixels for a side. A glyph above a limit is an empty gap.
+    All glyphs of Noto Color Emoji are drawn at 128 pixels. The most complex ones reach a
+    limit from about 330 pixels on.
