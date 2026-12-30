@@ -1,4 +1,5 @@
-//! There is no report on this system, for which Pleat is not built (R-003).
+//! There is no report on a system for which Pleat is not built (R-003), and in a
+//! build of `cargo fuzz`.
 
 use std::fs::File;
 use std::io;

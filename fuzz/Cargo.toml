@@ -1,0 +1,72 @@
+[package]
+name = "pleat-fuzz"
+description = "Fuzzing of the plugin ABI under AddressSanitizer (AC-021)"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+pleat-files = { path = "../crates/pleat-files" }
+pleat-kernel = { path = "../crates/pleat-kernel" }
+pleat-plugin-api = { path = "../crates/pleat-plugin-api" }
+pleat-plugins = { path = "../crates/pleat-plugins" }
+
+# Counts what is allocated and released.
+[dev-dependencies]
+dhat = "0.3.3"
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "library"
+path = "fuzz_targets/library.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_wasm"
+path = "fuzz_targets/host_wasm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_native"
+path = "fuzz_targets/host_native.rs"
+test = false
+doc = false
+bench = false
+
+# Those of the workspace.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+
+# Not in the workspace: it needs a nightly toolchain.
+[workspace]

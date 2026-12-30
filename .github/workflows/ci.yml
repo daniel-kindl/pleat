@@ -80,6 +80,11 @@ jobs:
       - name: Check the SDK and the example plugin
         run: scripts/check-sdk.sh
 
+      # AC-021: what the host allocates for a plugin, it releases.
+      - name: Check that allocations and releases balance
+        if: runner.os == 'Linux'
+        run: scripts/fuzz.sh balance
+
       # A 1 MiB file system for the full-disk save test (plan increment 8b,
       # R-011); the test runs only where PLEAT_FULL_DISK_DIR is set.
       - name: Mount a small file system for the full-disk test

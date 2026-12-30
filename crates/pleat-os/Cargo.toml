@@ -39,6 +39,8 @@ windows-sys = { version = "0.101.0", features = [
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
+# `cargo fuzz` sets it.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

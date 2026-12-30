@@ -54,6 +54,15 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
   `scripts/check-abi.sh`. Needs gcc or clang, and clang for wasm32. The ABI
   contract is [docs/abi/v1.md](docs/abi/v1.md); a change to a layout there
   needs the header, the golden payloads and the checker changed with it.
+- Fuzzing of the plugin ABI under AddressSanitizer (AC-021): `scripts/fuzz.sh
+  <target> <seconds>`, for example `host_native:request 60`. Needs Linux,
+  clang, `cargo-fuzz` and `RUSTUP_TOOLCHAIN` set to the nightly toolchain that
+  `.github/workflows/fuzz.yml` names. That workflow runs each target for one
+  hour; start it by hand after a change to the ABI or to how the host reads it.
+  `scripts/fuzz.sh balance` needs only clang: it checks that what the host
+  allocates for a plugin is released.
+  `fuzz/` is not in the workspace; `scripts/check-sdk.sh` has its format and
+  lints.
 - Linux build dependencies: GPUI needs the headers of the R-003 system
   libraries (Vulkan, Wayland, xkbcommon, xcb, fontconfig, freetype). CI
   installs them on ubuntu-22.04; on an image-based host, build in an Ubuntu
