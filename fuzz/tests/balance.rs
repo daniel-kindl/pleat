@@ -13,19 +13,24 @@ static COUNTED: dhat::Alloc = dhat::Alloc;
 const FIRST: usize = 2;
 const RUNS: usize = 5;
 
-/// The blocks and bytes in use after each of the last runs of `inputs`.
-fn in_use(plugin: &Fuzzed, inputs: &[Vec<u8>]) -> Vec<(usize, usize)> {
-    let mut found = Vec::with_capacity(RUNS);
-    for run in 0..RUNS {
-        let mut host = plugin.host();
-        for input in inputs {
-            plugin.run(&mut host, input);
+/// The blocks and bytes in use after each run of `inputs`.
+fn in_use(plugin: &Fuzzed, is_native: bool, inputs: &[Vec<u8>]) -> [(usize, usize); RUNS] {
+    let mut found = [(0, 0); RUNS];
+    for found in &mut found {
+        if is_native {
+            // As in the fuzz target: a library stays loaded.
+            let mut host = plugin.host();
+            for input in inputs {
+                plugin.run(&mut host, input);
+            }
+        } else {
+            // An input can stop the plugin for good.
+            for input in inputs {
+                plugin.run(&mut plugin.host(), input);
+            }
         }
-        drop(host);
-        if run >= FIRST {
-            let now = dhat::HeapStats::get();
-            found.push((now.curr_blocks, now.curr_bytes));
-        }
+        let now = dhat::HeapStats::get();
+        *found = (now.curr_blocks, now.curr_bytes);
     }
     found
 }
@@ -42,15 +47,15 @@ fn what_is_allocated_is_released() {
     let _profiler = dhat::Profiler::builder().testing().build();
     for is_native in [false, true] {
         let plugin = Fuzzed::new(is_native);
-        let found = in_use(&plugin, &inputs);
+        let found = in_use(&plugin, is_native, &inputs);
         assert!(
-            found.windows(2).all(|pair| pair[0] == pair[1]),
+            found[FIRST..].windows(2).all(|pair| pair[0] == pair[1]),
             "native: {is_native}, blocks and bytes after each run: {found:?}"
         );
-        // One block that stays is found.
-        let mut before = in_use(&plugin, &inputs[..1]);
+        // One block of one byte that stays is found.
+        let (blocks, bytes) = in_use(&plugin, is_native, &inputs[..1])[FIRST];
         std::mem::forget(Box::new(0_u8));
-        before.truncate(1);
-        assert_ne!(before, in_use(&plugin, &inputs[..1])[..1]);
+        let after = in_use(&plugin, is_native, &inputs[..1])[FIRST];
+        assert_eq!(after, (blocks + 1, bytes + 1));
     }
 }
