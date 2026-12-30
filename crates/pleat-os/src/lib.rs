@@ -9,9 +9,11 @@
 //! exception in `AGENTS.md`). Each unsafe block does one FFI call and states
 //! why it is sound.
 
-#[cfg(any(target_os = "linux", windows))]
+// Not in a build of `cargo fuzz`: `crash-handler` and AddressSanitizer both take the
+// place of `pthread_create`, and then no thread starts.
+#[cfg(all(any(target_os = "linux", windows), not(fuzzing)))]
 pub mod fault;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(all(any(target_os = "linux", windows), not(fuzzing))))]
 #[path = "fault/other.rs"]
 pub mod fault;
 #[cfg(target_os = "linux")]
