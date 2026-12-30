@@ -22,6 +22,18 @@ pub const HTML: [&str; 9] = [
     "<p>",
 ];
 
+/// What ends each kind of them, but the last one.
+pub const HTML_ENDS: [&str; 8] = [
+    "</pre>",
+    "</script>",
+    "</style>",
+    "</textarea>",
+    "-->",
+    "?>",
+    ">",
+    "]]>",
+];
+
 /// A block with blocks in it that goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -58,13 +70,23 @@ pub enum Leaf {
     Words { is_line: bool },
 }
 
+/// Where a part begins in a line of code or HTML that is too long for one part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Within {
+    /// At the beginning of a line.
+    Nothing,
+    /// Inside a line of its text.
+    Line,
+    /// Behind what ends the block, on the same line.
+    End,
+}
+
 /// What goes on at the beginning of a part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     pub levels: Vec<Level>,
     pub leaf: Leaf,
-    /// The part begins inside a line of code or HTML that is too long for one part.
-    pub is_in_line: bool,
+    pub within: Within,
 }
 
 /// The beginning of a document.
@@ -73,7 +95,7 @@ impl Default for State {
         Self {
             levels: Vec::new(),
             leaf: Leaf::Closed { is_after: false },
-            is_in_line: false,
+            within: Within::Nothing,
         }
     }
 }
@@ -118,7 +140,11 @@ impl State {
                 b'l' => Leaf::Words { is_line: true },
                 b'w' => Leaf::Words { is_line: false },
                 b'm' => {
-                    state.is_in_line = true;
+                    state.within = Within::Line;
+                    continue;
+                }
+                b'e' => {
+                    state.within = Within::End;
                     continue;
                 }
                 _ => return None,
@@ -146,10 +172,27 @@ impl State {
             Leaf::Words { is_line: true } => words.push("l".to_owned()),
             Leaf::Words { is_line: false } => words.push("w".to_owned()),
         }
-        if self.is_in_line {
-            words.push("m".to_owned());
+        match self.within {
+            Within::Nothing => {}
+            Within::Line => words.push("m".to_owned()),
+            Within::End => words.push("e".to_owned()),
         }
         (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    /// Whether the part begins behind a block that the parts before it show.
+    pub fn is_after(&self) -> bool {
+        let is_fence = matches!(self.leaf, Leaf::Fence { .. });
+        self.leaf == Leaf::Closed { is_after: true } || is_fence && self.within == Within::End
+    }
+
+    /// What ends the block of code or HTML.
+    pub fn end(&self) -> String {
+        match self.leaf {
+            Leaf::Fence { mark, count, .. } => char::from(mark).to_string().repeat(count),
+            Leaf::Html(kind) => HTML_ENDS.get(kind).copied().unwrap_or_default().to_owned(),
+            _ => String::new(),
+        }
     }
 
     /// The text that opens what goes on. An empty heading shows nothing and ends with
@@ -202,14 +245,21 @@ impl State {
                 text.push(if is_line { '\n' } else { ' ' });
             }
         }
-        if self.is_in_line {
-            text.push_str(&before);
-            if self.leaf == Leaf::Code {
-                text.push_str("    ");
+        match self.within {
+            Within::Nothing => {}
+            Within::Line => {
+                text.push_str(&before);
+                if self.leaf == Leaf::Code {
+                    text.push_str("    ");
+                }
+                // The view does not show it. With it, the rest of the line neither ends the
+                // block nor loses its spaces.
+                text.push('a');
             }
-            // The view does not show it. With it, the rest of the line neither ends the
-            // block nor loses its spaces.
-            text.push('a');
+            Within::End => {
+                text.push_str(&before);
+                text.push_str(&self.end());
+            }
         }
         text
     }

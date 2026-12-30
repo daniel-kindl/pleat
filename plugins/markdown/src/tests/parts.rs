@@ -8,7 +8,7 @@ use pleat_plugin_sdk::{Node, Part, PartPlace, TextStyle};
 
 use super::examples;
 use crate::outline::{self, Chunk, Wish};
-use crate::state::{HTML, Leaf, Level, State};
+use crate::state::{HTML, Leaf, Level, State, Within};
 use crate::{names, scan, tree};
 
 const BYTES: usize = 1_024;
@@ -161,7 +161,11 @@ fn join(before: &Node, after: &Node, levels: &[Level], state: &State) -> Node {
     let leaf = state.leaf;
     let inner = |before: &Node, after: &Node| join(before, after, &levels[1..], state);
     let literal = |before: &Node, after: &Node, color| {
-        let line = if state.is_in_line { "" } else { "\n" };
+        let line = if state.within == Within::Nothing {
+            "\n"
+        } else {
+            ""
+        };
         let text = format!("{}{line}{}", before.content(), after.content());
         Node::styled(text, TextStyle::MONOSPACED).style(color)
     };
@@ -178,6 +182,7 @@ fn join(before: &Node, after: &Node, levels: &[Level], state: &State) -> Node {
             }))
         }),
         (None, Leaf::Closed { .. } | Leaf::Words { .. }) => join_all(before, after),
+        (None, Leaf::Fence { .. }) if state.within == Within::End => join_all(before, after),
         (None, Leaf::List(_)) => join_ends(before, after, |before, after| {
             Node::column(join_all(before, after))
         }),
@@ -399,11 +404,11 @@ fn a_state_is_read_as_it_was_written() {
         vec![item; 8],
     ] {
         for leaf in leaves {
-            for is_in_line in [false, true] {
+            for within in [Within::Nothing, Within::Line, Within::End] {
                 let state = State {
                     levels: levels.clone(),
                     leaf,
-                    is_in_line,
+                    within,
                 };
                 let text = state.text();
                 assert!(text.as_ref().is_none_or(|text| text.len() <= 256));
@@ -515,6 +520,7 @@ fn a_long_line_of_a_literal_block_goes_on() {
     let long = "a".repeat(40_000);
     let words = "words  ".repeat(6_000);
     let marks = "`".repeat(40_000);
+    let spaces = " ".repeat(40_000);
     let ends = "a".repeat(32_766) + "-->";
     for (text, state) in [
         (format!("```\n{long}\n```\n\n# b\n"), "f`3:0 m"),
@@ -543,6 +549,27 @@ fn a_long_line_of_a_literal_block_goes_on() {
         (format!("<!--\n{ends}\n# b\n"), "h4 m"),
         (format!("<div>{long}\n\n# b\n"), "h8 m"),
         (format!("```\n{}```\n\n# b\n", "\n".repeat(40_000)), "f`3:0"),
+        // What ends the block is before the cut.
+        (format!("```\nx\n```{spaces}\n# b\n"), "f`3:0 e"),
+        (format!("```\nx\n{marks}\n# b\n"), "f`3:0 e"),
+        (format!("```\nx\n```{spaces}\n\n# b\n"), "f`3:0 e"),
+        (
+            format!("> ~~~\n> x\n>   ~~~{spaces}\n> # b\n\nc"),
+            "q f~3:0 e",
+        ),
+        (
+            format!("- ```\n  x\n  ```{spaces}\n- # b\n"),
+            "i-2:0 f`3:0 e",
+        ),
+        (format!("<!-- a\n-->{spaces}\n# b\n"), "h4 e"),
+        (format!("<!-- a -->{long}\n# b\n"), "h4 e"),
+        (format!("> <pre>\n> </pre>{words}\n> # b\n"), "q h0 e"),
+        (format!("<!A b>{words}\n# b\n"), "h6 e"),
+        // And here it only looks so.
+        (format!("```\nx\n```{spaces}c\n```\n# b\n"), "f`3:0 m"),
+        (format!("```\nx\n    ```{spaces}\n```\n# b\n"), "f`3:0 m"),
+        (format!("```\nx\n```{spaces}\t\n```\n# b\n"), "f`3:0 m"),
+        (format!("<pre>\n</PRE>{long}\n</pre>\n# b\n"), "h0 m"),
     ] {
         let start: String = text.chars().take(20).collect();
         let parts = outline(&text, (BYTES, LINES), Vec::new());
@@ -551,7 +578,8 @@ fn a_long_line_of_a_literal_block_goes_on() {
         let whole = super::whole(&text).unwrap_or_else(|| Node::text("nothing"));
         assert!(!is_too_long(&whole), "{start:?}");
         // The text of a difference would be too long to read.
-        assert!(joined(&text, &parts) == whole, "{start:?}");
+        let states: Vec<_> = parts.iter().map(|part| (part.start, &part.state)).collect();
+        assert!(joined(&text, &parts) == whole, "{start:?} {states:?}");
         let has_state = |part: &Known| part.state.as_deref() == Some(state);
         assert!(parts.iter().any(has_state), "{start:?}");
         assert!(parts.iter().all(|part| part.part.length <= 65_536));

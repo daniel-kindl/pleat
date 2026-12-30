@@ -6,7 +6,7 @@ use pleat_plugin_sdk::{ImageFolder, Node, TextStyle, is_image_path};
 use pleat_strings::markdown as strings;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Tag, TagEnd};
 
-use crate::state::{Leaf, Level, State};
+use crate::state::{Leaf, Level, State, Within};
 use crate::{links, names};
 
 /// The colors of a view. A node has the index of one.
@@ -168,13 +168,17 @@ struct Drawing {
     leaf: Leaf,
     /// The characters of a paragraph that only say that it goes on.
     skipped: usize,
-    /// The first line of code or HTML has such a character too.
-    is_in_line: bool,
+    /// How many characters of the first line of code or HTML only say so too.
+    skipped_line: usize,
+    /// The part begins behind a block that is not there.
+    is_after: bool,
+    /// The first block of code is there only to end.
+    is_behind_code: bool,
 }
 
 impl Drawing {
     fn new(state: &State) -> Self {
-        let is_after = state.levels.is_empty() && state.leaf == Leaf::Closed { is_after: true };
+        let is_after = state.levels.is_empty() && state.is_after();
         Self {
             open: vec![Part {
                 is_after,
@@ -186,7 +190,13 @@ impl Drawing {
                 Leaf::Words { .. } => 2,
                 _ => 0,
             },
-            is_in_line: state.is_in_line,
+            skipped_line: match state.within {
+                Within::Nothing => 0,
+                Within::Line => 1,
+                Within::End => state.end().len(),
+            },
+            is_after: state.is_after(),
+            is_behind_code: state.is_after() && state.within == Within::End,
             texts: Vec::new(),
             plain: String::new(),
             bold: 0,
@@ -256,7 +266,7 @@ impl Drawing {
                     && self.opening.is_empty()
                     && let Some(part) = self.open.last_mut()
                 {
-                    part.is_after = self.leaf == Leaf::Closed { is_after: true };
+                    part.is_after = self.is_after;
                 }
             }
             Tag::CodeBlock(kind) => {
@@ -453,9 +463,12 @@ impl Drawing {
             self.leaf = Leaf::Closed { is_after: true };
             text = text.split_once('\n').map_or("", |(_, own)| own);
         }
-        if std::mem::take(&mut self.is_in_line) {
-            text = text.get(1..).unwrap_or_default();
+        if std::mem::take(&mut self.is_behind_code) {
+            return;
         }
+        text = text
+            .get(std::mem::take(&mut self.skipped_line)..)
+            .unwrap_or_default();
         let text = text.strip_suffix('\n').unwrap_or(text);
         let text = Node::styled(text, TextStyle::MONOSPACED).style(style);
         self.nodes += 1;
