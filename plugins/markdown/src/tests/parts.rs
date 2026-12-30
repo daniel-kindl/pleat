@@ -990,7 +990,9 @@ fn blocks_with_limits(text: &str, limits: Limits) -> Vec<Range<usize>> {
                 || levels(text).iter().any(|level| level.contains(&own.start))
         })
         .collect();
-    for (event, own) in parser.into_offset_iter() {
+    let events: Vec<_> = parser.into_offset_iter().collect();
+    for (number, (event, own)) in events.iter().enumerate() {
+        let (event, own) = (event.clone(), own.clone());
         let line = text[own.clone()].split('\n').next().unwrap_or_default();
         let is_limit = match event {
             Event::Start(Tag::Table(_)) => {
@@ -1013,7 +1015,11 @@ fn blocks_with_limits(text: &str, limits: Limits) -> Vec<Range<usize>> {
                 let mark = text[own.start..].chars().next();
                 let marks = line.chars().take_while(|letter| Some(*letter) == mark);
                 // Also with what is before it on the line that ends it, and two ends of a line.
-                let last = text[own.clone()].trim_end().rsplit('\n').next();
+                // That line has nothing of the code, whose text comes next.
+                let code = events[number + 1..].iter();
+                let code = code.take_while(|(event, _)| matches!(event, Event::Text(_)));
+                let end = code.last().map_or(own.start, |(_, code)| code.end);
+                let last = text[end..own.end].trim_end().rsplit('\n').next();
                 let before = last.and_then(|last| last.find(mark?)).unwrap_or(0);
                 before + marks.count() + 4 > limits.part
             }
@@ -1380,6 +1386,9 @@ fn a_comparison_finds_a_wrong_cut() {
     assert_eq!(known(text, &right), Found::SameText);
     let wrong = [(0, ""), (8, "w"), (14, "b"), (19, "c")];
     assert!(is_wrong(known(text, &wrong)));
+    // A mark at the end of a line of code does not end a fence, so no limit allows this cut.
+    let text = format!("~~~\n{}~", "a".repeat(30));
+    assert!(is_wrong(known(&text, &[(0, ""), (12, "w")])));
 }
 
 /// With limits of some bytes, each example has the cuts that only long lines have else.
