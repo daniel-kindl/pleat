@@ -413,3 +413,55 @@ fn a_part_that_showed_nothing_is_asked_again_for_a_new_name() {
     view.edit(place..place + 1, "x");
     assert_eq!(view.settle()[0], ("1=\n\n".to_owned(), SPACE));
 }
+
+/// A document of `count` parts that are `high`, each with this tree. Asks at most `most`
+/// times, and returns what the last frame shows: how many nodes each tree has.
+fn settle_with(count: usize, high: f32, most: usize, tree: &dyn Fn() -> Tree) -> Vec<usize> {
+    let text = numbered(count);
+    let mut pieces = Pieces::new((1, 0), text.len());
+    let mut asked = 0;
+    loop {
+        let placed = pieces.place(VIEW, |tree, may_be, _| {
+            tree.map_or((usize::MAX, may_be), |tree| (tree.nodes.len(), high))
+        });
+        let Some(ask) = pieces.next_question() else {
+            return placed.into_iter().map(|placed| placed.item).collect();
+        };
+        asked += 1;
+        assert!(asked <= most, "it does not end");
+        match ask {
+            Ask::Outline(asked) => pieces.take_outline(outline(&text, &asked)),
+            Ask::Part(_) => pieces.take_tree(tree()),
+        }
+    }
+}
+
+/// A tree of `count` nodes with a text of `length` bytes.
+fn large_tree(count: usize, length: usize) -> Tree {
+    let node = |text: String| Node {
+        kind: NodeKind::Text(TextStyle::PLAIN),
+        parent: None,
+        style: 0,
+        text,
+    };
+    let mut nodes = vec![node("a".repeat(length))];
+    nodes.resize_with(count, || node(String::new()));
+    Tree {
+        revision: None,
+        nodes,
+    }
+}
+
+/// Two such trees are more than a view keeps, and the window draws neither.
+#[test]
+fn trees_that_are_too_large_are_asked_for_once() {
+    let shown = settle_with(2, HIGH, 3, &|| large_tree(1, 9_000_000));
+    assert_eq!(shown, [0, 0]);
+}
+
+/// All that is visible is kept, also if it is more than a view keeps otherwise.
+#[test]
+fn large_trees_that_are_visible_together_are_asked_for_once() {
+    let shown = settle_with(60, 3.1, 61, &|| large_tree(4_096, 65_000));
+    assert_eq!(shown, [4_096; 60]);
+}

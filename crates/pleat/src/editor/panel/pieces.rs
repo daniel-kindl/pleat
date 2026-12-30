@@ -12,12 +12,15 @@ use std::collections::{HashMap, VecDeque};
 use pleat_kernel::TextChange;
 use pleat_plugins::{KnownPart, Node, NodeKind, Outline, Part, PartIndex, PartRender, Parts, Tree};
 
+use super::is_drawable;
+
 /// How long a part should be: about half a screen, so that a frame lays out little
 /// more than it shows.
 const PART_BYTES: usize = 1_024;
 const PART_LINES: usize = 16;
 
-/// The most trees that a view keeps, and the most bytes of them.
+/// The most trees that a view keeps, and the most bytes of them. Those that it asked for
+/// last stay also if they are more, so that it does not ask for them again.
 const MOST_TREES: usize = 64;
 const MOST_SIZE: usize = 16_000_000;
 
@@ -34,6 +37,7 @@ const SPACE: f32 = 8.;
 /// What the renderer drew for a part.
 #[derive(Debug)]
 pub struct Drawn {
+    /// It has no nodes if the window cannot draw it: then nothing of it is kept.
     pub tree: Tree,
     size: usize,
     /// The names that it was drawn with, and [`Parts::values_version`] when that was
@@ -296,7 +300,6 @@ impl Pieces {
         let Some(drawn) = self.drawn.get_mut(&part.id) else {
             return false;
         };
-        drawn.used = self.questions;
         if drawn.version != version {
             drawn.version = version;
             drawn.is_old |= self.parts.render(index).names != drawn.names;
@@ -315,6 +318,11 @@ impl Pieces {
         // A part that showed nothing may show something with the names as they are now.
         self.parts.values_version();
         let (shown, beside) = self.near();
+        for index in shown.iter().chain(&beside) {
+            if let Some(drawn) = self.drawn.get_mut(&self.parts.get(*index).id) {
+                drawn.used = self.questions;
+            }
+        }
         let has_wrong = shown.iter().any(|index| !self.parts.get(*index).is_right);
         let outline = |parts: &Parts| parts.question(PART_BYTES, PART_LINES).map(Ask::Outline);
         if has_wrong && let Some(outline) = outline(&self.parts) {
@@ -350,11 +358,14 @@ impl Pieces {
     }
 
     /// Takes the tree that the renderer drew for the last question.
-    pub fn take_tree(&mut self, tree: Tree) {
+    pub fn take_tree(&mut self, mut tree: Tree) {
         let Some((id, names)) = self.asked.take() else {
             return;
         };
         self.work.trees += 1;
+        if !is_drawable(&tree.nodes) {
+            tree.nodes = Vec::new();
+        }
         let texts = tree.nodes.iter().map(|node| node.text.len());
         let drawn = Drawn {
             size: size_of_val(&tree.nodes[..]) + texts.sum::<usize>(),
@@ -370,8 +381,10 @@ impl Pieces {
             if self.drawn.len() <= MOST_TREES && size <= MOST_SIZE {
                 break;
             }
-            // The one that was near the visible text the longest time ago.
-            let others = self.drawn.iter().filter(|(own, _)| **own != id);
+            // The one that was near the visible text the longest time ago. What is near it
+            // now stays: it would be asked for again at once.
+            let is_far = |drawn: &Drawn| drawn.used < self.questions;
+            let others = self.drawn.iter().filter(|(_, drawn)| is_far(drawn));
             let Some(oldest) = others.min_by_key(|(_, drawn)| drawn.used) else {
                 break;
             };

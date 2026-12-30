@@ -9,7 +9,7 @@ use pleat_kernel::TextChange;
 use pleat_plugins::PartAnswer;
 
 use super::pieces::{Ask, Pieces, Placed, Work};
-use super::{Folders, MARGIN, Panel, is_drawable, pictures, space};
+use super::{Folders, MARGIN, Panel, pictures, space};
 use crate::strings;
 
 impl Panel {
@@ -68,8 +68,7 @@ impl Panel {
         let Some(pieces) = &self.pieces else {
             return;
         };
-        let trees = pieces.trees().filter(|tree| is_drawable(&tree.nodes));
-        let nodes: Vec<_> = trees.flat_map(|tree| &tree.nodes).collect();
+        let nodes: Vec<_> = pieces.trees().flat_map(|tree| &tree.nodes).collect();
         if must || !self.pictures.are(&pictures::names(nodes.iter().copied())) {
             let space = space((self.space, self.scale));
             self.pictures.follow(nodes, &self.folders, space, keeps, cx);
@@ -197,8 +196,10 @@ impl Panel {
         let view = (f32::from(width), f32::from(bounds.size.height));
         let placed = pieces.place(view, |tree, may_be, is_rest| {
             let content = match tree {
-                Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, window, cx),
-                Some(_) => self.text(strings::PART_TOO_LARGE.into()).into_any_element(),
+                Some(tree) if tree.nodes.is_empty() => {
+                    self.text(strings::PART_TOO_LARGE.into()).into_any_element()
+                }
+                Some(tree) => self.draw(&tree.nodes, window, cx),
                 None if is_rest => self
                     .text(strings::DOCUMENT_GOES_ON.into())
                     .into_any_element(),
