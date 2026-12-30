@@ -175,17 +175,24 @@ fn join_all(before: &Node, after: &Node) -> Vec<Node> {
 }
 
 /// The tree of two parts that stand below each other, the second with this state, whose
-/// levels are those that are left.
-fn join(before: &Node, after: &Node, levels: &[Level], state: &State) -> Node {
+/// levels are those that are left. If it `is_loose`, a paragraph that is cut is one again, and
+/// what a cut takes the spaces of has [`loose`] text.
+fn join(before: &Node, after: &Node, levels: &[Level], state: &State, is_loose: bool) -> Node {
     let leaf = state.leaf;
-    let inner = |before: &Node, after: &Node| join(before, after, &levels[1..], state);
+    let inner = |before: &Node, after: &Node| join(before, after, &levels[1..], state, is_loose);
     let literal = |before: &Node, after: &Node, color| {
         let line = if state.within == Within::Nothing {
             "\n"
         } else {
             ""
         };
-        let text = format!("{}{line}{}", before.content(), after.content());
+        let is_edge = leaf == Leaf::Code
+            && (state.within == Within::Line || after.content().trim_ascii().is_empty());
+        let text = if is_loose && is_edge {
+            loose(&[before, after])
+        } else {
+            format!("{}{line}{}", before.content(), after.content())
+        };
         Node::styled(text, TextStyle::MONOSPACED).style(color)
     };
     let blocks = match (levels.first(), leaf) {
@@ -199,6 +206,9 @@ fn join(before: &Node, after: &Node, levels: &[Level], state: &State) -> Node {
                 assert!(next[0].content().chars().all(char::is_whitespace));
                 Node::row(vec![own[0].clone(), inner(&own[1], &next[1])])
             }))
+        }),
+        (None, Leaf::Words { .. }) if is_loose => join_ends(before, after, |before, after| {
+            Node::paragraph(vec![Node::text(loose(&[before, after]))])
         }),
         (None, Leaf::Closed { .. } | Leaf::Words { .. }) => join_all(before, after),
         (None, Leaf::Fence { .. }) if state.within == Within::End => join_all(before, after),
@@ -222,16 +232,99 @@ fn join(before: &Node, after: &Node, levels: &[Level], state: &State) -> Node {
     Node::column(blocks)
 }
 
+/// Begins a text that has no spaces, since a cut takes some of them.
+const LOOSE: char = '\0';
+
+fn loose(nodes: &[&Node]) -> String {
+    let mut text = String::from(LOOSE);
+    let mut open: Vec<_> = nodes.iter().rev().copied().collect();
+    while let Some(node) = open.pop() {
+        let letters = node.content().chars();
+        text.extend(letters.filter(|own| !own.is_whitespace() && *own != LOOSE));
+        open.extend(node.children().iter().rev());
+    }
+    text
+}
+
+/// The tree `shown` with the blocks of `whole` in place of those with a loose text that have
+/// the same letters. All else has to be the same.
+fn settled(shown: &Node, whole: &Node) -> Node {
+    let is_loose = |node: &Node| node.content().starts_with(LOOSE);
+    let children = shown.children();
+    let is_paragraph = children.len() == 1
+        && *shown == Node::paragraph(children.to_vec())
+        && is_loose(&children[0])
+        && *whole == Node::paragraph(whole.children().to_vec());
+    let code = |text: &str| Node::styled(text, TextStyle::MONOSPACED).style(2);
+    let is_code =
+        is_loose(shown) && *shown == code(shown.content()) && *whole == code(whole.content());
+    if (is_paragraph || is_code) && loose(&[shown]) == loose(&[whole]) {
+        return whole.clone();
+    }
+    let own = children.to_vec();
+    let kinds: [fn(Vec<Node>) -> Node; 5] = [
+        Node::column,
+        Node::row,
+        Node::paragraph,
+        |children| Node::left_border(1, children),
+        |children| Node::left_border(3, children),
+    ];
+    // A table has no such text in it.
+    let kind = kinds.iter().find(|kind| kind(own.clone()) == *shown);
+    kind.map_or_else(
+        || shown.clone(),
+        |kind| {
+            let mut others = whole.children().iter();
+            let settle = |own: &Node| {
+                others
+                    .next()
+                    .map_or(own.clone(), |other| settled(own, other))
+            };
+            kind(own.iter().map(settle).collect())
+        },
+    )
+}
+
+/// Whether more than spaces of a paragraph is behind a place in it, where `state` goes on.
+fn goes_on(text: &str, place: usize, state: &State) -> bool {
+    let is_quote = |level: &&Level| matches!(level, Level::Quote);
+    let quotes = state.levels.iter().filter(is_quote).count();
+    let is_begin = place == 0 || text[..place].ends_with('\n');
+    let has_words = |(number, line): (usize, &str)| {
+        let mut own = line;
+        // A quote has its marks at the beginning of a line.
+        for _ in (0..quotes).filter(|_| number > 0 || is_begin) {
+            own = own.trim_start().strip_prefix('>').unwrap_or(own);
+        }
+        !own.trim().is_empty()
+    };
+    let mut paragraphs = paragraphs_alone(text, LIMITS.words).into_iter();
+    paragraphs.any(|own| {
+        is_on_line(text, &own, place) && text[place..own.end].split('\n').enumerate().any(has_words)
+    })
+}
+
 fn joined(text: &str, parts: &[Known]) -> Node {
+    joined_with(text, parts, false)
+}
+
+fn joined_with(text: &str, parts: &[Known], is_loose: bool) -> Node {
     let values = values(parts);
     let mut whole = Node::column(Vec::new());
     for part in parts {
         let tree = draw(text, part, &values);
-        let state = State::read(part.state.as_deref()).unwrap_or_default();
+        let mut state = State::read(part.state.as_deref()).unwrap_or_default();
+        if is_loose
+            && matches!(state.leaf, Leaf::Words { .. })
+            && !goes_on(text, part.start, &state)
+        {
+            // The next block is the first one in it.
+            state.leaf = Leaf::Closed { is_after: true };
+        }
         whole = if part.start == 0 {
             tree
         } else {
-            join(&whole, &tree, &state.levels, &state)
+            join(&whole, &tree, &state.levels, &state, is_loose)
         };
     }
     whole
@@ -280,6 +373,34 @@ fn is_exact(parts: &[Known]) -> bool {
 /// Where the paragraphs of `text` are, which alone may have cuts that can be seen. A
 /// table whose first line is too long is taken for one.
 fn paragraphs(text: &str, words_limit: usize) -> Vec<Range<usize>> {
+    let mut found = paragraphs_alone(text, words_limit);
+    // The spaces at the end of their lines belong to them.
+    let bytes = text.as_bytes();
+    for own in &mut found {
+        let rest = bytes[own.end..].iter();
+        own.end += rest.take_while(|byte| matches!(byte, b' ' | b'\t')).count() + 1;
+        own.end = own.end.min(bytes.len());
+    }
+    found
+}
+
+/// Those of [`paragraphs`] that are longer than the limit: only these are cut.
+fn long_paragraphs(text: &str, words_limit: usize) -> Vec<Range<usize>> {
+    let is_long = |own: &Range<usize>| {
+        let words = text[own.clone()].trim_end_matches(['\r', '\n']).len();
+        let rest = text[own.start + words..].bytes();
+        let blanks = rest.take_while(|byte| matches!(byte, b' ' | b'\t'));
+        words + blanks.count() > words_limit
+    };
+    let alone = paragraphs_alone(text, words_limit).into_iter();
+    let all = alone.zip(paragraphs(text, words_limit));
+    all.filter(|(alone, _)| is_long(alone))
+        .map(|(_, own)| own)
+        .collect()
+}
+
+/// The same without the spaces at their ends.
+fn paragraphs_alone(text: &str, words_limit: usize) -> Vec<Range<usize>> {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let mut found = Vec::new();
     // The words of an item have no event of their own.
@@ -338,26 +459,19 @@ fn paragraphs(text: &str, words_limit: usize) -> Vec<Range<usize>> {
         }
     }
     found.extend(words);
-    // The spaces at the end of their lines belong to them.
-    let bytes = text.as_bytes();
-    for own in &mut found {
-        let rest = bytes[own.end..].iter();
-        own.end += rest.take_while(|byte| matches!(byte, b' ' | b'\t')).count() + 1;
-        own.end = own.end.min(bytes.len());
-    }
     found
 }
 
 /// A part that goes on as a paragraph where the document has none.
 fn wrong_words(text: &str, parts: &[Known]) -> Option<String> {
-    let paragraphs = paragraphs(text, LIMITS.words);
+    let paragraphs = long_paragraphs(text, LIMITS.words);
     let is_wrong = |part: &&Known| {
         let state = State::read(part.state.as_deref()).unwrap_or_default();
         let is_inside = |own: &Range<usize>| own.start < part.start && part.start < own.end;
         matches!(state.leaf, Leaf::Words { .. }) && !paragraphs.iter().any(is_inside)
     };
     let wrong = parts.iter().find(is_wrong)?;
-    Some(format!("no paragraph goes on at {}", wrong.start))
+    Some(format!("no long paragraph goes on at {}", wrong.start))
 }
 
 /// What the parts of `text` show in another way than the whole does, with cuts of this
@@ -807,7 +921,7 @@ fn the_parts_of_random_documents_show_the_whole() {
 enum Found {
     /// The parts show the same tree.
     Same,
-    /// A paragraph was cut, and the parts show its text and all else.
+    /// A paragraph was cut, and the parts show its text, and all else as it is.
     SameText,
     /// A limit that `docs/abi/api-0.4.md` names, so it is not compared.
     Limit,
@@ -846,7 +960,12 @@ fn blocks_with_limits(text: &str, limits: Limits) -> Vec<Range<usize>> {
             span.start..below.map_or(end, |own| own.end)
         })
         .filter(|own| {
-            own.len() > limits.part || levels(text).iter().any(|level| level.contains(&own.start))
+            // The next place is behind the empty lines after it.
+            let begin = text[..own.start].rfind('\n').map_or(0, |end| end + 1);
+            let end = text.ceil_char_boundary(own.end);
+            let blanks = text[end..].bytes().take_while(u8::is_ascii_whitespace);
+            end + blanks.count() - begin > limits.part
+                || levels(text).iter().any(|level| level.contains(&own.start))
         })
         .collect();
     for (event, own) in parser.into_offset_iter() {
@@ -958,19 +1077,6 @@ fn has_marks(text: &str) -> bool {
 
 const MARKS: [char; 11] = ['`', '*', '_', '[', ']', '<', '&', '\\', '~', '!', '|'];
 
-/// The letters of a tree, each with how deep it is and whether it is code or HTML.
-fn letters(node: &Node, depth: usize, found: &mut Vec<(usize, u32, char)>) {
-    let text = Node::styled(node.content(), TextStyle::MONOSPACED);
-    let color = [2, 3]
-        .into_iter()
-        .find(|color| *node == text.clone().style(*color));
-    let own = node.content().chars().filter(|own| !own.is_whitespace());
-    found.extend(own.map(|own| (depth, color.unwrap_or_default(), own)));
-    for child in node.children() {
-        letters(child, depth + 1, found);
-    }
-}
-
 /// Whether a place is in a block or before it on its first line.
 fn is_on_line(text: &str, own: &Range<usize>, place: usize) -> bool {
     let line = text[..own.start].rfind('\n').map_or(0, |end| end + 1);
@@ -1015,19 +1121,21 @@ fn is_limit(
 
 /// Compares the parts of these sizes with the whole.
 fn compare(text: &str, sizes: Sizes) -> Found {
-    let parts = outline(text, sizes, Vec::new());
+    compare_parts(text, &outline(text, sizes, Vec::new()), sizes)
+}
+
+fn compare_parts(text: &str, parts: &[Known], sizes: Sizes) -> Found {
     let whole = super::whole(text).unwrap_or_else(|| Node::text("nothing"));
     let paragraphs = paragraphs(text, sizes.limits.words);
     let limits = blocks_with_limits(text, sizes.limits);
+    let long = long_paragraphs(text, sizes.limits.words);
     let mut is_same = true;
-    for part in &parts {
+    for part in parts {
         let state = State::read(part.state.as_deref()).unwrap_or_default();
         if is_limit(text, part.start, &state, &limits, sizes.limits) {
             return Found::Limit;
         }
         let line = text[part.start..].split('\n').next().unwrap_or_default();
-        let is_edge = state.within == Within::Line || line.trim_ascii().is_empty();
-        is_same &= !(state.leaf == Leaf::Code && is_edge);
         if !matches!(state.leaf, Leaf::Words { .. }) {
             continue;
         }
@@ -1048,6 +1156,12 @@ fn compare(text: &str, sizes: Sizes) -> Found {
                 "no paragraph goes on at {place}: {states:?}\n{sizes:?}\n{text:?}"
             ));
         };
+        if !long.contains(paragraph) && goes_on(text, part.start, &state) {
+            let place = part.start;
+            return Found::Wrong(format!(
+                "a short paragraph is cut at {place}: {sizes:?}\n{text:?}"
+            ));
+        }
         if has_marks(&text[paragraph.clone()]) {
             // No tree says how a cut mark looks, but the same text without them does.
             let own = text[paragraph.clone()].replace(MARKS, "x");
@@ -1059,28 +1173,13 @@ fn compare(text: &str, sizes: Sizes) -> Found {
         return Found::Limit;
     }
     let states = || -> Vec<_> { parts.iter().map(|part| (part.start, &part.state)).collect() };
-    if is_same {
-        return match difference(&joined(text, &parts), &whole) {
-            None => Found::Same,
-            Some(found) => Found::Wrong(format!("{sizes:?} {:?}\n{text:?}\n{found}", states())),
-        };
+    // Only the paragraphs that are cut may look otherwise.
+    let shown = settled(&joined_with(text, parts, true), &whole);
+    match difference(&shown, &whole) {
+        None if is_same => Found::Same,
+        None => Found::SameText,
+        Some(found) => Found::Wrong(format!("{sizes:?} {:?}\n{text:?}\n{found}", states())),
     }
-    let (mut shown, mut expected) = (Vec::new(), Vec::new());
-    letters(&joined(text, &parts), 0, &mut shown);
-    letters(&whole, 0, &mut expected);
-    if shown == expected {
-        return Found::SameText;
-    }
-    let show = |letters: &[(usize, u32, char)]| -> String {
-        let place = |(depth, color, own): &(usize, u32, char)| format!("{own}{depth}{color} ");
-        letters.iter().map(place).collect()
-    };
-    Found::Wrong(format!(
-        "{sizes:?} {:?}\n{text:?}\n{}\n{}",
-        states(),
-        show(&shown),
-        show(&expected)
-    ))
 }
 
 /// The same, also if the parts are none that Pleat takes or that can be joined.
@@ -1210,6 +1309,42 @@ fn all_same(texts: impl IntoIterator<Item = String>) -> [usize; 3] {
     counts
 }
 
+/// The comparison takes no cut that a limit does not allow, and nothing else that changed.
+#[test]
+fn a_comparison_finds_a_wrong_cut() {
+    let sizes = tiny()[0];
+    let known = |text: &str, cuts: &[(usize, &str)]| {
+        let ends = cuts.iter().map(|cut| cut.0).skip(1).chain([text.len()]);
+        let parts = cuts.iter().zip(ends).map(|((start, state), end)| {
+            let (defines, uses) = names::of_part(&text[*start..end], &State::default());
+            let state = (*start > 0).then(|| (*state).to_owned());
+            let part = Part {
+                length: (end - start) as u64,
+                seen: text.len() as u64 + 1,
+                state: None,
+                defines,
+                uses,
+            };
+            Known {
+                start: *start,
+                state,
+                part,
+            }
+        });
+        compare_parts(text, &parts.collect::<Vec<_>>(), sizes)
+    };
+    let is_wrong = |found| matches!(found, Found::Wrong(_));
+    // One of six letters is not cut, and one of twelve is.
+    assert!(is_wrong(known("abcdef", &[(0, ""), (3, "w")])));
+    assert_eq!(known("abcdefghijkl", &[(0, ""), (8, "w")]), Found::SameText);
+    // The block after it has to be the same: here a space before it is missing.
+    let text = "abcdefghijkl\n\n# b\n\nc";
+    let right = [(0, ""), (8, "w"), (14, "b"), (19, "b")];
+    assert_eq!(known(text, &right), Found::SameText);
+    let wrong = [(0, ""), (8, "w"), (14, "b"), (19, "c")];
+    assert!(is_wrong(known(text, &wrong)));
+}
+
 /// With limits of some bytes, each example has the cuts that only long lines have else.
 #[test]
 fn the_examples_with_forced_cuts_show_the_whole() {
@@ -1271,11 +1406,7 @@ fn forced_cuts_after_edits_show_the_whole() {
             }
             count += 1;
             let fresh = outline(&text, sizes, Vec::new());
-            let shown = |parts: &[Known]| {
-                let mut found = Vec::new();
-                letters(&joined(&text, parts), 0, &mut found);
-                found
-            };
+            let shown = |parts: &[Known]| joined_with(&text, parts, true);
             // Parts of another text cannot be joined.
             let own = std::panic::catch_unwind(|| shown(&parts)).ok();
             let new = std::panic::catch_unwind(|| shown(&fresh)).ok();
@@ -1283,8 +1414,16 @@ fn forced_cuts_after_edits_show_the_whole() {
                 let states = parts.iter().map(|part| (part.start, part.state.clone()));
                 states.collect()
             };
+            let is_same = match (&own, &new) {
+                (Some(own), Some(new)) => {
+                    // Only one of them can have a cut in a line of code.
+                    let own = settled(own, new);
+                    own == settled(new, &own)
+                }
+                _ => own == new,
+            };
             assert!(
-                own == new,
+                is_same,
                 "seed {seed}, step {step}, {sizes:?}\n{:?}\n{:?}\n{text:?}",
                 states(&parts),
                 states(&fresh)
@@ -1463,6 +1602,23 @@ fn a_long_paragraph_is_cut_at_spaces() {
         let parts = outline(&text, (BYTES, LINES), Vec::new());
         assert!(parts.len() > 3 && parts.iter().all(|part| part.part.length <= 40_000));
         joined(&text, &parts);
+    }
+}
+
+/// The last piece can have only the spaces at its end. What comes then is after it.
+#[test]
+fn a_block_after_a_cut_paragraph_has_its_space() {
+    let words = "a".repeat(4_000) + &" ".repeat(200);
+    for text in [
+        format!("{words}\n# b\n"),
+        format!("{words}\n\nb\n"),
+        format!("> {words}\n> # b\n"),
+        format!("- {words}\n  # b\n"),
+    ] {
+        let parts = outline(&text, (BYTES, LINES), Vec::new());
+        assert!(!is_exact(&parts), "{:?}", &text[..5]);
+        let sizes = (BYTES, LINES).into();
+        assert_eq!(compare(&text, sizes), Found::SameText, "{:?}", &text[..5]);
     }
 }
 
