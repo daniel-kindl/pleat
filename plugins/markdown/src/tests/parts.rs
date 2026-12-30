@@ -101,6 +101,7 @@ fn check(text: &str, start: usize, answer: &[Part], ends: &[PartPlace]) {
         let is_last = index + 1 == answer.len();
         at += size(part.length);
         assert!(text.is_char_boundary(at));
+        assert!(!(text[..at].ends_with('\r') && text[at..].starts_with('\n')));
         assert!(part.length > 0 || text.is_empty());
         assert!(part.length <= 65_536 && part.seen >= part.length);
         assert_eq!(at == text.len(), is_last && at == text.len());
@@ -881,6 +882,17 @@ fn a_long_paragraph_is_cut_at_spaces() {
         let parts = outline(&text, (BYTES, LINES), Vec::new());
         assert!(parts.len() > 3 && parts.iter().all(|part| part.part.length <= 40_000));
         joined(&text, &parts);
+    }
+}
+
+/// The two characters that end a line stay together.
+#[test]
+fn a_long_paragraph_is_not_cut_in_the_end_of_a_line() {
+    for before in ["", "x\r\n\r\n", "> "] {
+        let text = format!("{before}{}\r\nb", "a".repeat(4_095));
+        let parts = outline(&text, (BYTES, LINES), Vec::new());
+        let state = parts.last().and_then(|part| part.state.as_deref());
+        assert!(state.is_some_and(|state| state.ends_with('w')), "{state:?}");
     }
 }
 

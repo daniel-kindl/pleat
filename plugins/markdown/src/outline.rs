@@ -508,6 +508,9 @@ impl Scan {
 /// character.
 fn inside(text: &str, from: usize, most: usize, levels: Vec<Level>, seen: usize) -> Cut {
     let end = text.floor_char_boundary(from + most);
+    // An end of a line with two characters stays whole.
+    let is_end_cut = text.as_bytes()[..end].ends_with(b"\r") && text[end..].starts_with('\n');
+    let end = end - usize::from(is_end_cut);
     let bytes = &text.as_bytes()[from + 1..end];
     let space = bytes
         .iter()
