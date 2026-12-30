@@ -366,6 +366,7 @@ fn what_a_renderer_counts_is_its_texts_and_its_lists() {
         languages: vec!["l".repeat(11)],
         modes: Vec::new(),
         styles: vec!["s".repeat(13)],
+        parts: false,
     };
     let lists = 2 * size_of::<String>() + 11 + 13;
     assert_eq!(renderer.size(), 5 + 7 + lists);

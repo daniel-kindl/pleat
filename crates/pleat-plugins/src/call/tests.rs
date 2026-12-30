@@ -747,6 +747,7 @@ fn a_registration_costs_fuel_for_each_thing_that_has_a_name() {
         languages: Vec::new(),
         modes: Vec::new(),
         styles: Vec::new(),
+        parts: false,
     };
     staged.renderers = times(renderer, 8);
     let theme = Theme {
