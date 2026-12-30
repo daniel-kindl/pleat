@@ -105,7 +105,7 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
   same block, so no cut can be seen. What has no such place is a limit:
   - A definition of a link, a rule, a row of a table, or the first two lines of a table
     together, of more than 32 KiB is cut as a paragraph, so its next piece shows as text.
-    So is a fence with that many marks. Of a tag alone on so long a line, the first piece
+    So is a fence with that many marks. The empty lines behind a definition count too. Of a tag alone on so long a line, the first piece
     shows as text. A heading, or a table whose first line is longer than 4,096 bytes, is cut
     as a paragraph of that length.
   - In a quote or an item, a definition has no place before it, and none after it if the
@@ -152,9 +152,10 @@ What the build changed in sections 4 and 5:
   one that a fresh outline gives.
 - **The same with forced cuts.** The lengths of 4,096 bytes and 32 KiB are a parameter of the
   scan. With 8 to 64 bytes for them, the parts of each example, with both ends of a line, and
-  of random documents of long lines show the tree of the whole. If a paragraph is cut, they
-  show the same letters, equally deep and with the same kind of block. The rules of the test
-  leave out the limits above.
+  of random documents of long lines show the tree of the whole. Of a paragraph that is
+  longer than the limit, the pieces together have its letters, and so has a cut line of
+  indented code. A cut in a shorter one is an error, and each other block has to be the same.
+  The rules of the test leave out the limits above.
 - **After an edit.** After each of 2,000 random edits, undos and changes of several places,
   the parts of the document, drawn, give the tree of the whole new text. An edit of two
   bytes in a document of equal short paragraphs asks for the parts around it alone.
