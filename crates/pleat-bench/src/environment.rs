@@ -122,7 +122,7 @@ pub fn parse_kscreen(json: &str) -> Option<String> {
         .as_array()?
         .iter()
         .filter(|output| output.get("enabled").and_then(serde_json::Value::as_bool) == Some(true))
-        .filter_map(|output| {
+        .map(|output| {
             let current = output.get("currentModeId")?;
             let mode = output
                 .get("modes")?
@@ -135,7 +135,7 @@ pub fn parse_kscreen(json: &str) -> Option<String> {
                 mode.get("name")?.as_str()?
             ))
         })
-        .collect();
+        .collect::<Option<_>>()?;
     (!modes.is_empty()).then(|| modes.join("; "))
 }
 
@@ -144,9 +144,13 @@ pub fn parse_kscreen(json: &str) -> Option<String> {
 #[must_use]
 pub fn refresh_rate(display_mode: &str) -> Option<f64> {
     display_mode
-        .split("; ")
+        .split(';')
         .map(|mode| {
-            let (_, rate) = mode.rsplit_once('@')?;
+            let (size, rate) = mode.split_once('@')?;
+            let size = size.trim();
+            if size.is_empty() {
+                return None;
+            }
             let rate: f64 = rate.trim().parse().ok()?;
             (rate.is_finite() && rate >= 20.0).then_some(rate)
         })
@@ -279,6 +283,19 @@ mod tests {
     }
 
     #[test]
+    fn kscreen_with_an_unclear_display_gives_no_mode() {
+        let known = r#"{"enabled":true,"name":"HDMI-1","currentModeId":"1",
+            "modes":[{"id":"1","name":"1920x1080@60"}]}"#;
+        let unclear = r#"{"enabled":true,"name":"DP-1","currentModeId":"9",
+            "modes":[{"id":"1","name":"1920x1080@144"}]}"#;
+        let off = r#"{"enabled":false,"name":"DP-2"}"#;
+        let parse =
+            |outputs: &[&str]| parse_kscreen(&format!(r#"{{"outputs":[{}]}}"#, outputs.join(",")));
+        assert_eq!(parse(&[known, off]).as_deref(), Some("HDMI-1 1920x1080@60"));
+        assert_eq!(parse(&[known, unclear]), None);
+    }
+
+    #[test]
     fn refresh_rate_is_the_highest_of_all_displays() {
         assert_eq!(refresh_rate("1920x1080@60"), Some(60.0));
         assert_eq!(refresh_rate("DP-1 1920x1080@59.94"), Some(59.94));
@@ -286,6 +303,7 @@ mod tests {
             refresh_rate("DP-1 1920x1080@144; HDMI-1 1920x1080@60"),
             Some(144.0)
         );
+        assert_eq!(refresh_rate("1920x1080@144;1920x1080@60"), Some(144.0));
         for unknown in [
             "",
             "unavailable",
@@ -295,6 +313,9 @@ mod tests {
             "1920x1080@NaN",
             "1920x1080@inf",
             "1920x1080@60; HDMI-1 1920x1080",
+            "1920x1080@144, 1920x1080@60",
+            "1920x1080@60;",
+            "@60",
         ] {
             assert_eq!(refresh_rate(unknown), None, "{unknown:?}");
         }

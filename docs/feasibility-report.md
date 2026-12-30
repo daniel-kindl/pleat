@@ -163,8 +163,9 @@ An earlier run of 203e78b without cache eviction is superseded by these.
 - **What is left:** at 60 Hz, a frame still waits for the next refresh, and a
   key comes at any time between two. That wait alone has a p95 of 15.8 ms.
   Runs on 2026-12-30 (Pleat e0813ce, 1,280 keys at random times, posted to
-  the window) put the way from the key to `Present` at 1.7 ms (median) and
-  2.3 ms (p95). A waitable swap chain, the flip-discard model and both
+  the window) put the way from the window procedure to `Present` at 1.7 ms
+  (median) and 2.3 ms (p95). The way of the message to the window procedure
+  took 0.3 ms (median) and 0.4 ms (p95) more, measured apart. A waitable swap chain, the flip-discard model and both
   together were not faster, and Windows did not use tearing when allowed.
   The whole latency of these runs, p95 37 ms, does not stand for normal use:
   an open dialog of Windows Security covered the screen, and DWM showed each
