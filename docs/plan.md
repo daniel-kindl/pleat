@@ -913,7 +913,7 @@ Decided here (the reasons are in `docs/abi/api-0.4.md`):
 
 Not in 13f: a scroll bar, a preview that scrolls with the text, and the parts of a view for the reader of a screen.
 Limits: `End` shows the end once the plugin has found all parts before it. In a document that is one long list, table or block of code, the parser has to read all of it for that. A view keeps 64 trees and 1,000,000 parts. A few blocks of more than 32 KiB without a place to cut them show in another way; `docs/abi/api-0.4.md` names them.
-Needs OK: point 5, as it takes speed from every plugin. The owner approved the goal on 2026-12-29.
+Needs OK: point 5, as it takes speed from every plugin. The owner approved the goal on 2026-12-29 and point 5 on 2026-12-30.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
