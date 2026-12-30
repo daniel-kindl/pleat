@@ -5,10 +5,10 @@
 //! The parts lie in chunks with sums, and a part knows its length and not its
 //! place, so an edit costs the changed parts and a look at each chunk.
 
-use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use pleat_kernel::TextChange;
 use pleat_plugin_api::MAX_PARTS;
@@ -75,7 +75,7 @@ impl Entry {
         self.uses().is_empty() && self.empty.is_some() && self.is_right && !self.is_changed
     }
 
-    fn defines(&self) -> &[(Rc<str>, Rc<str>)] {
+    fn defines(&self) -> &[(Arc<str>, Arc<str>)] {
         self.names
             .as_ref()
             .map_or(&[], |names| &names.defines.names)
@@ -123,7 +123,7 @@ struct Chunk {
     has_wrong: bool,
     has_right: bool,
     /// Its place among the chunks, for the parts that define names.
-    place: Rc<Cell<usize>>,
+    place: Arc<AtomicUsize>,
     /// How many of them may show something.
     filled: usize,
     height: Height,
@@ -622,7 +622,7 @@ impl Parts {
         }
         self.chunks.splice(first..first, chunks);
         for (place, chunk) in self.chunks.iter().enumerate() {
-            chunk.place.set(place);
+            chunk.place.store(place, Relaxed);
         }
         result
     }
@@ -905,7 +905,7 @@ fn replaced(
         let defines: Vec<_> = defines.collect();
         let names = Names {
             defines: Defined {
-                place: (!defines.is_empty()).then(Rc::default),
+                place: (!defines.is_empty()).then(Arc::default),
                 names: defines,
             },
             uses: part.uses.into_iter().map(String::into_boxed_str).collect(),
