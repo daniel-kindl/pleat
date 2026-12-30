@@ -939,6 +939,10 @@ fn the_names_that_parts_use_count_when_they_are_freed() {
 fn a_worker_that_is_held_lets_little_wait() {
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::thread::{ThreadId, current};
+    use std::time::Duration;
+
+    /// Without a thread, the test fails and does not wait for ever.
+    const LONGEST: Duration = Duration::from_secs(10);
 
     /// Says where it is freed, and waits there if it is told to.
     struct Thing {
@@ -949,7 +953,7 @@ fn a_worker_that_is_held_lets_little_wait() {
         fn drop(&mut self) {
             let _ = self.freed.send(current().id());
             if let Some(hold) = &self.hold {
-                let _ = hold.recv();
+                let _ = hold.recv_timeout(LONGEST);
             }
         }
     }
@@ -965,7 +969,9 @@ fn a_worker_that_is_held_lets_little_wait() {
     };
     worker.free(thing(Some(hold)));
     // The worker has it now, and does not come back.
-    let other = places.recv().unwrap_or_else(|error| panic!("{error}"));
+    let other = places
+        .recv_timeout(LONGEST)
+        .unwrap_or_else(|error| panic!("{error}"));
     assert_ne!(other, current().id());
     for _ in 0..super::values::MOST_WAITING {
         worker.free(thing(None));
@@ -975,7 +981,7 @@ fn a_worker_that_is_held_lets_little_wait() {
     assert_eq!(places.try_recv(), Ok(current().id()));
     drop(release);
     for _ in 0..super::values::MOST_WAITING {
-        assert_eq!(places.recv(), Ok(other));
+        assert_eq!(places.recv_timeout(LONGEST), Ok(other));
     }
 }
 
