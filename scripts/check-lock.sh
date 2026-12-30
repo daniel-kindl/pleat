@@ -36,8 +36,11 @@ edges() {
 # The dependencies that an approved update moves from one version to another. The
 # old version has left Cargo.lock, so it cannot be put back.
 moved() {
-  # RUSTSEC-2026-0724: zbus 6.6.0 to the patched 6.9.0.
-  sed -E '/^(ashpd 0\.14\.3|notify-rust 4\.19\.0|oo7 0\.7\.3)\t/ s/([\t,])zbus 6\.6\.0,/\1zbus 6.9.0,/'
+  # RUSTSEC-2026-0740 and RUSTSEC-2026-0741: zbus 5.19.0 to the patched 5.19.2,
+  # and zbus 6.9.0 to the patched 6.10.0.
+  sed -E \
+    -e '/^(accesskit_unix 0\.22\.1|ashpd 0\.13\.13|atspi-common 0\.13\.0|atspi-proxies 0\.13\.0)\t/ s/([\t,])zbus 5\.19\.0,/\1zbus 5.19.2,/' \
+    -e '/^(ashpd 0\.14\.3|notify-rust 4\.19\.0|oo7 0\.7\.3)\t/ s/([\t,])zbus 6\.9\.0,/\1zbus 6.10.0,/'
 }
 
 base_lock=$(git show "$base:Cargo.lock" | edges | moved)
