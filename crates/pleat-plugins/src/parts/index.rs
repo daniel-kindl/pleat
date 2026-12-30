@@ -387,9 +387,15 @@ impl Parts {
         }
     }
 
-    /// Keeps how high a part was drawn.
+    /// Keeps how high a part was drawn. One that shows something is not empty any more: its
+    /// tree has to go when its names are again those with which it showed nothing.
     pub fn set_height(&mut self, index: PartIndex, height: f32) {
         let chunk = &mut self.chunks[index.chunk];
+        if height > 0. {
+            let entry = &mut chunk.entries[index.entry];
+            chunk.filled += usize::from(entry.is_always_empty());
+            entry.empty = None;
+        }
         let known = &mut chunk.entries[index.entry].height;
         if *known != Some(height) {
             *known = Some(height);

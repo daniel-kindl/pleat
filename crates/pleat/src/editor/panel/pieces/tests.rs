@@ -504,3 +504,20 @@ fn each_part_that_is_visible_gets_its_tree() {
     let shown = settle_with(1_000, 2., 150, &|| large_tree(1, 1));
     assert_eq!(shown, [1; 96]);
 }
+
+/// A tree that shows a name goes when nothing defines that name any more.
+#[test]
+fn a_part_that_shows_nothing_again_is_asked_again() {
+    let text = format!("[?\n\n{}n\n\n", numbered(300));
+    let mut view = View::of(&text);
+    let before = view.settle();
+    assert_eq!(before[0], (String::new(), SPACE));
+    let place = text.len() - 2;
+    for _ in 0..2 {
+        view.edit(place..place, "=");
+        assert_eq!(view.settle()[0], ("n=\n\n".to_owned(), SPACE));
+        view.edit(place..place + 1, "");
+        assert_eq!(view.settle(), before);
+        assert!(!view.pieces.is_outdated());
+    }
+}
