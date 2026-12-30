@@ -115,6 +115,8 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
     same is true for a second definition of a name, anywhere, and for more than eight levels.
   - Indented code loses the spaces of a line of more than 32 KiB where it is cut, and an
     empty line if there is no other place. So does HTML that ends at an empty line.
+  - If an edit makes a paragraph of more than 4,096 bytes that begins with `[` a definition,
+    the old cuts can stay, and the view shows its pieces until the plugin starts again.
   - If the first 4,096 bytes of a line of a paragraph are a block of their own, as with three
     backticks that begin code inside the line, they show as that block. A long paragraph
     right below a definition that begins with a quotation mark can show as the title of it.
@@ -123,7 +125,8 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
   - A carriage return without a line feed is no end of a line for the cuts, but it is one for
     the parser.
 - `defines` are the definitions of links, and `uses` is each label that the parser looks
-  up, both in upper case, which is the same for two labels that the parser takes for one.
+  up, both as Unicode folds their case, which is the same for two labels that the parser
+  takes for one.
   A part can have at most 256 of each. More links than that stay as they are written.
 - The tree of a part has a limit of its own: if it is too large for the window, it shows the
   beginning and says that the part goes on.
@@ -150,7 +153,7 @@ What the build changed in sections 4 and 5:
   the parts, joined where a block goes on, are the tree of the whole text. The cuts are
   random ones too, given as `ends`. Paragraphs and items over 4,096 bytes are left out by a
   rule in the test, not by hand. For them, and for all others, the view after an edit is the
-  one that a fresh outline gives.
+  one that a fresh outline gives, but for the definition that an edit makes, a limit above.
 - **The same with forced cuts.** The lengths of 4,096 bytes and 32 KiB are a parameter of the
   scan. With 8 to 64 bytes for them, the parts of each example, with both ends of a line, and
   of random documents of long lines show the tree of the whole. Of a paragraph that is
