@@ -899,3 +899,27 @@ fn an_old_value_stays_when_its_definition_comes_back() {
         assert_ne!(parts.values_version(), version);
     }
 }
+
+/// The names that a part uses are texts too, so many of them are not freed at once here.
+#[test]
+fn the_names_that_parts_use_count_when_they_are_freed() {
+    let part = |length: usize, uses: usize| Part {
+        length,
+        seen: length,
+        state: None,
+        defines: Vec::new(),
+        uses: (0..uses).map(|name| name.to_string()).collect(),
+    };
+    for (count, uses, is_much) in [(4_096, 256, true), (4_096, 0, false), (16, 256, true)] {
+        let mut parts = Parts::new(count);
+        for _ in (0..count).step_by(16) {
+            parts.answer((0..16).map(|_| part(1, uses)).collect());
+        }
+        assert_eq!(parts.right_until(), None);
+        parts.doubt();
+        parts.answer(vec![part(count, 0)]);
+        let taken = parts.taken.get();
+        assert_eq!(taken, count * (1 + uses));
+        assert_eq!(taken > super::values::MOST_FREED, is_much, "{taken}");
+    }
+}

@@ -16,7 +16,7 @@ pub const fn size_of_value(name: &str, value: &str) -> usize {
 }
 
 /// How many things are freed at once where they are.
-const MOST_FREED: usize = 4_096;
+pub const MOST_FREED: usize = 4_096;
 
 /// The number of a chunk that is gone, whose parts still have to leave the [`Values`].
 pub const GONE: usize = usize::MAX;

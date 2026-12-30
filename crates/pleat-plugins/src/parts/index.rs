@@ -122,8 +122,9 @@ struct Chunk {
     reach: usize,
     has_wrong: bool,
     has_right: bool,
-    /// How many names its parts define.
+    /// How many names its parts define, and how many they use.
     defines: usize,
+    uses: usize,
     /// Its place among the chunks, for the parts that define names.
     place: Arc<AtomicUsize>,
     /// How many of them may show something.
@@ -176,7 +177,7 @@ impl Chunk {
 
     fn count(&mut self) {
         (self.bytes, self.size, self.reach) = (0, 0, 0);
-        (self.filled, self.defines) = (0, 0);
+        (self.filled, self.defines, self.uses) = (0, 0, 0);
         (self.has_wrong, self.has_right) = (false, false);
         self.height = Height::of(&self.entries);
         for entry in &self.entries {
@@ -187,6 +188,7 @@ impl Chunk {
             self.size += entry.size();
             self.filled += usize::from(!entry.is_always_empty());
             self.defines += entry.defines().len();
+            self.uses += entry.uses().len();
             self.has_wrong |= !entry.is_right;
             self.has_right |= entry.is_right;
         }
@@ -244,6 +246,9 @@ pub struct Parts {
     /// How many parts and chunks the questions looked at.
     #[cfg(test)]
     visits: std::cell::Cell<usize>,
+    /// How many things the last answer took away.
+    #[cfg(test)]
+    taken: std::cell::Cell<usize>,
     /// How many entries were taken out of their chunks.
     #[cfg(test)]
     moved: std::cell::Cell<usize>,
@@ -267,6 +272,8 @@ impl Parts {
             max_size,
             #[cfg(test)]
             visits: std::cell::Cell::default(),
+            #[cfg(test)]
+            taken: std::cell::Cell::default(),
             #[cfg(test)]
             moved: std::cell::Cell::default(),
         }
@@ -779,8 +786,11 @@ impl Parts {
             }
             self.values.remove_gone();
         }
-        let entries = old.iter().map(|chunk| chunk.entries.len()).sum::<usize>();
-        free(entries + gone, old);
+        let own = old.iter().map(|chunk| chunk.entries.len() + chunk.uses);
+        let taken = own.sum::<usize>() + gone;
+        #[cfg(test)]
+        self.taken.set(taken);
+        free(taken, old);
         let entries = self.chunks[first.chunk..].iter();
         let entries = entries.flat_map(|chunk| &chunk.entries);
         let new = entries.skip(first.entry).take(count);
