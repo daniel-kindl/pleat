@@ -225,6 +225,9 @@ pub struct Parts {
     /// How many parts and chunks the questions looked at.
     #[cfg(test)]
     visits: std::cell::Cell<usize>,
+    /// How many times it looked at all definitions.
+    #[cfg(test)]
+    refreshes: std::cell::Cell<usize>,
 }
 
 impl Parts {
@@ -247,6 +250,8 @@ impl Parts {
             max_size,
             #[cfg(test)]
             visits: std::cell::Cell::default(),
+            #[cfg(test)]
+            refreshes: std::cell::Cell::default(),
         }
     }
 
@@ -628,14 +633,17 @@ impl Parts {
         self.first_wrong().map(|first| first.start)
     }
 
+    /// The first wrong part that the renderer can be asked for.
+    fn wanted(&self) -> Option<PartIndex> {
+        let first = self.first_wrong()?;
+        (!self.is_cut() || self.after(first).is_some()).then_some(first)
+    }
+
     /// What to ask the renderer next for parts of at most `bytes` and `lines`; none
     /// if all are right.
     #[must_use]
     pub fn question(&self, bytes: usize, lines: usize) -> Option<Outline> {
-        let first = self.first_wrong()?;
-        if self.is_cut() && self.after(first).is_none() {
-            return None;
-        }
+        let first = self.wanted()?;
         let start = PartPlace {
             offset: first.start,
             state: self.state(first),
@@ -709,10 +717,8 @@ impl Parts {
         if !is_last {
             self.has_old_values = true;
         }
-        if self.has_old_values {
-            return;
-        }
-        // Nothing after them defines a name, so they only add some.
+        // If nothing after them defines a name, they only add some. Otherwise a name that is
+        // new has a value until all of them are looked at.
         for (name, value) in parts.iter().flat_map(|part| &part.defines) {
             if !self.values.contains_key(name.as_str()) {
                 self.values
@@ -722,11 +728,15 @@ impl Parts {
         }
     }
 
-    /// Finds the value of each name anew if a part that defined one changed.
+    /// Finds the value of each name anew if a part that defined one changed. That takes a
+    /// look at all definitions, so it waits until the renderer has given all parts.
     fn refresh_values(&mut self) {
-        if !std::mem::take(&mut self.has_old_values) {
+        if !self.has_old_values || self.wanted().is_some() {
             return;
         }
+        self.has_old_values = false;
+        #[cfg(test)]
+        self.refreshes.set(self.refreshes.get() + 1);
         let mut values = HashMap::new();
         let chunks = self.chunks.iter().filter(|chunk| chunk.has_defines);
         for (name, value) in chunks.flat_map(|c| &c.entries).flat_map(Entry::defines) {

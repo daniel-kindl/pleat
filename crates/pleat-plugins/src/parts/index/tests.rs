@@ -416,3 +416,26 @@ fn a_question_does_not_look_at_each_wrong_part() {
     let most = 1_000 * (2 * super::CHUNK + parts.chunks.len());
     assert!(parts.visits.get() <= most, "{}", parts.visits.get());
 }
+
+/// Another instance gives all parts anew, and each answer can have definitions.
+#[test]
+fn the_values_are_found_anew_once_for_all_answers() {
+    let text = "=ab\n\n?a\n\n=bc\n\n?b\n\n".repeat(200);
+    let mut parts = Parts::new(text.len());
+    settle(&mut parts, &text, 4);
+    let last = parts.at(text.len());
+    let names = parts.render(last).names;
+    assert_ne!(names, Vec::new());
+    parts.refreshes.set(0);
+    parts.doubt();
+    let mut answers = 0;
+    while let Some(asked) = parts.question(24, 4) {
+        parts.answer(outline(&text, &asked, 1));
+        // The old values stay until then.
+        assert_eq!(parts.render(parts.at(text.len())).names, names);
+        answers += 1;
+    }
+    assert!(answers > 100, "{answers}");
+    assert_eq!(parts.refreshes.get(), 1);
+    check(&mut parts, &text, &mut HashMap::new());
+}
