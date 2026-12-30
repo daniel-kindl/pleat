@@ -10,8 +10,9 @@ use std::sync::Arc;
 use pleat_files::folder::Folder;
 use pleat_kernel::{Buffer, Selection};
 use pleat_plugins::{
-    Did, Digest, Grants, Limits, Mode, NodeKind, PluginError, PluginFile, PluginHost, Policy,
-    Quarantine, RenderReason, Root, Settings, Status, Storages, Values, ViewMode,
+    Did, Digest, Grants, Limits, Mode, NodeKind, Outline, PartAnswer, PartPlace, PartRender,
+    PluginError, PluginFile, PluginHost, Policy, Quarantine, RenderReason, Root, Settings, Status,
+    Storages, Values, ViewMode,
 };
 
 const TEXT: &str = "a line\nand \u{e9} \u{1f600}\r\nthe end";
@@ -142,12 +143,27 @@ impl Fuzzed {
         let tree: Vec<_> = tree.flat_map(|byte| u8::from_str_radix(byte, 16)).collect();
         let size = u8::try_from(tree.len()).unwrap_or(0);
         let answer = [&[1, 0x12, 0, 0, 0, 0, 0, 0, size, 0, 0, 0], &*tree].concat();
-        edit.extend(answer);
+        edit.extend(&answer);
         for call in [3, 4] {
             edit[0] = call << 4;
             let (result, _) = self.call(&mut host, &edit);
             assert!(matches!(result, Err(PluginError::Commit(_))), "{result:?}");
             self.run(&mut host, &edit);
+        }
+        // The answers for a view in parts: where they are, and the tree of one.
+        let parts = br#"{"parts":[{"length":3,"seen":4,"state":"s","defines":{},"uses":["a"]}]}"#;
+        let size = u8::try_from(parts.len()).unwrap_or(0);
+        let parts = [&[0x30, 1, 0, 0, 0, 0, 0, 0, 0, size, 0, 0, 0], &parts[..]].concat();
+        let tree = [&[0x30], &answer[..]].concat();
+        for (steps, is_outline) in [(parts, true), (tree, false)] {
+            let (_, mut buffer) = self.call(&mut host, &steps);
+            let answers = ask_in_parts(&mut host, &mut buffer);
+            let [outline, part] = &answers[..] else {
+                panic!("{answers:?}");
+            };
+            let has_parts = matches!(outline, Some(Ok(PartAnswer::Outline(_))));
+            let has_tree = matches!(part, Some(Ok(PartAnswer::Tree(_))));
+            assert_eq!((has_parts, has_tree), (is_outline, !is_outline), "{answers:?}");
         }
     }
 
@@ -220,6 +236,9 @@ impl Fuzzed {
             );
             assert!(!is_unread, "{result:?}");
         }
+        if mode >> 4 & 7 == 3 {
+            drop(ask_in_parts(host, &mut buffer));
+        }
         // The jobs can spawn others.
         for _ in 0..JOBS {
             let Some(job) = host.start_job(&buffer) else {
@@ -285,6 +304,44 @@ fn ask(host: &mut PluginHost, call: u8, buffer: &mut Buffer) -> Result<(), Plugi
         }
         _ => host.run_command("own.fuzz.run", buffer),
     }
+}
+
+/// Asks for the parts of a view that is drawn in parts, and then for the tree of
+/// one, and gives both answers.
+fn ask_in_parts(
+    host: &mut PluginHost,
+    buffer: &mut Buffer,
+) -> Vec<Option<Result<PartAnswer, PluginError>>> {
+    let Ok(view) = host.open_view("parts", ViewMode::Preview, buffer) else {
+        return Vec::new();
+    };
+    let place = |offset, state: Option<&str>| PartPlace {
+        offset,
+        state: state.map(str::to_owned),
+    };
+    let outline = Outline {
+        start: place(0, None),
+        bytes: 1_024,
+        lines: 16,
+        ends: vec![place(3, Some("s")), place(7, None)],
+    };
+    if let Ok(call) = host.start_outline(view, &outline, buffer) {
+        call.run();
+        host.finish_jobs(buffer);
+    }
+    let part = PartRender {
+        start: place(3, Some("s")),
+        length: 4,
+        names: vec![("a".to_owned(), "\u{e9}\"".to_owned())],
+    };
+    let reason = RenderReason::Update;
+    if let Ok(call) = host.start_part(view, reason, (400, 300), &part, buffer) {
+        call.run();
+        host.finish_jobs(buffer);
+    }
+    host.close_view(view);
+    let answers = host.take_answered().into_iter();
+    answers.map(|answer| answer.result).collect()
 }
 
 /// Presses the first button of the panel, or enters a text in its first line.

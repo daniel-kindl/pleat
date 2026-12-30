@@ -285,6 +285,9 @@ static const char *const points[] = {
     "{\"point\":\"renderer\",\"id\":\"own.fuzz.renderer\",\"title\":\"T\","
     "\"languages\":[\"fuzz\"],\"modes\":[\"preview\"],"
     "\"styles\":[\"text\",\"keyword\"]}",
+    "{\"point\":\"renderer\",\"id\":\"own.fuzz.parts\",\"title\":\"T\","
+    "\"languages\":[\"parts\"],\"modes\":[\"preview\"],\"parts\":true,"
+    "\"styles\":[\"text\",\"keyword\"]}",
     "{\"point\":\"panel\",\"id\":\"own.fuzz.panel\",\"title\":\"T\","
     "\"document_bound\":true,\"styles\":[\"text\",\"keyword\"]}",
     "{\"point\":\"workspace_provider\",\"id\":\"own.fuzz.workspaces\","
@@ -361,7 +364,7 @@ PLEAT_PLUGIN(activate, deactivate, invoke, {
   "id": "own.fuzz",
   "name": "Fuzz",
   "version": "0.1.0",
-  "api": "0.3",
+  "api": "0.4",
   "abi": 1,
   "kind": PLEAT_PLUGIN_KIND,
   "capabilities": [

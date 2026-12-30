@@ -65,6 +65,7 @@ requests=(
   '3 {"point":"command","id":"own.fuzz.more","title":"More","shortcut":"ctrl+k"}'
   '3 {"point":"file_type","id":"own.fuzz.file","title":"T","language":"t","extensions":["t"],"names":["R"]}'
   '3 {"point":"renderer","id":"own.fuzz.view","title":"T","languages":["t"],"modes":["preview"],"styles":["text"]}'
+  '3 {"point":"renderer","id":"own.fuzz.long","title":"T","languages":["t"],"modes":["preview"],"parts":true,"styles":["text"]}'
   '3 {"point":"theme","id":"own.fuzz.theme","title":"T","appearance":"dark","tokens":{"text":"#e8e6e3","selection":"#3a4a5e80"}}'
   '3 {"point":"panel","id":"own.fuzz.side","title":"T","styles":["text"],"side":"right"}'
   '3 {"point":"highlighter","id":"own.fuzz.light","title":"T","languages":["t"],"styles":["text"]}'
@@ -118,6 +119,7 @@ for file in "$golden"/*; do
   PHLT) calls=(2) ;;
   PRND) kind=2 flags=12 calls=(3 4) ;;
   '{"po') kind=3 flags=00 ;;
+  '{"pa') flags=00 calls=(3) ;;
   esac
   mv "$corpus/$name" "$corpus/payload"
   for call in "${calls[@]}"; do
