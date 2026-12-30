@@ -348,17 +348,49 @@ fn another_instance_is_asked_for_all_of_it() {
 /// AC-035: at each place of a long document, few parts are drawn and laid out.
 #[test]
 fn a_document_of_100_000_lines_lays_out_what_is_visible() {
-    let mut view = View::of(&numbered(50_000));
+    let text: Vec<_> = (0..50_000)
+        .map(|number| format!("{number:05}\n\n"))
+        .collect();
+    let text = text.concat();
+    assert_eq!(text.lines().count(), 100_000);
+    let mut view = View::of(&text);
     view.pieces.take_work();
+    // The paragraphs that the view shows, `hidden` from the top of the document on, which
+    // has a space there. Each is where it belongs.
+    let expected = |hidden: f32| -> Vec<(String, f32)> {
+        let place = |number: u16| f32::from(number).mul_add(HIGH, SPACE) - hidden;
+        let visible = |top: &f32| top + HIGH > 0. && *top < VIEW.1;
+        let shown = (0..50_000).map(|number| (format!("{number:05}"), place(number)));
+        shown.filter(|(_, top)| visible(top)).collect()
+    };
+    let check = |view: &mut View, hidden: f32| {
+        let shown = view.settle();
+        let expected = expected(hidden);
+        assert_eq!(numbers(&shown), numbers(&expected), "{hidden}");
+        // A place far from the beginning is not exact to a hundredth.
+        let mut both = shown.iter().zip(&expected);
+        assert!(
+            both.all(|((_, top), (_, own))| (top - own).abs() < 1.),
+            "{hidden}: {shown:?}"
+        );
+        assert!(!view.answer(), "{hidden}");
+        assert_eq!(view.frame(), shown, "{hidden}");
+        let work = view.pieces.take_work();
+        assert!(work.trees <= 20 && work.screens < 3., "{hidden}: {work:?}");
+        view.asked.clear();
+    };
     for place in 0..100_u8 {
         view.pieces.go_to_start();
-        view.pieces.scroll_by(f32::from(place) * 15_000.);
-        view.settle();
-        let work = view.pieces.take_work();
-        assert!(work.trees <= 20 && work.screens < 3., "{place}: {work:?}");
-        view.asked.clear();
+        let distance = f32::from(place) * 15_000.;
+        view.pieces.scroll_by(distance);
+        check(&mut view, distance);
     }
-    view.edit(300_000 - 4..300_000 - 4, "x");
+    // And up again, from one to the other.
+    for place in (0..99_u8).rev() {
+        view.pieces.scroll_by(-15_000.);
+        check(&mut view, f32::from(place) * 15_000.);
+    }
+    view.edit(text.len() - 4..text.len() - 4, "x");
     view.pieces.go_to_end();
     view.settle();
     assert_eq!(view.count().0, 1);

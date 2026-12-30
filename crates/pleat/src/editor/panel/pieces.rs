@@ -27,6 +27,9 @@ const MOST_SIZE: usize = 16_000_000;
 /// The most parts that one frame looks at: some may have no height.
 const MOST_PLACED: usize = 1_024;
 
+/// How many screens the user passes at once so that the view does not go over each part.
+const FAR: f32 = 4.;
+
 /// The height of a byte before any part was drawn, in logical pixels: a line of 50
 /// letters.
 const HEIGHT_OF_A_BYTE: f32 = 0.4;
@@ -216,17 +219,20 @@ impl Pieces {
         std::mem::take(&mut self.work)
     }
 
-    fn estimate(&self, part: &KnownPart) -> f32 {
+    fn height_of_a_byte(&self) -> f32 {
         let (bytes, height) = self.measured;
-        let of_a_byte = if bytes > 0. {
+        if bytes > 0. {
             height / bytes
         } else {
             HEIGHT_OF_A_BYTE
-        };
+        }
+    }
+
+    fn estimate(&self, part: &KnownPart) -> f32 {
         // A long stretch of which nothing is known has nothing to scroll through.
         let most = self.height.max(1.);
         part.height
-            .unwrap_or_else(|| (float(part.length) * of_a_byte).clamp(1., most))
+            .unwrap_or_else(|| (float(part.length) * self.height_of_a_byte()).clamp(1., most))
     }
 
     /// The parts that the view shows, as far as the heights are known, and then the
@@ -400,6 +406,19 @@ impl Pieces {
         }
         self.is_at_end = false;
         self.top.hidden += distance;
+        if self.height > 0. && self.top.hidden.abs() > FAR * self.height {
+            let from = self.parts.at(self.top.offset);
+            let of_a_byte = self.height_of_a_byte();
+            let (index, hidden) = self.parts.pass(from, self.top.hidden, of_a_byte);
+            if index != from {
+                self.top = Top {
+                    offset: index.start(),
+                    hidden,
+                    height: 0.,
+                    was_drawn: false,
+                };
+            }
+        }
     }
 
     pub fn go_to_start(&mut self) {

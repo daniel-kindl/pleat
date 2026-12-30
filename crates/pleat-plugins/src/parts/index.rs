@@ -113,6 +113,34 @@ struct Chunk {
     has_defines: bool,
     /// How many of them may show something.
     filled: usize,
+    height: Height,
+}
+
+/// How high some parts are together: those that were drawn, and the bytes of the others.
+#[derive(Clone, Copy, Debug, Default)]
+struct Height {
+    known: f32,
+    unknown: f32,
+}
+
+impl Height {
+    fn of(entries: &[Entry]) -> Self {
+        let mut sum = Self::default();
+        for entry in entries {
+            if let Some(height) = entry.height {
+                sum.known += height;
+            } else {
+                // A part has at most 64 KiB, and more is only a guess.
+                sum.unknown += f32::from(u16::try_from(entry.length).unwrap_or(u16::MAX));
+            }
+        }
+        sum
+    }
+
+    /// If a byte that was not drawn is as high as `of_a_byte`.
+    fn guess(self, of_a_byte: f32) -> f32 {
+        self.unknown.mul_add(of_a_byte, self.known)
+    }
 }
 
 impl Chunk {
@@ -128,6 +156,7 @@ impl Chunk {
     fn count(&mut self) {
         (self.bytes, self.size, self.reach, self.filled) = (0, 0, 0, 0);
         (self.has_wrong, self.has_right, self.has_defines) = (false, false, false);
+        self.height = Height::of(&self.entries);
         for entry in &self.entries {
             if entry.is_right {
                 self.reach = self.reach.max(self.bytes.saturating_add(entry.seen));
@@ -355,7 +384,50 @@ impl Parts {
 
     /// Keeps how high a part was drawn.
     pub fn set_height(&mut self, index: PartIndex, height: f32) {
-        self.chunks[index.chunk].entries[index.entry].height = Some(height);
+        let chunk = &mut self.chunks[index.chunk];
+        let known = &mut chunk.entries[index.entry].height;
+        if *known != Some(height) {
+            *known = Some(height);
+            chunk.height = Height::of(&chunk.entries);
+        }
+    }
+
+    /// Goes from the beginning of the part `from` down by `distance`, or up, but only over
+    /// whole chunks, whose heights are known or guessed. Returns a part near that place and
+    /// how far the place is below its beginning.
+    #[must_use]
+    pub fn pass(&self, from: PartIndex, distance: f32, of_a_byte: f32) -> (PartIndex, f32) {
+        let (mut index, mut left) = (from, distance);
+        let entries = &self.chunks[from.chunk].entries;
+        let bytes = |entries: &[Entry]| entries.iter().map(|entry| entry.length).sum::<usize>();
+        if distance > 0. {
+            let mut rest = Height::of(&entries[from.entry..]).guess(of_a_byte);
+            let mut end = from.start + bytes(&entries[from.entry..]);
+            while left >= rest
+                && let Some(next) = self.first_of(index.chunk + 1, end)
+            {
+                left -= rest;
+                index = next;
+                let chunk = &self.chunks[index.chunk];
+                rest = chunk.height.guess(of_a_byte);
+                end += chunk.bytes;
+            }
+            return (index, left);
+        }
+        let above = Height::of(&entries[..from.entry]).guess(of_a_byte);
+        if left + above >= 0. {
+            return (index, left);
+        }
+        left += above;
+        index.start -= bytes(&entries[..from.entry]);
+        index.entry = 0;
+        while left < 0. && index.chunk > 0 {
+            index.chunk -= 1;
+            let chunk = &self.chunks[index.chunk];
+            index.start -= chunk.bytes;
+            left += chunk.height.guess(of_a_byte);
+        }
+        (index, left)
     }
 
     /// Keeps that a part showed nothing when it was drawn with these names.
@@ -382,6 +454,9 @@ impl Parts {
         let entries = self.chunks.iter_mut().flat_map(|chunk| &mut chunk.entries);
         for entry in entries {
             entry.height = None;
+        }
+        for chunk in &mut self.chunks {
+            chunk.height = Height::of(&chunk.entries);
         }
     }
 
