@@ -198,5 +198,6 @@ These move to the release gates; nothing here blocks later increments.
 3. **Windows keystroke latency:** optimize; the notebook is at 20.2 ms
    against 16 ms at 60 Hz.
 4. **Emoji:** Bazzite shows the emoji of `unicode.txt` as an empty gap
-   (Noto Color Emoji, COLRv1); the notebook draws it. The checklist does not
+   (Noto Color Emoji, COLRv1); the notebook draws it. Done on 2026-12-30: a patch of
+   the GPUI fork draws it ([gpui-fork.md](gpui-fork.md)). The checklist does not
    require it; it is input for the shell work.

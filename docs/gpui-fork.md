@@ -395,3 +395,15 @@ feasibility gate ([feasibility-report.md](feasibility-report.md)). The fork's
   decision 2026-12-29). Pleat has no blurred window. KDE Plasma from 6.7 on has the
   protocol `ext-background-effect`, which stays. It can go when upstream drops the
   protocol too. The fork's `RELEASE_NOTES.md` lists it.
+
+## Later patches (before the first release)
+
+- **Color glyphs of `COLR` version 1 (Linux).** Fedora and Bazzite have Noto Color
+  Emoji in this format only, and Swash 0.2.11, which GPUI draws glyphs with, reads
+  only version 0. So each emoji was an empty gap. `gpui_renderer_wgpu` now draws these
+  glyphs itself, with `skrifa` and `tiny-skia`; both were dependencies of GPUI
+  already. It can go when Swash draws version 1 (`zed-industries/gpui` issue 86). The
+  fork's `RELEASE_NOTES.md` lists it. Limits:
+  - A character that the font of the text has too, such as U+2764 (heart) or U+26A0
+    (warning sign), stays in one color, also with a variation selector for color.
+  - What a glyph draws in the color of the text is gray, as with version 0.
