@@ -4,7 +4,8 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
 
 use super::PART_SIZE;
@@ -21,12 +22,32 @@ pub const MOST_FREED: usize = 4_096;
 /// The number of a chunk that is gone, whose parts still have to leave the [`Values`].
 pub const GONE: usize = usize::MAX;
 
+/// How many large things can wait for the worker: what one answer takes away.
+pub const MOST_WAITING: usize = 4;
+
+/// A thread that frees large things, one after the other.
+pub struct Worker(SyncSender<Box<dyn Send>>);
+
+impl Worker {
+    pub fn new() -> Self {
+        let (sender, things) = sync_channel(MOST_WAITING);
+        // Without a thread, nobody receives, so all is freed where it is.
+        drop(thread::Builder::new().spawn(move || things.into_iter().for_each(drop)));
+        Self(sender)
+    }
+
+    /// Frees something on the thread, or here if too much waits for it.
+    pub fn free(&self, all: Box<dyn Send>) {
+        drop(self.0.try_send(all));
+    }
+}
+
 /// Frees something that has `count` things in it. Many would take longer than a frame, so
-/// another thread frees them.
+/// a [`Worker`] frees them.
 pub fn free<T: Send + 'static>(count: usize, all: T) {
+    static WORKER: LazyLock<Worker> = LazyLock::new(Worker::new);
     if count > MOST_FREED {
-        // Without a thread, it is freed here.
-        drop(thread::Builder::new().spawn(move || drop(all)));
+        WORKER.free(Box::new(all));
     }
 }
 
