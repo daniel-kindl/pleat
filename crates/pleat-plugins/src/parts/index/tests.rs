@@ -419,14 +419,14 @@ fn a_question_does_not_look_at_each_wrong_part() {
 
 /// Another instance gives all parts anew, and each answer can have definitions.
 #[test]
-fn the_values_are_found_anew_once_for_all_answers() {
+fn the_old_values_stay_until_all_answers_came() {
     let text = "=ab\n\n?a\n\n=bc\n\n?b\n\n".repeat(200);
     let mut parts = Parts::new(text.len());
     settle(&mut parts, &text, 4);
     let last = parts.at(text.len());
     let names = parts.render(last).names;
     assert_ne!(names, Vec::new());
-    parts.refreshes.set(0);
+    parts.values.visits.set(0);
     parts.doubt();
     let mut answers = 0;
     while let Some(asked) = parts.question(24, 4) {
@@ -436,7 +436,9 @@ fn the_values_are_found_anew_once_for_all_answers() {
         answers += 1;
     }
     assert!(answers > 100, "{answers}");
-    assert_eq!(parts.refreshes.get(), 1);
+    // Each answer looks only at what the old parts and the new ones define.
+    let visits = parts.values.visits.get();
+    assert!(visits <= 4 * 2 * 400, "{visits}");
     check(&mut parts, &text, &mut HashMap::new());
 }
 
@@ -457,8 +459,8 @@ fn names_whose_definitions_are_gone_do_not_pile_up() {
         let kept = vec![("kept".to_owned(), "a".to_owned())];
         let new = vec![(format!("name {step}"), "b".to_owned())];
         parts.answer(vec![part(new), part(kept)]);
-        most = most.max(parts.values.len());
-        assert!(parts.values.contains_key("kept"));
+        most = most.max(parts.values.count());
+        assert!(parts.values.get("kept").is_some());
         parts.change(TextChange {
             start: 5,
             removed: 1,
@@ -466,4 +468,82 @@ fn names_whose_definitions_are_gone_do_not_pile_up() {
         });
     }
     assert!(most < 20, "{most}");
+}
+
+/// A part of 10 bytes that defines these names.
+fn defining(names: std::ops::Range<usize>, value: &str) -> Part {
+    let names = names.map(|name| (format!("name {name}"), value.to_owned()));
+    Part {
+        length: 10,
+        seen: 10,
+        state: None,
+        defines: names.collect(),
+        uses: Vec::new(),
+    }
+}
+
+/// An edit of a part costs what that part defines, however many definitions there are.
+#[test]
+fn an_edit_looks_only_at_its_own_definitions() {
+    let mut parts = Parts::new(20_010);
+    let all = (0..2_000).map(|part| defining(part * 50..part * 50 + 50, "a"));
+    parts.answer(std::iter::once(defining(0..0, "")).chain(all).collect());
+    assert_eq!(parts.right_until(), None);
+    parts.values.visits.set(0);
+    let change = |start| TextChange {
+        start,
+        removed: 1,
+        inserted: 1,
+    };
+    for _ in 0..500 {
+        parts.change(change(5));
+        parts.answer(vec![defining(0..0, "")]);
+        parts.values_version();
+    }
+    assert_eq!(parts.values.visits.get(), 0);
+    // One in the middle, and the names of the last part in the first one too.
+    for step in 0..100 {
+        let value = ["b", "c"][step % 2];
+        for (start, names) in [(10_015, 50_000..50_050), (5, 99_950..99_950 + step % 3)] {
+            parts.change(change(start));
+            parts.answer(vec![defining(names, value)]);
+        }
+        let last = if step % 3 > 0 { value } else { "a" };
+        assert_eq!(parts.values.get("name 99950").as_deref(), Some(last));
+        assert_eq!(parts.values.get("name 50000").as_deref(), Some(value));
+        assert_eq!(parts.values.get("name 99999").as_deref(), Some("a"));
+    }
+    let visits = parts.values.visits.get();
+    assert!(visits < 100 * 60 * 8, "{visits}");
+}
+
+/// There is always a place between two parts, also after many new ones at one place.
+#[test]
+fn many_new_definitions_at_one_place_keep_their_order() {
+    let mut parts = Parts::new(20);
+    parts.answer(vec![defining(0..2, "first"), defining(1..3, "last")]);
+    for step in 0..400 {
+        // A part becomes two, and the second of them goes on.
+        parts.change(TextChange {
+            start: 15,
+            removed: 0,
+            inserted: 10,
+        });
+        let new = if step % 2 == 0 {
+            vec![defining(2..4, &step.to_string()), defining(1..3, "last")]
+        } else {
+            vec![defining(1..3, "last"), defining(2..4, &step.to_string())]
+        };
+        parts.answer(new);
+        let mut known: HashMap<String, String> = HashMap::new();
+        for index in all(&parts) {
+            for (name, value) in parts.entry(index).defines() {
+                let value = value.to_string();
+                known.entry(name.to_string()).or_insert(value);
+            }
+        }
+        for (name, value) in known {
+            assert_eq!(parts.values.get(&name).as_deref(), Some(&*value), "{step}");
+        }
+    }
 }

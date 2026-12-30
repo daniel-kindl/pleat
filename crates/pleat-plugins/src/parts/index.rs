@@ -5,7 +5,6 @@
 //! The parts lie in chunks with sums, and a part knows its length and not its
 //! place, so an edit costs the changed parts and a look at each chunk.
 
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -14,6 +13,9 @@ use pleat_kernel::TextChange;
 use pleat_plugin_api::MAX_PARTS;
 
 use super::{Outline, Part, PartPlace, PartRender};
+use values::{Defined, Places, Values, size_of_value};
+
+mod values;
 
 /// How many parts a chunk has after it was cut.
 const CHUNK: usize = 256;
@@ -24,15 +26,10 @@ const MAX_SIZE: usize = 64_000_000;
 /// What a part counts at least.
 const PART_SIZE: usize = 64;
 
-/// What the value of a name counts.
-const fn size_of_value(name: &str, value: &str) -> usize {
-    name.len() + value.len() + 2 * PART_SIZE
-}
-
 /// The names of a part. Most parts have none.
 #[derive(Debug, Default)]
 struct Names {
-    defines: Vec<(Rc<str>, Rc<str>)>,
+    defines: Defined,
     uses: Vec<Box<str>>,
 }
 
@@ -78,7 +75,15 @@ impl Entry {
     }
 
     fn defines(&self) -> &[(Rc<str>, Rc<str>)] {
-        self.names.as_ref().map_or(&[], |names| &names.defines)
+        self.names
+            .as_ref()
+            .map_or(&[], |names| &names.defines.names)
+    }
+
+    /// What it defines, if that is something.
+    fn defined(&self) -> Option<&Defined> {
+        let defined = self.names.as_ref().map(|names| &names.defines);
+        defined.filter(|defined| !defined.names.is_empty())
     }
 
     fn uses(&self) -> &[Box<str>] {
@@ -217,15 +222,9 @@ pub struct Parts {
     chunks: Vec<Chunk>,
     length: usize,
     next_id: u64,
-    /// The value of each name that counts: that of the first part that defines it.
-    values: HashMap<Rc<str>, Rc<str>>,
-    /// What they count, and what they counted when they were found anew last.
-    values_size: usize,
-    values_kept: usize,
-    /// A part that defined something changed.
-    has_old_values: bool,
-    /// Counts the changes of `values`.
-    values_version: u64,
+    /// The value of each name. A part that defines something and changed keeps the old ones
+    /// until the renderer has given all parts.
+    values: Values,
     /// The last stretch, if it is not asked for: there is no room for more parts.
     full_from: Option<u64>,
     max_count: usize,
@@ -233,9 +232,6 @@ pub struct Parts {
     /// How many parts and chunks the questions looked at.
     #[cfg(test)]
     visits: std::cell::Cell<usize>,
-    /// How many times it looked at all definitions.
-    #[cfg(test)]
-    refreshes: std::cell::Cell<usize>,
 }
 
 impl Parts {
@@ -250,18 +246,12 @@ impl Parts {
             chunks: vec![Chunk::of(vec![Entry::unknown(0, length, None)])],
             length,
             next_id: 1,
-            values: HashMap::new(),
-            values_size: 0,
-            values_kept: 0,
-            has_old_values: false,
-            values_version: 0,
+            values: Values::default(),
             full_from: None,
             max_count,
             max_size,
             #[cfg(test)]
             visits: std::cell::Cell::default(),
-            #[cfg(test)]
-            refreshes: std::cell::Cell::default(),
         }
     }
 
@@ -573,7 +563,7 @@ impl Parts {
         let first = first.saturating_sub(1);
         let last = (last + 1).min(self.chunks.len() - 1);
         let is_empty = self.length == 0;
-        let mut has_old_values = false;
+        let mut values = std::mem::take(&mut self.values);
         self.rebuild(first, last, |entries| {
             let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
             let mut dropped: Option<Option<Box<str>>> = None;
@@ -586,7 +576,9 @@ impl Parts {
                     kept.push(entry);
                     continue;
                 }
-                has_old_values |= !entry.defines().is_empty();
+                if let Some(defined) = entry.defined() {
+                    values.remove(defined);
+                }
                 // After a wrong part nobody knows how the next one begins.
                 let is_known = kept
                     .last()
@@ -597,7 +589,7 @@ impl Parts {
             }
             *entries = kept;
         });
-        self.has_old_values |= has_old_values;
+        self.values = values;
     }
 
     /// Changes the entries of the chunks from `first` to `last`, and cuts them anew.
@@ -710,77 +702,88 @@ impl Parts {
         };
         let end = first.start + parts.iter().map(|part| part.length).sum::<usize>();
         assert!(end <= self.length, "the parts are outside the text");
-        self.take_values(first, &parts);
         let last = self.chunk_at(end).0.max(first.chunk);
+        let places = self.places(first, end, &parts);
         let mut next_id = self.next_id;
+        let mut values = std::mem::take(&mut self.values);
         let pairs = self.rebuild(first.chunk, last, |entries| {
             let rest = entries.split_off(first.entry);
-            let (new, pairs) = replaced(rest, parts, first.start..end, &mut next_id);
+            let range = first.start..end;
+            let (new, pairs) = replaced(rest, parts, range, &mut next_id, places, &mut values);
             entries.extend(new);
             pairs
         });
         self.next_id = next_id;
+        self.values = values;
         self.cut();
         self.refresh_values();
         pairs
     }
 
-    /// Follows the names that `parts` define, which take the place of what is at
-    /// `first`.
-    fn take_values(&mut self, first: PartIndex, parts: &[Part]) {
-        let here = &self.chunks[first.chunk].entries[first.entry..];
-        let mut later = self.chunks[first.chunk + 1..].iter();
-        let is_last = here.iter().all(|entry| entry.defines().is_empty())
-            && !later.any(|chunk| chunk.has_defines);
-        if !is_last {
-            self.has_old_values = true;
+    /// Places for those of `parts` that define names, between the ones before `first` and
+    /// the ones from `end` on.
+    fn places(&mut self, first: PartIndex, end: usize, parts: &[Part]) -> Option<Places> {
+        let count = parts.iter().filter(|part| !part.defines.is_empty()).count();
+        if count == 0 {
+            return None;
         }
-        // If nothing after them defines a name, they only add some. Otherwise a name that is
-        // new has a value until all of them are looked at.
-        for (name, value) in parts.iter().flat_map(|part| &part.defines) {
-            if !self.values.contains_key(name.as_str()) {
-                self.values
-                    .insert(name.as_str().into(), value.as_str().into());
-                self.values_version += 1;
-                self.values_size += size_of_value(name, value);
-            }
-        }
+        let (before, after) = self.places_around(first, end);
+        Places::between(before, after, count).or_else(|| {
+            let entries = self.chunks.iter_mut().flat_map(|chunk| &mut chunk.entries);
+            let names = entries.filter_map(|entry| entry.names.as_mut());
+            let defines = names.map(|names| &mut names.defines);
+            self.values
+                .place_anew(defines.filter(|defined| !defined.names.is_empty()));
+            let (before, after) = self.places_around(first, end);
+            Places::between(before, after, count)
+        })
     }
 
-    /// Finds the value of each name anew if a part that defined one changed. That takes a
-    /// look at all definitions, so it waits until the renderer has given all parts.
+    /// The places of the last part before `first` that defines names, and of the first one
+    /// from `end` on.
+    fn places_around(&self, first: PartIndex, end: usize) -> (u128, u128) {
+        let place = |entry: &Entry| entry.defined().map(|defined| defined.place);
+        let (before, rest) = self.chunks.split_at(first.chunk);
+        let mut own = rest[0].entries[..first.entry].iter().rev();
+        let mut others = before.iter().rev().filter(|chunk| chunk.has_defines);
+        let before = own.find_map(place).or_else(|| {
+            let mut entries = others.next()?.entries.iter().rev();
+            entries.find_map(place)
+        });
+        let mut start = first.start
+            - rest[0].entries[..first.entry]
+                .iter()
+                .map(|e| e.length)
+                .sum::<usize>();
+        let after = rest.iter().find_map(|chunk| {
+            let begin = start;
+            start += chunk.bytes;
+            if !chunk.has_defines || start < end {
+                return None;
+            }
+            let mut at = begin;
+            chunk.entries.iter().find_map(|entry| {
+                let is_after = at >= end;
+                at += entry.length;
+                place(entry).filter(|_| is_after)
+            })
+        });
+        (before.unwrap_or(0), after.unwrap_or(u128::MAX))
+    }
+
+    /// Lets the definitions count as they are now, once the renderer has given all parts.
     fn refresh_values(&mut self) {
-        // Names whose definitions are gone stay until then, but not without a limit: at most
-        // as many as there were, so that such a look is rare.
-        let is_full = self.values_size > 2 * self.values_kept + self.max_size / 64;
-        if !self.has_old_values || !is_full && self.wanted().is_some() {
-            return;
-        }
-        self.has_old_values = self.wanted().is_some();
-        #[cfg(test)]
-        self.refreshes.set(self.refreshes.get() + 1);
-        let mut values = HashMap::new();
-        let chunks = self.chunks.iter().filter(|chunk| chunk.has_defines);
-        for (name, value) in chunks.flat_map(|c| &c.entries).flat_map(Entry::defines) {
-            values
-                .entry(Rc::clone(name))
-                .or_insert_with(|| Rc::clone(value));
-        }
-        let sizes = values
-            .iter()
-            .map(|(name, value)| size_of_value(name, value));
-        self.values_size = sizes.sum();
-        self.values_kept = self.values_size;
-        if values != self.values {
-            self.values = values;
-            self.values_version += 1;
+        // The old values stay until then, but not without a limit.
+        let is_full = self.values.is_full(self.max_size / 64);
+        if is_full || self.values.has_old() && self.wanted().is_none() {
+            self.values.forget_old();
         }
     }
 
     /// Another number after each change of a value of a name.
     pub fn values_version(&mut self) -> u64 {
         self.refresh_values();
-        self.values_version
+        self.values.version
     }
 
     /// What the renderer needs to draw a part: also the names that it uses and that
@@ -803,7 +806,7 @@ impl Parts {
         let mut names: Vec<(String, String)> = Vec::new();
         for name in entry.uses() {
             let is_new = names.iter().all(|(known, _)| **known != **name);
-            if let Some(value) = self.values.get(&**name).filter(|_| is_new) {
+            if let Some(value) = is_new.then(|| self.values.get(name)).flatten() {
                 names.push((name.to_string(), value.to_string()));
             }
         }
@@ -831,7 +834,9 @@ impl Parts {
             count -= 1;
             size -= entry.size();
             length += entry.length;
-            self.has_old_values |= !entry.defines().is_empty();
+            if let Some(defined) = entry.defined() {
+                self.values.remove(defined);
+            }
             state = entry.state;
         }
         let tail = Entry::unknown(self.next_id, length, state);
@@ -861,6 +866,8 @@ fn replaced(
     parts: Vec<Part>,
     range: Range<usize>,
     next_id: &mut u64,
+    mut places: Option<Places>,
+    values: &mut Values,
 ) -> (Vec<Entry>, Vec<(u64, u64)>) {
     let mut old = old.into_iter().peekable();
     let mut at = range.start;
@@ -871,7 +878,19 @@ fn replaced(
     {
         let start = at;
         at += entry.length;
+        if let Some(defined) = entry.defined() {
+            values.remove(defined);
+        }
         covered.push((start, entry));
+    }
+    // The beginning of the next one can be in the new parts. What it defines goes before they
+    // take its place.
+    if let Some(defined) = old
+        .peek()
+        .and_then(Entry::defined)
+        .filter(|_| at < range.end)
+    {
+        values.remove(defined);
     }
     let mut state = match (covered.first(), old.peek()) {
         (Some((_, entry)), _) | (None, Some(entry)) => entry.state.clone(),
@@ -904,11 +923,19 @@ fn replaced(
         let next = part.state.map(String::into_boxed_str);
         let defines = part.defines.into_iter();
         let defines = defines.map(|(name, value)| (name.into(), value.into()));
+        let mut defines = Defined {
+            place: 0,
+            names: defines.collect(),
+        };
+        if let Some(places) = places.as_mut().filter(|_| !defines.names.is_empty()) {
+            defines.place = places.next();
+            values.add(&defines);
+        }
         let names = Names {
-            defines: defines.collect(),
+            defines,
             uses: part.uses.into_iter().map(String::into_boxed_str).collect(),
         };
-        let has_names = !names.defines.is_empty() || !names.uses.is_empty();
+        let has_names = !names.defines.names.is_empty() || !names.uses.is_empty();
         entries.push(Entry {
             id,
             length: part.length,
