@@ -656,6 +656,68 @@ fn definitions_before_the_same_one_do_not_move_the_others() {
     assert_eq!(parts.values.get("new 65535").as_deref(), Some("a"));
 }
 
+/// Another instance can give a few parts in place of nearly all, and that is one answer.
+#[test]
+fn an_answer_that_covers_many_parts_does_not_move_them() {
+    let count = 100_000;
+    let part = |length: usize, name: Option<String>| Part {
+        length,
+        seen: length,
+        state: None,
+        defines: name
+            .map(|name| (name, "a".to_owned()))
+            .into_iter()
+            .collect(),
+        uses: Vec::new(),
+    };
+    // None is left, or some before and after them. Each name is there twice.
+    for (before, after) in [(0, 0), (10, 30_000)] {
+        let mut parts = Parts::new(count);
+        let name = |number: usize| format!("name {}", number % (count / 2));
+        for start in (0..count).step_by(1_000) {
+            let new = start..start + 1_000;
+            parts.answer(new.map(|number| part(1, Some(name(number)))).collect());
+        }
+        parts.doubt();
+        if before > 0 {
+            let first = (0..before).map(|number| part(1, Some(name(number))));
+            parts.answer(first.collect());
+        }
+        parts.values.visits.set(0);
+        parts.moved.set(0);
+        let version = parts.values_version();
+        let long = (count - before - after) / 10;
+        let mut new: Vec<_> = (0..10).map(|_| part(long, None)).collect();
+        new[9].defines = vec![(name(70_001), "b".to_owned()), ("new".into(), "c".into())];
+        parts.answer(new);
+        let (moved, visits) = (parts.moved.get(), parts.values.visits.get());
+        assert!(moved < 4 * super::CHUNK, "{moved}");
+        assert!(visits < 100, "{visits}");
+        assert_eq!(all(&parts).len(), before + 10 + after);
+        let value = |parts: &Parts, number| parts.values.get(&name(number)).map(|v| v.to_string());
+        if after > 0 {
+            // The old values stay until the renderer has given all parts.
+            assert_eq!(value(&parts, 5_000).as_deref(), Some("a"));
+            assert_eq!(value(&parts, 20_001).as_deref(), Some("a"));
+            assert_eq!(parts.values.get("new").as_deref(), Some("c"));
+            parts.answer(
+                (count - after..count)
+                    .map(|number| part(1, Some(name(number))))
+                    .collect(),
+            );
+        }
+        assert_eq!(parts.right_until(), None);
+        assert_ne!(parts.values_version(), version);
+        // Of the names, those before and after them have a value, and the new one.
+        assert_eq!(value(&parts, 5).is_some(), before > 0);
+        assert_eq!(value(&parts, 15_000), None);
+        assert_eq!(value(&parts, 20_001).as_deref(), Some("b"));
+        let last = (after > 0).then_some("a");
+        assert_eq!(value(&parts, 20_002).as_deref(), last);
+        assert!(!parts.values.has_old());
+    }
+}
+
 /// The first definition of a name counts, also after edits that cut and join the chunks.
 #[test]
 fn the_first_definition_counts_in_many_chunks() {
@@ -710,4 +772,77 @@ fn the_first_definition_counts_in_many_chunks() {
         }
     }
     assert!(parts.chunks.len() > 5, "{}", parts.chunks.len());
+}
+
+/// Another instance gives answers that cover few old definitions or many. The old values stay
+/// until the last answer, and then the first definition of each name counts.
+#[test]
+fn random_answers_of_another_instance_keep_the_values() {
+    let mut random: u64 = 7;
+    let mut below = |limit: usize| {
+        random = random.wrapping_mul(6_364_136_223_846_793_005);
+        random = random.wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(random >> 33).unwrap_or(0) % limit
+    };
+    let count = 4_000;
+    let mut parts = Parts::new(count);
+    let values = |parts: &Parts| -> Vec<Option<String>> {
+        let names = (0..200).map(|name| parts.values.get(&format!("name {name}")));
+        names.map(|value| Some(value?.to_string())).collect()
+    };
+    let (mut next, mut most) = (0, 0);
+    for _ in 0..25 {
+        parts.doubt();
+        let old = values(&parts);
+        // Some names come and go.
+        let names = 100 + below(100);
+        while let Some(start) = parts.right_until() {
+            let limit = [10, 600, 3_000][below(3)];
+            let covered = (1 + below(limit)).min(count - start);
+            let length = [1, 1, covered.div_ceil(3)][below(3)];
+            let mut new = Vec::new();
+            let mut at = 0;
+            while at < covered {
+                let length = length.min(covered - at);
+                at += length;
+                next += 1;
+                let defines = (0..4).map(|_| (format!("name {}", below(names)), next.to_string()));
+                new.push(Part {
+                    length,
+                    seen: length,
+                    state: None,
+                    defines: defines.collect(),
+                    uses: Vec::new(),
+                });
+            }
+            most = most.max(parts.values.count());
+            parts.answer(new);
+            if parts.right_until().is_some() {
+                for (old, new) in old.iter().zip(values(&parts)) {
+                    assert!(old.is_none() || *old == new, "{old:?} {new:?}");
+                }
+            }
+        }
+        let mut known: HashMap<String, String> = HashMap::new();
+        for index in all(&parts) {
+            for (name, value) in parts.entry(index).defines() {
+                let value = value.to_string();
+                known.entry(name.to_string()).or_insert(value);
+            }
+        }
+        let known = (0..200).map(|name| known.remove(&format!("name {name}")));
+        assert_eq!(values(&parts), known.collect::<Vec<_>>());
+        assert!(!parts.values.has_old());
+        let size = |entry: &super::Entry| -> usize {
+            let defines = entry.defines().iter();
+            defines
+                .map(|(name, value)| super::size_of_value(name, value))
+                .sum()
+        };
+        let sizes = all(&parts)
+            .into_iter()
+            .map(|index| size(parts.entry(index)));
+        assert_eq!(parts.values.size(), sizes.sum::<usize>());
+    }
+    assert!(most > 10_000, "{most}");
 }

@@ -2,7 +2,7 @@
 //! first part that defines it. A change costs only the names that it touches.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -17,6 +17,9 @@ pub const fn size_of_value(name: &str, value: &str) -> usize {
 
 /// How many things are freed at once where they are.
 const MOST_FREED: usize = 4_096;
+
+/// The number of a chunk that is gone, whose parts still have to leave the [`Values`].
+pub const GONE: usize = usize::MAX;
 
 /// Frees something that has `count` things in it. Many would take longer than a frame, so
 /// another thread frees them.
@@ -41,6 +44,10 @@ impl Place {
     pub fn set(&self, chunk: &Arc<AtomicUsize>, part: usize) {
         *self.chunk.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(chunk);
         self.part.store(part, Relaxed);
+    }
+
+    fn is_gone(&self) -> bool {
+        self.numbers().0 == GONE
     }
 
     fn numbers(&self) -> (usize, usize) {
@@ -81,15 +88,32 @@ pub struct Defined {
 /// before all others.
 type Definition = (Arc<str>, Option<Arc<Place>>, usize);
 
+/// Definitions in their order, with their values.
+#[derive(Debug, Default)]
+struct Definitions(BTreeMap<Definition, Arc<str>>);
+
+impl Definitions {
+    /// The value that the first definition of a name has.
+    fn first(&self, name: &Arc<str>) -> Option<Arc<str>> {
+        let mut from = self.0.range((Arc::clone(name), None, 0)..);
+        let ((own, ..), value) = from.next()?;
+        (own == name).then(|| Arc::clone(value))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Values {
     /// The first definition of a name is the one that counts.
-    all: BTreeMap<Definition, Arc<str>>,
+    all: Definitions,
     /// What they count, and what they counted when the first of the old values came.
     size: usize,
     kept: usize,
     /// The names that have another value now, or none, with the one that still counts.
-    old: HashMap<Arc<str>, Arc<str>>,
+    /// A hash map would take longer than a frame to grow.
+    old: BTreeMap<Arc<str>, Arc<str>>,
+    /// All definitions before many of them went at once. For the names that are not in `old`,
+    /// they still count. Some places in it are gone, so it is only read, by the name.
+    old_all: Option<Definitions>,
     old_size: usize,
     /// Counts the changes of the values that count.
     pub version: u64,
@@ -103,7 +127,7 @@ impl Values {
         for (index, (name, value)) in defined.names.iter().enumerate() {
             let before = self.first(name);
             let key = (Arc::clone(name), defined.place.clone(), index);
-            self.all.insert(key, Arc::clone(value));
+            self.all.0.insert(key, Arc::clone(value));
             self.size += size_of_value(name, value);
             self.changed(name, before);
         }
@@ -113,19 +137,56 @@ impl Values {
         for (index, (name, value)) in defined.names.iter().enumerate() {
             let before = self.first(name);
             let key = (Arc::clone(name), defined.place.clone(), index);
-            self.all.remove(&key);
+            self.all.0.remove(&key);
             self.size -= size_of_value(name, value);
             self.changed(name, before);
         }
+    }
+
+    /// Whether it takes longer to remove `count` definitions one by one than to look at all.
+    pub fn are_many(&self, count: usize) -> bool {
+        count > MOST_FREED && count > self.all.0.len() / 16
+    }
+
+    /// Removes all definitions whose chunk is [`GONE`]. The values stay for now.
+    pub fn remove_gone(&mut self) {
+        let is_kept = |place: &Option<Arc<Place>>| place.as_ref().is_some_and(|own| !own.is_gone());
+        let mut size = 0;
+        let kept = self
+            .all
+            .0
+            .iter()
+            .filter(|((_, place, _), _)| is_kept(place));
+        let kept = kept.map(|(key, value)| {
+            size += size_of_value(&key.0, value);
+            (key.clone(), Arc::clone(value))
+        });
+        let kept = Definitions(kept.collect());
+        let all = std::mem::replace(&mut self.all, kept);
+        if self.old_all.is_some() {
+            // Only names that are new since then lose their value at once.
+            self.version += 1;
+            free(all.0.len(), all);
+        } else {
+            if self.old.is_empty() {
+                self.kept = self.size;
+            }
+            self.old_size += self.size;
+            self.old_all = Some(all);
+        }
+        self.size = size;
     }
 
     /// The value that the definitions as they are now give to a name.
     fn first(&self, name: &Arc<str>) -> Option<Arc<str>> {
         #[cfg(test)]
         self.visits.set(self.visits.get() + 1);
-        let mut from = self.all.range((Arc::clone(name), None, 0)..);
-        let ((own, ..), value) = from.next()?;
-        (own == name).then(|| Arc::clone(value))
+        self.all.first(name)
+    }
+
+    /// The value of a name before many definitions went.
+    fn before(&self, name: &Arc<str>) -> Option<Arc<str>> {
+        self.old_all.as_ref()?.first(name)
     }
 
     /// A definition of `name` came or went. Its value was `before`, and it stays for now.
@@ -134,13 +195,16 @@ impl Values {
         if let Some(old) = &old {
             self.old_size -= size_of_value(name, old);
         }
+        if old.is_none() && self.before(name).is_some() {
+            return;
+        }
         let Some(own) = old.or(before) else {
             // A name that is new has a value at once.
             self.version += 1;
             return;
         };
         if self.first(name).as_ref() != Some(&own) {
-            if self.old.is_empty() {
+            if !self.has_old() {
                 self.kept = self.size;
             }
             self.old_size += size_of_value(name, &own);
@@ -151,11 +215,13 @@ impl Values {
     /// The value of a name that counts.
     pub fn get(&self, name: &str) -> Option<Arc<str>> {
         let old = self.old.get(name).cloned();
-        old.or_else(|| self.first(&name.into()))
+        let name = name.into();
+        old.or_else(|| self.before(&name))
+            .or_else(|| self.first(&name))
     }
 
     pub fn has_old(&self) -> bool {
-        !self.old.is_empty()
+        !self.old.is_empty() || self.old_all.is_some()
     }
 
     /// Whether the old values take more room than all had, and `room`.
@@ -172,13 +238,23 @@ impl Values {
     pub fn forget_old(&mut self) {
         let old = std::mem::take(&mut self.old);
         free(old.len(), old);
+        if let Some(old) = self.old_all.take() {
+            free(old.0.len(), old);
+        }
         self.old_size = 0;
         self.version += 1;
+    }
+
+    /// What the definitions as they are now count.
+    #[cfg(test)]
+    pub const fn size(&self) -> usize {
+        self.size
     }
 
     /// How many values it keeps.
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.all.len() + self.old.len()
+        let old_all = self.old_all.as_ref().map_or(0, |all| all.0.len());
+        self.all.0.len() + self.old.len() + old_all
     }
 }

@@ -14,7 +14,7 @@ use pleat_kernel::TextChange;
 use pleat_plugin_api::MAX_PARTS;
 
 use super::{Outline, Part, PartPlace, PartRender};
-use values::{Defined, Values, size_of_value};
+use values::{Defined, GONE, Values, free, size_of_value};
 
 mod values;
 
@@ -122,6 +122,8 @@ struct Chunk {
     reach: usize,
     has_wrong: bool,
     has_right: bool,
+    /// How many names its parts define.
+    defines: usize,
     /// Its place among the chunks, for the parts that define names.
     place: Arc<AtomicUsize>,
     /// How many of them may show something.
@@ -173,7 +175,8 @@ impl Chunk {
     }
 
     fn count(&mut self) {
-        (self.bytes, self.size, self.reach, self.filled) = (0, 0, 0, 0);
+        (self.bytes, self.size, self.reach) = (0, 0, 0);
+        (self.filled, self.defines) = (0, 0);
         (self.has_wrong, self.has_right) = (false, false);
         self.height = Height::of(&self.entries);
         for entry in &self.entries {
@@ -183,6 +186,7 @@ impl Chunk {
             self.bytes += entry.length;
             self.size += entry.size();
             self.filled += usize::from(!entry.is_always_empty());
+            self.defines += entry.defines().len();
             self.has_wrong |= !entry.is_right;
             self.has_right |= entry.is_right;
         }
@@ -240,6 +244,9 @@ pub struct Parts {
     /// How many parts and chunks the questions looked at.
     #[cfg(test)]
     visits: std::cell::Cell<usize>,
+    /// How many entries were taken out of their chunks.
+    #[cfg(test)]
+    moved: std::cell::Cell<usize>,
 }
 
 impl Parts {
@@ -260,6 +267,8 @@ impl Parts {
             max_size,
             #[cfg(test)]
             visits: std::cell::Cell::default(),
+            #[cfg(test)]
+            moved: std::cell::Cell::default(),
         }
     }
 
@@ -611,7 +620,15 @@ impl Parts {
     ) -> T {
         let old = self.chunks.splice(first..=last, std::iter::empty());
         let mut entries: Vec<Entry> = old.flat_map(|chunk| chunk.entries).collect();
+        #[cfg(test)]
+        self.moved.set(self.moved.get() + entries.len());
         let result = change(&mut entries);
+        self.insert(first, entries);
+        result
+    }
+
+    /// Cuts `entries` into chunks from the place `first` on, and numbers all chunks.
+    fn insert(&mut self, first: usize, mut entries: Vec<Entry>) {
         let mut chunks = Vec::new();
         while entries.len() > 2 * CHUNK {
             let rest = entries.split_off(CHUNK);
@@ -624,7 +641,6 @@ impl Parts {
         for (place, chunk) in self.chunks.iter().enumerate() {
             chunk.place.store(place, Relaxed);
         }
-        result
     }
 
     /// The first wrong part.
@@ -717,17 +733,54 @@ impl Parts {
         assert!(end <= self.length, "the parts are outside the text");
         let last = self.chunk_at(end).0.max(first.chunk);
         let count = parts.len();
-        let mut next_id = self.next_id;
-        let mut values = std::mem::take(&mut self.values);
-        let pairs = self.rebuild(first.chunk, last, |entries| {
-            let rest = entries.split_off(first.entry);
-            let range = first.start..end;
-            let (new, pairs) = replaced(rest, parts, range, &mut next_id, &mut values);
-            entries.extend(new);
-            pairs
-        });
-        self.next_id = next_id;
-        self.values = values;
+        // What the parts cover can be most of the document, so it stays in its chunks.
+        let old = self.chunks.splice(first.chunk..=last, std::iter::empty());
+        let mut old: Vec<Chunk> = old.collect();
+        let mut entries: Vec<Entry> = old[0].entries.drain(..first.entry).collect();
+        old[0].count();
+        let bytes = old[..old.len() - 1].iter().map(|chunk| chunk.bytes);
+        let mut covered_end = first.start + bytes.sum::<usize>();
+        let mut rest = Vec::new();
+        if let Some(last) = old.last_mut() {
+            let own = last.entries.iter().take_while(|entry| {
+                let next = covered_end + entry.length;
+                let is_covered = next <= end && (covered_end < end || entry.length == 0);
+                if is_covered {
+                    covered_end = next;
+                }
+                is_covered
+            });
+            let own = own.count();
+            rest = last.entries.split_off(own);
+            last.count();
+        }
+        #[cfg(test)]
+        self.moved
+            .set(self.moved.get() + entries.len() + rest.len());
+        // The beginning of the next one can be in the new parts.
+        let half = rest.first().filter(|_| covered_end < end);
+        let gone = old.iter().map(|chunk| chunk.defines).sum::<usize>();
+        let are_many = self.values.are_many(gone);
+        if !are_many {
+            let covered = old.iter().filter(|chunk| chunk.defines > 0);
+            let covered = covered.flat_map(|chunk| &chunk.entries);
+            for defined in covered.chain(half).filter_map(Entry::defined) {
+                self.values.remove(defined);
+            }
+        }
+        let range = first.start..end;
+        let (new, pairs) = replaced(&old, covered_end, rest, parts, range, &mut self.next_id);
+        entries.extend(new);
+        self.insert(first.chunk, entries);
+        if are_many {
+            // What stays has a new chunk now, and all others are gone.
+            for chunk in &old {
+                chunk.place.store(GONE, Relaxed);
+            }
+            self.values.remove_gone();
+        }
+        let entries = old.iter().map(|chunk| chunk.entries.len()).sum::<usize>();
+        free(entries + gone, old);
         let entries = self.chunks[first.chunk..].iter();
         let entries = entries.flat_map(|chunk| &chunk.entries);
         let new = entries.skip(first.entry).take(count);
@@ -839,50 +892,39 @@ pub fn sum_of_names(names: &[(String, String)]) -> u64 {
     hasher.finish()
 }
 
-/// The entries `old`, the first of which begins at `range.start`, with `parts` in
-/// place of those in `range`, whose names leave `values`. Returns also the pairs of
-/// [`Parts::answer`].
+/// The entries for `parts`, which take the place of those in `old` and go over `range`, and
+/// those of `rest`, which came after them. The old ones end at `old_end`, so the first one of
+/// the rest can begin in the range. Returns also the pairs of [`Parts::answer`].
 fn replaced(
-    old: Vec<Entry>,
+    old: &[Chunk],
+    old_end: usize,
+    rest: Vec<Entry>,
     parts: Vec<Part>,
     range: Range<usize>,
     next_id: &mut u64,
-    values: &mut Values,
 ) -> (Vec<Entry>, Vec<(u64, u64)>) {
-    let mut old = old.into_iter().peekable();
     let mut at = range.start;
     // What is in the range, each with its beginning.
-    let mut covered = Vec::new();
-    while let Some(entry) =
-        old.next_if(|entry| at + entry.length <= range.end && (at < range.end || entry.length == 0))
-    {
+    let covered = old.iter().flat_map(|chunk| &chunk.entries).map(|entry| {
         let start = at;
         at += entry.length;
-        if let Some(defined) = entry.defined() {
-            values.remove(defined);
-        }
-        covered.push((start, entry));
-    }
-    // The beginning of the next one can be in the new parts.
-    if let Some(defined) = old
-        .peek()
-        .and_then(Entry::defined)
-        .filter(|_| at < range.end)
-    {
-        values.remove(defined);
-    }
-    let mut state = match (covered.first(), old.peek()) {
-        (Some((_, entry)), _) | (None, Some(entry)) => entry.state.clone(),
-        (None, None) => None,
-    };
-    let mut covered = covered.into_iter().peekable();
+        (start, entry)
+    });
+    let mut covered = covered.peekable();
+    let before = covered.peek().map(|(_, entry)| *entry);
+    let before = before.or_else(|| rest.first());
+    let mut state = before.and_then(|entry| entry.state.clone());
+    let most = parts.len();
     let mut start = range.start;
-    let mut entries = Vec::with_capacity(parts.len() + old.len());
-    // The numbers and heights of old parts that are gone, and the places of new ones.
+    let mut entries = Vec::with_capacity(parts.len() + rest.len());
+    // The numbers and heights of old parts that are gone, as many as there can be new ones, and
+    // the places of these.
     let (mut gone, mut new) = (Vec::new(), Vec::new());
     for part in parts {
         while let Some((_, entry)) = covered.next_if(|(before, _)| *before < start) {
-            gone.push((entry.id, entry.height));
+            if gone.len() < most {
+                gone.push((entry.id, entry.height));
+            }
         }
         let same = covered.next_if(|(before, entry)| {
             *before == start
@@ -923,18 +965,20 @@ fn replaced(
             is_changed: false,
         });
     }
-    gone.extend(covered.map(|(_, entry)| (entry.id, entry.height)));
-    if let Some(mut entry) = old.next() {
-        if at < range.end {
+    let others = covered.take(most - gone.len());
+    gone.extend(others.map(|(_, entry)| (entry.id, entry.height)));
+    let mut rest = rest.into_iter();
+    if let Some(mut entry) = rest.next() {
+        if old_end < range.end {
             // The beginning of this one is in the new parts, and what it shows too.
             gone.push((entry.id, entry.height));
-            entry = Entry::unknown(*next_id, entry.length - (range.end - at), None);
+            entry = Entry::unknown(*next_id, entry.length - (range.end - old_end), None);
             *next_id += 1;
         }
         entry.begin_with(state);
         entries.push(entry);
     }
-    entries.extend(old);
+    entries.extend(rest);
     let pairs = gone.into_iter().zip(new).map(|((id, height), place)| {
         // It will have about the same one, unless it shows something now.
         entries[place].height = height.filter(|height| *height > 0.);
