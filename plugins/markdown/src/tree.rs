@@ -482,8 +482,11 @@ impl Drawing {
     fn end_paragraph(&mut self) {
         self.end_words();
         if self.skipped == 1 {
-            // Nothing of the paragraph goes on.
+            // Nothing of the paragraph goes on, but what comes now is after it.
             self.skipped = 0;
+            if let Some(part) = self.open.last_mut() {
+                part.is_after = true;
+            }
         }
         if !self.texts.is_empty() {
             let texts = std::mem::take(&mut self.texts);
