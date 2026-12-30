@@ -52,7 +52,7 @@ pub fn parser<'a>(
 }
 
 /// The address of a definition. Only an image shows it. One that is too long gets a mark at
-/// its end, so it is the address of nothing else.
+/// its end, so that nobody takes it for the whole one.
 fn address(own: &str) -> String {
     if own.len() <= MOST_LENGTH {
         return own.to_owned();

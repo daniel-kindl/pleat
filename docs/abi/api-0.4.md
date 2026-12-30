@@ -64,15 +64,17 @@ In [v1.md](v1.md), section 11.15. The build changed these points of sections 1 t
   part above it gets its height.
 - **What it keeps.** At most 64 trees and 16 MB of them, those near the viewport. It keeps
   more only if more are visible: the trees of up to 512 visible parts and of the two beside
-  them. Past 62 visible parts, that goes on only while their trees have 16 MB at most. At most
+  them. Past 62 visible parts, another one gets a tree only while those before it have 16 MB at
+  most, so the last one and the two beside can go over that. At most
   1,000,000 parts and 64 MB for them with their states and names; an entry counts at least
   64 bytes, also an empty one. The old values of names, which stay until all parts are
   known, count too, and go first if there is no room. If a document needs more, the view says
   after the last part that the document goes on. With parts of 1 KiB, that is hundreds of megabytes of text.
 - **Parts that show nothing** take no place and no tree. A frame looks at no more than 1,024
   parts. Parts that surely show nothing do not count, but one that uses a name does, as it
-  can show something later. So more than 1,024 of these in a row can hide what follows. The
-  parts of `pleat.markdown` that show nothing are definitions, which use no name.
+  can show something later. So more than 1,024 of these in a row can hide what follows. To
+  look at more of them in each frame would hold up the window. In Markdown, such a part has
+  only links by name that have no text, as `[][a]`; a definition uses no name.
 - **What goes at once.** After a new instance, one answer can take the place of all old
   entries. Pleat looks at them once, and another thread frees them.
   That takes up to 9 ms on the reference machine with 900,000 parts, or with 190,000 that
@@ -141,9 +143,10 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
 - `defines` are the definitions of links, and `uses` is each label that the parser looks
   up, both as Unicode folds their case, which is the same for two labels that the parser
   takes for one.
-  A part can have at most 256 of each. More links than that stay as they are written.
-  Only an image shows its address. If the definition is in another part and its address has
-  more than 4,096 bytes, the image shows the beginning with an ellipsis behind it.
+  A part can have at most 256 of each. More links than that stay as they are written,
+  unless the part itself has the definition.
+  Only an image shows its address. `defines` has at most 4,096 bytes of one, a longer
+  one with an ellipsis at the end. An image shows that if `names` gives it the address.
 - The tree of a part has a limit of its own: if it is too large for the window, it shows the
   beginning and says that the part goes on.
 
