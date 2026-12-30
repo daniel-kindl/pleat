@@ -670,12 +670,15 @@ fn a_name_is_looked_up_in_all_parts() {
     let filler = "words\n\n".repeat(400);
     let text = format!("[a] ![b][C  d]\n\n{filler}[A]: x\n[c D]: e.png\n\n[a]: y\n");
     let parts = same(&text, (BYTES, LINES));
-    assert_eq!(parts[0].part.uses, ["A", "C D"]);
+    assert_eq!(parts[0].part.uses, ["a", "c d"]);
     let last = parts.last().map(|part| part.part.defines.clone());
     let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    assert_eq!(last, Some(vec![pair("A", "x"), pair("C D", "e.png")]));
+    assert_eq!(last, Some(vec![pair("a", "x"), pair("c d", "e.png")]));
     // The first definition counts, and it is in another part than the image.
     let text = format!("[a]: b.png\n\n{filler}![][a]\n\n[a]: c.png\n");
+    same(&text, (BYTES, LINES));
+    // The parser takes these labels for two.
+    let text = format!("![x][\u{131}]\n\n{filler}[i]: wrong.png\n");
     same(&text, (BYTES, LINES));
 }
 
@@ -684,7 +687,7 @@ fn a_name_is_looked_up_in_all_parts() {
 fn a_name_is_written_as_the_parser_compares_labels() {
     let is_letter = |c: &char| !c.is_whitespace() && !c.is_control() && !c.is_ascii_punctuation();
     let letters: Vec<_> = ('\0'..=char::MAX).filter(is_letter).collect();
-    let mut names_of_all: HashSet<String> = HashSet::new();
+    let mut names_of_all: HashMap<String, Vec<char>> = HashMap::new();
     let mut wrong = Vec::new();
     for some in letters.chunks(512) {
         let text = lines(some, |c| format!("[{c}]: x\n\n"));
@@ -695,16 +698,23 @@ fn a_name_is_written_as_the_parser_compares_labels() {
             if known.get(&name).is_none() {
                 wrong.push(*letter);
             }
-            names_of_all.insert(name);
+            names_of_all.entry(name).or_default().push(*letter);
         }
     }
     assert_eq!(wrong, []);
-    let text = lines(&names_of_all, |name| format!("[{name}]: x\n\n"));
+    let text = lines(names_of_all.keys(), |name| format!("[{name}]: x\n\n"));
     let parser = pulldown_cmark::Parser::new(&text);
     assert_eq!(
         parser.reference_definitions().iter().count(),
         names_of_all.len()
     );
+    // And labels that have one name are one for the parser.
+    for (name, labels) in names_of_all.iter().filter(|(_, labels)| labels.len() > 1) {
+        let text = lines(labels, |label| format!("[{label}]: x\n\n"));
+        let parser = pulldown_cmark::Parser::new(&text);
+        let count = parser.reference_definitions().iter().count();
+        assert_eq!(count, 1, "{name}: {labels:?}");
+    }
 }
 
 /// R-033: the fuel of a call is limited, so no text takes a time that grows with the

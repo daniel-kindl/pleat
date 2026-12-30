@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use pulldown_cmark::{BrokenLink, Event, LinkType, Parser, Tag};
+use unicase::UniCase;
 
 use crate::state::State;
 use crate::tree::extensions;
@@ -13,9 +14,10 @@ use crate::tree::extensions;
 const MOST_NAMES: usize = 256;
 const MOST_LENGTH: usize = 4_096;
 
-/// The one way to write a label: the parser compares them without case.
+/// The one way to write a label: the parser compares them without case, with the same
+/// table.
 pub fn name(label: &str) -> String {
-    label.to_lowercase().to_uppercase()
+    UniCase::new(label).to_folded_case()
 }
 
 /// Whether the link names a definition by its label.
