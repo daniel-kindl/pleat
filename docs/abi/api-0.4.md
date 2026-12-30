@@ -69,6 +69,10 @@ In [v1.md](v1.md), section 11.15. The build changed these points of sections 1 t
   after the last part that the document goes on. With parts of 1 KiB, that is hundreds of megabytes of text.
 - **What goes at once.** After a new instance, one answer can take the place of all old
   entries. Pleat looks at them once, and another thread frees them.
+  That takes up to 9 ms on the reference machine with 900,000 parts, or with 190,000 that
+  each define a name. Two cases take longer, once: an answer that leaves a large part of an
+  index full of definitions (up to 39 ms), and an edit that deletes a text of 600,000 parts
+  or more (78 ms, and 320 ms if the index is full of definitions).
 - Fuel, handles, revisions and a failed call are as in 11.8. A new instance, renderer or
   language begins without parts. A change between `preview` and `split`, or of the width,
   keeps the parts and the trees, and lays them out again.
