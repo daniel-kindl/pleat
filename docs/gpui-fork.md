@@ -407,3 +407,8 @@ feasibility gate ([feasibility-report.md](feasibility-report.md)). The fork's
   - A character that the font of the text has too, such as U+2764 (heart) or U+26A0
     (warning sign), stays in one color, also with a variation selector for color.
   - What a glyph draws in the color of the text is gray, as with version 0.
+  - A font is untrusted input, so there is a limit for the work and for the memory of one
+    glyph: 65,536 paints and color stops, 2^30 pixels for all of them together, 128 MiB of
+    layers and clips, and 4,096 pixels for a side. A glyph above a limit is an empty gap.
+    All glyphs of Noto Color Emoji are drawn at 128 pixels. The most complex ones reach a
+    limit from about 330 pixels on.
