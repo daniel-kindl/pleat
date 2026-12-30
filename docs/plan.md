@@ -1,9 +1,9 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
+Specification: [spec.md](spec.md) 0.3.6, APPROVED (requirement text @ 52a177f).
 Repository state: increments 1 to 11 are merged. Open: 12 to 15.
-Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21; the decision of spec 0.3.6 (D-019, the keystroke ceiling follows the refresh rate) was given to the agent by the owner 2026-12-30. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
