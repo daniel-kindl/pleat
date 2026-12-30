@@ -99,8 +99,28 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
   or space before that, or else at a character. That is a limit that can be seen: the next
   piece begins on a new line, and marks such as `**` that the cut separates show as they are
   written. An edit in such a paragraph draws it from there to its end. In a very narrow
-  view, one such piece can have more lines than the viewport. A line of anything else that
-  is longer than 32 KiB is cut in the same way.
+  view, one such piece can have more lines than the viewport.
+- **A line of code or HTML that is longer than 32 KiB is cut inside,** and so is the line
+  that opens or ends a block of code. The state says so, and the next part goes on as the
+  same block, so no cut can be seen. What has no such place is a limit:
+  - A definition of a link, a rule, a row of a table, or the first two lines of a table
+    together, of more than 32 KiB is cut as a paragraph, so its next piece shows as text.
+    So is a fence with that many marks. Of a tag alone on so long a line, the first piece
+    shows as text. A heading, or a table whose first line is longer than 4,096 bytes, is cut
+    as a paragraph of that length.
+  - In a quote or an item, a definition has no place before it, and none after it if the
+    text below it has other marks or spaces. Nor have empty lines there. If one part has
+    more than about 28 KiB of these, what follows shows outside of the quote or the item. The
+    same is true for a second definition of a name, anywhere, and for more than eight levels.
+  - Indented code loses the spaces of a line of more than 32 KiB where it is cut, and an
+    empty line if there is no other place. So does HTML that ends at an empty line.
+  - If the first 4,096 bytes of a line of a paragraph are a block of their own, as with three
+    backticks that begin code inside the line, they show as that block. A long paragraph
+    right below a definition that begins with a quotation mark can show as the title of it.
+  - The plugin reads at most 64 KiB at once. What a longer line has after that does not
+    count, so a fence with more spaces than that behind it goes on as code.
+  - A carriage return without a line feed is no end of a line for the cuts, but it is one for
+    the parser.
 - `defines` are the definitions of links, and `uses` is each label that the parser looks
   up, both in upper case, which is the same for two labels that the parser takes for one.
   A part can have at most 256 of each. More links than that stay as they are written.
@@ -130,6 +150,11 @@ What the build changed in sections 4 and 5:
   random ones too, given as `ends`. Paragraphs and items over 4,096 bytes are left out by a
   rule in the test, not by hand. For them, and for all others, the view after an edit is the
   one that a fresh outline gives.
+- **The same with forced cuts.** The lengths of 4,096 bytes and 32 KiB are a parameter of the
+  scan. With 8 to 64 bytes for them, the parts of each example, with both ends of a line, and
+  of random documents of long lines show the tree of the whole. If a paragraph is cut, they
+  show the same letters, equally deep and with the same kind of block. The rules of the test
+  leave out the limits above.
 - **After an edit.** After each of 2,000 random edits, undos and changes of several places,
   the parts of the document, drawn, give the tree of the whole new text. An edit of two
   bytes in a document of equal short paragraphs asks for the parts around it alone.
