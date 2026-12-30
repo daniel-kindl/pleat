@@ -143,9 +143,10 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
 - `defines` are the definitions of links, and `uses` is each label that the parser looks
   up, both as Unicode folds their case, which is the same for two labels that the parser
   takes for one.
-  A part can have at most 256 of each. More links than that stay as they are written.
-  Only an image shows its address. If a definition gives it one of more than 4,096 bytes, the
-  image shows the beginning with an ellipsis behind it.
+  A part can have at most 256 of each. More links than that stay as they are written,
+  unless the part itself has the definition.
+  Only an image shows its address. Pleat gets at most 4,096 bytes of one: of a longer
+  address, an image whose label is in `uses` shows the beginning with an ellipsis behind it.
 - The tree of a part has a limit of its own: if it is too large for the window, it shows the
   beginning and says that the part goes on.
 
