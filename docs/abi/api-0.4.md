@@ -67,6 +67,9 @@ In [v1.md](v1.md), section 11.15. The build changed these points of sections 1 t
   64 bytes, also an empty one. The old values of names, which stay until all parts are
   known, count too, and go first if there is no room. If a document needs more, the view says
   after the last part that the document goes on. With parts of 1 KiB, that is hundreds of megabytes of text.
+- **Many definitions that go twice** before all parts are known, as after two new instances
+  in a row: a name that was new in between loses its value at once. Its links show as text
+  until all parts are known.
 - **What goes at once.** After a new instance, one answer can take the place of all old
   entries. Pleat looks at them once, and another thread frees them.
   That takes up to 9 ms on the reference machine with 900,000 parts, or with 190,000 that
