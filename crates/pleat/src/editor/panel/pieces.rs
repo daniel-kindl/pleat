@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 
 use pleat_kernel::TextChange;
-use pleat_plugins::{KnownPart, Outline, Part, PartIndex, PartRender, Parts, Tree};
+use pleat_plugins::{KnownPart, Node, NodeKind, Outline, Part, PartIndex, PartRender, Parts, Tree};
 
 /// How long a part should be: about half a screen, so that a frame lays out little
 /// more than it shows.
@@ -240,28 +240,43 @@ impl Pieces {
             let Some(index) = next.filter(|_| shown.len() + 2 < MOST_TREES) else {
                 break;
             };
-            let height = self.estimate(&self.parts.get(index));
-            room -= height;
-            // The user may have gone past what was at the top before.
-            if self.is_at_end || room < self.height {
-                shown.push(index);
+            // What shows nothing takes no place of a tree.
+            if !self.parts.is_empty(index) {
+                room -= self.estimate(&self.parts.get(index));
+                // The user may have gone past what was at the top before.
+                if self.is_at_end || room < self.height {
+                    shown.push(index);
+                }
             }
             next = if room <= 0. {
                 None
             } else if self.is_at_end {
-                self.parts.before(index)
+                self.parts.before_filled(index)
             } else {
-                self.parts.after(index)
+                self.parts.after_filled(index)
             };
         }
         let (first, last) = (shown.first(), shown.last());
+        let above = |index: Option<&PartIndex>| self.beside(*index?, Parts::before_filled);
         let beside = if self.is_at_end {
-            [last.and_then(|index| self.parts.before(*index)), None]
+            [above(last), None]
         } else {
-            let below = last.and_then(|index| self.parts.after(*index));
-            [below, first.and_then(|index| self.parts.before(*index))]
+            let below = last.and_then(|index| self.beside(*index, Parts::after_filled));
+            [below, above(first)]
         };
         (shown, beside.into_iter().flatten().collect())
+    }
+
+    /// The first part that shows something, one `step` after the other from `index` on.
+    fn beside(
+        &self,
+        index: PartIndex,
+        step: impl Fn(&Parts, PartIndex) -> Option<PartIndex>,
+    ) -> Option<PartIndex> {
+        let parts =
+            std::iter::successors(step(&self.parts, index), |index| step(&self.parts, *index));
+        let mut parts = parts.take(MOST_PLACED);
+        parts.find(|index| !self.parts.is_empty(*index))
     }
 
     /// Whether the view shows something that is not of the text as it is.
@@ -297,6 +312,8 @@ impl Pieces {
         }
         self.asked = None;
         self.questions += 1;
+        // A part that showed nothing may show something with the names as they are now.
+        self.parts.values_version();
         let (shown, beside) = self.near();
         let has_wrong = shown.iter().any(|index| !self.parts.get(*index).is_right);
         let outline = |parts: &Parts| parts.question(PART_BYTES, PART_LINES).map(Ask::Outline);
@@ -304,7 +321,9 @@ impl Pieces {
             return Some(outline);
         }
         let anchor = shown.first().copied();
-        if self.measured.0 <= 0. && anchor.is_some_and(|anchor| self.is_current(anchor)) {
+        let is_new = |anchor: &PartIndex| self.parts.get(*anchor).height.is_none();
+        let new = anchor.filter(|_| self.measured.0 <= 0.).filter(is_new);
+        if new.is_some_and(|anchor| self.is_current(anchor)) {
             // The next frame says how high it is. Without that, nobody knows how many
             // parts the view shows.
             return None;
@@ -423,7 +442,7 @@ impl Pieces {
         let mut last = shown.back().map_or(first, |last| last.0);
         while bottom < height && left > 0 {
             left -= 1;
-            let Some(next) = self.parts.after(last) else {
+            let Some(next) = self.parts.after_filled(last) else {
                 // The end of the document stands at the end of the view.
                 let missing = (height - SPACE - bottom).max(0.);
                 (top, bottom) = (top + missing, bottom + missing);
@@ -488,12 +507,19 @@ impl Pieces {
         draw: &mut impl FnMut(Option<&Tree>, f32, bool) -> (T, f32),
     ) -> Entry<T> {
         let part = self.parts.get(index);
-        let drawn = self.drawn.get(&part.id).map(|drawn| &drawn.tree);
+        let drawn = self.drawn.get(&part.id);
         let is_rest = self.parts.is_cut() && self.parts.after(index).is_none();
-        let (item, height) = draw(drawn, self.estimate(&part), is_rest);
+        let (item, height) = draw(drawn.map(|d| &d.tree), self.estimate(&part), is_rest);
         let is_drawn = drawn.is_some();
-        if is_drawn {
-            if part.height.is_none() {
+        if let Some(drawn) = drawn {
+            // An image has no height before it is loaded.
+            let is_image = |node: &Node| matches!(node.kind, NodeKind::Image(_));
+            let is_right = part.is_right && !part.is_changed && !drawn.is_old;
+            if height <= 0. && is_right && !drawn.tree.nodes.iter().any(is_image) {
+                self.parts.set_empty(index, &drawn.names);
+            }
+            // What shows nothing does not say how high a letter is.
+            if part.height.is_none() && height > 0. {
                 self.measured.0 += float(part.length);
                 self.measured.1 += height;
             }
@@ -516,7 +542,7 @@ impl Pieces {
         let mut first = first;
         while *top > 0. && *left > 0 {
             *left -= 1;
-            let Some(before) = self.parts.before(first) else {
+            let Some(before) = self.parts.before_filled(first) else {
                 *top = top.min(SPACE);
                 break;
             };

@@ -808,6 +808,16 @@ fn a_name_is_looked_up_in_all_parts() {
     same(&text, (BYTES, LINES));
 }
 
+/// The view passes over a part that shows nothing.
+#[test]
+fn definitions_show_nothing() {
+    let text = lines(0..2_000, |number| format!("[a{number}]: b\n")) + "\n# end\n";
+    let parts = same(&text, (BYTES, LINES));
+    let is_empty = |part: &&Known| draw(&text, part, &HashMap::new()).children().is_empty();
+    let count = parts.iter().filter(is_empty).count();
+    assert!(count > 100 && count + 1 == parts.len(), "{count}");
+}
+
 /// Two labels are the same name if the parser takes them for the same one.
 #[test]
 fn a_name_is_written_as_the_parser_compares_labels() {

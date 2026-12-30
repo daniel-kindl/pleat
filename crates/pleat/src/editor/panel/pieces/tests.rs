@@ -9,7 +9,8 @@ const PARAGRAPH: &str = "some words\n\n";
 const HIGH: f32 = 30.;
 
 /// A renderer whose parts are the paragraphs. `=` in one is the name `n`, and `?`
-/// looks it up.
+/// looks it up. One that begins with `[` shows only the value of that name, so mostly
+/// nothing, as definitions of links do, and nothing for a value with `0`.
 fn outline(text: &str, asked: &Outline) -> Vec<Part> {
     let mut at = asked.start.offset;
     let mut parts = Vec::new();
@@ -47,7 +48,15 @@ fn tree(text: &str, part: &PartRender) -> Tree {
             kind: NodeKind::Text(TextStyle::PLAIN),
             parent: None,
             style: 0,
-            text: format!("{}{names}", own.trim()),
+            text: if own.starts_with('[') {
+                if names.contains('0') {
+                    String::new()
+                } else {
+                    names
+                }
+            } else {
+                format!("{}{names}", own.trim())
+            },
         }],
     }
 }
@@ -77,8 +86,13 @@ impl View {
     fn frame(&mut self) -> Vec<(String, f32)> {
         let placed = self.pieces.place(VIEW, |tree, may_be, _| {
             tree.map_or_else(
-                || ("?".to_owned(), may_be),
-                |tree| (tree.nodes[0].text.clone(), HIGH),
+                // What is known to show nothing hides nothing without its tree.
+                || (if may_be > 0. { "?" } else { "" }.to_owned(), may_be),
+                |tree| {
+                    let text = tree.nodes[0].text.clone();
+                    let height = if text.is_empty() { 0. } else { HIGH };
+                    (text, height)
+                },
             )
         });
         let placed = placed.into_iter();
@@ -348,4 +362,54 @@ fn a_document_of_100_000_lines_lays_out_what_is_visible() {
     view.pieces.go_to_end();
     view.settle();
     assert_eq!(view.count().0, 1);
+}
+
+/// A document can begin with thousands of definitions, which show nothing.
+#[test]
+fn parts_that_show_nothing_do_not_hide_the_others() {
+    for count in [64, 3_000] {
+        let nothing = "[a]: b\n[c]: d\n\n".repeat(count);
+        let mut view = View::of(&format!("{nothing}{}", numbered(300)));
+        let visible = |view: &mut View| -> Vec<(String, f32)> {
+            let shown = view.settle().into_iter();
+            shown.filter(|(text, _)| !text.is_empty()).collect()
+        };
+        let shown = visible(&mut view);
+        assert_eq!(shown[0], ("0000".to_owned(), SPACE), "{count}");
+        assert_eq!(shown.len(), 7);
+        // That they are empty is known also when their trees are gone.
+        view.asked.clear();
+        view.pieces.go_to_end();
+        assert_eq!(
+            visible(&mut view).last().map(|(text, _)| text.as_str()),
+            Some("0299")
+        );
+        view.pieces.go_to_start();
+        assert_eq!(visible(&mut view), shown);
+        assert!(view.count().1 < 40, "{:?}", view.count());
+        // One that shows something now is not empty any more.
+        let place = nothing.len() / 2;
+        view.edit(place..place, "x\n\n");
+        assert_eq!(visible(&mut view)[0], ("x".to_owned(), SPACE));
+    }
+}
+
+#[test]
+fn a_part_that_showed_nothing_is_asked_again_for_a_new_name() {
+    let text = format!("{}{}n\n\n", "[?\n\n".repeat(100), numbered(300));
+    let mut view = View::of(&text);
+    let is_there = |shown: &[(String, f32)], text: &str| shown.iter().any(|(own, _)| own == text);
+    assert!(is_there(&view.settle(), "0000"));
+    view.edit(text.len() - 2..text.len() - 2, "=");
+    let shown = view.settle();
+    assert_eq!(shown[0], ("n=\n\n".to_owned(), SPACE));
+    assert!(!is_there(&shown, "0000"));
+
+    // The same after the definition that counted is gone.
+    let text = text + "0=\n\n1=\n\n";
+    let mut view = View::of(&text);
+    assert!(is_there(&view.settle(), "0000"));
+    let place = text.len() - 7;
+    view.edit(place..place + 1, "x");
+    assert_eq!(view.settle()[0], ("1=\n\n".to_owned(), SPACE));
 }

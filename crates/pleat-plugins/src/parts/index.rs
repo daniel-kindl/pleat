@@ -6,6 +6,7 @@
 //! place, so an edit costs the changed parts and a look at each chunk.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -42,6 +43,8 @@ struct Entry {
     names: Option<Box<Names>>,
     /// How high the last frame that had it drew it.
     height: Option<f32>,
+    /// It showed nothing, with names that have this sum.
+    empty: Option<u64>,
     /// The renderer gave it, and no edit changed what it saw since.
     is_right: bool,
     /// Its text or its state are others than those that the renderer drew.
@@ -58,9 +61,15 @@ impl Entry {
             state,
             names: None,
             height: None,
+            empty: None,
             is_right: false,
             is_changed: true,
         }
+    }
+
+    /// Whether it shows nothing, whatever the names have for values.
+    fn is_always_empty(&self) -> bool {
+        self.uses().is_empty() && self.empty.is_some() && self.is_right && !self.is_changed
     }
 
     fn defines(&self) -> &[(Rc<str>, Rc<str>)] {
@@ -102,6 +111,8 @@ struct Chunk {
     has_wrong: bool,
     has_right: bool,
     has_defines: bool,
+    /// How many of them may show something.
+    filled: usize,
 }
 
 impl Chunk {
@@ -115,7 +126,7 @@ impl Chunk {
     }
 
     fn count(&mut self) {
-        (self.bytes, self.size, self.reach) = (0, 0, 0);
+        (self.bytes, self.size, self.reach, self.filled) = (0, 0, 0, 0);
         (self.has_wrong, self.has_right, self.has_defines) = (false, false, false);
         for entry in &self.entries {
             if entry.is_right {
@@ -123,6 +134,7 @@ impl Chunk {
             }
             self.bytes += entry.length;
             self.size += entry.size();
+            self.filled += usize::from(!entry.is_always_empty());
             self.has_wrong |= !entry.is_right;
             self.has_right |= entry.is_right;
             self.has_defines |= !entry.defines().is_empty();
@@ -283,6 +295,46 @@ impl Parts {
         })
     }
 
+    /// The part after another one that may show something. A long run of parts that show
+    /// nothing costs a look at each chunk.
+    #[must_use]
+    pub fn after_filled(&self, index: PartIndex) -> Option<PartIndex> {
+        let mut next = self.after(index);
+        while let Some(index) = next {
+            let chunk = &self.chunks[index.chunk];
+            next = if index.entry == 0 && chunk.filled == 0 {
+                self.first_of(index.chunk + 1, index.start + chunk.bytes)
+            } else if self.entry(index).is_always_empty() {
+                self.after(index)
+            } else {
+                break;
+            };
+        }
+        next
+    }
+
+    /// The part before another one that may show something.
+    #[must_use]
+    pub fn before_filled(&self, index: PartIndex) -> Option<PartIndex> {
+        let mut next = self.before(index);
+        while let Some(index) = next {
+            let chunk = &self.chunks[index.chunk];
+            next = if index.entry + 1 == chunk.entries.len() && chunk.filled == 0 {
+                let end = index.start + self.entry(index).length;
+                self.before(PartIndex {
+                    chunk: index.chunk,
+                    entry: 0,
+                    start: end - chunk.bytes,
+                })
+            } else if self.entry(index).is_always_empty() {
+                self.before(index)
+            } else {
+                break;
+            };
+        }
+        next
+    }
+
     fn entry(&self, index: PartIndex) -> &Entry {
         &self.chunks[index.chunk].entries[index.entry]
     }
@@ -304,6 +356,25 @@ impl Parts {
     /// Keeps how high a part was drawn.
     pub fn set_height(&mut self, index: PartIndex, height: f32) {
         self.chunks[index.chunk].entries[index.entry].height = Some(height);
+    }
+
+    /// Keeps that a part showed nothing when it was drawn with these names.
+    pub fn set_empty(&mut self, index: PartIndex, names: &[(String, String)]) {
+        let chunk = &mut self.chunks[index.chunk];
+        let entry = &mut chunk.entries[index.entry];
+        let was_empty = entry.is_always_empty();
+        entry.empty = Some(sum(names));
+        if entry.is_always_empty() && !was_empty {
+            chunk.filled -= 1;
+        }
+    }
+
+    /// Whether a part shows nothing, as far as it was drawn as it is.
+    #[must_use]
+    pub fn is_empty(&self, index: PartIndex) -> bool {
+        let entry = self.entry(index);
+        let is_same = |empty| entry.uses().is_empty() || empty == sum(&self.names(entry));
+        entry.is_right && !entry.is_changed && entry.empty.is_some_and(is_same)
     }
 
     /// Forgets the heights: the view has another width.
@@ -605,6 +676,18 @@ impl Parts {
     pub fn render(&mut self, index: PartIndex) -> PartRender {
         self.refresh_values();
         let entry = self.entry(index);
+        PartRender {
+            start: PartPlace {
+                offset: index.start,
+                state: self.state(index),
+            },
+            length: entry.length,
+            names: self.names(entry),
+        }
+    }
+
+    /// The names that a part uses and that have a value.
+    fn names(&self, entry: &Entry) -> Vec<(String, String)> {
         let mut names: Vec<(String, String)> = Vec::new();
         for name in entry.uses() {
             let is_new = names.iter().all(|(known, _)| **known != **name);
@@ -612,14 +695,7 @@ impl Parts {
                 names.push((name.to_string(), value.to_string()));
             }
         }
-        PartRender {
-            start: PartPlace {
-                offset: index.start,
-                state: self.state(index),
-            },
-            length: entry.length,
-            names,
-        }
+        names
     }
 
     /// Gives up the last parts if there are too many.
@@ -656,6 +732,13 @@ impl Parts {
             self.chunks.push(Chunk::of(vec![tail]));
         }
     }
+}
+
+/// A number for these names. Two lists have the same one only by a rare chance.
+fn sum(names: &[(String, String)]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    names.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The entries `old`, the first of which begins at `range.start`, with `parts` in
@@ -696,13 +779,13 @@ fn replaced(
                 && entry.length == part.length
                 && entry.state == state
         });
-        let (id, height) = same.map_or_else(
+        let (id, height, empty) = same.map_or_else(
             || {
                 new.push(entries.len());
                 *next_id += 1;
-                (*next_id - 1, None)
+                (*next_id - 1, None, None)
             },
-            |(_, entry)| (entry.id, entry.height),
+            |(_, entry)| (entry.id, entry.height, entry.empty),
         );
         start += part.length;
         let next = part.state.map(String::into_boxed_str);
@@ -720,6 +803,7 @@ fn replaced(
             state: std::mem::replace(&mut state, next),
             names: has_names.then(|| Box::new(names)),
             height,
+            empty,
             is_right: true,
             is_changed: false,
         });
@@ -737,8 +821,8 @@ fn replaced(
     }
     entries.extend(old);
     let pairs = gone.into_iter().zip(new).map(|((id, height), place)| {
-        // It will have about the same one.
-        entries[place].height = height;
+        // It will have about the same one, unless it shows something now.
+        entries[place].height = height.filter(|height| *height > 0.);
         (id, entries[place].id)
     });
     let pairs = pairs.collect();
