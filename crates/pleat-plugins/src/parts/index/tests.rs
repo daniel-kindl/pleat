@@ -480,7 +480,7 @@ fn names_whose_definitions_are_gone_do_not_pile_up() {
         let kept = vec![("kept".to_owned(), "a".to_owned())];
         let new = vec![(format!("name {step}"), "b".to_owned())];
         parts.answer(vec![part(new), part(kept)]);
-        most = most.max(parts.values.count());
+        most = most.max(parts.size() + parts.values.old_size());
         assert!(parts.values.get("kept").is_some());
         parts.change(TextChange {
             start: 5,
@@ -488,7 +488,8 @@ fn names_whose_definitions_are_gone_do_not_pile_up() {
             inserted: 1,
         });
     }
-    assert!(most < 20, "{most}");
+    // They stay as long as there is room for them, and no longer.
+    assert!(most > 50_000 && most <= 64_000, "{most}");
 }
 
 /// A part of 10 bytes that defines these names.
@@ -784,22 +785,27 @@ fn random_answers_of_another_instance_keep_the_values() {
         random = random.wrapping_add(1_442_695_040_888_963_407);
         usize::try_from(random >> 33).unwrap_or(0) % limit
     };
-    let count = 4_000;
-    let mut parts = Parts::new(count);
+    let count = 2_000;
+    // There is always room for the old values, but not for many times as much.
+    let most_size = 5_500_000;
+    let mut parts = Parts::with_limits(count, usize::MAX, most_size);
     let values = |parts: &Parts| -> Vec<Option<String>> {
-        let names = (0..200).map(|name| parts.values.get(&format!("name {name}")));
+        let names = (0..1_000).map(|name| parts.values.get(&format!("name {name}")));
         names.map(|value| Some(value?.to_string())).collect()
     };
     let (mut next, mut most) = (0, 0);
-    for _ in 0..25 {
+    for _ in 0..40 {
         parts.doubt();
         let mut shown = values(&parts);
         let mut restarts = below(3);
+        // Many definitions go at once, or in several answers.
+        let kinds = [[10, 600, 3_000], [300, 900, 900]];
+        let mut limits = kinds[below(2)];
         // Some names come and go.
         // With few of them, a definition often comes back with the value that it had.
-        let mut names = [4, 20, 100, 200][below(4)];
+        let mut names = [4, 200, 1_000, 1_000][below(4)];
         while let Some(start) = parts.right_until() {
-            let limit = [10, 600, 3_000][below(3)];
+            let limit = limits[below(3)];
             let covered = (1 + below(limit)).min(count - start);
             let length = [1, 1, covered.div_ceil(3)][below(3)];
             let mut new = Vec::new();
@@ -808,7 +814,10 @@ fn random_answers_of_another_instance_keep_the_values() {
                 let length = length.min(covered - at);
                 at += length;
                 next += 1;
-                let mut value = |next: usize| [next, below(3), below(3)][next % 3].to_string();
+                let mut value = |next: usize| {
+                    let value = [next, below(3), below(3)][next % 3];
+                    format!("{value:048}")
+                };
                 let values: Vec<_> = (0..4).map(|number| value(next + number)).collect();
                 let defines = values.into_iter();
                 let defines = defines.map(|value| (format!("name {}", below(names)), value));
@@ -822,6 +831,7 @@ fn random_answers_of_another_instance_keep_the_values() {
             }
             most = most.max(parts.values.count());
             parts.answer(new);
+            assert!(parts.size() + parts.values.old_size() < most_size);
             if parts.right_until().is_some() {
                 let new = values(&parts);
                 for (old, new) in shown.iter().zip(&new) {
@@ -830,10 +840,11 @@ fn random_answers_of_another_instance_keep_the_values() {
                 // A name that is new has a value at once, and that one stays too.
                 shown = new;
             }
-            if restarts > 0 && parts.right_until().is_some_and(|until| until > 2_000) {
+            if restarts > 0 && parts.right_until().is_some_and(|until| until > 1_000) {
                 // One more instance comes before all parts are known.
                 restarts -= 1;
-                names = [4, 20, 100, 200][below(4)];
+                names = [4, 200, 1_000, 1_000][below(4)];
+                limits = kinds[below(2)];
                 parts.doubt();
             }
         }
@@ -844,7 +855,7 @@ fn random_answers_of_another_instance_keep_the_values() {
                 known.entry(name.to_string()).or_insert(value);
             }
         }
-        let known = (0..200).map(|name| known.remove(&format!("name {name}")));
+        let known = (0..1_000).map(|name| known.remove(&format!("name {name}")));
         assert_eq!(values(&parts), known.collect::<Vec<_>>());
         assert!(!parts.values.has_old());
         let size = |entry: &super::Entry| -> usize {
@@ -1042,4 +1053,49 @@ fn a_value_stays_when_many_definitions_go_twice() {
         assert_eq!(parts.values.get("name 7"), None);
         assert!(!parts.values.has_old());
     }
+}
+
+/// The same, but in several answers, none of which takes many definitions.
+#[test]
+fn a_value_stays_when_definitions_go_in_several_answers() {
+    let part = |length: usize, defines: Vec<(String, String)>, uses: &[&str]| Part {
+        length,
+        seen: length,
+        state: None,
+        defines,
+        uses: uses.iter().map(ToString::to_string).collect(),
+    };
+    let define = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let mut parts = Parts::new(200);
+    let all = |parts: &mut Parts, kind: &str, first: Vec<_>, later: Vec<_>| {
+        let names = |own: usize| (own * 250..own * 250 + 250).map(|name| format!("{kind} {name}"));
+        let own = |own| names(own).map(|name| (name, "v".repeat(48))).collect();
+        let mut new: Vec<_> = (0..17).map(|number| part(1, own(number), &[])).collect();
+        new[3].defines.extend(first);
+        new.push(part(1, later, &[]));
+        parts.answer(new);
+    };
+    all(&mut parts, "old", Vec::new(), Vec::new());
+    parts.doubt();
+    all(
+        &mut parts,
+        "new",
+        vec![define("x", "A")],
+        vec![define("x", "B")],
+    );
+    let version = parts.values_version();
+    parts.doubt();
+    for length in [10, 7] {
+        parts.answer(vec![part(length, Vec::new(), &["x"])]);
+        assert_eq!(parts.render(parts.at(0)).names, [define("x", "A")]);
+        assert!(parts.values.get("old 4000").is_some());
+        assert!(parts.values.get("new 4000").is_some());
+        assert_eq!(parts.values_version(), version);
+    }
+    parts.answer(vec![part(1, vec![define("x", "B")], &[])]);
+    assert_eq!(parts.values.get("x").as_deref(), Some("A"));
+    parts.answer(vec![part(182, Vec::new(), &[])]);
+    assert_eq!(parts.values.get("x").as_deref(), Some("B"));
+    assert_eq!(parts.values.get("new 4000"), None);
+    assert!(!parts.values.has_old());
 }

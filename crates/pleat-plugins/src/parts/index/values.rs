@@ -137,10 +137,8 @@ fn has_name<'a>(names: &mut Peekable<impl Iterator<Item = &'a Arc<str>>>, name: 
 pub struct Values {
     /// The first definition of a name is the one that counts.
     all: Definitions,
-    /// What they count, and what they counted when the first of the old values came, or what
-    /// the old values counted when many came at once.
+    /// What they count.
     size: usize,
-    kept: usize,
     /// The names that have another value now, or none, with the one that still counts.
     /// A hash map would take longer than a frame to grow.
     old: BTreeMap<Arc<str>, Arc<str>>,
@@ -219,14 +217,9 @@ impl Values {
         if self.old_all.is_some() {
             free(all.0.len(), all);
         } else {
-            if self.old.is_empty() {
-                self.kept = 0;
-            }
             self.old_size += self.size;
             self.old_all = Some(all);
         }
-        // These have room, and what comes after them has as much as after the first old value.
-        self.kept = self.kept.max(self.old_size);
         self.size = size;
     }
 
@@ -261,9 +254,6 @@ impl Values {
         let is_hidden =
             was_old && self.old_all.is_some() && self.before(name).as_ref() != Some(&own);
         if is_hidden || self.first(name).as_ref() != Some(&own) {
-            if !self.has_old() {
-                self.kept = self.size;
-            }
             self.old_size += size_of_value(name, &own);
             self.old.insert(Arc::clone(name), own);
         }
@@ -279,11 +269,6 @@ impl Values {
 
     pub fn has_old(&self) -> bool {
         !self.old.is_empty() || self.old_all.is_some()
-    }
-
-    /// Whether the old values take more room than all had, and `room`.
-    pub const fn is_full(&self, room: usize) -> bool {
-        self.old_size > self.kept + room
     }
 
     /// What the old values count.

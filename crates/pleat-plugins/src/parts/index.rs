@@ -808,9 +808,7 @@ impl Parts {
 
     /// Lets the definitions count as they are now, once the renderer has given all parts.
     fn refresh_values(&mut self) {
-        // The old values stay until then, but not without a limit.
-        let is_full = self.values.is_full(self.max_size / 64);
-        if is_full || self.values.has_old() && self.wanted().is_none() {
+        if self.values.has_old() && self.wanted().is_none() {
             self.values.forget_old();
         }
     }
