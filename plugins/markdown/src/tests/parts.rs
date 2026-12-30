@@ -7,20 +7,33 @@ use pleat_fixtures::Damage;
 use pleat_plugin_sdk::{Node, Part, PartPlace, TextStyle};
 
 use super::examples;
-use crate::outline::{self, Chunk, Wish};
+use crate::outline::{self, Chunk, LIMITS, Limits, Wish};
 use crate::state::{HTML, Leaf, Level, State, Within};
 use crate::{names, scan, tree};
 
 const BYTES: usize = 1_024;
 const LINES: usize = 16;
 
+/// How long a part should be, and from which length on it is cut without a better place.
+#[derive(Clone, Copy, Debug)]
+struct Sizes {
+    bytes: usize,
+    lines: usize,
+    limits: Limits,
+}
+
+impl From<(usize, usize)> for Sizes {
+    fn from((bytes, lines): (usize, usize)) -> Self {
+        Self {
+            bytes,
+            lines,
+            limits: LIMITS,
+        }
+    }
+}
+
 /// What the plugin answers for `text` from `start` on.
-fn ask(
-    text: &str,
-    start: &PartPlace,
-    (bytes, lines): (usize, usize),
-    ends: &[PartPlace],
-) -> Vec<Part> {
+fn ask(text: &str, start: &PartPlace, sizes: impl Into<Sizes>, ends: &[PartPlace]) -> Vec<Part> {
     let read = |start: usize, most: usize| -> Result<Chunk, ()> {
         let end = text.floor_char_boundary(start + most);
         Ok(Chunk {
@@ -28,10 +41,15 @@ fn ask(
             length: text.len(),
         })
     };
+    let Sizes {
+        bytes,
+        lines,
+        limits,
+    } = sizes.into();
     let wish = Wish { bytes, lines, ends };
     let state = State::read(start.state.as_deref()).unwrap_or_else(|| panic!("{start:?}"));
     let at = usize::try_from(start.offset).unwrap_or(usize::MAX);
-    outline::find(read, at, state, &wish).unwrap_or_default()
+    outline::find_within(limits, read, at, state, &wish).unwrap_or_default()
 }
 
 /// A part that is known, with where it begins.
@@ -60,7 +78,8 @@ fn size(length: u64) -> usize {
 }
 
 /// All parts of `text`. `kept` are right ones, in their order.
-fn outline(text: &str, limits: (usize, usize), kept: Vec<Known>) -> Vec<Known> {
+fn outline(text: &str, sizes: impl Into<Sizes>, kept: Vec<Known>) -> Vec<Known> {
+    let sizes = sizes.into();
     let mut parts: Vec<Known> = Vec::new();
     let mut kept = kept.into_iter().peekable();
     let (mut at, mut state) = (0, None);
@@ -76,7 +95,7 @@ fn outline(text: &str, limits: (usize, usize), kept: Vec<Known>) -> Vec<Known> {
                 state,
             };
             let ends: Vec<_> = kept.clone().map(|part| part.place()).collect();
-            let answer = ask(text, &start, limits, &ends);
+            let answer = ask(text, &start, sizes, &ends);
             check(text, at, &answer, &ends);
             state = start.state;
             for part in answer {
@@ -260,15 +279,19 @@ fn is_exact(parts: &[Known]) -> bool {
 
 /// Where the paragraphs of `text` are, which alone may have cuts that can be seen. A
 /// table whose first line is too long is taken for one.
-fn paragraphs(text: &str) -> Vec<Range<usize>> {
+fn paragraphs(text: &str, words_limit: usize) -> Vec<Range<usize>> {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let mut found = Vec::new();
     // The words of an item have no event of their own.
     let mut words: Option<Range<usize>> = None;
+    let mut is_literal = false;
     for (event, range) in Parser::new_ext(text, tree::extensions()).into_offset_iter() {
         let is_table = |range: &Range<usize>| {
             let line = text[range.clone()].split('\n').next();
-            line.is_some_and(|line| line.len() > 4_096)
+            let before = text[..range.start]
+                .rfind('\n')
+                .map_or(range.start, |end| range.start - end - 1);
+            line.is_some_and(|line| before + line.len() + 1 > words_limit)
         };
         let is_block = match &event {
             Event::Start(Tag::Paragraph | Tag::Heading { .. }) => {
@@ -301,20 +324,33 @@ fn paragraphs(text: &str) -> Vec<Range<usize>> {
         if is_block {
             found.extend(words.take());
         }
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => is_literal = true,
+            Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock) => is_literal = false,
+            _ => {}
+        }
         let is_item = matches!(event, Event::Start(Tag::Item) | Event::TaskListMarker(_));
         if is_item {
             words = Some(range.start..range.start);
-        } else if !is_block && let Some(words) = &mut words {
+        } else if !is_block && !is_literal {
+            let words = words.get_or_insert(range.clone());
             words.end = words.end.max(range.end);
         }
     }
     found.extend(words);
+    // The spaces at the end of their lines belong to them.
+    let bytes = text.as_bytes();
+    for own in &mut found {
+        let rest = bytes[own.end..].iter();
+        own.end += rest.take_while(|byte| matches!(byte, b' ' | b'\t')).count() + 1;
+        own.end = own.end.min(bytes.len());
+    }
     found
 }
 
 /// A part that goes on as a paragraph where the document has none.
 fn wrong_words(text: &str, parts: &[Known]) -> Option<String> {
-    let paragraphs = paragraphs(text);
+    let paragraphs = paragraphs(text, LIMITS.words);
     let is_wrong = |part: &&Known| {
         let state = State::read(part.state.as_deref()).unwrap_or_default();
         let is_inside = |own: &Range<usize>| own.start < part.start && part.start < own.end;
@@ -342,23 +378,42 @@ fn mismatch(text: &str, limits: (usize, usize)) -> Option<String> {
     Some(format!("{limits:?} {cuts:?}\n{text:?}\n{difference}"))
 }
 
-/// The same for a text with as few lines as possible.
+/// The same for a text with as few lines and characters as possible.
 fn shortest_mismatch(text: &str, limits: (usize, usize)) -> Option<String> {
-    let mut found = mismatch(text, limits)?;
-    let mut lines: Vec<_> = text.split_inclusive('\n').collect();
-    let mut count = lines.len();
-    while count > 0 {
-        let mut at = 0;
-        while at < lines.len() {
-            let mut fewer = lines.clone();
-            fewer.drain(at..(at + count).min(lines.len()));
-            if let Some(shorter) = mismatch(&fewer.concat(), limits) {
-                (found, lines) = (shorter, fewer);
-            } else {
-                at += count;
+    shortest(text, |text| mismatch(text, limits))
+}
+
+/// What `find` finds in a text with as few lines and characters as possible.
+fn shortest(text: &str, find: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut found = find(text)?;
+    let mut text = text.to_owned();
+    for is_line in [true, false] {
+        let own = std::mem::take(&mut text);
+        let mut pieces: Vec<&str> = if is_line {
+            own.split_inclusive('\n').collect()
+        } else {
+            let letters = own.char_indices().map(|(place, _)| place);
+            let ends = letters.chain([own.len()]);
+            let ends: Vec<_> = ends
+                .filter(|end| !(own[..*end].ends_with('\r') && own[*end..].starts_with('\n')))
+                .collect();
+            ends.windows(2).map(|ends| &own[ends[0]..ends[1]]).collect()
+        };
+        let mut count = pieces.len();
+        while count > 0 {
+            let mut at = 0;
+            while at < pieces.len() {
+                let mut fewer = pieces.clone();
+                fewer.drain(at..(at + count).min(pieces.len()));
+                if let Some(shorter) = find(&fewer.concat()) {
+                    (found, pieces) = (shorter, fewer);
+                } else {
+                    at += count;
+                }
             }
+            count /= 2;
         }
-        count /= 2;
+        text = pieces.concat();
     }
     Some(found)
 }
@@ -404,7 +459,7 @@ fn a_state_is_read_as_it_was_written() {
         vec![item; 8],
     ] {
         for leaf in leaves {
-            for within in [Within::Nothing, Within::Line, Within::End] {
+            for within in [Within::Nothing, Within::Line, Within::Opening, Within::End] {
                 let state = State {
                     levels: levels.clone(),
                     leaf,
@@ -745,6 +800,498 @@ fn the_parts_of_random_documents_show_the_whole() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
     // The rules leave out few of them.
     assert!(visible + too_long < 300, "{visible} {too_long}");
+}
+
+/// What a comparison of the parts with the whole says.
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    /// The parts show the same tree.
+    Same,
+    /// A paragraph was cut, and the parts show its text and all else.
+    SameText,
+    /// A limit that `docs/abi/api-0.4.md` names, so it is not compared.
+    Limit,
+    Wrong(String),
+}
+
+/// Where a cut can be seen though no paragraph is there, or where the text of a paragraph
+/// is not the one that it shows: the limits of the forced cuts.
+fn blocks_with_limits(text: &str, limits: Limits) -> Vec<Range<usize>> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let parser = Parser::new_ext(text, tree::extensions());
+    let definitions = parser.reference_definitions().iter();
+    let blanks = |own: &Range<usize>| {
+        let rest = text[own.end..].bytes();
+        rest.take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
+            .count()
+            + 2
+    };
+    let paragraphs = paragraphs(text, limits.words);
+    // One in a quote or an item has no place before it or after it.
+    let all: Vec<_> = definitions.map(|(_, link)| link.span.clone()).collect();
+    let mut found: Vec<_> = all
+        .iter()
+        .map(|span| {
+            let end = span.end + blanks(span);
+            let marks = |at: usize| at - text[..at].rfind('\n').map_or(0, |end| end + 1);
+            // Nor has a text below it, without the marks of the quote or the item, or with
+            // marks of its own that can be a block.
+            let is_below = |own: &&Range<usize>| {
+                let between = text.get(span.end..own.start).unwrap_or("\n\n");
+                let is_word = text[own.start..].starts_with(char::is_alphabetic);
+                let is_less = marks(own.start) != marks(span.start) || !is_word;
+                between.matches('\n').count() == 1 && is_less
+            };
+            let below = paragraphs.iter().find(is_below);
+            span.start..below.map_or(end, |own| own.end)
+        })
+        .filter(|own| {
+            own.len() > limits.part || levels(text).iter().any(|level| level.contains(&own.start))
+        })
+        .collect();
+    for (event, own) in parser.into_offset_iter() {
+        let line = text[own.clone()].split('\n').next().unwrap_or_default();
+        let is_limit = match event {
+            Event::Start(Tag::Table(_)) => {
+                let before = text[..own.start]
+                    .rfind('\n')
+                    .map_or(own.start, |end| own.start - end - 1);
+                let two: Vec<_> = text[own.start - before..].split('\n').take(2).collect();
+                before + line.len() + 1 > limits.words || two.concat().len() + 2 > limits.part
+            }
+            Event::Start(Tag::TableRow) => line.len() > limits.part,
+            // A tag that ends on its line begins no block of HTML before its end.
+            Event::Start(Tag::HtmlBlock) => {
+                let after = format!("a\n{line}");
+                let is_block = |event| event == Event::Start(Tag::HtmlBlock);
+                line.len() > limits.part && !Parser::new(&after).any(is_block)
+            }
+            // Its marks are the block.
+            Event::Rule => own.len() > limits.part,
+            Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) => {
+                let mark = text[own.start..].chars().next();
+                let marks = line.chars().take_while(|letter| Some(*letter) == mark);
+                marks.count() >= limits.part
+            }
+            Event::Start(Tag::Heading { .. }) => own.len() > limits.words,
+            // Cut behind a quotation mark, it is the title of a definition before it.
+            Event::Start(Tag::Paragraph) if line.starts_with(['"', '\'', '(']) => {
+                let is_before = |other: &&Range<usize>| other.end <= own.start;
+                let before = all.iter().filter(is_before).max_by_key(|other| other.end);
+                before.is_some_and(|other| text[other.end..own.start].trim_ascii().is_empty())
+            }
+            _ => false,
+        };
+        if is_limit {
+            found.push(own);
+        }
+    }
+    found
+}
+
+/// Whether something else goes on at a place than a definition without a place before it:
+/// one in a quote or an item, or one of a name that is defined before.
+fn is_known_definition(text: &str, start: usize, limits: Limits) -> bool {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let blanks = text[start..]
+        .chars()
+        .take_while(|own| own.is_whitespace() || *own == '>');
+    let start = start + blanks.map(char::len_utf8).sum::<usize>();
+    let is_block = |event: &Event| {
+        matches!(
+            event,
+            Event::Rule | Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Table(_))
+        )
+    };
+    let parser = Parser::new_ext(text, tree::extensions());
+    let known = parser.reference_definitions().iter();
+    let known: Vec<_> = known.map(|(_, link)| link.span.clone()).collect();
+    let is_known = known
+        .iter()
+        .any(|own| own.contains(&start) && own.len() + 2 <= limits.part)
+        && !levels(text).iter().any(|level| level.contains(&start));
+    let mut blocks = parser
+        .into_offset_iter()
+        .filter(|(event, _)| is_block(event));
+    is_known
+        || blocks.any(|(_, own)| own.contains(&start))
+        || paragraphs(text, limits.words)
+            .iter()
+            .any(|own| own.contains(&start))
+}
+
+/// Whether the last line of `text`, which goes on, is a block without the rest of it: a rule,
+/// the line below a heading, or a fence. No place is before it if it is the first one of a
+/// part.
+fn is_block_of_its_own(text: &str) -> bool {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    let marks = |own: char| own.is_ascii_digit() || " \t>-+*.)".contains(own);
+    let own = line.trim_start_matches([' ', '\t', '>']);
+    [own, line.trim_start_matches(marks), &format!("a\n{own}")]
+        .iter()
+        .any(|own| {
+            let is_block = |event: Event| {
+                matches!(
+                    event,
+                    Event::Rule
+                        | Event::Start(Tag::CodeBlock(_) | Tag::Heading { .. } | Tag::HtmlBlock)
+                )
+            };
+            Parser::new(own).any(is_block)
+        })
+}
+
+/// Where the quotes and items of a text are.
+fn levels(text: &str) -> Vec<Range<usize>> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let is_level = |event: &Event| matches!(event, Event::Start(Tag::BlockQuote(_) | Tag::Item));
+    let blocks = Parser::new_ext(text, tree::extensions()).into_offset_iter();
+    let levels = blocks.filter(|(event, _)| is_level(event));
+    levels.map(|(_, own)| own).collect()
+}
+
+/// Whether a text can look other than it is written.
+fn has_marks(text: &str) -> bool {
+    text.contains(MARKS)
+}
+
+const MARKS: [char; 11] = ['`', '*', '_', '[', ']', '<', '&', '\\', '~', '!', '|'];
+
+/// The letters of a tree, each with how deep it is and whether it is code or HTML.
+fn letters(node: &Node, depth: usize, found: &mut Vec<(usize, u32, char)>) {
+    let text = Node::styled(node.content(), TextStyle::MONOSPACED);
+    let color = [2, 3]
+        .into_iter()
+        .find(|color| *node == text.clone().style(*color));
+    let own = node.content().chars().filter(|own| !own.is_whitespace());
+    found.extend(own.map(|own| (depth, color.unwrap_or_default(), own)));
+    for child in node.children() {
+        letters(child, depth + 1, found);
+    }
+}
+
+/// Whether a place is in a block or before it on its first line.
+fn is_on_line(text: &str, own: &Range<usize>, place: usize) -> bool {
+    let line = text[..own.start].rfind('\n').map_or(0, |end| end + 1);
+    line <= place && place < own.end
+}
+
+/// Whether the cut at `start`, where `state` goes on, is one of the limits that
+/// `docs/abi/api-0.4.md` names. `blocks` are those of [`blocks_with_limits`].
+fn is_limit(
+    text: &str,
+    start: usize,
+    state: &State,
+    blocks: &[Range<usize>],
+    limits: Limits,
+) -> bool {
+    let is_words = matches!(state.leaf, Leaf::Words { .. });
+    if (is_words || state.within != Within::Nothing)
+        && blocks.iter().any(|own| is_on_line(text, own, start))
+    {
+        return true;
+    }
+    let before = text[..start].rsplit('\n').next().unwrap_or_default();
+    let line = text[start..].split('\n').next().unwrap_or_default();
+    let is_mark = |own: char| own.is_ascii_digit() || " \t\r\n>-+*.)".contains(own);
+    let is_empty = before.trim_matches(is_mark).is_empty();
+    // Spaces alone are no part of indented code, and an empty line ends some HTML.
+    if matches!(state.leaf, Leaf::Code | Leaf::Html(8)) && state.within == Within::Line {
+        return is_empty;
+    }
+    // Long empty lines in a quote or an item have no place.
+    let mut levels = levels(text).into_iter();
+    let is_in_level = levels.any(|level| level.start < start && start < level.end);
+    let is_closed = matches!(state.leaf, Leaf::Closed { .. }) && state.levels.is_empty();
+    if is_closed && is_in_level {
+        return line.trim_matches([' ', '\t', '\r', '>']).is_empty();
+    }
+    let blanks = text[..start].chars().rev().take_while(|own| is_mark(*own));
+    let blanks = blanks.chain(text[start..].chars().take_while(|own| is_mark(*own)));
+    let is_long = blanks.count() >= limits.part - limits.words;
+    is_words && (is_empty && is_long && is_in_level || is_block_of_its_own(&text[..start]))
+}
+
+/// Compares the parts of these sizes with the whole.
+fn compare(text: &str, sizes: Sizes) -> Found {
+    let parts = outline(text, sizes, Vec::new());
+    let whole = super::whole(text).unwrap_or_else(|| Node::text("nothing"));
+    let paragraphs = paragraphs(text, sizes.limits.words);
+    let limits = blocks_with_limits(text, sizes.limits);
+    let mut is_same = true;
+    for part in &parts {
+        let state = State::read(part.state.as_deref()).unwrap_or_default();
+        if is_limit(text, part.start, &state, &limits, sizes.limits) {
+            return Found::Limit;
+        }
+        let line = text[part.start..].split('\n').next().unwrap_or_default();
+        let is_edge = state.within == Within::Line || line.trim_ascii().is_empty();
+        is_same &= !(state.leaf == Leaf::Code && is_edge);
+        if !matches!(state.leaf, Leaf::Words { .. }) {
+            continue;
+        }
+        is_same = false;
+        let is_inside = |own: &Range<usize>| is_on_line(text, own, part.start);
+        let mut paragraphs = paragraphs.iter().filter(|own| is_inside(own));
+        let Some(paragraph) = paragraphs.next() else {
+            // The spaces at the end of a line are no words.
+            if line.trim_matches([' ', '\t', '\r', '>']).is_empty() {
+                continue;
+            }
+            if !is_known_definition(text, part.start, sizes.limits) {
+                return Found::Limit;
+            }
+            let states: Vec<_> = parts.iter().map(|part| (part.start, &part.state)).collect();
+            let place = part.start;
+            return Found::Wrong(format!(
+                "no paragraph goes on at {place}: {states:?}\n{sizes:?}\n{text:?}"
+            ));
+        };
+        if has_marks(&text[paragraph.clone()]) {
+            // No tree says how a cut mark looks, but the same text without them does.
+            let own = text[paragraph.clone()].replace(MARKS, "x");
+            let (before, after) = (&text[..paragraph.start], &text[paragraph.end..]);
+            return compare(&format!("{before}{own}{after}"), sizes);
+        }
+    }
+    if is_too_long(&whole) {
+        return Found::Limit;
+    }
+    let states = || -> Vec<_> { parts.iter().map(|part| (part.start, &part.state)).collect() };
+    if is_same {
+        return match difference(&joined(text, &parts), &whole) {
+            None => Found::Same,
+            Some(found) => Found::Wrong(format!("{sizes:?} {:?}\n{text:?}\n{found}", states())),
+        };
+    }
+    let (mut shown, mut expected) = (Vec::new(), Vec::new());
+    letters(&joined(text, &parts), 0, &mut shown);
+    letters(&whole, 0, &mut expected);
+    if shown == expected {
+        return Found::SameText;
+    }
+    let show = |letters: &[(usize, u32, char)]| -> String {
+        let place = |(depth, color, own): &(usize, u32, char)| format!("{own}{depth}{color} ");
+        letters.iter().map(place).collect()
+    };
+    Found::Wrong(format!(
+        "{sizes:?} {:?}\n{text:?}\n{}\n{}",
+        states(),
+        show(&shown),
+        show(&expected)
+    ))
+}
+
+/// The same, also if the parts are none that Pleat takes or that can be joined.
+fn compared(text: &str, sizes: Sizes) -> Found {
+    let compare = std::panic::catch_unwind(|| compare(text, sizes));
+    compare.unwrap_or_else(|error| {
+        let text_of = error.downcast_ref::<&str>().map(ToString::to_string);
+        let error = error.downcast_ref::<String>().cloned().or(text_of);
+        let parts = std::panic::catch_unwind(|| outline(text, sizes, Vec::new()));
+        let parts = parts.unwrap_or_default();
+        let states: Vec<_> = parts.iter().map(|part| (part.start, &part.state)).collect();
+        Found::Wrong(format!("no tree: {error:?} {sizes:?} {states:?}\n{text:?}"))
+    })
+}
+
+/// The sizes with which each short text has all kinds of forced cuts.
+fn tiny() -> Vec<Sizes> {
+    let mut all = Vec::new();
+    for (words, part) in [(8, 32), (8, 64), (16, 64), (13, 52)] {
+        for (bytes, lines) in [(1, 1), (20, 2), (BYTES, LINES)] {
+            all.push(Sizes {
+                bytes,
+                lines,
+                limits: Limits { words, part },
+            });
+        }
+    }
+    all
+}
+
+/// A document of blocks with long lines, in quotes and items.
+fn long_lines(damage: &mut Damage) -> String {
+    let levels = [
+        ("> ", "> "),
+        (">", ">"),
+        (">\t", ">\t"),
+        (">\t", "> "),
+        ("- ", "  "),
+        ("- ", "\t"),
+        ("-   ", "    "),
+        ("1. ", "   "),
+        ("-\t", "\t"),
+    ];
+    let mut text = String::new();
+    let is_long_end = damage.below(3) == 0;
+    for _ in 0..=damage.below(3) {
+        let count = damage.below(6) / 2;
+        let own: Vec<_> = (0..count)
+            .map(|_| levels[damage.below(levels.len())])
+            .collect();
+        let first: String = own.iter().map(|own| own.0).collect();
+        let next: String = own.iter().map(|own| own.1).collect();
+        for line in 0..=damage.below(8) {
+            text.push_str(if line == 0 { &first } else { &next });
+            for _ in 0..=damage.below(3) {
+                let atoms = [
+                    "```",
+                    "```",
+                    "```",
+                    "~~~",
+                    "~~~~",
+                    "    ",
+                    "\t",
+                    "<!--",
+                    "-->",
+                    "<pre>",
+                    "</pre>",
+                    "<div>",
+                    "<?",
+                    "?>",
+                    "<![CDATA[",
+                    "]]>",
+                    "[a]: b",
+                    "|a|b|",
+                    "|-|-|",
+                    "> ",
+                    "- ",
+                    "a",
+                    "\u{e9}",
+                    "# ",
+                    "",
+                ];
+                text.push_str(atoms[damage.below(atoms.len())]);
+                if damage.below(3) == 0 {
+                    let runs = [" ", " ", "\t", "a", "`", "~", "\u{5b57}", "\u{e9} ", "a b "];
+                    let run = runs[damage.below(runs.len())];
+                    text.push_str(&run.repeat(damage.below(50)));
+                }
+            }
+            text.push_str(if is_long_end { "\r\n" } else { "\n" });
+        }
+        text.push_str(["", "\n", "# end\n"][damage.below(3)]);
+    }
+    // Only the first definition of a name is known.
+    let mut own = text.split("[a]");
+    let mut text = own.next().unwrap_or_default().to_owned();
+    for (number, own) in own.enumerate() {
+        text.push_str("[a");
+        text.push_str(&number.to_string());
+        text.push(']');
+        text.push_str(own);
+    }
+    text
+}
+
+fn all_same(texts: impl IntoIterator<Item = String>) -> [usize; 3] {
+    let mut counts = [0; 3];
+    let mut wrong = Vec::new();
+    for text in texts {
+        for sizes in tiny() {
+            match compared(&text, sizes) {
+                Found::Same => counts[0] += 1,
+                Found::SameText => counts[1] += 1,
+                Found::Limit => counts[2] += 1,
+                Found::Wrong(_) => {
+                    wrong.extend(shortest(&text, |text| match compared(text, sizes) {
+                        Found::Wrong(found) => Some(found),
+                        _ => None,
+                    }));
+                    break;
+                }
+            }
+        }
+        assert!(wrong.len() < 12, "{}", wrong.join("\n\n"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    counts
+}
+
+/// With limits of some bytes, each example has the cuts that only long lines have else.
+#[test]
+fn the_examples_with_forced_cuts_show_the_whole() {
+    let examples = examples(include_str!("../../tests/commonmark-0.31.2.txt"));
+    let texts = examples.iter().flat_map(|(source, _)| {
+        let source = source.replace("\r\n", "\n");
+        [source.replace('\n', "\r\n"), source]
+    });
+    let [same, text, limit] = all_same(texts);
+    // The limits leave out few of them.
+    assert!(limit * 25 < same + text, "{same} {text} {limit}");
+}
+
+#[test]
+fn random_documents_with_forced_cuts_show_the_whole() {
+    let documents = || (0..1_000).map(|seed| long_lines(&mut Damage::new(seed, &["a"])));
+    let [same, text, limit] = all_same(documents());
+    assert!(limit * 4 < same + text, "{same} {text} {limit}");
+    // Each kind of a cut inside a line is there.
+    let mut cuts = HashSet::new();
+    for text in documents().take(200) {
+        for part in outline(&text, tiny()[0], Vec::new()) {
+            cuts.extend(part.state.and_then(|state| state.chars().next_back()));
+        }
+    }
+    for kind in "blwmoe".chars() {
+        assert!(cuts.contains(&kind), "{kind} in {cuts:?}");
+    }
+}
+
+/// After each edit, the parts show what those of a new outline do.
+#[test]
+fn forced_cuts_after_edits_show_the_whole() {
+    let mut count = 0;
+    for seed in 0..200 {
+        let mut damage = Damage::new(seed, &["a"]);
+        let mut text = long_lines(&mut damage);
+        let all = tiny();
+        let sizes = all[damage.below(all.len())];
+        let mut parts = outline(&text, sizes, Vec::new());
+        for step in 0..20 {
+            let start = text.floor_char_boundary(damage.below(text.len() + 1));
+            let end = text.floor_char_boundary(start + damage.below(3) / 2 * damage.below(12));
+            // A line has the same end as before.
+            let is_cut = |at: usize| text[..at].ends_with('\r') && text[at..].starts_with('\n');
+            let start = start - usize::from(is_cut(start));
+            let end = end + usize::from(is_cut(end));
+            let new = [
+                "", "a", " ", "\n", "\r\n", "\n\n", "> ", "- ", "```", "\n```\n", "    ", "-->",
+                "<!--",
+            ];
+            let new = new[damage.below(new.len())];
+            edit(&mut text, &mut parts, start..end.max(start), new);
+            parts = outline(&text, sizes, parts);
+            match compared(&text, sizes) {
+                Found::Limit => continue,
+                Found::Wrong(found) => panic!("seed {seed}, step {step}: {found}"),
+                Found::Same | Found::SameText => {}
+            }
+            count += 1;
+            let fresh = outline(&text, sizes, Vec::new());
+            let shown = |parts: &[Known]| {
+                let mut found = Vec::new();
+                letters(&joined(&text, parts), 0, &mut found);
+                found
+            };
+            // Parts of another text cannot be joined.
+            let own = std::panic::catch_unwind(|| shown(&parts)).ok();
+            let new = std::panic::catch_unwind(|| shown(&fresh)).ok();
+            let states = |parts: &[Known]| -> Vec<_> {
+                let states = parts.iter().map(|part| (part.start, part.state.clone()));
+                states.collect()
+            };
+            assert!(
+                own == new,
+                "seed {seed}, step {step}, {sizes:?}\n{:?}\n{:?}\n{text:?}",
+                states(&parts),
+                states(&fresh)
+            );
+        }
+    }
+    assert!(count > 1_000, "{count}");
 }
 
 /// Changes the text and forgets the parts that saw it.

@@ -77,6 +77,8 @@ pub enum Within {
     Nothing,
     /// Inside a line of its text.
     Line,
+    /// In the line that opens a fenced block, behind the fence.
+    Opening,
     /// Behind what ends the block, on the same line.
     End,
 }
@@ -143,6 +145,10 @@ impl State {
                     state.within = Within::Line;
                     continue;
                 }
+                b'o' => {
+                    state.within = Within::Opening;
+                    continue;
+                }
                 b'e' => {
                     state.within = Within::End;
                     continue;
@@ -175,6 +181,7 @@ impl State {
         match self.within {
             Within::Nothing => {}
             Within::Line => words.push("m".to_owned()),
+            Within::Opening => words.push("o".to_owned()),
             Within::End => words.push("e".to_owned()),
         }
         (!words.is_empty()).then(|| words.join(" "))
@@ -225,7 +232,12 @@ impl State {
                 text.push_str(&before);
                 text.extend(std::iter::repeat_n(' ', indent));
                 text.extend(std::iter::repeat_n(char::from(mark), count));
-                text.push('\n');
+                // Its language, which the view does not show, goes on.
+                text.push(if self.within == Within::Opening {
+                    'a'
+                } else {
+                    '\n'
+                });
             }
             Leaf::Html(kind) => {
                 text.push_str(&before);
@@ -246,7 +258,7 @@ impl State {
             }
         }
         match self.within {
-            Within::Nothing => {}
+            Within::Nothing | Within::Opening => {}
             Within::Line => {
                 text.push_str(&before);
                 if self.leaf == Leaf::Code {

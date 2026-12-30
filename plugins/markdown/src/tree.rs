@@ -172,8 +172,6 @@ struct Drawing {
     skipped_line: usize,
     /// The part begins behind a block that is not there.
     is_after: bool,
-    /// The first block of code is there only to end.
-    is_behind_code: bool,
 }
 
 impl Drawing {
@@ -191,12 +189,12 @@ impl Drawing {
                 _ => 0,
             },
             skipped_line: match state.within {
-                Within::Nothing => 0,
+                Within::Nothing | Within::Opening => 0,
                 Within::Line => 1,
+                Within::End if state.is_after() => 0,
                 Within::End => state.end().len(),
             },
             is_after: state.is_after(),
-            is_behind_code: state.is_after() && state.within == Within::End,
             texts: Vec::new(),
             plain: String::new(),
             bold: 0,
@@ -463,7 +461,9 @@ impl Drawing {
             self.leaf = Leaf::Closed { is_after: true };
             text = text.split_once('\n').map_or("", |(_, own)| own);
         }
-        if std::mem::take(&mut self.is_behind_code) {
+        if self.is_after && matches!(self.leaf, Leaf::Fence { .. }) {
+            // The block is there only to end.
+            self.leaf = Leaf::Closed { is_after: true };
             return;
         }
         text = text
@@ -481,6 +481,10 @@ impl Drawing {
 
     fn end_paragraph(&mut self) {
         self.end_words();
+        if self.skipped == 1 {
+            // Nothing of the paragraph goes on.
+            self.skipped = 0;
+        }
         if !self.texts.is_empty() {
             let texts = std::mem::take(&mut self.texts);
             self.block(Node::paragraph(texts));
