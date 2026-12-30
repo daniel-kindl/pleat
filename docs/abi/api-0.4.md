@@ -145,8 +145,8 @@ text. One answer has the parser read about 64 KiB, so that it stays in the fuel 
   takes for one.
   A part can have at most 256 of each. More links than that stay as they are written,
   unless the part itself has the definition.
-  Only an image shows its address. Pleat gets at most 4,096 bytes of one: of a longer
-  address, an image whose label is in `uses` shows the beginning with an ellipsis behind it.
+  Only an image shows its address. `defines` has at most 4,096 bytes of one, a longer
+  one with an ellipsis at the end. An image shows that if `names` gives it the address.
 - The tree of a part has a limit of its own: if it is too large for the window, it shows the
   beginning and says that the part goes on.
 
