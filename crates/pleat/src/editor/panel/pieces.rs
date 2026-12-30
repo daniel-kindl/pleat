@@ -24,6 +24,10 @@ const PART_LINES: usize = 16;
 const MOST_TREES: usize = 64;
 const MOST_SIZE: usize = 16_000_000;
 
+/// The most parts that a frame shows with their trees. A part can be one line, and a high
+/// display has more lines than [`MOST_TREES`].
+const MOST_SHOWN: usize = 512;
+
 /// The most parts that one frame looks at: some may have no height.
 const MOST_PLACED: usize = 1_024;
 
@@ -239,6 +243,9 @@ impl Pieces {
     /// ones beside them. First comes the one that keeps its place.
     fn near(&self) -> (Vec<PartIndex>, Vec<PartIndex>) {
         let mut shown = Vec::new();
+        // How many of them have no height yet, which can be less than what they get, and the
+        // bytes of their trees.
+        let (mut new, mut size) = (0, 0);
         let mut room = self.height;
         let mut next = if self.is_at_end {
             Some(self.parts.at(usize::MAX))
@@ -247,15 +254,21 @@ impl Pieces {
             Some(self.parts.at(self.top.offset))
         };
         for _ in 0..MOST_PLACED {
-            let Some(index) = next.filter(|_| shown.len() + 2 < MOST_TREES) else {
+            // More than a view keeps otherwise only if they are small.
+            let is_small = shown.len() + 2 < MOST_TREES || size <= MOST_SIZE;
+            let has_room = shown.len() < MOST_SHOWN && new + 2 < MOST_TREES && is_small;
+            let Some(index) = next.filter(|_| has_room) else {
                 break;
             };
             // What shows nothing takes no place of a tree.
             if !self.parts.is_empty(index) {
-                room -= self.estimate(&self.parts.get(index));
+                let part = self.parts.get(index);
+                room -= self.estimate(&part);
                 // The user may have gone past what was at the top before.
                 if self.is_at_end || room < self.height {
                     shown.push(index);
+                    new += usize::from(part.height.is_none());
+                    size += self.drawn.get(&part.id).map_or(0, |drawn| drawn.size);
                 }
             }
             next = if room <= 0. {

@@ -497,3 +497,10 @@ fn large_trees_that_are_visible_together_are_asked_for_once() {
     let shown = settle_with(60, 3.1, 61, &|| large_tree(4_096, 65_000));
     assert_eq!(shown, [4_096; 60]);
 }
+
+/// A high display with small letters shows more lines than a view keeps trees otherwise.
+#[test]
+fn each_part_that_is_visible_gets_its_tree() {
+    let shown = settle_with(1_000, 2., 150, &|| large_tree(1, 1));
+    assert_eq!(shown, [1; 96]);
+}
