@@ -163,7 +163,11 @@ impl Fuzzed {
             };
             let has_parts = matches!(outline, Some(Ok(PartAnswer::Outline(_))));
             let has_tree = matches!(part, Some(Ok(PartAnswer::Tree(_))));
-            assert_eq!((has_parts, has_tree), (is_outline, !is_outline), "{answers:?}");
+            assert_eq!(
+                (has_parts, has_tree),
+                (is_outline, !is_outline),
+                "{answers:?}"
+            );
         }
     }
 
