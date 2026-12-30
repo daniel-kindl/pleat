@@ -557,6 +557,100 @@ fn a_long_line_of_a_literal_block_goes_on() {
     }
 }
 
+/// The same for a line of spaces, for tabs, and for ends of lines with two characters.
+#[test]
+fn a_long_line_with_spaces_goes_on() {
+    let spaces = " ".repeat(40_000);
+    let long = "a".repeat(40_000);
+    let lines = [
+        spaces.clone(),
+        format!("{spaces}a"),
+        format!("a{spaces}"),
+        format!("a{spaces}b"),
+        format!("   ```{spaces}a"),
+        "\t".repeat(40_000),
+        format!("\t{long}"),
+        format!("  {long}"),
+    ];
+    let mut texts = Vec::new();
+    for line in &lines {
+        texts.push(format!("```\n{line}\n```\n\n# b\n"));
+        texts.push(format!("```\nc\n{line}\nd\n```\n\n# b\n"));
+        texts.push(format!("<!--\n{line}\n-->\n# b\n"));
+        texts.push(format!("> ```\n> {line}\n> ```\n>\n> # b\n\nc"));
+        texts.push(format!("> c\n>\n> ```\n>\t{line}\n> ```\n>\n> # b\n\nc"));
+        texts.push(format!("> c\n>\n>\t```\n>\t{line}\n>\t```\n>\n> # b\n\nc"));
+        texts.push(format!("- ```\n  {line}\n  ```\n\n- # b\n"));
+        texts.push(format!("- c\n\n  ```\n\t{line}\n  ```\n\n- # b\n"));
+        texts.push(format!("- c\n\n\t```\n\t{line}\n\t```\n\n- # b\n"));
+        texts.push(format!("- > ```\n  > {line}\n  > ```\n\n- # b\n"));
+    }
+    // Lines without the spaces of their item, and ones with only a space.
+    texts.push(format!("- ```\n  c\n{}  ```\n- # b\n", "\n".repeat(40_000)));
+    texts.push(format!("```\nc\n{}```\n# b\n", " \n".repeat(20_000)));
+    let ends: Vec<_> = texts
+        .iter()
+        .map(|text| text.replace('\n', "\r\n"))
+        .collect();
+    let mut wrong = Vec::new();
+    for text in texts.iter().chain(&ends) {
+        let name = |text: &str| {
+            let mut short = text.to_owned();
+            for run in [" ", "a", "\t", "\r\n", "\n", " \n", " \r\n"] {
+                short = short
+                    .replace(&run.repeat(1_000), "")
+                    .replace(&run.repeat(20), "");
+            }
+            short
+        };
+        let parts = outline(text, (BYTES, LINES), Vec::new());
+        let whole = super::whole(text).unwrap_or_else(|| Node::text("nothing"));
+        assert!(!is_too_long(&whole), "{:?}", name(text));
+        if let Some(words) = wrong_words(text, &parts) {
+            wrong.push(format!("{:?}: {words}", name(text)));
+        } else if joined(text, &parts) != whole {
+            let states: Vec<_> = parts.iter().map(|part| (part.start, &part.state)).collect();
+            wrong.push(format!("{:?}: {states:?}", name(text)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spaces at the beginning or the end of indented code do not belong to it, so a part
+/// loses some. All else is there, and what follows is not code.
+#[test]
+fn indented_code_with_a_long_line_of_spaces_goes_on() {
+    let spaces = " ".repeat(40_000);
+    for (code, count) in [
+        (format!("    {spaces}a"), 1),
+        (format!("    a{spaces}b"), 2),
+        (format!("    a\n    {spaces}\n    b"), 2),
+        (format!("    a\n{}    b", "\n".repeat(40_000)), 2),
+        (format!("\ta{spaces}\n\tb"), 2),
+    ] {
+        for end in ["\n", "\r\n"] {
+            let text = format!("{code}\n\n# end\n").replace('\n', end);
+            let parts = outline(&text, (BYTES, LINES), Vec::new());
+            assert_eq!(wrong_words(&text, &parts), None);
+            let mut shown = String::new();
+            let mut last = None;
+            for part in &parts {
+                let tree = draw(&text, part, &HashMap::new());
+                let mut open = vec![&tree];
+                while let Some(node) = open.pop() {
+                    shown.push_str(node.content());
+                    open.extend(node.children().iter().rev());
+                }
+                last = tree.children().last().cloned();
+            }
+            shown.retain(|letter| !letter.is_whitespace());
+            assert_eq!(shown, format!("{}end", &"ab"[..count]));
+            let heading = super::whole("# end").map(|tree| tree.children()[0].clone());
+            assert_eq!(last, heading);
+        }
+    }
+}
+
 /// Random documents of the examples of the suite and of long blocks.
 fn document(damage: &mut Damage, examples: &[(String, String)]) -> String {
     let count = 1 + damage.below(12);

@@ -291,6 +291,8 @@ struct Scan {
     /// The first one that can.
     visible: Option<Cut>,
     literals: Vec<Literal>,
+    /// A block of the document is before the piece.
+    is_after: bool,
 }
 
 /// A block of code or HTML.
@@ -304,7 +306,7 @@ struct Literal {
 
 struct LiteralLine {
     start: usize,
-    /// What it shows, without the spaces around it.
+    /// What it has behind the marks and spaces of what it lies in, without its end.
     own: Range<usize>,
 }
 
@@ -325,13 +327,15 @@ impl Literal {
     fn cut(&self, text: &str, from: usize, most: usize) -> Option<(usize, bool)> {
         let last = self.lines.partition_point(|line| line.start < most);
         self.lines[..last].iter().rev().find_map(|line| {
-            if line.own.is_empty() {
-                return (line.start > from).then_some((line.start, false));
+            let is_blank = text[line.own.clone()].trim_ascii().is_empty();
+            if is_blank && line.own.len() <= LONG_PART && line.start > from {
+                return Some((line.start, false));
             }
             // From the beginning of the line, or from the last cut in it: so the place does
             // not depend on where other parts begin.
             let begin = line.own.start.max(from);
-            let places = [begin + LONG_PART, most, line.own.end - 1].into_iter();
+            let last = line.own.end.saturating_sub(1);
+            let places = [begin + LONG_PART, most, last].into_iter();
             let is_inside = |place: &usize| begin < *place && *place < line.own.end;
             let most = places
                 .map(|place| text.floor_char_boundary(place))
@@ -339,10 +343,12 @@ impl Literal {
             let place = self.place(text, begin, most);
             if let Leaf::Fence { mark, count, .. } = self.leaf {
                 // The beginning of a line would end the block if it has only marks.
-                let beginning = text.as_bytes()[begin..place].trim_ascii_end();
-                let is_end = beginning.len() >= count && beginning.iter().all(|b| *b == mark);
+                let bytes = &text.as_bytes()[begin..place];
+                let spaces = bytes.iter().take(3).take_while(|b| **b == b' ').count();
+                let marks = bytes[spaces..].trim_ascii_end();
+                let is_end = marks.len() >= count && marks.iter().all(|b| *b == mark);
                 if from <= line.own.start && is_end {
-                    return Some((begin + count - 1, true));
+                    return Some((begin + spaces + count - 1, true));
                 }
             }
             Some((place, true))
@@ -354,7 +360,9 @@ impl Literal {
         let bytes = text.as_bytes();
         let inside = &bytes[begin + 1..most];
         let space = inside.iter().rposition(|byte| matches!(byte, b' ' | b'\t'));
-        if let Some(space) = space {
+        // Not between the spaces at its beginning: a part with these alone shows no code.
+        let has_text = |space: &usize| !bytes[begin..begin + space + 2].trim_ascii().is_empty();
+        if let Some(space) = space.filter(has_text) {
             return begin + space + 2;
         }
         if !matches!(self.leaf, Leaf::Html(_)) {
@@ -385,9 +393,11 @@ impl Scan {
             cuts: Vec::new(),
             visible: None,
             literals: Vec::new(),
+            is_after: false,
             text: String::new(),
         };
         let mut reader = Reader::new(&text, &scan, state);
+        let is_after = reader.is_after;
         let parser = Parser::new_ext(&text, extensions());
         let definitions = parser.reference_definitions().iter();
         let definitions: Vec<_> = definitions.map(|(_, link)| link.span.clone()).collect();
@@ -400,7 +410,7 @@ impl Scan {
         let (mut cuts, visible) = (reader.cuts, reader.visible);
         cuts.sort_by_key(|cut| cut.offset);
         cuts.dedup_by_key(|cut| cut.offset);
-        scan.literals = reader.literals;
+        (scan.literals, scan.is_after) = (reader.literals, is_after);
         (scan.cuts, scan.visible, scan.text) = (cuts, visible, text);
         scan
     }
@@ -470,7 +480,14 @@ impl Scan {
         let literal = literals.find(|own| own.range.start < most && most <= own.range.end);
         let place = literal.and_then(|own| Some((own, own.cut(&self.text, from, most)?)));
         let Some((literal, (offset, is_in_line))) = place else {
-            return inside(&self.text, from, LONG_PART, Vec::new(), seen);
+            let mut cut = inside(&self.text, from, LONG_PART, Vec::new(), seen);
+            let mut lines = self.text[from..cut.offset].rsplit('\n');
+            // After an empty line no paragraph goes on.
+            if lines.next() == Some("") && lines.next().is_some_and(|l| l.trim_ascii().is_empty()) {
+                let is_after = self.is_after || !self.text[..cut.offset].trim_ascii().is_empty();
+                cut.state.leaf = Leaf::Closed { is_after };
+            }
+            return cut;
         };
         Cut {
             offset,
@@ -628,6 +645,47 @@ impl<'a> Reader<'a> {
             }
         }
         Some(at)
+    }
+
+    /// Where the text of a line begins behind the marks and spaces of all that is open, and
+    /// its column from there. Unlike [`inside`](Self::inside), it takes tabs, and lines that
+    /// have not all of these spaces.
+    fn content(&self, start: usize, end: usize) -> (usize, usize) {
+        let bytes = &self.text.as_bytes()[..end];
+        // The column after a blank, if there is one.
+        let blank = |at: usize, column: usize| match bytes.get(at) {
+            Some(b' ') => Some(column + 1),
+            Some(b'\t') => Some(column / 4 * 4 + 4),
+            _ => None,
+        };
+        let (mut at, mut column, mut inside) = (start, 0, 0);
+        for open in &self.open {
+            match open {
+                Open::Quote { .. } => {
+                    while let Some(next) = blank(at, column) {
+                        (at, column) = (at + 1, next);
+                    }
+                    if bytes.get(at) == Some(&b'>') {
+                        (at, column) = (at + 1, column + 1);
+                    }
+                    // One space belongs to its mark.
+                    inside = column + usize::from(blank(at, column).is_some());
+                }
+                Open::Item { width, .. } => inside += width.unwrap_or_default(),
+                Open::List { .. } => {}
+            }
+        }
+        while let Some(next) = blank(at, column).filter(|_| column < inside) {
+            (at, column) = (at + 1, next);
+        }
+        (at, column.saturating_sub(inside))
+    }
+
+    /// How far a fence at `offset` is from what it lies in, if a tab is before it.
+    fn indent(&self, line: usize, offset: usize) -> usize {
+        let (at, column) = self.content(line, offset);
+        let spaces = self.text.as_bytes()[at..offset].iter();
+        (column + spaces.take_while(|byte| **byte == b' ').count()).min(3)
     }
 
     fn cut(&mut self, line: usize, levels: Vec<Level>, leaf: Leaf) {
@@ -916,7 +974,7 @@ impl<'a> Reader<'a> {
                 }
                 spaces.len().saturating_sub(1)
             }
-            _ => return,
+            _ => self.indent(line, range.start),
         };
         let leaf = Leaf::Fence {
             mark,
@@ -951,13 +1009,13 @@ impl<'a> Reader<'a> {
             let content = own.map_or("", |own| {
                 &self.text[own.min(start + text.len())..start + text.len()]
             });
-            if let Some(own) = own {
-                let spaces = content.len() - content.trim_ascii_start().len();
-                lines.push(LiteralLine {
-                    start,
-                    own: own + spaces..own + content.trim_ascii_end().len(),
-                });
-            }
+            let line_text = text.strip_suffix('\n').unwrap_or(text);
+            let end = start + line_text.strip_suffix('\r').unwrap_or(line_text).len();
+            let begin = own.unwrap_or_else(|| self.content(start, end).0);
+            lines.push(LiteralLine {
+                start,
+                own: begin.min(end)..end,
+            });
             let content = content.trim_ascii();
             let is_empty = text.bytes().all(|byte| is_blank(byte) || byte == b'>');
             let is_place = own.is_some() && !content.is_empty() && has_text && line > first;
