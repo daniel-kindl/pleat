@@ -1809,6 +1809,10 @@ plugin=markdown.wasm grants=document.read,ui.render without_network markdown "$w
 } >"$work/markdown-large.md"
 { printf 'x'; cat "$work/markdown-large.md"; } >"$work/markdown-large-expected.md"
 plugin=markdown.wasm grants=document.read,ui.render run_case markdown-large "$work/markdown-large.md" "$work/markdown-large-expected.md" "$here/../tests/smoke/markdown-large.script"
+# More definitions than a view keeps trees for, which show nothing.
+{ awk 'BEGIN { for (i = 0; i < 2000; i++) printf "[a%d]: b\n", i }'; printf '\n# The end\n'; } >"$work/markdown-definitions.md"
+{ printf 'x\n\n'; cat "$work/markdown-definitions.md"; } >"$work/markdown-definitions-expected.md"
+plugin=markdown.wasm grants=document.read,ui.render run_case markdown-definitions "$work/markdown-definitions.md" "$work/markdown-definitions-expected.md" "$here/../tests/smoke/markdown-definitions.script"
 printf '# One\n\n- two\n' >"$work/text-no-view.txt"
 { printf 'x'; cat "$work/text-no-view.txt"; } >"$work/text-no-view-expected.txt"
 plugin=markdown.wasm grants=document.read,ui.render mode=eager run_case text-no-view "$work/text-no-view.txt" "$work/text-no-view-expected.txt" "$here/../tests/smoke/text-no-view.script"
