@@ -1,6 +1,8 @@
 //! The names that the parts of a document define, and the value of each one: that of the
 //! first part that defines it. A change costs only the names that it touches.
 
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -12,45 +14,62 @@ pub const fn size_of_value(name: &str, value: &str) -> usize {
     name.len() + value.len() + 3 * PART_SIZE
 }
 
-/// How far the places of two parts are from each other, if there is room for it.
-const STEP: u128 = 1 << 100;
-
-/// Free places between two parts that define names.
-#[derive(Clone, Copy, Debug)]
-pub struct Places {
-    last: u128,
-    step: u128,
+/// Where a part is among the others: its chunk, and its place in the chunk. An edit gives new
+/// ones to the parts of the chunks that it cuts anew, and a number to each chunk. The order of
+/// the parts stays the same, so the [`Values`] stay sorted.
+#[derive(Debug, Default)]
+pub struct Place {
+    chunk: RefCell<Rc<Cell<usize>>>,
+    part: Cell<usize>,
 }
 
-impl Places {
-    /// `count` places after `before` and before `after`, unless there is no room for them.
-    pub fn between(before: u128, after: u128, count: usize) -> Option<Self> {
-        let step = (after - before) / (count as u128 + 1);
-        (step > 0).then_some(Self {
-            last: before,
-            step: step.min(STEP),
-        })
+impl Place {
+    pub fn set(&self, chunk: &Rc<Cell<usize>>, part: usize) {
+        self.chunk.replace(Rc::clone(chunk));
+        self.part.set(part);
     }
 
-    pub const fn next(&mut self) -> u128 {
-        self.last += self.step;
-        self.last
+    fn numbers(&self) -> (usize, usize) {
+        (self.chunk.borrow().get(), self.part.get())
     }
 }
+
+impl Ord for Place {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.numbers().cmp(&other.numbers())
+    }
+}
+
+impl PartialOrd for Place {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Place {}
 
 /// The names that a part defines.
 #[derive(Debug, Default)]
 pub struct Defined {
-    /// A later part has a higher one.
-    pub place: u128,
+    /// None if it defines nothing.
+    pub place: Option<Rc<Place>>,
     pub names: Vec<(Rc<str>, Rc<str>)>,
 }
 
+/// A definition: its name, the place of its part, and its number in the part. No place is
+/// before all others.
+type Definition = (Rc<str>, Option<Rc<Place>>, usize);
+
 #[derive(Debug, Default)]
 pub struct Values {
-    /// Each definition by its name, the place of its part, and its number in the part. So the
-    /// first one of a name is the one that counts.
-    all: BTreeMap<(Rc<str>, u128, usize), Rc<str>>,
+    /// The first definition of a name is the one that counts.
+    all: BTreeMap<Definition, Rc<str>>,
     /// What they count, and what they counted when the first of the old values came.
     size: usize,
     kept: usize,
@@ -68,7 +87,7 @@ impl Values {
     pub fn add(&mut self, defined: &Defined) {
         for (index, (name, value)) in defined.names.iter().enumerate() {
             let before = self.first(name);
-            let key = (Rc::clone(name), defined.place, index);
+            let key = (Rc::clone(name), defined.place.clone(), index);
             self.all.insert(key, Rc::clone(value));
             self.size += size_of_value(name, value);
             self.changed(name, before);
@@ -78,7 +97,8 @@ impl Values {
     pub fn remove(&mut self, defined: &Defined) {
         for (index, (name, value)) in defined.names.iter().enumerate() {
             let before = self.first(name);
-            self.all.remove(&(Rc::clone(name), defined.place, index));
+            let key = (Rc::clone(name), defined.place.clone(), index);
+            self.all.remove(&key);
             self.size -= size_of_value(name, value);
             self.changed(name, before);
         }
@@ -88,7 +108,7 @@ impl Values {
     fn first(&self, name: &Rc<str>) -> Option<Rc<str>> {
         #[cfg(test)]
         self.visits.set(self.visits.get() + 1);
-        let mut from = self.all.range((Rc::clone(name), 0, 0)..);
+        let mut from = self.all.range((Rc::clone(name), None, 0)..);
         let ((own, ..), value) = from.next()?;
         (own == name).then(|| Rc::clone(value))
     }
@@ -144,19 +164,5 @@ impl Values {
     #[cfg(test)]
     pub fn count(&self) -> usize {
         self.all.len() + self.old.len()
-    }
-
-    /// Gives new places to all `parts` that define names, which are in their order.
-    pub fn place_anew<'a>(&mut self, parts: impl Iterator<Item = &'a mut Defined>) {
-        self.all.clear();
-        for (number, defined) in (1..).zip(parts) {
-            defined.place = number * STEP;
-            for (index, (name, value)) in defined.names.iter().enumerate() {
-                #[cfg(test)]
-                self.visits.set(self.visits.get() + 1);
-                let key = (Rc::clone(name), defined.place, index);
-                self.all.insert(key, Rc::clone(value));
-            }
-        }
     }
 }

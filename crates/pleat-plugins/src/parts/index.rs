@@ -5,6 +5,7 @@
 //! The parts lie in chunks with sums, and a part knows its length and not its
 //! place, so an edit costs the changed parts and a look at each chunk.
 
+use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -13,7 +14,7 @@ use pleat_kernel::TextChange;
 use pleat_plugin_api::MAX_PARTS;
 
 use super::{Outline, Part, PartPlace, PartRender};
-use values::{Defined, Places, Values, size_of_value};
+use values::{Defined, Values, size_of_value};
 
 mod values;
 
@@ -95,9 +96,10 @@ impl Entry {
         let defines = defines.map(|(name, value)| size_of_value(name, value));
         let uses = self.uses().iter().map(|name| name.len() + PART_SIZE / 2);
         let state = self.state.as_ref().map_or(0, |state| state.len());
-        // What stands for these numbers: a part itself and the room that a list and
-        // a map take for each text.
-        PART_SIZE + state + defines.sum::<usize>() + uses.sum::<usize>()
+        let place = self.defined().map_or(0, |_| PART_SIZE);
+        // What stands for these numbers: a part itself, its place among those that define
+        // names, and the room that a list and a map take for each text.
+        PART_SIZE + place + state + defines.sum::<usize>() + uses.sum::<usize>()
     }
 
     /// Begins with another state than it had.
@@ -120,7 +122,8 @@ struct Chunk {
     reach: usize,
     has_wrong: bool,
     has_right: bool,
-    has_defines: bool,
+    /// Its place among the chunks, for the parts that define names.
+    place: Rc<Cell<usize>>,
     /// How many of them may show something.
     filled: usize,
     height: Height,
@@ -160,12 +163,18 @@ impl Chunk {
             ..Self::default()
         };
         chunk.count();
+        for (number, entry) in chunk.entries.iter().enumerate() {
+            let place = entry.defined().and_then(|defined| defined.place.as_ref());
+            if let Some(place) = place {
+                place.set(&chunk.place, number);
+            }
+        }
         chunk
     }
 
     fn count(&mut self) {
         (self.bytes, self.size, self.reach, self.filled) = (0, 0, 0, 0);
-        (self.has_wrong, self.has_right, self.has_defines) = (false, false, false);
+        (self.has_wrong, self.has_right) = (false, false);
         self.height = Height::of(&self.entries);
         for entry in &self.entries {
             if entry.is_right {
@@ -176,7 +185,6 @@ impl Chunk {
             self.filled += usize::from(!entry.is_always_empty());
             self.has_wrong |= !entry.is_right;
             self.has_right |= entry.is_right;
-            self.has_defines |= !entry.defines().is_empty();
         }
     }
 }
@@ -592,7 +600,9 @@ impl Parts {
         self.values = values;
     }
 
-    /// Changes the entries of the chunks from `first` to `last`, and cuts them anew.
+    /// Changes the entries of the chunks from `first` to `last`, and cuts them anew. The parts
+    /// that define names have their new places after it, so `change` may take names out of
+    /// the values, but not add some.
     fn rebuild<T>(
         &mut self,
         first: usize,
@@ -611,6 +621,9 @@ impl Parts {
             chunks.push(Chunk::of(entries));
         }
         self.chunks.splice(first..first, chunks);
+        for (place, chunk) in self.chunks.iter().enumerate() {
+            chunk.place.set(place);
+        }
         result
     }
 
@@ -703,18 +716,24 @@ impl Parts {
         let end = first.start + parts.iter().map(|part| part.length).sum::<usize>();
         assert!(end <= self.length, "the parts are outside the text");
         let last = self.chunk_at(end).0.max(first.chunk);
-        let places = self.places(first, end, &parts);
+        let count = parts.len();
         let mut next_id = self.next_id;
         let mut values = std::mem::take(&mut self.values);
         let pairs = self.rebuild(first.chunk, last, |entries| {
             let rest = entries.split_off(first.entry);
             let range = first.start..end;
-            let (new, pairs) = replaced(rest, parts, range, &mut next_id, places, &mut values);
+            let (new, pairs) = replaced(rest, parts, range, &mut next_id, &mut values);
             entries.extend(new);
             pairs
         });
         self.next_id = next_id;
         self.values = values;
+        let entries = self.chunks[first.chunk..].iter();
+        let entries = entries.flat_map(|chunk| &chunk.entries);
+        let new = entries.skip(first.entry).take(count);
+        for defined in new.filter_map(Entry::defined) {
+            self.values.add(defined);
+        }
         self.cut();
         if self.size() + self.values.old_size() > self.max_size {
             // The old values have only the room that the parts leave.
@@ -722,57 +741,6 @@ impl Parts {
         }
         self.refresh_values();
         pairs
-    }
-
-    /// Places for those of `parts` that define names, between the ones before `first` and
-    /// the ones from `end` on.
-    fn places(&mut self, first: PartIndex, end: usize, parts: &[Part]) -> Option<Places> {
-        let count = parts.iter().filter(|part| !part.defines.is_empty()).count();
-        if count == 0 {
-            return None;
-        }
-        let (before, after) = self.places_around(first, end);
-        Places::between(before, after, count).or_else(|| {
-            let entries = self.chunks.iter_mut().flat_map(|chunk| &mut chunk.entries);
-            let names = entries.filter_map(|entry| entry.names.as_mut());
-            let defines = names.map(|names| &mut names.defines);
-            self.values
-                .place_anew(defines.filter(|defined| !defined.names.is_empty()));
-            let (before, after) = self.places_around(first, end);
-            Places::between(before, after, count)
-        })
-    }
-
-    /// The places of the last part before `first` that defines names, and of the first one
-    /// from `end` on.
-    fn places_around(&self, first: PartIndex, end: usize) -> (u128, u128) {
-        let place = |entry: &Entry| entry.defined().map(|defined| defined.place);
-        let (before, rest) = self.chunks.split_at(first.chunk);
-        let mut own = rest[0].entries[..first.entry].iter().rev();
-        let mut others = before.iter().rev().filter(|chunk| chunk.has_defines);
-        let before = own.find_map(place).or_else(|| {
-            let mut entries = others.next()?.entries.iter().rev();
-            entries.find_map(place)
-        });
-        let mut start = first.start
-            - rest[0].entries[..first.entry]
-                .iter()
-                .map(|e| e.length)
-                .sum::<usize>();
-        let after = rest.iter().find_map(|chunk| {
-            let begin = start;
-            start += chunk.bytes;
-            if !chunk.has_defines || start < end {
-                return None;
-            }
-            let mut at = begin;
-            chunk.entries.iter().find_map(|entry| {
-                let is_after = at >= end;
-                at += entry.length;
-                place(entry).filter(|_| is_after)
-            })
-        });
-        (before.unwrap_or(0), after.unwrap_or(u128::MAX))
     }
 
     /// Lets the definitions count as they are now, once the renderer has given all parts.
@@ -869,13 +837,13 @@ pub fn sum_of_names(names: &[(String, String)]) -> u64 {
 }
 
 /// The entries `old`, the first of which begins at `range.start`, with `parts` in
-/// place of those in `range`. Returns also the pairs of [`Parts::answer`].
+/// place of those in `range`, whose names leave `values`. Returns also the pairs of
+/// [`Parts::answer`].
 fn replaced(
     old: Vec<Entry>,
     parts: Vec<Part>,
     range: Range<usize>,
     next_id: &mut u64,
-    mut places: Option<Places>,
     values: &mut Values,
 ) -> (Vec<Entry>, Vec<(u64, u64)>) {
     let mut old = old.into_iter().peekable();
@@ -892,8 +860,7 @@ fn replaced(
         }
         covered.push((start, entry));
     }
-    // The beginning of the next one can be in the new parts. What it defines goes before they
-    // take its place.
+    // The beginning of the next one can be in the new parts.
     if let Some(defined) = old
         .peek()
         .and_then(Entry::defined)
@@ -932,16 +899,12 @@ fn replaced(
         let next = part.state.map(String::into_boxed_str);
         let defines = part.defines.into_iter();
         let defines = defines.map(|(name, value)| (name.into(), value.into()));
-        let mut defines = Defined {
-            place: 0,
-            names: defines.collect(),
-        };
-        if let Some(places) = places.as_mut().filter(|_| !defines.names.is_empty()) {
-            defines.place = places.next();
-            values.add(&defines);
-        }
+        let defines: Vec<_> = defines.collect();
         let names = Names {
-            defines,
+            defines: Defined {
+                place: (!defines.is_empty()).then(Rc::default),
+                names: defines,
+            },
             uses: part.uses.into_iter().map(String::into_boxed_str).collect(),
         };
         let has_names = !names.defines.names.is_empty() || !names.uses.is_empty();

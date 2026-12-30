@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use pleat_kernel::{Buffer, TextChange};
 
-use super::{Part, Parts};
+use super::{MAX_PARTS, Part, Parts};
 use crate::parts::{Outline, PartIndex};
 
 /// Where a language of a few lines can be cut: after an empty line, or after each
@@ -592,4 +592,101 @@ fn the_old_values_have_room_in_the_limit() {
         }
         assert!(parts.is_cut());
     }
+}
+
+/// Another instance gives many small parts in place of one, always before the same
+/// definition, and no answer looks at the others.
+#[test]
+fn definitions_before_the_same_one_do_not_move_the_others() {
+    let (long, count) = (65_536, 100_000);
+    let mut parts = Parts::new(long + count);
+    let part = |length: usize, name: Option<String>| Part {
+        length,
+        seen: length,
+        state: None,
+        defines: name
+            .map(|name| (name, "a".to_owned()))
+            .into_iter()
+            .collect(),
+        uses: Vec::new(),
+    };
+    let others = (0..count).map(|number| part(1, Some(format!("old {number}"))));
+    parts.answer(std::iter::once(part(long, None)).chain(others).collect());
+    parts.doubt();
+    for start in (0..long).step_by(MAX_PARTS) {
+        parts.values.visits.set(0);
+        let new = (start..start + MAX_PARTS).map(|number| part(1, Some(format!("new {number}"))));
+        parts.answer(new.collect());
+        let visits = parts.values.visits.get();
+        assert!(visits <= 4 * MAX_PARTS, "{visits} at {start}");
+    }
+    // The first one of a name counts, among the new ones and the old ones.
+    let first = |name: &str| part(1, Some(name.to_owned()));
+    let mut again = first("old 99999");
+    again.defines[0].1 = "b".to_owned();
+    parts.change(TextChange {
+        start: 0,
+        removed: 1,
+        inserted: 1,
+    });
+    parts.answer(vec![again]);
+    parts.values.forget_old();
+    assert_eq!(parts.values.get("old 99999").as_deref(), Some("b"));
+    assert_eq!(parts.values.get("new 65535").as_deref(), Some("a"));
+}
+
+/// The first definition of a name counts, also after edits that cut and join the chunks.
+#[test]
+fn the_first_definition_counts_in_many_chunks() {
+    let part = |number: usize| {
+        let (name, value) = (format!("name {}", number % 97), number.to_string());
+        Part {
+            length: 10,
+            seen: 10,
+            state: None,
+            defines: vec![(name, value)],
+            uses: Vec::new(),
+        }
+    };
+    let mut parts = Parts::new(30_000);
+    for start in (0..3_000).step_by(1_000) {
+        parts.answer((start..start + 1_000).map(part).collect());
+    }
+    let mut random: u64 = 1;
+    let mut below = |limit: usize| {
+        random = random.wrapping_mul(6_364_136_223_846_793_005);
+        random = random.wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(random >> 33).unwrap_or(0) % limit
+    };
+    let mut next = 3_000;
+    for step in 0..300 {
+        let count = parts.length / 10;
+        let start = below(count);
+        let removed = below(400).min(count - start);
+        // Whole parts go, and others come at the beginning of the next one, or at the end.
+        let inserted = 1 + below(400);
+        parts.change(TextChange {
+            start: start * 10,
+            removed: removed * 10,
+            inserted: inserted * 10,
+        });
+        while let Some(first) = parts.first_wrong() {
+            let length = parts.entry(first).length;
+            assert_eq!(length % 10, 0);
+            let new = (length / 10).min(1 + below(300));
+            parts.answer((next..next + new).map(part).collect());
+            next += new;
+        }
+        let mut known: HashMap<String, String> = HashMap::new();
+        for index in all(&parts) {
+            for (name, value) in parts.entry(index).defines() {
+                let value = value.to_string();
+                known.entry(name.to_string()).or_insert(value);
+            }
+        }
+        for (name, value) in known {
+            assert_eq!(parts.values.get(&name).as_deref(), Some(&*value), "{step}");
+        }
+    }
+    assert!(parts.chunks.len() > 5, "{}", parts.chunks.len());
 }
