@@ -1521,8 +1521,13 @@ cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined.txt"
 cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined-expected.txt"
 awk 'BEGIN { for (i = 0; i < 300; i++) printf "a"; print "" }' >"$work/plugin-panel-narrow.txt"
 cp "$work/plugin-panel-narrow.txt" "$work/plugin-panel-narrow-expected.txt"
-for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-limit plugin-panel-narrow plugin-panel-quarantined; do
+for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-narrow; do
   mode=eager plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+done
+# A render has the fuel of background work, which is enough to count these lines.
+for name in plugin-panel-limit plugin-panel-quarantined; do
+  config=$'[plugins."example.lines".limits]\nbackground_fuel = 10000000' \
+    mode=eager plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 for name in plugin-panel-none plugin-panel-ungranted; do
   printf 'a\n' >"$work/$name.txt"

@@ -1,5 +1,5 @@
 # A panel that its plugin cannot fill says why (plan increments 11c2 and 12m):
-# counting in this text takes too much fuel. An edit does not start the plugin
+# counting in this text takes more fuel than its settings give. An edit does not start the plugin
 # again, which would disable it.
 
 key f4
