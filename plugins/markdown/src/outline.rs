@@ -733,7 +733,8 @@ impl<'a> Reader<'a> {
                 }),
             }
         }
-        (levels.len() <= MOST_LEVELS).then_some(levels)
+        let is_right = levels.len() <= MOST_LEVELS && levels.iter().all(Level::is_valid);
+        is_right.then_some(levels)
     }
 
     /// Where the text of a line begins behind the marks and spaces of all that is open, with
@@ -801,7 +802,7 @@ impl<'a> Reader<'a> {
 
     fn cut(&mut self, line: usize, levels: Vec<Level>, leaf: Leaf) {
         let offset = self.lines[line];
-        if offset <= self.begin || offset >= self.text.len() {
+        if offset <= self.begin || offset >= self.text.len() || !leaf.is_valid() {
             return;
         }
         if let Some(seen) = seen(self.text, self.lines, line, self.is_end) {
@@ -1169,7 +1170,7 @@ impl<'a> Reader<'a> {
     fn literal(&mut self, range: &Range<usize>, leaf: Leaf) {
         // Its lines are no words of an item.
         self.paragraph = self.paragraph.max(range.end);
-        let Some(levels) = self.levels() else {
+        let Some(levels) = self.levels().filter(|_| leaf.is_valid()) else {
             return;
         };
         let first = self.line(range.start);

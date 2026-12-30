@@ -34,6 +34,14 @@ pub const HTML_ENDS: [&str; 8] = [
     "]]>",
 ];
 
+/// The most marks of a fence, columns of a table and spaces before a fence that go on. More
+/// of them are longer than a part, or than the first line of a table.
+const MOST_MARKS: usize = 32 * 1024;
+const MOST_COLUMNS: usize = 4_096;
+const MOST_INDENT: usize = 3;
+/// The highest number of an item: one has at most nine digits, and each item adds one.
+const MOST_NUMBER: u64 = u32::MAX as u64;
+
 /// A block with blocks in it that goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -45,6 +53,22 @@ pub enum Level {
         width: usize,
         next: u64,
     },
+}
+
+impl Level {
+    /// Whether [`item`] can write it.
+    pub fn is_valid(&self) -> bool {
+        let Self::Item { mark, width, next } = self else {
+            return true;
+        };
+        // Up to three spaces before the mark, and one to four after it.
+        let widths = match mark {
+            b'-' | b'+' | b'*' => 2..=8,
+            b'.' | b')' => 3..=17,
+            _ => return false,
+        };
+        widths.contains(width) && *next <= MOST_NUMBER
+    }
 }
 
 /// What goes on inside the levels.
@@ -68,6 +92,27 @@ pub enum Leaf {
     Table(usize),
     /// A long paragraph. The part begins at a line of it or inside one.
     Words { is_line: bool },
+}
+
+impl Leaf {
+    /// Whether it is one that a document can have in a part.
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::List(next) => next <= MOST_NUMBER,
+            Self::Fence {
+                mark,
+                count,
+                indent,
+            } => {
+                matches!(mark, b'`' | b'~')
+                    && (3..=MOST_MARKS).contains(&count)
+                    && indent <= MOST_INDENT
+            }
+            Self::Html(kind) => kind < HTML.len(),
+            Self::Table(columns) => (1..=MOST_COLUMNS).contains(&columns),
+            Self::Closed { .. } | Self::Code | Self::Words { .. } => true,
+        }
+    }
 }
 
 /// Where a part begins in a line of code or HTML that is too long for one part.
@@ -103,7 +148,15 @@ impl Default for State {
 }
 
 impl State {
-    /// Reads what [`text`](Self::text) wrote.
+    /// Whether a part can begin with it: what it opens has only some lines.
+    fn is_valid(&self) -> bool {
+        self.levels.len() <= MOST_LEVELS
+            && self.levels.iter().all(Level::is_valid)
+            && self.leaf.is_valid()
+    }
+
+    /// Reads what [`text`](Self::text) wrote. Any other text can come too, so nothing is made
+    /// of its numbers before they are looked at.
     pub fn read(text: Option<&str>) -> Option<Self> {
         let mut state = Self::default();
         for word in text.unwrap_or_default().split_ascii_whitespace() {
@@ -137,7 +190,7 @@ impl State {
                     }
                 }
                 b'c' => Leaf::Code,
-                b'h' => Leaf::Html(rest.parse().ok().filter(|kind| *kind < HTML.len())?),
+                b'h' => Leaf::Html(rest.parse().ok()?),
                 b't' => Leaf::Table(rest.parse().ok()?),
                 b'l' => Leaf::Words { is_line: true },
                 b'w' => Leaf::Words { is_line: false },
@@ -156,7 +209,7 @@ impl State {
                 _ => return None,
             };
         }
-        Some(state)
+        state.is_valid().then_some(state)
     }
 
     /// The text that Pleat keeps, or nothing at the beginning of a document.

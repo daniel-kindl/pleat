@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use pleat_fixtures::Damage;
-use pleat_plugin_sdk::{Node, Part, PartPlace, TextStyle};
+use pleat_plugin_sdk::{Node, Part, PartPlace, Status, TextStyle};
 
 use super::examples;
 use crate::outline::{self, Chunk, LIMITS, Limits, Wish};
@@ -1565,5 +1565,81 @@ fn blocks_deep_in_each_other_take_a_short_look() {
         outline(&text, (BYTES, LINES), Vec::new());
         let visits = outline::VISITS.get();
         assert!(visits < 100 * text.len(), "{visits}: {:?}", &text[..10]);
+    }
+}
+
+/// A state that no outline writes is refused before anything is made of it: its numbers say
+/// how often a text is repeated.
+#[test]
+fn a_state_has_limits() {
+    let quotes = |count: usize| "q ".repeat(count);
+    let cases = [
+        // The last one that is right, and the ones beside it that are not.
+        (quotes(8), vec![quotes(9), quotes(100_000)]),
+        ("i-2:0".to_owned(), vec!["i-1:0".to_owned()]),
+        (
+            "i*8:0".to_owned(),
+            vec!["i*9:0".to_owned(), "i+4294967295:0".to_owned()],
+        ),
+        ("i.3:2".to_owned(), vec!["i.2:2".to_owned()]),
+        (
+            "i)17:2".to_owned(),
+            vec!["i)18:2".to_owned(), "ia17:2".to_owned()],
+        ),
+        (
+            "i.3:4294967295".to_owned(),
+            vec!["i.3:4294967296".to_owned()],
+        ),
+        ("n4294967295".to_owned(), vec!["n4294967296".to_owned()]),
+        (
+            "f`3:0".to_owned(),
+            vec!["f`2:0".to_owned(), "f`0:0".to_owned(), "fa3:0".to_owned()],
+        ),
+        (
+            "f~32768:3".to_owned(),
+            vec!["f~32769:3".to_owned(), "f~4294967295:0".to_owned()],
+        ),
+        (
+            "f~3:3".to_owned(),
+            vec!["f~3:4".to_owned(), "f~3:4294967295".to_owned()],
+        ),
+        ("h8".to_owned(), vec!["h9".to_owned()]),
+        ("t1".to_owned(), vec!["t0".to_owned()]),
+        (
+            "t4096".to_owned(),
+            vec!["t4097".to_owned(), "t4294967295".to_owned()],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (right, refused) in cases {
+        if State::read(Some(&right)).is_none() {
+            wrong.push(format!("{right:?} is refused"));
+        }
+        for text in refused {
+            let status = crate::known(Some(&text)).map_err(|error| error.status());
+            if status != Err(Status::InvalidArgument) {
+                wrong.push(format!("{text:.20} is taken"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The outline has no such state either, so Pleat never gives one back.
+#[test]
+fn a_block_past_the_limits_of_a_state_has_no_cut_with_it() {
+    for text in [
+        format!("{0}\n{1}\n{0}\n", "`".repeat(40_000), "a\n".repeat(30_000)),
+        format!(
+            "|{}|\n|{}|\n{}",
+            "a|".repeat(5_000),
+            "-|".repeat(5_000),
+            "|b|\n".repeat(3_000)
+        ),
+        format!("|{0}|\n|{0}|\n{1}", "-|".repeat(2_040), "|b|\n".repeat(30)),
+        "123456789.     a\n\n                b\n\n".repeat(200),
+    ] {
+        // Each question has the state of an answer, which is read.
+        outline(&text, (BYTES, LINES), Vec::new());
     }
 }
