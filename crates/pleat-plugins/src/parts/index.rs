@@ -798,9 +798,12 @@ impl Parts {
             return;
         }
         let mut length = 0;
-        let mut state = None;
-        // One more takes the place of those that go, and the first one stays.
-        while count >= self.max_count || size + PART_SIZE > self.max_size {
+        let mut state: Option<Box<str>> = None;
+        // One more takes the place of those that go, with the state of the first of them, and
+        // the first one stays.
+        while count >= self.max_count
+            || size + PART_SIZE + state.as_ref().map_or(0, |state| state.len()) > self.max_size
+        {
             let Some(chunk) = self.chunks.last_mut() else {
                 break;
             };

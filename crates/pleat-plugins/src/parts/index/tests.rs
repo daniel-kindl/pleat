@@ -359,6 +359,27 @@ fn a_document_of_too_many_parts_is_cut() {
     }
 }
 
+/// What takes the place of the parts that go has a state too, and it counts.
+#[test]
+fn the_rest_of_a_cut_document_has_room_for_its_state() {
+    let count = 1_000;
+    let part = |_| Part {
+        length: 1,
+        seen: 1,
+        state: Some("a".repeat(256)),
+        defines: Vec::new(),
+        uses: Vec::new(),
+    };
+    for most in (10_000..10_640).step_by(8) {
+        let mut parts = Parts::with_limits(count, usize::MAX, most);
+        parts.answer((0..count).map(part).collect());
+        assert!(parts.is_cut());
+        assert!(parts.size() <= most, "{} of {most}", parts.size());
+        let last = parts.at(count);
+        assert_eq!(parts.state(last).map(|state| state.len()), Some(256));
+    }
+}
+
 #[test]
 fn the_parts_before_and_after_one_are_its_neighbors() {
     let (_, parts) = paragraphs(5_000);
