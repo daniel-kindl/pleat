@@ -154,11 +154,14 @@ fn join_all(before: &Node, after: &Node) -> Vec<Node> {
     all
 }
 
-/// The tree of two parts that stand below each other, the second with this state.
-fn join(before: &Node, after: &Node, levels: &[Level], leaf: Leaf) -> Node {
-    let inner = |before: &Node, after: &Node| join(before, after, &levels[1..], leaf);
+/// The tree of two parts that stand below each other, the second with this state, whose
+/// levels are those that are left.
+fn join(before: &Node, after: &Node, levels: &[Level], state: &State) -> Node {
+    let leaf = state.leaf;
+    let inner = |before: &Node, after: &Node| join(before, after, &levels[1..], state);
     let literal = |before: &Node, after: &Node, color| {
-        let text = format!("{}\n{}", before.content(), after.content());
+        let line = if state.is_in_line { "" } else { "\n" };
+        let text = format!("{}{line}{}", before.content(), after.content());
         Node::styled(text, TextStyle::MONOSPACED).style(color)
     };
     let blocks = match (levels.first(), leaf) {
@@ -203,7 +206,7 @@ fn joined(text: &str, parts: &[Known]) -> Node {
         whole = if part.start == 0 {
             tree
         } else {
-            join(&whole, &tree, &state.levels, state.leaf)
+            join(&whole, &tree, &state.levels, &state)
         };
     }
     whole
@@ -249,11 +252,81 @@ fn is_exact(parts: &[Known]) -> bool {
     !states.into_iter().any(is_visible)
 }
 
+/// Where the paragraphs of `text` are, which alone may have cuts that can be seen. A
+/// table whose first line is too long is taken for one.
+fn paragraphs(text: &str) -> Vec<Range<usize>> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut found = Vec::new();
+    // The words of an item have no event of their own.
+    let mut words: Option<Range<usize>> = None;
+    for (event, range) in Parser::new_ext(text, tree::extensions()).into_offset_iter() {
+        let is_table = |range: &Range<usize>| {
+            let line = text[range.clone()].split('\n').next();
+            line.is_some_and(|line| line.len() > 4_096)
+        };
+        let is_block = match &event {
+            Event::Start(Tag::Paragraph | Tag::Heading { .. }) => {
+                found.push(range.clone());
+                true
+            }
+            Event::Start(Tag::Table(_)) if is_table(&range) => {
+                found.push(range.clone());
+                true
+            }
+            Event::Start(tag) => !matches!(
+                tag,
+                Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            ),
+            Event::End(tag) => !matches!(
+                tag,
+                TagEnd::Emphasis
+                    | TagEnd::Strong
+                    | TagEnd::Strikethrough
+                    | TagEnd::Link
+                    | TagEnd::Image
+            ),
+            Event::Rule | Event::Html(_) => true,
+            _ => false,
+        };
+        if is_block {
+            found.extend(words.take());
+        }
+        let is_item = matches!(event, Event::Start(Tag::Item) | Event::TaskListMarker(_));
+        if is_item {
+            words = Some(range.start..range.start);
+        } else if !is_block && let Some(words) = &mut words {
+            words.end = words.end.max(range.end);
+        }
+    }
+    found.extend(words);
+    found
+}
+
+/// A part that goes on as a paragraph where the document has none.
+fn wrong_words(text: &str, parts: &[Known]) -> Option<String> {
+    let paragraphs = paragraphs(text);
+    let is_wrong = |part: &&Known| {
+        let state = State::read(part.state.as_deref()).unwrap_or_default();
+        let is_inside = |own: &Range<usize>| own.start < part.start && part.start < own.end;
+        matches!(state.leaf, Leaf::Words { .. }) && !paragraphs.iter().any(is_inside)
+    };
+    let wrong = parts.iter().find(is_wrong)?;
+    Some(format!("no paragraph goes on at {}", wrong.start))
+}
+
 /// What the parts of `text` show in another way than the whole does, with cuts of this
 /// distance.
 fn mismatch(text: &str, limits: (usize, usize)) -> Option<String> {
     let parts = outline(text, limits, Vec::new());
     let whole = super::whole(text).unwrap_or_else(|| Node::text("nothing"));
+    let wrong = wrong_words(text, &parts);
+    if wrong.is_some() {
+        return wrong;
+    }
     // One tree has room for a part of a long document only.
     if !is_exact(&parts) || is_too_long(&whole) {
         return None;
@@ -325,13 +398,16 @@ fn a_state_is_read_as_it_was_written() {
         vec![item; 8],
     ] {
         for leaf in leaves {
-            let state = State {
-                levels: levels.clone(),
-                leaf,
-            };
-            let text = state.text();
-            assert!(text.as_ref().is_none_or(|text| text.len() <= 256));
-            assert_eq!(State::read(text.as_deref()), Some(state));
+            for is_in_line in [false, true] {
+                let state = State {
+                    levels: levels.clone(),
+                    leaf,
+                    is_in_line,
+                };
+                let text = state.text();
+                assert!(text.as_ref().is_none_or(|text| text.len() <= 256));
+                assert_eq!(State::read(text.as_deref()), Some(state));
+            }
         }
     }
     for wrong in ["x", "i", "i-", "i-3", "h9", "t-1", "\u{e9}", "f`3"] {
@@ -351,7 +427,7 @@ fn an_item_of_each_width_goes_on() {
                     width,
                     next: 8,
                 }],
-                leaf: Leaf::Closed { is_after: false },
+                ..State::default()
             };
             let own = |spaces: usize| " ".repeat(spaces) + "# a\n";
             let addresses = HashMap::new();
@@ -429,6 +505,55 @@ fn a_long_block_is_cut_where_nobody_sees_it() {
             let longest = parts.iter().map(|part| part.part.length).max();
             assert!(longest <= Some(4_096), "{state}: {longest:?}");
         }
+    }
+}
+
+/// A line of code or HTML that is too long for one part goes on as what it is.
+#[test]
+fn a_long_line_of_a_literal_block_goes_on() {
+    let long = "a".repeat(40_000);
+    let words = "words  ".repeat(6_000);
+    let marks = "`".repeat(40_000);
+    let ends = "a".repeat(32_766) + "-->";
+    for (text, state) in [
+        (format!("```\n{long}\n```\n\n# b\n"), "f`3:0 m"),
+        (format!("```\n{words}\n```\n\n# b\n"), "f`3:0 m"),
+        (format!("~~~\n{marks}\n~~~\n# b\n"), "f~3:0 m"),
+        (format!("```\n{marks}a\nb\n```\n# b\n"), "f`3:0 m"),
+        (format!("```\n``` {long}\n```\n# b\n"), "f`3:0 m"),
+        (
+            format!("```\n{}\n```\n# b\n", "a".repeat(32_766)),
+            "f`3:0 m",
+        ),
+        (format!("a\n\n```\nb\n{long}\n  c\n```\n# b\n"), "f`3:0 m"),
+        (
+            format!("> ```\n> {long}\n> ```\n>\n> # b\n\nc"),
+            "q f`3:0 m",
+        ),
+        (
+            format!("a\n\n> b\n> ```\n> {long}\n> ```\n>\n> # b\n"),
+            "q f`3:0 m",
+        ),
+        (format!("- ```\n  {long}\n  ```\n- # b\n"), "i-2:0 f`3:0 m"),
+        (format!("    {long}\n    b\n\n# b\n"), "c m"),
+        (format!("- b\n\n      {long}\n\n- # b\n"), "i-2:0 c m"),
+        (format!("<script>{long}</script>\n\n# b\n"), "h1 m"),
+        (format!("<!--\n{long}\n\n-->\n# b\n"), "h4 m"),
+        (format!("<!--\n{ends}\n# b\n"), "h4 m"),
+        (format!("<div>{long}\n\n# b\n"), "h8 m"),
+        (format!("```\n{}```\n\n# b\n", "\n".repeat(40_000)), "f`3:0"),
+    ] {
+        let start: String = text.chars().take(20).collect();
+        let parts = outline(&text, (BYTES, LINES), Vec::new());
+        assert_eq!(wrong_words(&text, &parts), None, "{start:?}");
+        assert!(is_exact(&parts), "{start:?}");
+        let whole = super::whole(&text).unwrap_or_else(|| Node::text("nothing"));
+        assert!(!is_too_long(&whole), "{start:?}");
+        // The text of a difference would be too long to read.
+        assert!(joined(&text, &parts) == whole, "{start:?}");
+        let has_state = |part: &Known| part.state.as_deref() == Some(state);
+        assert!(parts.iter().any(has_state), "{start:?}");
+        assert!(parts.iter().all(|part| part.part.length <= 65_536));
     }
 }
 
@@ -637,6 +762,7 @@ fn a_long_paragraph_is_cut_at_spaces() {
             let state = part.state.as_deref().unwrap_or_default();
             state.ends_with('w')
         });
+        assert_eq!(wrong_words(&text, &parts), None, "{before:?}");
         let starts: Vec<_> = visible.map(|part| part.start - before.len()).collect();
         assert_eq!(starts, [4_095, 8_190], "{before:?}");
         let whole = joined(&text, &parts);

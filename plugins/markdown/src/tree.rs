@@ -168,6 +168,8 @@ struct Drawing {
     leaf: Leaf,
     /// The characters of a paragraph that only say that it goes on.
     skipped: usize,
+    /// The first line of code or HTML has such a character too.
+    is_in_line: bool,
 }
 
 impl Drawing {
@@ -184,6 +186,7 @@ impl Drawing {
                 Leaf::Words { .. } => 2,
                 _ => 0,
             },
+            is_in_line: state.is_in_line,
             texts: Vec::new(),
             plain: String::new(),
             bold: 0,
@@ -449,6 +452,9 @@ impl Drawing {
         if let Leaf::Html(_) = self.leaf {
             self.leaf = Leaf::Closed { is_after: true };
             text = text.split_once('\n').map_or("", |(_, own)| own);
+        }
+        if std::mem::take(&mut self.is_in_line) {
+            text = text.get(1..).unwrap_or_default();
         }
         let text = text.strip_suffix('\n').unwrap_or(text);
         let text = Node::styled(text, TextStyle::MONOSPACED).style(style);

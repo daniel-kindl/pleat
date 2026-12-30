@@ -104,6 +104,7 @@ const fn between() -> State {
     State {
         levels: Vec::new(),
         leaf: Leaf::Closed { is_after: true },
+        is_in_line: false,
     }
 }
 
@@ -289,6 +290,87 @@ struct Scan {
     cuts: Vec<Cut>,
     /// The first one that can.
     visible: Option<Cut>,
+    literals: Vec<Literal>,
+}
+
+/// A block of code or HTML.
+struct Literal {
+    range: Range<usize>,
+    levels: Vec<Level>,
+    leaf: Leaf,
+    /// Its lines that a part can end in.
+    lines: Vec<LiteralLine>,
+}
+
+struct LiteralLine {
+    start: usize,
+    /// What it shows, without the spaces around it.
+    own: Range<usize>,
+}
+
+/// What ends some blocks of HTML. A cut inside one would hide it.
+const HTML_ENDS: [&str; 7] = [
+    "</pre>",
+    "</script>",
+    "</style>",
+    "</textarea>",
+    "-->",
+    "?>",
+    "]]>",
+];
+
+impl Literal {
+    /// Where a part ends that begins at `from` and has no other cut, and whether that is
+    /// inside a line. `most` is at most [`LONG_PART`] after `from`.
+    fn cut(&self, text: &str, from: usize, most: usize) -> Option<(usize, bool)> {
+        let last = self.lines.partition_point(|line| line.start < most);
+        self.lines[..last].iter().rev().find_map(|line| {
+            if line.own.is_empty() {
+                return (line.start > from).then_some((line.start, false));
+            }
+            // From the beginning of the line, or from the last cut in it: so the place does
+            // not depend on where other parts begin.
+            let begin = line.own.start.max(from);
+            let places = [begin + LONG_PART, most, line.own.end - 1].into_iter();
+            let is_inside = |place: &usize| begin < *place && *place < line.own.end;
+            let most = places
+                .map(|place| text.floor_char_boundary(place))
+                .find(is_inside)?;
+            let place = self.place(text, begin, most);
+            if let Leaf::Fence { mark, count, .. } = self.leaf {
+                // The beginning of a line would end the block if it has only marks.
+                let beginning = text.as_bytes()[begin..place].trim_ascii_end();
+                let is_end = beginning.len() >= count && beginning.iter().all(|b| *b == mark);
+                if from <= line.own.start && is_end {
+                    return Some((begin + count - 1, true));
+                }
+            }
+            Some((place, true))
+        })
+    }
+
+    /// The place after the last space between `begin` and `most`, or `most`.
+    fn place(&self, text: &str, begin: usize, most: usize) -> usize {
+        let bytes = text.as_bytes();
+        let inside = &bytes[begin + 1..most];
+        let space = inside.iter().rposition(|byte| matches!(byte, b' ' | b'\t'));
+        if let Some(space) = space {
+            return begin + space + 2;
+        }
+        if !matches!(self.leaf, Leaf::Html(_)) {
+            return most;
+        }
+        let is_cut = |end: &str, before: usize| {
+            let start = most - before;
+            let own = bytes
+                .get(start..start + end.len())
+                .filter(|_| start > begin);
+            own.is_some_and(|own| own.eq_ignore_ascii_case(end.as_bytes()))
+        };
+        let mut ends = HTML_ENDS.iter();
+        let before = ends.find_map(|end| (1..end.len()).find(|before| is_cut(end, *before)));
+        most - before.unwrap_or(0)
+    }
 }
 
 impl Scan {
@@ -302,6 +384,7 @@ impl Scan {
             lines: lines(&text),
             cuts: Vec::new(),
             visible: None,
+            literals: Vec::new(),
             text: String::new(),
         };
         let mut reader = Reader::new(&text, &scan, state);
@@ -317,6 +400,7 @@ impl Scan {
         let (mut cuts, visible) = (reader.cuts, reader.visible);
         cuts.sort_by_key(|cut| cut.offset);
         cuts.dedup_by_key(|cut| cut.offset);
+        scan.literals = reader.literals;
         (scan.cuts, scan.visible, scan.text) = (cuts, visible, text);
         scan
     }
@@ -374,19 +458,32 @@ impl Scan {
             Some(cut) if cut.offset - from <= LONG_PART => Next::Cut(cut.clone()),
             None if ends_here && length - from <= LONG_PART => Next::End,
             None if !(self.is_end || is_most && from == self.begin) => Next::More,
-            _ => Next::Cut(self.inside(from, LONG_PART, Vec::new(), length)),
+            _ => Next::Cut(self.forced(from)),
         }
     }
 
-    /// A cut that can be seen, at most `most` bytes after `from`.
-    fn inside(&self, from: usize, most: usize, levels: Vec<Level>, seen: usize) -> Cut {
-        inside(
-            &self.text,
-            from,
-            most,
-            levels,
-            seen + usize::from(self.is_end),
-        )
+    /// A cut that can be seen, about [`LONG_PART`] bytes after `from`.
+    fn forced(&self, from: usize) -> Cut {
+        let seen = self.text.len() + usize::from(self.is_end);
+        let most = self.text.floor_char_boundary(from + LONG_PART);
+        let mut literals = self.literals.iter();
+        let literal = literals.find(|own| own.range.start < most && most <= own.range.end);
+        let place = literal.and_then(|own| Some((own, own.cut(&self.text, from, most)?)));
+        let Some((literal, (offset, is_in_line))) = place else {
+            return inside(&self.text, from, LONG_PART, Vec::new(), seen);
+        };
+        Cut {
+            offset,
+            line: 0,
+            depth: 0,
+            state: State {
+                levels: literal.levels.clone(),
+                leaf: literal.leaf,
+                is_in_line,
+            },
+            seen: seen.max(offset),
+            is_visible: true,
+        }
     }
 }
 
@@ -407,6 +504,7 @@ fn inside(text: &str, from: usize, most: usize, levels: Vec<Level>, seen: usize)
         state: State {
             levels,
             leaf: Leaf::Words { is_line },
+            is_in_line: false,
         },
         seen: seen.max(offset),
         is_visible: true,
@@ -437,6 +535,7 @@ struct Reader<'a> {
     blocks: Vec<(usize, usize, bool)>,
     cuts: Vec<Cut>,
     visible: Option<Cut>,
+    literals: Vec<Literal>,
 }
 
 const fn is_blank(byte: u8) -> bool {
@@ -462,6 +561,7 @@ impl<'a> Reader<'a> {
             blocks: Vec::new(),
             cuts: Vec::new(),
             visible: None,
+            literals: Vec::new(),
         }
     }
 
@@ -541,7 +641,11 @@ impl<'a> Reader<'a> {
                 offset,
                 line,
                 depth: items.count(),
-                state: State { levels, leaf },
+                state: State {
+                    levels,
+                    leaf,
+                    is_in_line: false,
+                },
                 seen,
                 is_visible: false,
             });
@@ -703,7 +807,7 @@ impl<'a> Reader<'a> {
                 self.block(range);
                 self.shown();
                 let kind = html(&self.text[range.start..]);
-                self.literal(range, Leaf::Html(kind), 1);
+                self.literal(range, Leaf::Html(kind));
             }
             Tag::Table(columns) => {
                 self.block(range);
@@ -791,7 +895,7 @@ impl<'a> Reader<'a> {
 
     fn code(&mut self, is_fenced: bool, range: &Range<usize>) {
         if !is_fenced {
-            return self.literal(range, Leaf::Code, 0);
+            return self.literal(range, Leaf::Code);
         }
         let bytes = self.text.as_bytes();
         self.paragraph = self.paragraph.max(range.end);
@@ -804,6 +908,14 @@ impl<'a> Reader<'a> {
             (Some(begin), _) => range.start.saturating_sub(begin),
             // Its mark took the spaces.
             (None, Some(Open::Item { start, .. })) if *start >= line => 0,
+            // A quote that begins on this line. One space belongs to its mark.
+            (None, Some(Open::Quote { start, .. })) if *start >= line => {
+                let spaces = &bytes[start + 1..range.start.max(start + 1)];
+                if spaces.iter().any(|byte| *byte != b' ') {
+                    return;
+                }
+                spaces.len().saturating_sub(1)
+            }
             _ => return,
         };
         let leaf = Leaf::Fence {
@@ -811,24 +923,24 @@ impl<'a> Reader<'a> {
             count: count.count(),
             indent,
         };
-        self.literal(range, leaf, 1);
+        self.literal(range, leaf);
     }
 
-    /// The cuts in a block of code or HTML, whose first `skipped` lines are only its
-    /// mark or not to be cut away. A part of it begins with a line that is not empty, so
-    /// that it shows each of its lines.
-    fn literal(&mut self, range: &Range<usize>, leaf: Leaf, skipped: usize) {
+    /// Notes a block of code or HTML and the cuts in it. A part of it begins with a line
+    /// that is not empty, so that it shows each of its lines.
+    fn literal(&mut self, range: &Range<usize>, leaf: Leaf) {
         // Its lines are no words of an item.
         self.paragraph = self.paragraph.max(range.end);
         let Some(levels) = self.levels() else {
             return;
         };
         let first = self.line(range.start);
-        let mut line = first + skipped;
         // The first line of HTML shows something, but the one of a fence does not.
+        let mut line = first + usize::from(matches!(leaf, Leaf::Fence { .. }));
         let is_open = range.start < self.begin;
         let mut has_text = is_open || matches!(leaf, Leaf::Html(_));
         let mut was_empty = false;
+        let mut lines = Vec::new();
         while let Some(start) = self.lines.get(line).copied().filter(|l| *l < range.end) {
             let text = self.line_text(line);
             let own = if line == first {
@@ -839,6 +951,13 @@ impl<'a> Reader<'a> {
             let content = own.map_or("", |own| {
                 &self.text[own.min(start + text.len())..start + text.len()]
             });
+            if let Some(own) = own {
+                let spaces = content.len() - content.trim_ascii_start().len();
+                lines.push(LiteralLine {
+                    start,
+                    own: own + spaces..own + content.trim_ascii_end().len(),
+                });
+            }
             let content = content.trim_ascii();
             let is_empty = text.bytes().all(|byte| is_blank(byte) || byte == b'>');
             let is_place = own.is_some() && !content.is_empty() && has_text && line > first;
@@ -858,6 +977,12 @@ impl<'a> Reader<'a> {
             was_empty = is_empty;
             line += 1;
         }
+        self.literals.push(Literal {
+            range: range.clone(),
+            levels,
+            leaf,
+            lines,
+        });
     }
 
     /// The cut after a definition of the document itself, if the next line begins with

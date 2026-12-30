@@ -63,6 +63,8 @@ pub enum Leaf {
 pub struct State {
     pub levels: Vec<Level>,
     pub leaf: Leaf,
+    /// The part begins inside a line of code or HTML that is too long for one part.
+    pub is_in_line: bool,
 }
 
 /// The beginning of a document.
@@ -71,6 +73,7 @@ impl Default for State {
         Self {
             levels: Vec::new(),
             leaf: Leaf::Closed { is_after: false },
+            is_in_line: false,
         }
     }
 }
@@ -114,6 +117,10 @@ impl State {
                 b't' => Leaf::Table(rest.parse().ok()?),
                 b'l' => Leaf::Words { is_line: true },
                 b'w' => Leaf::Words { is_line: false },
+                b'm' => {
+                    state.is_in_line = true;
+                    continue;
+                }
                 _ => return None,
             };
         }
@@ -138,6 +145,9 @@ impl State {
             Leaf::Table(columns) => words.push(format!("t{columns}")),
             Leaf::Words { is_line: true } => words.push("l".to_owned()),
             Leaf::Words { is_line: false } => words.push("w".to_owned()),
+        }
+        if self.is_in_line {
+            words.push("m".to_owned());
         }
         (!words.is_empty()).then(|| words.join(" "))
     }
@@ -191,6 +201,15 @@ impl State {
                 text.push('a');
                 text.push(if is_line { '\n' } else { ' ' });
             }
+        }
+        if self.is_in_line {
+            text.push_str(&before);
+            if self.leaf == Leaf::Code {
+                text.push_str("    ");
+            }
+            // The view does not show it. With it, the rest of the line neither ends the
+            // block nor loses its spaces.
+            text.push('a');
         }
         text
     }
