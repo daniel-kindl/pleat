@@ -22,6 +22,7 @@ use crate::call::{
     Call, CancelledJobs, Document, Mark, Reading, StagedJob, Transaction, check_wrapped,
 };
 use crate::metrics::{self, Used};
+use crate::parts::{Answered, PartAnswer};
 use crate::running::refuse_edits;
 use crate::runtime::{Function, Program, Stop};
 use crate::{
@@ -54,6 +55,8 @@ pub struct Jobs {
     highlighted: Vec<Highlighted>,
     /// The same for renders.
     rendered: Vec<Rendered>,
+    /// The same for renderers that draw a document in parts.
+    answered: Vec<Answered>,
 }
 
 struct Running {
@@ -99,8 +102,22 @@ pub struct AskedTree {
     pub revision: u64,
     /// It shows the document, so it is of no use for another text.
     pub document_bound: bool,
+    pub asks: Asks,
     /// The plugin got the handle of a view with it.
     pub is_new: bool,
+    /// It is the first tree of a view that is drawn in parts.
+    pub is_first: bool,
+}
+
+/// What exactly it was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// The tree of all that it shows.
+    Tree,
+    /// The parts of the document.
+    Outline,
+    /// The tree of one part.
+    Part,
 }
 
 /// How a render that ran beside the user ended.
@@ -388,6 +405,28 @@ impl Jobs {
         self.due.push_back(from_pleat(plugin, FINISHED, &payload));
     }
 
+    /// Keeps how a render ended until somebody takes it. A renderer that draws in
+    /// parts has an answer.
+    fn ended(
+        &mut self,
+        asked: &AskedTree,
+        result: Option<Result<Option<PartAnswer>, PluginError>>,
+    ) {
+        let revision = asked.revision;
+        match asked.target {
+            RenderTarget::View(view) if asked.asks != Asks::Tree => self.answered.push(Answered {
+                view,
+                revision,
+                result: result.and_then(Result::transpose),
+            }),
+            _ => self.rendered.push(Rendered {
+                target: asked.target.clone(),
+                revision,
+                result: result.map(|result| result.map(drop)),
+            }),
+        }
+    }
+
     /// Tells a plugin of an event of Pleat that stands for all before it: a
     /// plugin that has not got the last one gets only this.
     pub fn notify(&mut self, plugin: usize, event: &str, payload: &str) {
@@ -495,6 +534,11 @@ impl PluginHost {
         std::mem::take(&mut self.jobs.rendered)
     }
 
+    /// What the renderers that draw in parts answered since the last time.
+    pub fn take_answered(&mut self) -> Vec<Answered> {
+        std::mem::take(&mut self.jobs.answered)
+    }
+
     /// Makes a render ready for another thread.
     pub(crate) fn hand_over_render(
         &mut self,
@@ -507,7 +551,7 @@ impl PluginHost {
         let Some(program) = active.and_then(|active| active.program.take()) else {
             return Err(PluginError::Busy);
         };
-        let call = self.call(plugin, input, transaction);
+        let call = self.call(plugin, input, transaction).with_background_fuel();
         Ok(self.hand_over(plugin, Work::Render(asked), program, call))
     }
 
@@ -524,6 +568,10 @@ impl PluginHost {
         let kind = match work {
             Work::Job(_) => invoke::JOB,
             Work::Highlight(_) => invoke::HIGHLIGHT,
+            Work::Render(AskedTree {
+                asks: Asks::Outline,
+                ..
+            }) => invoke::OUTLINE,
             Work::Render(_) => invoke::RENDER,
         };
         let (cancelled_jobs, reading) = (call.cancelled_jobs(), call.reading());
@@ -783,10 +831,11 @@ impl PluginHost {
 
     /// A render that no thread ran to its end.
     fn not_rendered(&mut self, asked: &AskedTree, result: Option<Result<(), PluginError>>) {
-        if let (RenderTarget::View(view), true) = (&asked.target, asked.is_new) {
-            self.forget_handle(*view);
+        if let RenderTarget::View(view) = asked.target {
+            self.not_seen(view, asked.is_new, asked.is_first);
         }
-        self.jobs.rendered.push(asked.ended(result));
+        self.jobs
+            .ended(asked, result.map(|result| result.map(|()| None)));
     }
 
     /// Shows the tree of a render, unless nobody wants it: then there is no
@@ -815,8 +864,9 @@ impl PluginHost {
         let ended = match result {
             Ok(None) => None,
             Ok(Some(())) => {
+                let answer = transaction.answer.take();
                 self.commit(transaction);
-                Some(Ok(()))
+                Some(Ok(answer))
             }
             // It may say that it was cancelled.
             Err(error) if !is_wanted && !error.stopped_plugin() => None,
@@ -834,7 +884,7 @@ impl PluginHost {
                 Some(Err(error))
             }
         };
-        self.jobs.rendered.push(asked.ended(ended));
+        self.jobs.ended(asked, ended);
     }
 
     fn end_highlight(
@@ -925,16 +975,6 @@ impl PluginHost {
             },
         };
         self.jobs.finished(plugin, job, &end);
-    }
-}
-
-impl AskedTree {
-    fn ended(&self, result: Option<Result<(), PluginError>>) -> Rendered {
-        Rendered {
-            target: self.target.clone(),
-            revision: self.revision,
-            result,
-        }
     }
 }
 

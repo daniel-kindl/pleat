@@ -12,7 +12,7 @@ use gpui::{
 };
 use pleat_config::Token;
 use pleat_plugins::{
-    PluginError, PluginHost, RenderReason, RenderTarget, Rendered, ViewId, ViewMode,
+    Answered, PluginError, PluginHost, RenderReason, RenderTarget, Rendered, ViewId, ViewMode,
 };
 
 use super::panel::{PaintedText, Panel, whole};
@@ -33,6 +33,8 @@ struct Open {
     host: u64,
     id: ViewId,
     language: String,
+    /// The renderer draws the document in parts.
+    in_parts: bool,
     /// The plugin knew it when the host was last looked at.
     is_known: bool,
 }
@@ -111,6 +113,7 @@ impl Editor {
         if let Some(view) = &mut self.view {
             view.given_up = None;
             view.rendering.problem = None;
+            view.panel.update(cx, |panel, _| panel.retry_parts());
         }
         if let Err(error) = self.open_view(mode, window, cx) {
             self.report(format!("{failure}: {error}"), cx);
@@ -153,7 +156,7 @@ impl Editor {
         let mut views = host.views().iter();
         let view = views.find(|view| view.id == id).ok_or_else(gone)?;
         let renderer = view.renderer.clone();
-        let is_known = view.is_known();
+        let (is_known, in_parts) = (view.is_known(), view.in_parts);
         let mut renderers = host.renderers().into_iter();
         let title = renderers.find(|known| known.id == renderer);
         let title = title.map_or_else(|| renderer.clone(), |known| known.title.clone());
@@ -161,6 +164,7 @@ impl Editor {
             host: offer.host,
             id,
             language,
+            in_parts,
             is_known,
         };
         let old = self.view.take();
@@ -185,6 +189,7 @@ impl Editor {
         rendering.go_on();
         if !is_same {
             rendering.start_anew();
+            panel.update(cx, |panel, _| panel.forget_parts());
         }
         // Another renderer has not failed.
         let given_up = given_up.filter(|_| is_same_renderer);
@@ -277,6 +282,13 @@ impl Editor {
             return None;
         }
         let wanted = view.wanted(text)?;
+        if open.in_parts {
+            // One question at a time. The panel says later whether there is one.
+            let is_new = view.panel.read(cx).text_of_parts() != Some(text);
+            let is_free = is_new || !view.rendering.is_running();
+            let can_ask = is_free && !view.rendering.waits();
+            return can_ask.then_some((wanted, RenderReason::Update));
+        }
         let reason = view.rendering.reason(wanted)?;
         Some((wanted, reason))
     }
@@ -308,11 +320,48 @@ impl Editor {
         let Some(open) = &view.open else {
             return;
         };
-        let (id, host) = (open.id, open.host);
+        let (id, host, in_parts) = (open.id, open.host, open.in_parts);
+        if in_parts {
+            self.ask_for_part((id, host), wanted, cx);
+            return;
+        }
         let is_running = view.rendering.is_running();
         let buffer = &self.buffer;
         let started = self.tools.update(cx, |tools, cx| {
             tools.start_view(id, reason, wanted.size, is_running, buffer, cx)
+        });
+        match view.rendering.begin(wanted, started) {
+            None => {}
+            // The plugin is off now.
+            Some(error @ PluginError::NoRenderer { .. }) => self.lose_view(&error.to_string(), cx),
+            Some(error) => self.fail_view(&error, host, cx),
+        }
+    }
+
+    /// Asks for what the parts that the view shows lack.
+    fn ask_for_part(&mut self, (id, host): (ViewId, u64), wanted: Asked, cx: &mut Context<Self>) {
+        let text = self.content_key();
+        let Some(panel) = self.view.as_ref().map(|view| view.panel.clone()) else {
+            return;
+        };
+        if panel.read(cx).text_of_parts() != Some(text) {
+            let changes = self.buffer.take_changes();
+            let length = self.buffer.len();
+            panel.update(cx, |panel, cx| {
+                panel.follow_text(text, changes, length, cx);
+            });
+            self.mark_view(cx);
+        }
+        let Some(ask) = panel.update(cx, |panel, _| panel.next_question()) else {
+            return;
+        };
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let is_running = view.rendering.is_running();
+        let buffer = &self.buffer;
+        let started = self.tools.update(cx, |tools, cx| {
+            tools.start_part(id, &ask, wanted.size, is_running, buffer, cx)
         });
         match view.rendering.begin(wanted, started) {
             None => {}
@@ -341,6 +390,7 @@ impl Editor {
                 // Each try would start the plugin anew, until it is disabled.
                 view.given_up = Some((host, document));
             }
+            view.panel.update(cx, |panel, _| panel.fail_parts());
         }
         self.mark_view(cx);
     }
@@ -367,6 +417,37 @@ impl Editor {
         self.mark_view(cx);
     }
 
+    /// Follows the answers about the parts of a document.
+    pub(super) fn take_answered(&mut self, answered: Vec<Answered>, cx: &mut Context<Self>) {
+        let Some(open) = self.view.as_ref().and_then(|view| view.open.as_ref()) else {
+            return;
+        };
+        let (id, host) = (open.id, open.host);
+        for end in answered.into_iter().filter(|end| end.view == id) {
+            let text = (self.content_key().0, end.revision);
+            let Some(view) = &mut self.view else {
+                return;
+            };
+            let (answer, result) = match end.result {
+                None => (None, None),
+                Some(Ok(answer)) => (Some(answer), Some(Ok(()))),
+                Some(Err(error)) => (None, Some(Err(error))),
+            };
+            if let Some(error) = view.rendering.end(result.as_ref()) {
+                self.fail_view(error, host, cx);
+                continue;
+            }
+            view.panel.update(cx, |panel, cx| {
+                if let Some(answer) = answer.filter(|_| panel.text_of_parts() == Some(text)) {
+                    panel.take_answer(answer, cx);
+                }
+            });
+            // The next frame asks for what is still missing.
+            cx.notify();
+        }
+        self.mark_view(cx);
+    }
+
     /// Shows what the renderer says now: call it after each call of the host.
     pub(super) fn sync_view(&mut self, window: &Window, cx: &mut Context<Self>) {
         let document = self.content_key().0;
@@ -383,18 +464,39 @@ impl Editor {
         let Some(known) = views.find(|known| known.id == open.id) else {
             return;
         };
+        let (renderer, styles, in_parts) =
+            (known.renderer.clone(), known.styles.clone(), known.in_parts);
+        let tree = known.tree.clone();
         let was_known = std::mem::replace(&mut open.is_known, known.is_known());
         if was_known && !open.is_known && !view.rendering.is_running() {
             // The plugin stopped, maybe before the first tree.
             view.rendering.lose();
         }
-        let Some(tree) = known.tree.clone() else {
+        if was_known && !open.is_known {
+            view.panel.update(cx, |panel, _| panel.forget_parts());
+        }
+        if std::mem::replace(&mut open.in_parts, in_parts) != in_parts {
+            // The new instance draws in the other way.
+            view.rendering.lose();
+        }
+        if in_parts {
+            let panel = view.panel.clone();
+            let space = (f32::from(bounds.size.width), window.scale_factor());
+            let folders = self.folders(&renderer, cx);
+            panel.update(cx, |panel, cx| {
+                panel.follow_look(&styles, &folders, space, cx);
+            });
+            self.mark_view(cx);
+            // The next frame asks for what is missing.
+            cx.notify();
+            return;
+        }
+        let Some(tree) = tree else {
             // The next frame asks for one.
             cx.notify();
             return;
         };
         view.shown = tree.revision.map(|revision| (document, revision));
-        let (renderer, styles) = (known.renderer.clone(), known.styles.clone());
         let panel = view.panel.clone();
         let space = (f32::from(bounds.size.width), window.scale_factor());
         let folders = self.folders(&renderer, cx);
@@ -409,7 +511,9 @@ impl Editor {
         let Some(view) = &self.view else {
             return;
         };
-        let outdated = view.shown.is_some_and(|shown| shown != self.content_key());
+        let is_old = || view.shown.is_some_and(|shown| shown != self.content_key());
+        let outdated = view.panel.read(cx).has_old_parts();
+        let outdated = outdated.unwrap_or_else(is_old);
         let problem = view.rendering.problem.clone();
         view.panel
             .update(cx, |panel, cx| panel.mark(outdated, problem, cx));
@@ -440,7 +544,12 @@ impl Editor {
     fn view_painted(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let has_preview = self.has_preview();
         if let Some(view) = &mut self.view {
-            view.bounds = Some(bounds);
+            let before = view.bounds.replace(bounds);
+            let in_parts = view.open.as_ref().is_some_and(|open| open.in_parts);
+            if in_parts && before.map(|before| before.size.width) != Some(bounds.size.width) {
+                // No plugin is asked for another width, but the images follow it.
+                cx.defer_in(window, |editor, window, cx| editor.sync_view(window, cx));
+            }
         }
         if has_preview {
             // The frame has no text that does this.
@@ -466,8 +575,8 @@ impl Editor {
             .on_action(cx.listener(|editor, _: &PageDown, _, cx| {
                 editor.scroll_view(editor.view_page(), cx);
             }))
-            .on_action(cx.listener(|editor, _: &Home, _, cx| editor.scroll_view(f32::MIN, cx)))
-            .on_action(cx.listener(|editor, _: &End, _, cx| editor.scroll_view(f32::MAX, cx)));
+            .on_action(cx.listener(|editor, _: &Home, _, cx| editor.go_to_in_view(false, cx)))
+            .on_action(cx.listener(|editor, _: &End, _, cx| editor.go_to_in_view(true, cx)));
         Self::with_commands(area, cx).child(view).into_any_element()
     }
 
@@ -484,6 +593,21 @@ impl Editor {
             view.panel
                 .update(cx, |panel, cx| panel.scroll_by(distance, cx));
         }
+    }
+
+    fn go_to_in_view(&self, is_end: bool, cx: &mut Context<Self>) {
+        if let Some(view) = &self.view {
+            view.panel.update(cx, |panel, cx| panel.go_to(is_end, cx));
+        }
+    }
+
+    /// How many trees the renderer drew for the parts that the view shows and the most
+    /// screens of them that a frame laid out, since the last call. For the smoke driver;
+    /// none for a view without parts.
+    pub fn take_view_work(&self, cx: &mut App) -> Option<(usize, f32)> {
+        let panel = self.view.as_ref()?.panel.clone();
+        let work = panel.update(cx, |panel, _| panel.take_work())?;
+        Some((work.trees, work.screens))
     }
 
     /// The texts of the view that the last frame painted and where it is, for

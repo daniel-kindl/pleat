@@ -319,6 +319,17 @@ fn perform_plugin_step(
         Step::WaitForPanel(_) => return wait_for(run, expect_panel(run, step, window, cx)),
         Step::ExpectView(_) | Step::ExpectNoView => expect_view(run, step, cx)?,
         Step::WaitForView(_) => return wait_for(run, expect_view(run, step, cx)),
+        Step::ExpectViewWork(most) => {
+            let work = run
+                .editor(cx)
+                .update(cx, |editor, cx| editor.take_view_work(cx));
+            let (trees, screens) = work.ok_or("no view with parts")?;
+            if u64::try_from(trees).is_ok_and(|trees| trees > *most) || screens > 3. {
+                return Err(format!(
+                    "it drew {trees} parts and laid out {screens} screens"
+                ));
+            }
+        }
         _ => expect_panel(run, step, window, cx)?,
     }
     Ok(Flow::Next)
@@ -414,6 +425,7 @@ fn perform(run: &Run, step: &Step, window: &mut Window, cx: &mut App) -> Result<
         | Step::ExpectNoButton
         | Step::ClickPanel(_)
         | Step::ExpectView(_)
+        | Step::ExpectViewWork(_)
         | Step::ExpectNoView
         | Step::WaitForView(_) => return perform_plugin_step(run, step, window, cx),
         Step::Render(_) | Step::RenderAll(_) | Step::WaitForRender => {

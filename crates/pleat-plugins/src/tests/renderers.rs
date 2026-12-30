@@ -16,20 +16,20 @@ use crate::{
 const UPPER: &str = "example.upper";
 const A: &str = "example.aaaaa";
 const B: &str = "example.bbbbb";
-const REGISTER: u32 = 0x0201;
-const BOTH: &str = r#""preview","split""#;
+pub const REGISTER: u32 = 0x0201;
+pub const BOTH: &str = r#""preview","split""#;
 /// Where the plugin keeps the handles of the views, in the order that they
 /// open, and of the document.
-const FIRST: usize = 7_400;
+pub const FIRST: usize = 7_400;
 const SECOND: usize = 7_408;
 const DOCUMENT: usize = 7_416;
-const SIZE: (u32, u32) = (320, 200);
+pub const SIZE: (u32, u32) = (320, 200);
 /// Returns the input as the message of an error.
 const ECHO: &str = "(drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
     (return (i32.const 1))";
 
 /// The input that registers the renderer `example.upper.<id>` for Markdown.
-fn input(id: &str, modes: &str) -> String {
+pub fn input(id: &str, modes: &str) -> String {
     format!(
         r#"{{"point":"renderer","id":"example.upper.{id}","title":"T","languages":["markdown"],"modes":[{modes}],"styles":["text","code"]}}"#
     )
@@ -37,7 +37,7 @@ fn input(id: &str, modes: &str) -> String {
 
 /// Reads the input of a render to 8000, and keeps the handles that it has at
 /// the first render of each view.
-fn keep() -> String {
+pub fn keep() -> String {
     let before =
         r#"{"surface":"0000000000000000","reason":"open","width":320,"height":200,"document":""#;
     format!(
@@ -72,7 +72,7 @@ fn build(mut code: Code, id: &str) -> Vec<u8> {
 
 /// Makes the tree at `at` one of the document, in `revision`, for the view
 /// whose handle is at `view`.
-fn of_view(at: usize, view: usize, revision: u64) -> String {
+pub fn of_view(at: usize, view: usize, revision: u64) -> String {
     format!(
         "{} (i64.store (i32.const {}) (i64.load (i32.const {DOCUMENT}))) {}",
         aim(at, view),
@@ -89,7 +89,7 @@ fn hello() -> Code {
     code
 }
 
-fn open(host: &mut PluginHost, mode: ViewMode, buffer: &mut Buffer) -> ViewId {
+pub fn open(host: &mut PluginHost, mode: ViewMode, buffer: &mut Buffer) -> ViewId {
     let view = host.open_view("markdown", mode, buffer);
     view.unwrap_or_else(|error| panic!("{error}"))
 }
@@ -118,7 +118,7 @@ fn handle(input: &str) -> &str {
     &input[12..28]
 }
 
-fn failed(status: Status) -> PluginError {
+pub fn failed(status: Status) -> PluginError {
     PluginError::Failed {
         status: status.code(),
         message: String::new(),
@@ -141,6 +141,7 @@ fn a_renderer_is_registered_as_it_was_written() {
         languages: vec!["markdown".to_owned()],
         modes: vec![ViewMode::Preview, ViewMode::Split],
         styles: vec!["text".to_owned(), "code".to_owned()],
+        parts: false,
     };
     assert_eq!(host.renderers(), [&expected]);
     assert_eq!((host.surfaces().len(), host.views().len()), (0, 0));
@@ -538,6 +539,9 @@ fn a_registration_of_a_renderer_follows_the_document() {
         (languages(&many(257)), limit),
         (styles(256), None),
         (styles(257), limit),
+        (good.replace('}', r#","parts":true}"#), None),
+        (good.replace('}', r#","parts":false}"#), None),
+        (good.replace('}', r#","parts":1}"#), json),
         (good.replace("\"title\"", "\"name\""), json),
         (good.replace("\"modes\"", "\"mode\""), json),
         (good.replace("upper.new", "other.new"), json),

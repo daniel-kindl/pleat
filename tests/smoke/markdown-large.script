@@ -1,0 +1,26 @@
+# The view of a document of 100,000 lines shows all of it, and each step draws and
+# lays out only what is visible (plan increment 13f, AC-035). scripts/smoke.sh writes
+# the file. The first line has a link whose address is in the last one.
+
+key ctrl-shift-v
+wait-for-view preview Markdown | See the end. | Words 00000 | • | item | Words 00001
+expect-view-work 8
+key end
+wait-for-view preview Words 24998 | • | item | The last words.
+expect-view-work 8
+key pageup
+wait-for-view preview Words 24990
+expect-view-work 8
+key home
+wait-for-view preview See the end. | Words 00000
+expect-view-work 8
+key alt-v
+wait-for-view split See the end. | Words 00000
+expect-view-work 8
+# An edit draws the part that it changed, and nothing moves.
+type x
+wait-for-view split xSee the end. | Words 00000
+expect-view-work 1
+key ctrl-s
+expect-status Saved
+close

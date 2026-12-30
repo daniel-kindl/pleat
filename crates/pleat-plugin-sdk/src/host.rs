@@ -120,6 +120,10 @@ pub struct Renderer<'a> {
     /// The names of theme tokens that its nodes use by their index, 1 to 256.
     /// Without any, Pleat refuses each tree.
     pub styles: &'a [&'a str],
+    /// Whether it draws a document in parts, so that a long one is shown to its
+    /// end. Then [`Plugin::outline`](crate::Plugin::outline) says where they are,
+    /// and each [`render`](crate::Plugin::render) is for one of them.
+    pub parts: bool,
 }
 
 /// Colors for Pleat.
@@ -349,8 +353,13 @@ impl Host {
     /// As for [`register_command`](Self::register_command).
     pub fn register_renderer(&self, id: &str, renderer: &Renderer) -> Result<(), Error> {
         let modes: Vec<_> = renderer.modes.iter().map(|mode| mode.name()).collect();
+        let parts = if renderer.parts {
+            r#","parts":true"#
+        } else {
+            ""
+        };
         let more = format!(
-            r#""title":{},"languages":{},"modes":{},"styles":{}"#,
+            r#""title":{},"languages":{},"modes":{},"styles":{}{parts}"#,
             string(renderer.title),
             strings(renderer.languages),
             strings(&modes),

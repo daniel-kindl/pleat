@@ -3996,6 +3996,7 @@ dependencies = [
  "pleat-plugin-sdk",
  "pleat-strings",
  "pulldown-cmark",
+ "unicase",
 ]
 
 [[package]]

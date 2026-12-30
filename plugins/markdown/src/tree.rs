@@ -1,10 +1,13 @@
 //! Makes the tree of a view from the text of a document.
 
+use std::collections::{HashMap, VecDeque};
+
 use pleat_plugin_sdk::{ImageFolder, Node, TextStyle, is_image_path};
 use pleat_strings::markdown as strings;
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Tag, TagEnd};
 
-use crate::links;
+use crate::state::{Leaf, Level, State, Within};
+use crate::{links, names};
 
 /// The colors of a view. A node has the index of one.
 pub const STYLES: [&str; 4] = ["text", "accent", "syntax-string", "muted"];
@@ -31,15 +34,23 @@ pub fn extensions() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
-/// The tree of `source`, or nothing if the call `is_cancelled`. The document
-/// goes on after `source` unless it `is_whole`.
-pub fn draw(source: &str, is_whole: bool, is_cancelled: impl Fn() -> bool) -> Option<Node> {
-    let mut drawing = Drawing::new();
+/// The tree of the part `source`, at whose beginning `state` goes on, or nothing if the
+/// call `is_cancelled`. `addresses` are those of the links that parts define, by their
+/// names.
+pub fn draw(
+    source: &str,
+    state: &State,
+    addresses: &HashMap<String, String>,
+    is_cancelled: impl Fn() -> bool,
+) -> Option<Node> {
+    let mut drawing = Drawing::new(state);
     let mut has_room = true;
-    for (index, event) in Parser::new_ext(source, extensions()).enumerate() {
+    let text = state.opening() + source;
+    for (index, event) in names::parser(&text, addresses).enumerate() {
         if index % LOOK == 0 && is_cancelled() {
             return None;
         }
+        let event = with_address(event, addresses);
         let room = MOST_TEXT.saturating_sub(drawing.text);
         if drawing.nodes > MOST_NODES || event_size(&event) > room {
             has_room = false;
@@ -56,7 +67,30 @@ pub fn draw(source: &str, is_whole: bool, is_cancelled: impl Fn() -> bool) -> Op
             break;
         }
     }
-    Some(drawing.finish(is_whole && has_room))
+    Some(drawing.finish(has_room))
+}
+
+/// An image shows its address, and the first definition in the document counts, which
+/// may be in another part.
+fn with_address<'a>(event: Event<'a>, addresses: &'a HashMap<String, String>) -> Event<'a> {
+    match event {
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => {
+            let own = names::is_by_name(link_type).then(|| addresses.get(&names::name(&id)));
+            let dest_url = own.flatten().map_or(dest_url, |own| own.as_str().into());
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            })
+        }
+        event => event,
+    }
 }
 
 fn event_size(event: &Event) -> usize {
@@ -87,6 +121,18 @@ enum Kind {
 struct Part {
     kind: Kind,
     blocks: Vec<Node>,
+    /// The part of the document before this one has a block of it.
+    is_after: bool,
+}
+
+impl Part {
+    const fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            blocks: Vec::new(),
+            is_after: false,
+        }
+    }
 }
 
 /// An image whose other text goes on.
@@ -118,15 +164,38 @@ struct Drawing {
     /// A text had no place any more: one text of the parser can have thousands of
     /// addresses, each with nodes of its own.
     is_full: bool,
+    /// What goes on at the beginning, as far as nothing has begun it yet.
+    opening: VecDeque<Level>,
+    leaf: Leaf,
+    /// The characters of a paragraph that only say that it goes on.
+    skipped: usize,
+    /// How many characters of the first line of code or HTML only say so too.
+    skipped_line: usize,
+    /// The part begins behind a block that is not there.
+    is_after: bool,
 }
 
 impl Drawing {
-    fn new() -> Self {
+    fn new(state: &State) -> Self {
+        let is_after = state.levels.is_empty() && state.is_after();
         Self {
             open: vec![Part {
-                kind: Kind::Blocks,
-                blocks: Vec::new(),
+                is_after,
+                ..Part::new(Kind::Blocks)
             }],
+            opening: state.levels.iter().cloned().collect(),
+            leaf: state.leaf,
+            skipped: match state.leaf {
+                Leaf::Words { .. } => 2,
+                _ => 0,
+            },
+            skipped_line: match state.within {
+                Within::Nothing | Within::Opening => 0,
+                Within::Line => 1,
+                Within::End if state.is_after() => 0,
+                Within::End => state.end().len(),
+            },
+            is_after: state.is_after(),
             texts: Vec::new(),
             plain: String::new(),
             bold: 0,
@@ -164,7 +233,10 @@ impl Drawing {
             }
             Event::SoftBreak => self.words(" "),
             Event::HardBreak => self.words("\n"),
-            Event::Rule => self.block(Node::border(1, Vec::new())),
+            Event::Rule => {
+                self.end_paragraph();
+                self.block(Node::border(1, Vec::new()));
+            }
             Event::TaskListMarker(is_done) => {
                 let mark = if is_done { "\u{2611}" } else { "\u{2610}" };
                 if let Some(Part {
@@ -182,8 +254,20 @@ impl Drawing {
 
     fn start(&mut self, tag: Tag) {
         match tag {
-            Tag::Heading { level, .. } => self.heading = Some(number(level)),
-            Tag::BlockQuote(_) => self.begin(Kind::Quote),
+            Tag::Heading { level, .. } => {
+                // The text of an item has no paragraph of its own if no space is around it.
+                self.end_paragraph();
+                self.heading = Some(number(level));
+            }
+            Tag::BlockQuote(_) => {
+                self.begin(Kind::Quote);
+                if self.opening.pop_front().is_some()
+                    && self.opening.is_empty()
+                    && let Some(part) = self.open.last_mut()
+                {
+                    part.is_after = self.is_after;
+                }
+            }
             Tag::CodeBlock(kind) => {
                 self.end_paragraph();
                 // The language of the code is not shown.
@@ -194,7 +278,16 @@ impl Drawing {
                 self.end_paragraph();
                 self.literal = Some((String::new(), MUTED));
             }
-            Tag::List(first) => self.begin(Kind::List(first)),
+            Tag::List(first) => {
+                let mut first = first;
+                if let Leaf::List(next) = self.leaf
+                    && self.opening.is_empty()
+                {
+                    first = first.map(|_| next);
+                    self.leaf = Leaf::Closed { is_after: true };
+                }
+                self.begin(Kind::List(first));
+            }
             Tag::Item => {
                 let mark = self.next_mark();
                 self.begin(Kind::Item(mark));
@@ -251,7 +344,19 @@ impl Drawing {
             | TagEnd::Item
             | TagEnd::Table
             | TagEnd::TableCell => self.end_part(),
-            TagEnd::TableHead => self.is_in_head = false,
+            TagEnd::TableHead => {
+                self.is_in_head = false;
+                if let Leaf::Table(_) = self.leaf {
+                    self.leaf = Leaf::Closed { is_after: true };
+                    if let Some(Part {
+                        kind: Kind::Table(rows),
+                        ..
+                    }) = self.open.last_mut()
+                    {
+                        rows.clear();
+                    }
+                }
+            }
             TagEnd::Emphasis => {
                 self.end_words();
                 self.italic -= 1;
@@ -276,6 +381,11 @@ impl Drawing {
 
     /// Goes on with the text of a paragraph or of an image.
     fn words(&mut self, text: &str) {
+        let mut rest = text.chars();
+        while self.skipped > 0 && rest.next().is_some() {
+            self.skipped -= 1;
+        }
+        let text = rest.as_str();
         if let Some(image) = &mut self.image {
             image.text.push_str(text);
         } else {
@@ -347,7 +457,20 @@ impl Drawing {
         let Some((text, style)) = self.literal.take() else {
             return;
         };
-        let text = text.strip_suffix('\n').unwrap_or(&text);
+        let mut text = text.as_str();
+        if let Leaf::Html(_) = self.leaf {
+            self.leaf = Leaf::Closed { is_after: true };
+            text = text.split_once('\n').map_or("", |(_, own)| own);
+        }
+        if self.is_after && matches!(self.leaf, Leaf::Fence { .. }) {
+            // The block is there only to end.
+            self.leaf = Leaf::Closed { is_after: true };
+            return;
+        }
+        text = text
+            .get(std::mem::take(&mut self.skipped_line)..)
+            .unwrap_or_default();
+        let text = text.strip_suffix('\n').unwrap_or(text);
         let text = Node::styled(text, TextStyle::MONOSPACED).style(style);
         self.nodes += 1;
         self.block(if style == CODE {
@@ -359,6 +482,13 @@ impl Drawing {
 
     fn end_paragraph(&mut self) {
         self.end_words();
+        if self.skipped == 1 {
+            // Nothing of the paragraph goes on, but what comes now is after it.
+            self.skipped = 0;
+            if let Some(part) = self.open.last_mut() {
+                part.is_after = true;
+            }
+        }
         if !self.texts.is_empty() {
             let texts = std::mem::take(&mut self.texts);
             self.block(Node::paragraph(texts));
@@ -382,10 +512,7 @@ impl Drawing {
             Kind::Quote | Kind::List(_) | Kind::Item(_) if is_too_deep => Kind::Blocks,
             kind => kind,
         };
-        self.open.push(Part {
-            kind,
-            blocks: Vec::new(),
-        });
+        self.open.push(Part::new(kind));
     }
 
     fn begin_row(&mut self) {
@@ -401,6 +528,16 @@ impl Drawing {
 
     /// The mark of the next item of the list that is open.
     fn next_mark(&mut self) -> String {
+        if let Some(Level::Item { mark, next, .. }) = self.opening.pop_front() {
+            if let Some(Part {
+                kind: Kind::List(Some(own)),
+                ..
+            }) = self.open.last_mut()
+            {
+                *own = next;
+            }
+            return space_of_mark(mark, next);
+        }
         match self.open.last_mut() {
             Some(Part {
                 kind: Kind::List(Some(next)),
@@ -421,7 +558,12 @@ impl Drawing {
         if self.open.len() < 2 {
             return;
         }
-        let Some(Part { kind, blocks }) = self.open.pop() else {
+        let Some(Part {
+            kind,
+            blocks,
+            is_after,
+        }) = self.open.pop()
+        else {
             return;
         };
         let block = match kind {
@@ -433,14 +575,14 @@ impl Drawing {
             }
             Kind::Quote => {
                 self.nodes += 1;
-                Node::left_border(3, vec![column(blocks, true)])
+                Node::left_border(3, vec![apart(blocks, is_after)])
             }
-            Kind::List(_) => column(blocks, false),
+            Kind::List(_) => Node::column(blocks),
             Kind::Item(mark) => {
                 self.nodes += 2;
                 self.text += mark.len();
                 let mark = Node::text(mark).style(MUTED);
-                Node::row(vec![mark, column(blocks, false)])
+                Node::row(vec![mark, Node::column(blocks)])
             }
             Kind::Table(rows) => table(rows),
             Kind::Cell => {
@@ -451,7 +593,7 @@ impl Drawing {
                 }) = self.open.last_mut()
                     && let Some(row) = rows.last_mut()
                 {
-                    row.push(column(blocks, false));
+                    row.push(Node::column(blocks));
                 }
                 return;
             }
@@ -459,7 +601,7 @@ impl Drawing {
         self.block(block);
     }
 
-    fn finish(mut self, is_whole: bool) -> Node {
+    fn finish(mut self, has_room: bool) -> Node {
         if self.image.is_some() {
             self.end_image();
         }
@@ -469,25 +611,33 @@ impl Drawing {
         }
         self.end_paragraph();
         self.open.truncate(1);
-        if !is_whole || self.is_full {
+        if !has_room || self.is_full {
             self.block(Node::text(strings::TOO_LONG).style(MUTED));
         }
-        column(
-            self.open.pop().map_or_else(Vec::new, |part| part.blocks),
-            true,
+        let part = self.open.pop();
+        part.map_or_else(
+            || Node::column(Vec::new()),
+            |part| apart(part.blocks, part.is_after),
         )
     }
 }
 
-/// The blocks below each other, with a small space between them if they are
-/// `apart`.
-fn column(blocks: Vec<Node>, apart: bool) -> Node {
-    if !apart {
-        return Node::column(blocks);
+/// The space of the mark of an item that goes on, whose list has the number `next` for
+/// the one after it. These spaces are as wide as a digit and as a dot.
+fn space_of_mark(mark: u8, next: u64) -> String {
+    if !matches!(mark, b'.' | b')') {
+        return "\u{2002}".to_owned();
     }
+    let digits = next.saturating_sub(1).to_string().len();
+    "\u{2007}".repeat(digits) + "\u{2008}"
+}
+
+/// The blocks below each other, with a small space between them, and before them if
+/// they come after another one.
+fn apart(blocks: Vec<Node>, is_after: bool) -> Node {
     let mut spaced = Vec::with_capacity(blocks.len() * 2);
     for block in blocks {
-        if !spaced.is_empty() {
+        if is_after || !spaced.is_empty() {
             spaced.push(Node::text(" "));
         }
         spaced.push(block);

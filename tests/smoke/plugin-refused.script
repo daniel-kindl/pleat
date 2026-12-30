@@ -4,7 +4,7 @@
 
 key shift-end
 run example.upper.run
-expect-status uppercase.wasm: the plugin was refused: it needs plugin API 0.9, but this Pleat has 0.3
+expect-status uppercase.wasm: the plugin was refused: it needs plugin API 0.9, but this Pleat has 0.4
 expect-start abc
 expect-unmodified
 expect-selection 0 3

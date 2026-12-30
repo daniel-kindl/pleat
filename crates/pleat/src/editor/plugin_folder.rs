@@ -324,7 +324,7 @@ mod tests {
             signature: None,
         };
         // Two files of another plugin say that they are not this one.
-        let manifest = r#"{"id": "example.other", "name": "A", "version": "1.0.0", "api": "0.3",
+        let manifest = r#"{"id": "example.other", "name": "A", "version": "1.0.0", "api": "0.4",
             "abi": 1, "kind": "wasm", "capabilities": [], "activation": []}"#;
         let other = file(with_section(b"\0asm\x01\0\0\0".to_vec(), &blob(manifest)));
         let others = Files {

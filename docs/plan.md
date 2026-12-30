@@ -806,6 +806,7 @@ Depends on: 11, 12
 | 13c | Keep workspaces with the plugin `workspace`; private storage of API 0.3 | 12n, 13b |
 | 13d | Go through the folders of a workspace and open a file with `file-explorer` (AC-028); folders, buttons and opening of API 0.3 | 12m, 13c |
 | 13e | Search a document or a workspace, plain or with a regular expression, and go to a result (AC-032a, the rest of AC-039a); files, the input line and "Stop" of API 0.3 | 12j, 13d |
+| 13f | See all of a long document in the preview and the split view, with only the visible part drawn (AC-035); parts of API 0.4 | 13b |
 
 13a1 raises the API version to 0.3 for all samples, templates and test plugins. The later slices add their parts to 0.3, which is open until 13e, since no Pleat is released.
 
@@ -844,7 +845,7 @@ Decided here:
 
 1. A render has the fuel of a background job. No window waits for one: it runs on another thread and a newer one cancels it. A parser that is not written for the sandbox needs 100 to 400 million units for 64 KiB of Markdown, and a call that a user waits for has 10 million.
 2. Raw HTML is shown as text. An image shows only if it lies beside the document, as section 7.8 of `v1.md` has it for each image. An address is shown and cannot be followed.
-3. The view shows the first 64 KiB of the text at most, and says at its end that the document goes on. This is what a tree of a view can hold.
+3. The view shows all of the text, in parts (13f).
 
 Not in 13b: links that the user can follow, check boxes that change the text, colors inside blocks of code, and a preview that scrolls with the text.
 Needs OK: none.
@@ -896,6 +897,23 @@ Not in 13e: replacing, a history of searches, and results that follow edits: ano
 Limits: an expression that is larger than 1 MB when it is compiled is refused. The time for a line with a match grows with the length of the line and with the size of the expression, so one like `a{1000}` takes hours in a line of 16 MB. An expression that looks at the rest of the line for each match, like `a.*b|a`, takes a time that grows with the square of the length. The user can stop it at any time. Making the engine is one step, which takes some tenths of a second for a large expression like `\w{60}`. A stop in it starts the plugin again, without its results and options. The paths of the files with a result take 14 MB at most, each without what it shares with the one before: a million files with usual names fit, and else the search stops and says so.
 
 Needs OK: none. The dependency for regular expressions in 13e4 is one of the plugin alone.
+
+#### 13f. A long document in a view (AC-035, R-035)
+Depends on: 13b
+Evidence first: in the host, each rule of section 11.15 of `docs/abi/v1.md` and each wrong answer; golden payloads. For the parts that Pleat keeps, without a window: after each of many random edits of several places, what is kept equals a fresh outline. For the plugin: the trees of the parts, joined, equal the tree of the whole text, for each example of the CommonMark suite, for random documents of them with random cuts, and after random edits. In the window, without one: an edit asks for the changed block alone, and at 100 places of 100,000 lines less than three screens are laid out. As a smoke case: a document of 100,000 lines from its beginning to its end, a link whose address is in the last line, and an edit.
+Work: the invocation `outline`, the key `part` of `render` and `parts` of a renderer (API 0.4), in the host and the SDK; the changed ranges of a text in the kernel; the parts, their trees and their heights in the window; the parts of the plugin `pleat.markdown`.
+Decided here (the reasons are in `docs/abi/api-0.4.md`):
+
+1. The plugin says where the document can be cut, Pleat keeps the cuts, and the plugin draws one part at a time.
+2. The view keeps its place in the text and not in pixels, so nothing moves when a part above it gets its height.
+3. A paragraph of more than 4,096 bytes is cut where the user can see it. Every other cut cannot be seen.
+4. After an edit, the parts that are asked for anew keep their old trees until the new ones come. The view says that it is out of date only if a visible part is.
+
+5. Wasmi runs with `portable-dispatch`. In an optimized build, `auto-dispatch` leaves a frame on the stack of the thread for each `call_indirect` and for some `br_table`, so a plugin could end Pleat with about 14,400 of them, and the parser of Markdown did. The fuel of a call stays the same, but a plugin takes about twice as long for it.
+
+Not in 13f: a scroll bar, a preview that scrolls with the text, and the parts of a view for the reader of a screen.
+Limits: `End` shows the end once the plugin has found all parts before it. In a document that is one long list, table or block of code, the parser has to read all of it for that. A view keeps 64 trees, more only if more are visible, and 1,000,000 parts. More than 1,024 parts in a row that show nothing but use a name can hide what follows. A few blocks of more than 32 KiB without a place to cut them show in another way; `docs/abi/api-0.4.md` names them.
+Needs OK: point 5, as it takes speed from every plugin. The owner approved the goal on 2026-12-29 and point 5 on 2026-12-30.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13

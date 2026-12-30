@@ -1482,8 +1482,18 @@ int main(int argc, char **argv) {
     static const char *const manifest_allowed[] = {
         "id", "name", "version", "api", "abi", "kind", "capabilities",
         "activation", "dependencies", "contributes", NULL};
+    static const char *const outline_keys[] = {
+        "surface", "document", "revision", "renderer", "language", "start",
+        "state", "bytes", "lines", "ends", NULL};
+    static const char *const parts_keys[] = {"parts", NULL};
+    static const char *const render_part_keys[] = {
+        "surface", "reason", "width", "height", "document", "revision",
+        "renderer", "mode", "language", "part", NULL};
     check_json("manifest.json", manifest_required, manifest_allowed);
     check_json("register-command.json", register_required, register_allowed);
+    check_json("outline-input.json", outline_keys, outline_keys);
+    check_json("outline.json", parts_keys, parts_keys);
+    check_json("render-part.json", render_part_keys, render_part_keys);
   }
   check_json_rules();
 

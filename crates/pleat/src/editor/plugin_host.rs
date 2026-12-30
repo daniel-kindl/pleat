@@ -211,13 +211,16 @@ impl Editor {
     ) -> Vec<Highlighted> {
         let mut answers = Vec::new();
         let mut rendered = Vec::new();
+        let mut answered = Vec::new();
         let finish = |host: &mut PluginHost, buffer: &mut Buffer| {
             host.finish_jobs(buffer);
             answers = host.take_highlighted();
             rendered = host.take_rendered();
+            answered = host.take_answered();
         };
         self.in_host_or_say(finish, window, cx);
         self.take_rendered(&rendered, cx);
+        self.take_answered(answered, cx);
         self.take_rendered_panels(&rendered, window, cx);
         answers
     }

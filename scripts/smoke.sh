@@ -1457,7 +1457,7 @@ writable "$work/installed-read-only"
 # (plan increment 9a, R-020): the text stays, and the window says why. The
 # new version has the same length, so the module stays whole.
 install_copy "$work/installed-other-api"
-LC_ALL=C sed 's/"api": "0\.3"/"api": "0.9"/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-other-api/uppercase.wasm"
+LC_ALL=C sed 's/"api": "0\.4"/"api": "0.9"/' "$(dirname "$binary")/uppercase.wasm" >"$work/installed-other-api/uppercase.wasm"
 if cmp -s "$(dirname "$binary")/uppercase.wasm" "$work/installed-other-api/uppercase.wasm"; then
   echo "smoke: FAIL (plugin-refused): the sample plugin has no API version to change" >&2
   exit 1
@@ -1521,8 +1521,13 @@ cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined.txt"
 cp "$work/plugin-panel-limit.txt" "$work/plugin-panel-quarantined-expected.txt"
 awk 'BEGIN { for (i = 0; i < 300; i++) printf "a"; print "" }' >"$work/plugin-panel-narrow.txt"
 cp "$work/plugin-panel-narrow.txt" "$work/plugin-panel-narrow-expected.txt"
-for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-limit plugin-panel-narrow plugin-panel-quarantined; do
+for name in plugin-panel plugin-panel-deep plugin-panel-large plugin-panel-narrow; do
   mode=eager plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
+done
+# A render has the fuel of background work, which is enough to count these lines.
+for name in plugin-panel-limit plugin-panel-quarantined; do
+  config=$'[plugins."example.lines".limits]\nbackground_fuel = 10000000' \
+    mode=eager plugin=lines.wasm grants=document.read,ui.render run_case "$name" "$work/$name.txt" "$work/$name-expected.txt" "$here/../tests/smoke/$name.script"
 done
 for name in plugin-panel-none plugin-panel-ungranted; do
   printf 'a\n' >"$work/$name.txt"
@@ -1796,6 +1801,18 @@ printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>\n' >"$w
 printf '# One\n\nTwo *three* and\nfour www.five.org.\n\n1. six\n2. seven\n\n- [x] eight\n\n| a | b |\n| - | - |\n| c | ~~d~~ |\n\n![e](a%%20b.svg)\n\n![f](https://example.invalid/g.png)\n\n<script>alert(1)</script>\n\n    code\n\nlast  \nline' >"$work/markdown/text.md"
 { printf 'x'; cat "$work/markdown/text.md"; } >"$work/markdown-expected.md"
 plugin=markdown.wasm grants=document.read,ui.render without_network markdown "$work/markdown/text.md" "$work/markdown-expected.md" "$here/../tests/smoke/markdown.script"
+# A document of 100,000 lines (plan increment 13f, AC-035).
+{
+  printf 'See [the end][last].\n\n'
+  awk 'BEGIN { for (i = 0; i < 24999; i++) printf "Words %05d\n\n- item\n\n", i }'
+  printf 'The last words.\n\n[last]: x'
+} >"$work/markdown-large.md"
+{ printf 'x'; cat "$work/markdown-large.md"; } >"$work/markdown-large-expected.md"
+plugin=markdown.wasm grants=document.read,ui.render run_case markdown-large "$work/markdown-large.md" "$work/markdown-large-expected.md" "$here/../tests/smoke/markdown-large.script"
+# More definitions than a view keeps trees for, which show nothing.
+{ awk 'BEGIN { for (i = 0; i < 2000; i++) printf "[a%d]: b\n", i }'; printf '\n# The end\n'; } >"$work/markdown-definitions.md"
+{ printf 'x\n\n'; cat "$work/markdown-definitions.md"; } >"$work/markdown-definitions-expected.md"
+plugin=markdown.wasm grants=document.read,ui.render run_case markdown-definitions "$work/markdown-definitions.md" "$work/markdown-definitions-expected.md" "$here/../tests/smoke/markdown-definitions.script"
 printf '# One\n\n- two\n' >"$work/text-no-view.txt"
 { printf 'x'; cat "$work/text-no-view.txt"; } >"$work/text-no-view-expected.txt"
 plugin=markdown.wasm grants=document.read,ui.render mode=eager run_case text-no-view "$work/text-no-view.txt" "$work/text-no-view-expected.txt" "$here/../tests/smoke/text-no-view.script"

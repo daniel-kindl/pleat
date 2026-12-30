@@ -132,7 +132,7 @@ PLEAT_PLUGIN(activate, deactivate, invoke, {
   "id": "example.fault",
   "name": "Fault",
   "version": "0.1.0",
-  "api": "0.3",
+  "api": "0.4",
   "abi": 1,
   "kind": PLEAT_PLUGIN_KIND,
   "capabilities": ["document.read", "commands.register"],

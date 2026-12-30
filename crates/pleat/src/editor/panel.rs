@@ -7,7 +7,9 @@
 
 mod controls;
 mod input;
+mod parts;
 mod pictures;
+mod pieces;
 mod texts;
 
 use std::cell::RefCell;
@@ -22,6 +24,8 @@ use gpui::{
 };
 pub(super) use pictures::Folders;
 use pictures::{Pictures, Shown};
+pub(super) use pieces::Ask;
+use pieces::Pieces;
 use pleat_config::Token;
 use pleat_images::Space;
 use pleat_plugins::{Did, ImageFolder, JobState, Node, NodeKind, Side, Surface, Tree};
@@ -120,9 +124,12 @@ pub struct Panel {
     /// The theme tokens of the styles; a node has the index of one.
     styles: Vec<String>,
     tree: Option<Tree>,
+    /// The document of a renderer that draws it in parts, in place of `tree`.
+    pieces: Option<Pieces>,
     pictures: Pictures,
-    /// The width and the folders that `pictures` were loaded for.
+    /// The width, the scale and the folders that `pictures` were loaded for.
     space: f32,
+    scale: f32,
     folders: Folders,
     /// Whether the text has changed since the tree was built (R-036).
     outdated: bool,
@@ -170,8 +177,10 @@ impl Panel {
             title: one_line(title).into(),
             styles: styles.to_vec(),
             tree: None,
+            pieces: None,
             pictures: Pictures::default(),
             space: 0.,
+            scale: 1.,
             folders: Folders::default(),
             outdated: false,
             problem: None,
@@ -201,18 +210,16 @@ impl Panel {
         (width, scale): (f32, f32),
         cx: &mut Context<Self>,
     ) {
-        self.space = width;
+        (self.space, self.scale) = (width, scale);
         self.folders = folders.clone();
-        let space = Space {
-            width: (width - f32::from(BORDER + 2 * MARGIN)).max(1.),
-            scale,
-        };
+        let space = space((width, scale));
         let nodes = tree.as_ref().map(|tree| &tree.nodes[..]);
         let nodes = nodes.filter(|nodes| is_drawable(nodes));
         self.pictures
-            .follow(nodes.unwrap_or_default(), folders, space, cx);
+            .follow(nodes.unwrap_or_default(), folders, space, |_| false, cx);
         self.controls.follow(nodes.unwrap_or_default());
         self.tree = tree;
+        self.pieces = None;
         cx.notify();
     }
 
@@ -356,7 +363,12 @@ impl Panel {
     }
 
     /// Scrolls down by this much, or up, as far as there is something.
-    pub(super) fn scroll_by(&self, distance: Pixels, cx: &mut Context<Self>) {
+    pub(super) fn scroll_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        if let Some(pieces) = &mut self.pieces {
+            pieces.scroll_by(f32::from(distance));
+            cx.notify();
+            return;
+        }
         let mut offset = self.scroll.offset();
         let most = self.scroll.max_offset().y;
         offset.y = (offset.y - distance).clamp(-most, px(0.));
@@ -739,12 +751,28 @@ impl Render for Panel {
         };
         self.controls.drawn();
         let content = match &self.tree {
+            _ if self.pieces.is_some() => div().into_any_element(),
             Some(tree) if is_drawable(&tree.nodes) => self.draw(&tree.nodes, window, cx),
             Some(_) => self.text(too_large.into()).into_any_element(),
             None => self.text(empty.into()).into_any_element(),
         };
         let problem = self.problem.clone();
         let problem = problem.map(|problem| self.text(problem).pb(px(8.)));
+        let content = if let Some(pieces) = &self.pieces {
+            let empty = pieces.is_empty().then_some(empty);
+            self.parts_element(problem, empty, cx).into_any_element()
+        } else {
+            div()
+                .id("panel")
+                .flex_1()
+                .min_h_0()
+                .p(px(f32::from(MARGIN)))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(problem)
+                .child(content)
+                .into_any_element()
+        };
         div()
             .size_full()
             .flex()
@@ -762,17 +790,15 @@ impl Render for Panel {
                     .text_size(px(TEXT_SIZE))
             })
             .child(title)
-            .child(
-                div()
-                    .id("panel")
-                    .flex_1()
-                    .min_h_0()
-                    .p(px(f32::from(MARGIN)))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(problem)
-                    .child(content),
-            )
+            .child(content)
+    }
+}
+
+/// The room for the images of a panel of this width, on a display with this scale.
+fn space((width, scale): (f32, f32)) -> Space {
+    Space {
+        width: (width - f32::from(BORDER + 2 * MARGIN)).max(1.),
+        scale,
     }
 }
 

@@ -95,7 +95,7 @@ mod tests {
         /// Adds a plugin and gives its bytes.
         fn plugin(&self, file: &str, id: &str, capabilities: &str, activation: &str) -> Vec<u8> {
             let manifest = format!(
-                r#"{{"id": "{id}", "name": "A", "version": "1.0.0", "api": "0.3", "abi": 1,
+                r#"{{"id": "{id}", "name": "A", "version": "1.0.0", "api": "0.4", "abi": 1,
                 "kind": "wasm", "capabilities": [{capabilities}], "activation": [{activation}]}}"#
             );
             let bytes = with_section(b"\0asm\x01\0\0\0".to_vec(), &blob(&manifest));

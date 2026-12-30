@@ -55,6 +55,7 @@ mod log_name;
 mod manifest;
 mod metrics;
 mod native;
+mod parts;
 mod quarantine;
 pub mod release;
 mod roots;
@@ -102,6 +103,10 @@ pub use manifest::{
     is_identifier,
 };
 pub use metrics::Metrics;
+pub use parts::{
+    Answered, KnownPart, Outline, Part, PartAnswer, PartIndex, PartPlace, PartRender, Parts,
+    sum_of_names,
+};
 pub use pleat_files::folder::Folder;
 pub use pleat_plugin_api::{ImageFolder, NodeKind, Refusal, Status, TextStyle};
 pub use quarantine::Quarantine;

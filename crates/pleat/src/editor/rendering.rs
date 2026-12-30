@@ -55,6 +55,11 @@ impl Rendering {
         };
     }
 
+    /// Whether it waits until the plugin is free.
+    pub const fn waits(&self) -> bool {
+        self.waits
+    }
+
     pub const fn is_running(&self) -> bool {
         self.is_running
     }

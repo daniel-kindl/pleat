@@ -10,8 +10,8 @@ use crate::tests::folders::Place;
 use crate::tests::{MANIFEST, RUN, abc, events, named, sample, sample_grants, services, trusted};
 use crate::{
     Did, Digest, Distrust, Grants, JobCall, Kind, Limit, Limits, Manifest, Mode, NodeKind,
-    PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Settings,
-    Status, Trigger, ViewMode,
+    PartAnswer, Parts, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine,
+    RenderReason, Settings, Status, Trigger, ViewMode,
 };
 
 #[path = "../../samples/compile.rs"]
@@ -397,8 +397,8 @@ fn the_bundled_highlighter_has_enough_fuel() {
     assert!(over.is_empty(), "over {most}: {over:#?}");
 }
 
-/// R-033: the bundled renderer shows as much of a text as the window draws,
-/// within the fuel of a render.
+/// R-033: the bundled renderer finds the parts of each text and draws them, each call
+/// within the fuel of a background job.
 #[test]
 fn the_bundled_renderer_has_enough_fuel() {
     let path = library_path("markdown");
@@ -416,9 +416,10 @@ fn the_bundled_renderer_has_enough_fuel() {
             .sum::<u64>()
     };
     let plan = include_str!("../../../../docs/plan.md").to_owned();
+    let names: Vec<_> = (0..20_000).map(|n| format!("[a{n}]: b\n")).collect();
     let mut over = Vec::new();
     for (name, text) in [
-        ("plan", plan),
+        ("plan", plan.repeat(12)),
         ("words", "some words ".repeat(20_000)),
         ("paragraphs", "a\n\n".repeat(40_000)),
         ("lists", "- a\n  - b\n".repeat(20_000)),
@@ -431,17 +432,45 @@ fn the_bundled_renderer_has_enough_fuel() {
         ("addresses", "www.a.b c@d.e ".repeat(10_000)),
         ("quotes", "> ".repeat(100_000)),
         ("code", "    a\n".repeat(30_000)),
+        ("names", "[a] [b][c]\n\n[d]: e\n\n".repeat(10_000)),
+        ("many names", names.concat()),
     ] {
         let mut buffer = Buffer::from_text(&text);
         host.trigger(Trigger::Extension("md"), &mut buffer);
         let id = host.open_view("markdown", ViewMode::Preview, &mut buffer);
         let id = id.unwrap_or_else(|error| panic!("{name}: {error}"));
-        let before = fuel(&host);
-        let shown = host.render_view(id, RenderReason::Open, (640, 800), &mut buffer);
-        assert_eq!(shown, Ok(()), "{name}");
-        let used = fuel(&host) - before;
-        if used > most {
-            over.push((name, used));
+        let mut ask = |start: &mut dyn FnMut(&mut PluginHost, &Buffer) -> JobCall| {
+            let before = fuel(&host);
+            start(&mut host, &buffer).run();
+            host.finish_jobs(&mut buffer);
+            let used = fuel(&host) - before;
+            if used > most {
+                over.push((name, used));
+            }
+            let answer = host.take_answered().pop().and_then(|end| end.result);
+            let answer = answer.unwrap_or_else(|| panic!("{name}: no answer"));
+            answer.unwrap_or_else(|error| panic!("{name}: {error}"))
+        };
+        let failed = |error: PluginError| -> JobCall { panic!("{name}: {error}") };
+        let mut parts = Parts::new(text.len());
+        while let Some(outline) = parts.question(1_024, 16) {
+            let answer = ask(&mut |host, buffer| {
+                host.start_outline(id, &outline, buffer)
+                    .unwrap_or_else(failed)
+            });
+            let PartAnswer::Outline(answer) = answer else {
+                panic!("{name}: a tree");
+            };
+            parts.answer(answer);
+        }
+        for place in [0, text.len() / 2, text.len()] {
+            let part = parts.render(parts.at(place));
+            let answer = ask(&mut |host, buffer| {
+                let reason = RenderReason::Update;
+                host.start_part(id, reason, (640, 800), &part, buffer)
+                    .unwrap_or_else(failed)
+            });
+            assert!(matches!(answer, PartAnswer::Tree(_)), "{name}");
         }
         host.close_view(id);
     }
