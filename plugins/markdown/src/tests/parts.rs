@@ -1400,6 +1400,9 @@ fn the_lines_alone_show_most_places() {
         ("<div>\n```\n\nb", 0),
         ("<!-- a\n\nb", 0),
         ("<PRE>\n\nb", 0),
+        // A tab behind the marks does not end the block.
+        ("```\n\na\n\n```\t\n\nb", 0),
+        ("```\n\na\n\n```  \r\n\nb", 1),
     ] {
         let lines: Vec<_> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(end, _)| end + 1))

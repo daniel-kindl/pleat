@@ -39,7 +39,10 @@ pub fn places(text: &str, lines: &[usize]) -> Vec<Place> {
         };
         let count = content.iter().take_while(|byte| **byte == first).count();
         if let Some((mark, length)) = fence {
-            if spaces < 4 && first == mark && count >= length && count == content.len() {
+            // For the parser, only spaces can be behind the marks.
+            let line = text[start..end].trim_end_matches(['\r', '\n']);
+            let is_end = count == content.len() && line.trim_end_matches(' ').len() == bytes.len();
+            if spaces < 4 && first == mark && count >= length && is_end {
                 fence = None;
             }
             continue;
