@@ -451,12 +451,13 @@ impl Parts {
         (index, left)
     }
 
-    /// Keeps that a part showed nothing when it was drawn with these names.
-    pub fn set_empty(&mut self, index: PartIndex, names: &[(String, String)]) {
+    /// Keeps that a part showed nothing when it was drawn with names of this
+    /// [`sum_of_names`].
+    pub fn set_empty(&mut self, index: PartIndex, names: u64) {
         let chunk = &mut self.chunks[index.chunk];
         let entry = &mut chunk.entries[index.entry];
         let was_empty = entry.is_always_empty();
-        entry.empty = Some(sum(names));
+        entry.empty = Some(names);
         if entry.is_always_empty() && !was_empty {
             chunk.filled -= 1;
         }
@@ -466,7 +467,7 @@ impl Parts {
     #[must_use]
     pub fn is_empty(&self, index: PartIndex) -> bool {
         let entry = self.entry(index);
-        let is_same = |empty| entry.uses().is_empty() || empty == sum(&self.names(entry));
+        let is_same = |empty| entry.uses().is_empty() || empty == sum_of_names(&self.names(entry));
         entry.is_right && !entry.is_changed && entry.empty.is_some_and(is_same)
     }
 
@@ -846,7 +847,8 @@ impl Parts {
 }
 
 /// A number for these names. Two lists have the same one only by a rare chance.
-fn sum(names: &[(String, String)]) -> u64 {
+#[must_use]
+pub fn sum_of_names(names: &[(String, String)]) -> u64 {
     let mut hasher = DefaultHasher::new();
     names.hash(&mut hasher);
     hasher.finish()

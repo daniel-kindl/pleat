@@ -9,7 +9,7 @@ use pleat_plugin_api::{MAX_PARTS, MAX_RENDER_NAMES};
 use crate::call::{Document, Transaction};
 use crate::jobs::{AskedTree, Asks, JobCall, RenderTarget};
 use crate::surfaces::Rendering;
-pub use index::{KnownPart, PartIndex, Parts};
+pub use index::{KnownPart, PartIndex, Parts, sum_of_names};
 
 use crate::{PluginError, PluginHost, RenderReason, Tree, ViewId, json};
 

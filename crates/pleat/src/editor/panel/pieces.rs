@@ -10,7 +10,9 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 
 use pleat_kernel::TextChange;
-use pleat_plugins::{KnownPart, Node, NodeKind, Outline, Part, PartIndex, PartRender, Parts, Tree};
+use pleat_plugins::{
+    KnownPart, Node, NodeKind, Outline, Part, PartIndex, PartRender, Parts, Tree, sum_of_names,
+};
 
 use super::is_drawable;
 
@@ -47,9 +49,9 @@ pub struct Drawn {
     /// It has no nodes if the window cannot draw it: then nothing of it is kept.
     pub tree: Tree,
     size: usize,
-    /// The names that it was drawn with, and [`Parts::values_version`] when that was
+    /// The sum of the names that it was drawn with, and [`Parts::values_version`] when that was
     /// looked at last.
-    names: Vec<(String, String)>,
+    names: u64,
     version: u64,
     /// It is of an older part or has older names.
     is_old: bool,
@@ -114,8 +116,8 @@ pub struct Pieces {
     height: f32,
     /// The bytes and the height of the parts that were measured.
     measured: (f32, f32),
-    /// The part whose tree was asked for, with its names.
-    asked: Option<(u64, Vec<(String, String)>)>,
+    /// The part whose tree was asked for, with the sum of its names.
+    asked: Option<(u64, u64)>,
     questions: u64,
     /// The renderer failed for this text.
     has_failed: bool,
@@ -321,7 +323,7 @@ impl Pieces {
         };
         if drawn.version != version {
             drawn.version = version;
-            drawn.is_old |= self.parts.render(index).names != drawn.names;
+            drawn.is_old |= sum_of_names(&self.parts.render(index).names) != drawn.names;
         }
         !drawn.is_old && !part.is_changed
     }
@@ -359,7 +361,7 @@ impl Pieces {
             let part = self.parts.get(index);
             if part.is_right && !self.is_current(index) {
                 let render = self.parts.render(index);
-                self.asked = Some((part.id, render.names.clone()));
+                self.asked = Some((part.id, sum_of_names(&render.names)));
                 return Some(Ask::Part(render));
             }
         }
@@ -561,7 +563,7 @@ impl Pieces {
             let is_image = |node: &Node| matches!(node.kind, NodeKind::Image(_));
             let is_right = part.is_right && !part.is_changed && !drawn.is_old;
             if height <= 0. && is_right && !drawn.tree.nodes.iter().any(is_image) {
-                self.parts.set_empty(index, &drawn.names);
+                self.parts.set_empty(index, drawn.names);
             }
             // What shows nothing does not say how high a letter is.
             if part.height.is_none() && height > 0. {
