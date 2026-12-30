@@ -20,7 +20,7 @@ pub use format::{
     FolderState, Mode, PaneState, Place, Session, TabState, WindowState, WorkspaceState, can_name,
 };
 use kept::Kept;
-pub use known_folders::{Folders, Trust, opened, shown, trust};
+pub use known_folders::{Folders, Trust, opened, real_path, set_real_path, shown, trust};
 
 use crate::editor;
 
@@ -281,6 +281,7 @@ mod tests {
         folder.folders.push(FolderState {
             path: std::env::temp_dir(),
             opened: true,
+            real: None,
         });
         assert_eq!(
             windows(vec![folder.clone(), empty.clone()], None),

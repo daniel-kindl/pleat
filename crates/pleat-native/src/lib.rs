@@ -128,6 +128,9 @@ impl Plugin {
     pub fn load(file: &Path, checked: &[u8]) -> Result<Self, LoadError> {
         let library = library::load(file, checked)?;
         let entry: Entry = library.entry()?;
+        // Before any of its code runs but that of its loading.
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        pleat_os::fault::add_module(&name, entry as usize);
         // No call exists yet, so the plugin must not use the host functions.
         let mut plugin = std::ptr::null();
         #[allow(unsafe_code)]

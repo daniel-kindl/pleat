@@ -1,0 +1,8 @@
+format = 1
+version = "1.2.3"
+commit = "0123456789abcdef0123456789abcdef01234567"
+system = "linux-x64"
+
+[[files]]
+path = "../outside"
+sha256 = "92a214fa61579091222f97eaf8e9bf11c1a728af5a077a3b5568231b6dc5be43"

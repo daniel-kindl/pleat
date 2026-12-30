@@ -1,4 +1,4 @@
-use super::{Buffer, EditError, Selection};
+use super::{Buffer, EditError, RopeStorage, Selection, TextBuffer, TextStorage};
 
 /// Moves right from offset 0 to the end and returns each caret offset.
 fn carets_right(text: &str) -> Vec<usize> {
@@ -560,4 +560,130 @@ fn each_change_is_known_once() {
         ok(buffer.replace(0..0, "a"));
     }
     assert_eq!(buffer.take_changes(), None);
+}
+
+/// A rope that refuses a line past the last one, as the contract of
+/// [`TextStorage::line_to_byte`] allows a backend to do.
+#[derive(Clone, Debug, Default)]
+struct Strict(RopeStorage);
+
+impl TextStorage for Strict {
+    fn from_text(text: &str) -> Self {
+        Self(RopeStorage::from_text(text))
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        self.0.is_char_boundary(offset)
+    }
+
+    fn byte(&self, offset: usize) -> u8 {
+        self.0.byte(offset)
+    }
+
+    fn slice(&self, range: std::ops::Range<usize>) -> String {
+        self.0.slice(range)
+    }
+
+    fn write_to(&self, out: &mut String) {
+        self.0.write_to(out);
+    }
+
+    fn splice(&mut self, range: std::ops::Range<usize>, text: &str) {
+        self.0.splice(range, text);
+    }
+
+    fn len_lines(&self) -> usize {
+        self.0.len_lines()
+    }
+
+    fn line_to_byte(&self, line: usize) -> usize {
+        assert!(line < self.len_lines(), "there is no line {line}");
+        self.0.line_to_byte(line)
+    }
+
+    fn byte_to_line(&self, offset: usize) -> usize {
+        self.0.byte_to_line(offset)
+    }
+
+    fn len_utf16(&self) -> usize {
+        self.0.len_utf16()
+    }
+
+    fn byte_to_utf16(&self, offset: usize) -> usize {
+        self.0.byte_to_utf16(offset)
+    }
+
+    fn utf16_to_byte(&self, utf16: usize) -> usize {
+        self.0.utf16_to_byte(utf16)
+    }
+
+    fn chunk_at(&self, offset: usize) -> (&str, usize) {
+        self.0.chunk_at(offset)
+    }
+}
+
+#[test]
+fn the_last_line_is_read_without_asking_for_a_line_after_it() {
+    let mut buffer = TextBuffer::<Strict>::from_text("ab\ncd");
+    assert_eq!(buffer.line_range(1), Some(3..5));
+    ok(buffer.set_selection(Selection::caret(5)));
+    buffer.move_word_right(false);
+    assert_eq!(buffer.selection(), Selection::caret(5));
+}
+
+#[test]
+fn a_word_move_right_counts_its_column_from_the_line_start() {
+    let mut buffer = Buffer::from_text("ab\ncd ef");
+    ok(buffer.set_selection(Selection::caret(3)));
+    buffer.move_word_right(false);
+    assert_eq!(buffer.selection(), Selection::caret(5));
+}
+
+#[test]
+fn a_vertical_move_keeps_the_column_of_a_later_line() {
+    let mut buffer = Buffer::from_text("abc\ndefgh\nijklm");
+    ok(buffer.set_selection(Selection::caret(6)));
+    buffer.move_vertical(1, false);
+    assert_eq!(buffer.selection(), Selection::caret(12));
+}
+
+#[test]
+fn a_move_to_the_line_after_the_last_one_goes_to_the_end() {
+    for text in ["ab\ncd", "ab\ncd\n"] {
+        let mut buffer = Buffer::from_text(text);
+        ok(buffer.set_selection(Selection::caret(1)));
+        let lines = text.matches('\n').count() + 1;
+        buffer.move_vertical(isize::try_from(lines).unwrap_or(0), false);
+        assert_eq!(buffer.selection(), Selection::caret(text.len()), "{text:?}");
+    }
+}
+
+#[test]
+fn only_a_text_of_no_bytes_is_empty() {
+    assert!(Buffer::new().is_empty());
+    assert!(!Buffer::from_text("a").is_empty());
+    assert!(RopeStorage::from_text("").is_empty());
+    assert!(!RopeStorage::from_text("a").is_empty());
+}
+
+#[test]
+fn a_refused_edit_says_what_is_wrong_with_it() {
+    let messages = [
+        EditError::OutOfBounds { offset: 8, len: 7 },
+        EditError::NotCharBoundary { offset: 2 },
+        EditError::InvertedRange { start: 4, end: 3 },
+    ]
+    .map(|error| error.to_string());
+    assert_eq!(
+        messages,
+        [
+            "offset 8 is past the end of the text (7 bytes)",
+            "offset 2 is inside a character",
+            "range 4..3 starts after it ends",
+        ]
+    );
 }

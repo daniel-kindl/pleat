@@ -1426,3 +1426,111 @@ fn only_a_panel_has_buttons_a_side_and_a_shortcut() {
         (Side::Left, Some("f6"))
     );
 }
+
+#[test]
+fn what_a_surface_counts_is_itself_its_texts_and_its_styles() {
+    let surface = Surface {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        kind: SurfaceKind::Panel,
+        styles: vec!["s".repeat(11), "s".repeat(13)],
+        document_bound: false,
+        side: Side::Left,
+        shortcut: Some("k".repeat(17)),
+        tree: None,
+        handle: 0,
+    };
+    let styles = 2 * size_of::<String>() + 11 + 13;
+    let expected = size_of::<Surface>() + 5 + 7 + 17 + styles;
+    assert_eq!(surface.size(), expected);
+}
+
+#[test]
+fn what_a_tree_takes_is_itself_its_nodes_and_their_texts() {
+    let expected = size_of::<Tree>() + 3 * size_of::<Node>() + 5;
+    assert_eq!(crate::surfaces::tree_size(3, 5), expected);
+}
+
+/// A press in the panel of [`with_button`].
+fn press(host: &mut PluginHost, buffer: &mut Buffer) -> Result<(), PluginError> {
+    let shown = button(host);
+    let pressed = (Did::Press(7), &BTreeMap::new());
+    host.act_in_panel(PANEL, &shown, pressed, false, buffer)
+}
+
+/// The input of that press for the surface `handle`.
+fn pressed(handle: u64) -> String {
+    format!(
+        r#"{{"surface":"{handle:016x}","action":7,"kind":"press","document":null,"revision":0,"texts":{{}}}}"#
+    )
+}
+
+#[test]
+fn a_press_names_the_panel_that_it_was_in() {
+    let says = "(drop (call $input_read (local.get $call) (i32.const 0) (i32.const 8000)
+          (i32.const 4000) (i32.const 1000)))
+        (drop (call $error_set (local.get $call) (i32.const 8000) (local.get $length)))
+        (return (i32.const 1))";
+    let mut host = started(&[with_button(says).build(UPPER)]);
+    let surfaces = host.surfaces().into_iter();
+    let panel = surfaces.filter(|surface| surface.id == PANEL);
+    let handle = panel.map(Surface::registration).next().unwrap_or_default();
+    let said = PluginError::Failed {
+        status: 1,
+        message: pressed(handle),
+    };
+    assert_eq!(press(&mut host, &mut abc()), Err(said));
+}
+
+#[test]
+fn an_action_may_fill_the_message_limit() {
+    let mut host = started(&[with_button("").build(UPPER)]);
+    let length = pressed(0).len();
+    for (limit, expected) in [
+        (length, Ok(())),
+        (length - 1, Err(PluginError::ActionTooLong(length - 1))),
+    ] {
+        host.plugins[0].limits.message = limit;
+        assert_eq!(press(&mut host, &mut abc()), expected);
+    }
+}
+
+#[test]
+fn a_tree_from_a_highlighter_is_shown_only_for_the_text_that_is_open() {
+    let mut code = plugin();
+    let late = word("late");
+    code.bytes(TREE, &late);
+    // A highlight without spans, for the document and revision of its input.
+    let mut answer = b"PHLT\x01\0\0\0\x28\0\0\0".to_vec();
+    answer.resize(40, 0);
+    code.bytes(OTHER, &answer);
+    let input = r#"{"point":"highlighter","id":"example.upper.syntax","languages":["rust"],"styles":["keyword"]}"#;
+    let register = code.request(REGISTER, input);
+    code.activate += &register;
+    code.highlight = bind(TREE)
+        + &aim(TREE, VIEW_HANDLE)
+        + &update(TREE, late.len())
+        + &format!(
+            "(drop (call $input_read (local.get $call) (i32.const 16)
+               (i32.const {}) (i32.const 16) (i32.const 1000)))",
+            OTHER + 16
+        )
+        + &write(OTHER, answer.len());
+    let files = [code.build(UPPER)];
+    for (is_open, closes, shows) in [
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let mut host = started(&files);
+        let mut buffer = abc();
+        let highlighter = ("example.upper.syntax", "rust");
+        let call = host.start_highlight(highlighter, 0..3, 1, is_open, None, &buffer);
+        call.unwrap_or_else(|error| panic!("{error}")).run();
+        if closes {
+            host.close_document();
+        }
+        host.finish_jobs(&mut buffer);
+        assert_eq!(tree(&host, VIEW).is_some(), shows, "{is_open} {closes}");
+    }
+}

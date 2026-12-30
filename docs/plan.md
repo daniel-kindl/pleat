@@ -709,7 +709,7 @@ Decided here:
 
 - A provider only names a folder (decision 3 of plugin API 0.2). If the user opened exactly this path himself before, it opens at once and plugins with `workspace.read` can read it. Otherwise a dialog shows the path and the provider. After "Show" the folder is in the list, without access for plugins, until the user opens it with "Open folder…". So a workspace file from somebody else gives no plugin a file.
 - What a workspace may read is kept with the folder, also in the session: a folder that came back as "shown" is not readable after a restart either.
-- Pleat trusts the path that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does, and only a program that already writes to his files can do it for him. A plugin cannot.
+- Pleat trusts the place that the user chose, not the folder that was there then: the user can replace a folder, as a new clone does. A link is no such folder (owner decision 2026-12-29). When the user opens a folder, the look that this starts keeps where it is without a link on the way. If the path leads elsewhere later, since a link took the place of the folder or of one around it, or a link leads to another folder, the list says "leads elsewhere" and no plugin reads it until the user opens it again. If that look cannot find it out, as on some RAM drives of Windows or when the folder is gone by then, or if it did not end before Pleat closed, no plugin reads the folder until the user opens it again. The list says "missing" while nothing is there, and else "cannot be checked". The same holds once for each folder that was opened before this rule. The window that takes the result of a look compares it with the place that is kept at that moment, since another window can have learned it meanwhile. Limit: the rule is about folders that plugins read: a document that the user opened, and the images beside it, are read again by the path of the document, also through a link.
 - The dialog has all unknown folders of the workspace at once, with "Show", "Leave out" and "Cancel". It starts on "Leave out". Each path is whole, on lines of its own with a number, and the list scrolls. A control character and a character that changes the direction of text stand as their code. The dialog names the plugin by its identifier, not only by the title that it gave itself.
 - To find out whether the user opened or confirmed a path, Pleat compares it byte by byte, and follows no link before that. In the list of a window, `a/b`, `a/./b` and `a//b` are one folder, since they name one place on every system.
 - A window has the workspace that it opened, unless the user left a folder out: to save it under its name would drop that folder. Then "Save workspace…" makes a new one, as it does when the provider does not know the workspace any more.
@@ -721,6 +721,7 @@ version = 1
 
 [[opened]] # by the user, the one used last at the end
 path = "/home/user/notes" # or path_bytes, as for a tab
+real = "/home/user/notes" # or real_bytes: without a link on the way, when the user opened it; a version of Pleat without this key ignores it
 
 [[shown]] # what the user said "Show" to
 provider = "pleat.workspace.workspaces"
@@ -729,7 +730,7 @@ path = "/srv/shared"
 
 Each of the two lists has at most 1,000 folders; the oldest goes, and Pleat asks again. If the file is broken or has another version, nothing is known, and it is kept as `folders.toml.old`. So is a file, also `session.toml`, with more than 64 MB. One process runs for an installation (8f). If two installations or computers share one `data/`, the last one that writes wins, and Pleat asks again for a folder of the other one.
 
-In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1:
+In `session.toml`, a window gets two optional keys. A version of Pleat without them ignores them and writes a session without them, so `version` stays 1. The key `real` came later (owner decision 2026-12-29):
 
 ```toml
 workspace = { provider = "pleat.workspace.workspaces", id = "home", title = "Home" }
@@ -737,6 +738,7 @@ workspace = { provider = "pleat.workspace.workspaces", id = "home", title = "Hom
 [[windows.folders]]
 path = "/home/user/notes"
 opened = true # by the user; else only shown
+real = "/home/user/notes" # or real_bytes, as in folders.toml: it counts when the list there has dropped the folder
 ```
 
 Not in 12n: a tree of the files, which is the plugin `file-explorer` (13); a workspace that also has its documents and panes, as the session of the window has them.
@@ -917,7 +919,7 @@ Needs OK: point 5, as it takes speed from every plugin. The owner approved the g
 Depends on: 10, 12; the keyboard-only search workflow of AC-039a completes after 13
 Work: structured logs and rotation, crash reports, profiling command, UI string table and lint, keyboard-only workflows.
 
-Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14i those of the plugin API, the SDK, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
+Slices: 14a structured logs and rotation; 14b crash reports; 14c the profiling command with the metrics of each plugin; 14d the table of UI strings and its lint; 14e keyboard-only workflows; 14f the texts of the libraries; 14g those of the plugin host; 14h a report of a crash that is no panic; 14i those of the plugin API, the SDK, the kernel and the bundled plugins. 14a and 14b need only the shell up to 12h, not 12i or 12n.
 
 #### 14a. Local logs (R-040, a part of AC-040)
 Depends on: 12h
@@ -947,9 +949,49 @@ Work:
 
 Decided here: a release has no names of functions, so a report has the addresses of the calls and that of `main`. With them, a build of the same version that keeps its symbols gives the names.
 
-Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a driver, a full stack or no memory left. The process cannot safely write after one, so that needs a second process that watches it, and with it a new dependency. The system may keep its own report. Also not: a message at the next start that there is a report.
+Not in 14b: a crash that is no panic, such as a fault in a native plugin or in a driver, a full stack or no memory left. The process cannot safely write after one: a report that is there for certain needs a second process that watches it. 14h writes one from the process itself, which is there most of the time. The system may keep its own report. Also not: a message at the next start that there is a report.
 Verification: the tests above on Linux and Windows; the smoke case on X11, Wayland and Windows.
 Needs OK: none.
+
+#### 14h. A report of a crash that is no panic (R-040, a part of AC-040)
+Status: proposed on 2026-12-27. The owner approved way A on 2026-12-29, with both crates, knowing that `crash-handler` replaces `pthread_create` of the C library in the whole program on Linux and takes locks, so that now and then there is no report or Pleat hangs. Built.
+Depends on: 14b
+The gap: a fault in a native plugin or a driver, a full stack and an abort ended Pleat without a report. A WASM plugin cannot cause them.
+
+The ways to close it, with the crates that Pleat did not have then, on Linux and Windows (crates.io, 2026-12-27):
+
+| Way | New crates | What it gives | What speaks against it |
+| --- | --- | --- | --- |
+| A. `crash-handler` 0.8.1 in the process | 2 (with `crash-context` 0.8.1) | A text with the kind of the fault and the place in the code, on both systems, also after a full stack on Linux | It runs in the process that is broken, and it takes locks of its own. Now and then there is no report, and Pleat can hang instead of ending. Its Windows part reserves no stack for itself, so a report of a full stack there is not certain. For an abort, the place is one in the C library on Linux and in the handler on Windows, not the call that ended Pleat |
+| B. A second process that writes a minidump: `minidumper` 0.11.0 with A | 18 | The calls of each thread, also when the process is badly broken | A minidump has the memory of the stacks, which can have text of the document: R-040 forbids that. `minidump-writer` can blank most of it on Linux, but `minidumper` does not turn that on, and small numbers and the memory around the fault stay. One more process runs the whole time |
+| C. The same with `minidumper-child` 0.7.1 | 18 | As B, with less code of our own | As B, with older versions of the same crates |
+| D. Our own handlers through `libc` and `windows-sys` | 0 | As A, with the same limits | About 1,600 lines of code in A for the two systems, much of it unsafe, such as the second stack of each thread, would be ours to prove |
+
+Recommended: A, for a report that is there most of the time. 14b says that a second process has to write such a report, since the broken one cannot do it safely. That stays true: A gives up the certainty, not the promise of R-040, because its report has only numbers and the names of the modules that Pleat knows. B and C are no way to go on from A: a minidump cannot keep that promise as it is. `crash-handler` is MIT or Apache-2.0, `crash-context` is MIT; both are older than 14 days.
+
+How A works: at the start Pleat opens `logs/crash-<time>-<process>-fault.txt` and writes the version and the system into it, with the place in memory of the program and of each native plugin when it is loaded. A normal end removes the file. A fault adds its kind, the address of the instruction and, for a wrong access, the address that it wanted. The code of Pleat for that allocates nothing and takes no lock; the one of `crash-handler` around it takes one. The system then ends the process as it does today, with its own report if it keeps one. The next start keeps a file that has a fault, by the rules of 14b, and removes one that has only its beginning and whose process is gone.
+Evidence first: a native test plugin that reads a wrong address, one that fills the stack, also on a thread of its own, and one that aborts, each on X11, Wayland and Windows: Pleat ends, the report is there with the kind of the fault, and with the place in the plugin except for an abort, and fixture secrets in the document, in the clipboard and on the stack are not in it. If the full stack gives no report on Windows, the plan says so as a limit.
+
+Decided here:
+
+- The process holds a lock on its file as long as it runs. So the next start knows that a process is gone, also when another one has its number now, and `logs.days` and `logs.size` delete no file that a running Pleat may still need. On a file system without locks, a file that has only its beginning stays until it is too old.
+- 14b names its report in the log when Pleat crashes. The handler cannot do that, so the next start does, once for each report, and notes it in the file. The window says nothing, as in 14b.
+- A panic ends with an abort. It has the report of 14b, so that of 14h goes.
+- The handler lets the ones before it go on, so standard error has the message of Rust about a full stack as before.
+- On Linux, a wrong access within 64 KiB of the stack pointer is called a full stack.
+
+Measured on 2026-12-29 on Linux, with 50 runs of each fault on X11 and on Wayland: 400 reports, none missing, no hang. 50 more runs on X11 with eight threads that read a wrong address at the same time, and 50 with a broken heap before the abort, gave 100 reports and no hang.
+
+Limits:
+
+- A hang or a missing report stays possible, since `crash-handler` takes a lock and, when two threads break at once, can ask for memory. The runs above did not show one.
+- On Windows only CI runs the faults. A full stack may leave no report there. An abort of a plugin that has its own C library is expected to leave none, since the handler is that of the C library of Pleat; an abort of Pleat itself does not reach the handler at all. The suite prints `not checked` for these, and fails only if the wrong address leaves none or if Pleat does not end.
+- A fault while the system loads a plugin, before its entry function, has an address, but no line says where the plugin is.
+- An address can come from memory that was written over, so the wanted address or that of the instruction can be up to 8 bytes of a text, as a number.
+- While the handler runs, `crash-handler` lets each process of the same user read the memory of Pleat, on a Linux that forbids it otherwise.
+- A kill, no memory left on Linux and a fault after the normal end leave nothing.
+Verification: the tests of `pleat-os` and `pleat-logs` on Linux and Windows; `scripts/smoke-faults.sh`, which the smoke suite runs, on X11, Wayland and Windows. Each start in it has 60 s, so that one that hangs fails.
+Needs OK: given on 2026-12-29, see above.
 
 #### 14c. Metrics and a profile (R-040)
 Depends on: 14b
@@ -1090,6 +1132,21 @@ Evidence first: `scripts/test-gates.sh`: an archive whose files are 6 % larger t
 Work: `scripts/size-gate.sh` takes an archive too and counts the files in it. CI builds the archive of the base branch as it builds the base binary, and compares the two on Linux. A flagged one needs a row `Distribution size` in `docs/perf-exceptions.md` and the OK of the owner.
 Verification: the tests above on Linux and Windows; CI of the first pull request after it, which has a baseline.
 Needs OK: none.
+
+#### 15e. The signed release manifest (R-038a, AC-038a)
+Depends on: 15a
+Evidence first: unit tests of each refusal, with signatures that minisign made for the tests; `scripts/smoke-archive.sh` compares the manifest of the archive with its files, runs `pleat --verify` and, where minisign is there, signs the manifest with a key of the run.
+Work:
+
+1. `release-manifest.toml`: `format = 1`, the version, the commit, the system and each file with its path, with `/`, and its SHA-256. It covers each file of the archive but `pleat.toml`, itself and its signature. `pleat-package` writes it; `pleat-package --release` writes the one of the release page, which lists the archives.
+2. `scripts/package.sh` signs it with minisign if `PLEAT_SIGNING_KEY` names the secret key.
+3. `pleat --verify` checks the signature, then what the manifest says, then each file. It refuses the list of the archives and one for another system, which the same key signs. It names the entries of `plugins/` that the release does not have, and says that it checks no other extra file. The code is `pleat_plugins::release`.
+4. The release key is the one of `docs/trust/release-key.pub` at the build. Without the file, the build has none and verifies nothing.
+5. [trust](trust/README.md): the key, signing, the checks of a user and the change of the key.
+
+Limits: `pleat --verify` with the real key and a release that the owner signed waits for the key. A replaced program can lie, so `minisign -V` with a key from elsewhere is the stronger check.
+Verification: the tests above on Linux and Windows.
+Needs OK: the owner creates the Ed25519 release key.
 
 #### 15f. The evidence (AC-044, the libraries of AC-001)
 Depends on: 15d

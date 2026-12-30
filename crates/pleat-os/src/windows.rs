@@ -1,9 +1,10 @@
 //! Windows: `QueryPerformanceCounter`, `SendInput`, `ReplaceFileW`,
 //! `MoveFileExW` and named pipes.
 
+use std::ffi::OsString;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use std::fs::File;
@@ -24,9 +25,9 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW, PIPE_ACCESS_DUPLEX,
-    ReplaceFileW, SECURITY_IDENTIFICATION,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
+    FILE_READ_ATTRIBUTES, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, PIPE_ACCESS_DUPLEX, ReplaceFileW, SECURITY_IDENTIFICATION,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::Pipes::{
@@ -265,6 +266,28 @@ pub fn file_id(file: &File) -> io::Result<(u32, u64)> {
     Ok((information.dwVolumeSerialNumber, index))
 }
 
+pub fn path_of(file: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0_u16; 512];
+    loop {
+        let size = u32::try_from(buffer.len()).map_err(io::Error::other)?;
+        // With the letter of the drive (VOLUME_NAME_DOS, which is 0 too).
+        let flags = FILE_NAME_NORMALIZED;
+        #[allow(unsafe_code)]
+        // SAFETY: the handle belongs to `file`, which stays open for the call;
+        // `buffer` has room for `size` characters.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), size, flags)
+        };
+        // The length, or the size that the buffer needs if it is too small.
+        let length = usize::try_from(length).map_err(io::Error::other)?;
+        match buffer.get(..length) {
+            Some([]) => return Err(io::Error::last_os_error()),
+            Some(path) if length < buffer.len() => return Ok(OsString::from_wide(path).into()),
+            _ => buffer.resize(length + 1, 0),
+        }
+    }
+}
+
 pub fn file_id_at(path: &Path) -> io::Result<(u32, u64)> {
     let file = std::fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
@@ -462,7 +485,24 @@ fn sid_text(sid: PSID) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes_waiting, create_pipe, is_own_pipe, open_pipe, own_user, wait_for_client};
+    use super::{
+        bytes_waiting, create_pipe, is_own_pipe, open_pipe, own_user, path_of, wait_for_client,
+    };
+
+    #[test]
+    fn an_open_file_says_where_it_is() -> std::io::Result<()> {
+        let short = std::env::temp_dir().join(format!("pleat-os-path-{}", std::process::id()));
+        std::fs::create_dir_all(&short)?;
+        let short = short.canonicalize()?;
+        // Longer than the first buffer.
+        let long = (0..4).fold(short.clone(), |path, _| path.join("a".repeat(200)));
+        std::fs::create_dir_all(&long)?;
+        for place in [&short, &long] {
+            let file = place.join("file");
+            assert_eq!(path_of(&std::fs::File::create(&file)?)?, file);
+        }
+        std::fs::remove_dir_all(short)
+    }
 
     #[test]
     fn a_pipe_is_this_users_and_has_one_first_instance() -> std::io::Result<()> {

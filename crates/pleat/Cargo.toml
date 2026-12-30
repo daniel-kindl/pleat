@@ -22,6 +22,7 @@ pleat-instance = { path = "../pleat-instance", version = "0.0.0" }
 pleat-instrument = { path = "../pleat-instrument", version = "0.0.0" }
 pleat-kernel = { path = "../pleat-kernel", version = "0.0.0" }
 pleat-logs = { path = "../pleat-logs", version = "0.0.0" }
+pleat-os = { path = "../pleat-os", version = "0.0.0" }
 pleat-plugins = { path = "../pleat-plugins", version = "0.0.0" }
 pleat-strings = { path = "../pleat-strings", version = "0.0.0" }
 pleat-workers = { path = "../pleat-workers", version = "0.0.0" }

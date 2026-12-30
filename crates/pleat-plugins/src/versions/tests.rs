@@ -279,3 +279,13 @@ fn the_published_matrix_has_this_version() {
         assert!(MATRIX.contains(&name), "{name}");
     }
 }
+
+#[test]
+fn six_months_after_june_is_december_of_the_same_year() {
+    let june = Deprecation {
+        notice: (2030, 6, 30),
+        ..TEXT_READ
+    };
+    assert!(june.may_go((2, 0), (2030, 12, 30)));
+    assert!(!june.may_go((2, 0), (2030, 12, 29)));
+}

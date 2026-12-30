@@ -93,6 +93,15 @@ const KEPT: &[(&str, &str)] = &[
     ("pleat-os/src/windows.rs", "O:{user}D:P(A;;GA;;;{user})"),
     // The mark that begins a block of HTML in Markdown.
     ("../plugins/markdown/src/state.rs", "<![CDATA["),
+    // The lines of the release manifest, a TOML file that Pleat also reads.
+    ("pleat-plugins/src/release.rs", r"format = {FORMAT}\n"),
+    ("pleat-plugins/src/release.rs", "version = {}"),
+    ("pleat-plugins/src/release.rs", "commit = {}"),
+    ("pleat-plugins/src/release.rs", "system = {}"),
+    (
+        "pleat-plugins/src/release.rs",
+        r#"\n[[files]]\npath = {}\nsha256 = \"{digest}\"\n"#,
+    ),
 ];
 
 /// What has no text for the user: the smoke driver, the benchmark, the messages

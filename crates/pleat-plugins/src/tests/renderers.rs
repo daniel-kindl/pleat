@@ -819,3 +819,50 @@ fn the_render_of_a_view_cannot_edit() {
         assert_eq!(view(&host, id).tree, None);
     }
 }
+
+#[test]
+fn a_view_keeps_only_the_renderer_that_it_opened_with() {
+    let mut host = started(&[hello().build(UPPER)]);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Split, &mut buffer);
+    let mut other = view(&host, id).clone();
+    other.renderer = "example.upper.other".to_owned();
+    assert!(!host.has_renderer(&other));
+}
+
+#[test]
+fn a_render_that_the_user_opens_takes_the_plugin_from_its_job() {
+    let mut code = hello();
+    code.job = "(loop $on (br_if $on (i32.eqz (call $is_cancelled (local.get $call)))))".to_owned();
+    let spawn = code.request(0x0207, r#"{"name":"example.upper.long","params":{}}"#);
+    code.activate += &spawn;
+    let mut host = patient(&[code.build(UPPER)]);
+    let mut buffer = abc();
+    let id = open(&mut host, ViewMode::Split, &mut buffer);
+    let call = host.start_job(&buffer);
+    let call = call.unwrap_or_else(|| panic!("no job"));
+    let has_begun = call.has_begun();
+    let worker = std::thread::spawn(move || call.run());
+    while !has_begun() {
+        std::thread::yield_now();
+    }
+    let waits = host.render_view(id, RenderReason::Document, SIZE, &mut buffer);
+    assert_eq!(waits, Err(PluginError::Busy));
+    let opened = host.render_view(id, RenderReason::Open, SIZE, &mut buffer);
+    assert_eq!(opened, Ok(()));
+    assert!(worker.join().is_ok());
+}
+
+#[test]
+fn the_images_of_a_renderer_are_beside_its_own_plugin() {
+    let mut second = renders(BOTH, "");
+    second.data = second.data.replace(UPPER, A);
+    let mut host = started(&[hello().build(UPPER), second.build(A)]);
+    for (index, folder) in ["one", "two"].iter().enumerate() {
+        host.plugins[index].path = std::path::Path::new(folder).join("a.wasm");
+    }
+    assert_eq!(
+        host.folder_of("example.aaaaa.view"),
+        Some(std::path::Path::new("two"))
+    );
+}

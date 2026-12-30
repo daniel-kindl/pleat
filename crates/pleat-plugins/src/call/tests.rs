@@ -2,12 +2,22 @@ use std::sync::Arc;
 
 use crate::limits::Limit;
 use pleat_kernel::{Buffer, Selection};
-use pleat_plugin_api::{Highlight, HighlightSpan, MESSAGE_LIMIT, Status, request, write_batch};
+use pleat_plugin_api::{
+    Highlight, HighlightSpan, MAX_MARKS, MESSAGE_LIMIT, Status, request, write_batch,
+};
 
-use super::{Call, Document, Highlighting, Mark, Transaction};
+use super::{Call, Document, Highlighting, Mark, StagedJob, Transaction, check_wrapped};
 use crate::grants::Grants;
-use crate::manifest::{CAPABILITIES, Command, Manifest};
+use crate::manifest::{
+    CAPABILITIES, Command, FileType, Highlighter, Manifest, Renderer, Transform,
+};
 use crate::manifest_section::{blob, with_section};
+use crate::storage::Staged;
+use crate::surfaces::{Side, Surface, SurfaceKind, tree_size};
+use crate::tests::surfaces::{batch, record as record_tree, word};
+use crate::{
+    Appearance, Service, Showing, Storages, Stored, StoredValues, Theme, WorkspaceProvider,
+};
 
 const MANIFEST: &str = include_str!("../../../../docs/abi/golden/manifest.json");
 const REGISTER: &str = include_str!("../../../../docs/abi/golden/register-command.json");
@@ -22,7 +32,7 @@ fn manifest(json: &str) -> Arc<Manifest> {
 }
 
 /// A call of the golden plugin on `text`, whose revision is 1.
-fn call(text: &str) -> Call {
+pub(super) fn call(text: &str) -> Call {
     call_with(MANIFEST, &Buffer::from_text(text))
 }
 
@@ -671,4 +681,353 @@ fn a_highlighter_that_goes_on_comes_nearer_to_its_part() {
         assert_eq!(answer(&marks, 0), Err(Status::InvalidArgument), "{marks}");
     }
     assert_eq!(answer(&one(3), 1), Err(Status::InvalidArgument));
+}
+
+fn status<T>(answer: super::Answer<T>) -> Option<Status> {
+    answer.err().map(|refusal| refusal.status())
+}
+
+/// The golden manifest with `capability` in place of the one for commands.
+fn manifest_with(capability: &str) -> String {
+    let old = "\"commands.register\"";
+    assert!(MANIFEST.contains(old));
+    MANIFEST.replace(old, &format!("\"{capability}\""))
+}
+
+fn command(id: &str, title: &str) -> Command {
+    Command {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        shortcut: None,
+    }
+}
+
+fn service(id: &str) -> Service {
+    Service {
+        id: id.to_owned(),
+        version: semver::Version::new(1, 0, 0),
+    }
+}
+
+/// Staged effects of each kind, `count` times the same one.
+fn times<T: Clone>(effect: T, count: usize) -> Vec<(usize, T)> {
+    vec![(0, effect); count]
+}
+
+#[test]
+fn a_registration_costs_fuel_for_each_thing_that_has_a_name() {
+    let name = || "example.upper.other".to_owned();
+    let mut call = call("abc");
+    call.registered = vec![name(); 2];
+    call.services = vec![service(&name()); 3];
+    let staged = &mut call.transaction;
+    staged.commands = times(command(&name(), "T"), 4);
+    let transform = Transform {
+        id: name(),
+        title: name(),
+    };
+    staged.transforms = times(transform, 5);
+    let highlighter = Highlighter {
+        id: name(),
+        languages: Vec::new(),
+        styles: Vec::new(),
+    };
+    staged.highlighters = times(highlighter, 6);
+    let file_type = FileType {
+        id: name(),
+        title: name(),
+        language: name(),
+        extensions: Vec::new(),
+        names: Vec::new(),
+    };
+    staged.file_types = times(file_type, 7);
+    let renderer = Renderer {
+        id: name(),
+        title: name(),
+        languages: Vec::new(),
+        modes: Vec::new(),
+        styles: Vec::new(),
+    };
+    staged.renderers = times(renderer, 8);
+    let theme = Theme {
+        id: name(),
+        title: name(),
+        appearance: Appearance::Dark,
+        tokens: Vec::new(),
+    };
+    staged.themes = times(theme, 9);
+    let provider = WorkspaceProvider {
+        id: name(),
+        title: name(),
+    };
+    staged.workspace_providers = times(provider, 10);
+    let surface = Surface {
+        id: name(),
+        title: name(),
+        kind: SurfaceKind::Panel,
+        styles: Vec::new(),
+        document_bound: false,
+        side: Side::Left,
+        shortcut: None,
+        tree: None,
+        handle: 0,
+    };
+    staged.surfaces = times(surface, 11);
+    staged.services = times(service(&name()), 12);
+    call.set_fuel(100);
+    assert!(ask(&mut call, request::REGISTER, REGISTER.as_bytes()).is_ok());
+    assert_eq!(call.fuel(), Some(100 - (2..=12).sum::<u64>()));
+}
+
+#[test]
+fn what_a_plugin_has_counts_with_its_services_and_subscriptions() {
+    let active = crate::Active {
+        program: None,
+        code: None,
+        commands: vec![command("a.bb", "ccc")],
+        transforms: Vec::new(),
+        highlighters: Vec::new(),
+        file_types: Vec::new(),
+        renderers: Vec::new(),
+        themes: Vec::new(),
+        workspace_providers: Vec::new(),
+        surfaces: Vec::new(),
+        services: vec![service("ddddd")],
+        subscriptions: vec!["eeeeee".to_owned()],
+        document: None,
+    };
+    assert_eq!(call("abc").with_own(&active, &[]).own_size, 4 + 3 + 5 + 6);
+}
+
+#[test]
+fn an_output_may_fill_the_message_limit() {
+    let mut call = call("abc").with_output().with_message_limit(4);
+    assert_eq!(status(call.output_write(CALL, b"abcd")), None);
+    assert_eq!(status(call.output_write(CALL, b"")), None);
+    let over = call.output_write(CALL, b"e");
+    assert_eq!(status(over), Some(Status::LimitExceeded));
+}
+
+#[test]
+fn a_whole_message_for_the_log_ends_with_a_whole_character() {
+    let call = call("abc");
+    let cut = call.log(CALL, 1, b"a\xc3");
+    assert_eq!(status(cut), Some(Status::InvalidUtf8));
+}
+
+#[test]
+fn a_highlighter_keeps_as_many_marks_as_the_limit_says_and_pays_for_each() {
+    let buffer = Buffer::from_text(&"x".repeat(MAX_MARKS));
+    let marks = |count: usize| {
+        let one = |at| format!(r#"{{"offset":{at},"seen":{at},"state":""}}"#);
+        keep(&(0..count).map(one).collect::<Vec<_>>().join(","), false)
+    };
+    let mut most = highlighter(&buffer, MAX_MARKS, None);
+    let kept = ask(&mut most, request::HIGHLIGHT_KEEP, &marks(MAX_MARKS));
+    assert_eq!(kept, Ok(b"{}".to_vec()));
+    let mut two = highlighter(&buffer, 5, None);
+    two.set_fuel(100);
+    assert!(ask(&mut two, request::HIGHLIGHT_KEEP, &marks(2)).is_ok());
+    assert_eq!(two.fuel(), Some(100 - 2 * 20));
+}
+
+#[test]
+fn the_events_of_a_call_may_fill_the_message_limit() {
+    let input = br#"{"event":"example.upper.said","payload":{"n":1}}"#;
+    let size = "example.upper.said".len() + r#"{"n":1}"#.len();
+    let mut call = call("abc");
+    call.transaction.events_size = MESSAGE_LIMIT - size;
+    assert_eq!(status(call.event_publish(input)), None);
+    let over = call.event_publish(input);
+    assert_eq!(status(over), Some(Status::LimitExceeded));
+}
+
+#[test]
+fn the_jobs_that_wait_may_fill_the_message_limit() {
+    let input = br#"{"name":"example.upper.work","params":{}}"#;
+    let spawn = |waiting: usize| {
+        let mut call = call("abc").with_jobs(vec![(1, waiting)]);
+        status(call.job_spawn(input))
+    };
+    assert_eq!(spawn(MESSAGE_LIMIT - 2), None);
+    assert_eq!(spawn(MESSAGE_LIMIT - 1), Some(Status::LimitExceeded));
+}
+
+#[test]
+fn an_output_may_nest_as_deep_as_the_host_can_wrap() {
+    let nested = |levels: usize| {
+        let open = r#"{"a":"#.repeat(levels - 1);
+        format!("{open}{{}}{}", "}".repeat(levels - 1))
+    };
+    let checked = |levels| {
+        let output = nested(levels);
+        status(check_wrapped(output.as_bytes(), MESSAGE_LIMIT))
+    };
+    assert_eq!(checked(62), None);
+    assert_eq!(checked(63), Some(Status::LimitExceeded));
+}
+
+#[test]
+fn cancelling_a_staged_job_leaves_the_others() {
+    let job = |handle| StagedJob {
+        handle,
+        name: String::new(),
+        params: String::new(),
+        is_stopped: false,
+    };
+    let mut transaction = Transaction {
+        jobs: vec![(0, job(1)), (0, job(2))],
+        ..Transaction::default()
+    };
+    assert!(!transaction.cancel_job(0, 3));
+    assert!(transaction.cancel_job(0, 2));
+    let own = transaction.jobs.iter().filter(|(owner, _)| *owner == 0);
+    assert_eq!(own.map(|(_, job)| job.handle).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn a_panel_can_stand_on_the_right() {
+    let json = manifest_with("ui.render");
+    let mut call = call_with(&json, &Buffer::from_text("abc"));
+    let input =
+        br#"{"point":"panel","id":"example.upper.p","title":"T","styles":[],"side":"right"}"#;
+    assert!(ask(&mut call, request::REGISTER, input).is_ok());
+    let sides = call.finish().0.surfaces.into_iter();
+    let sides: Vec<_> = sides.map(|(_, surface)| surface.side).collect();
+    assert_eq!(sides, [Side::Right]);
+}
+
+/// A call with `count` panels of one style, and their handles.
+fn with_panels(count: usize) -> (Call, Vec<u64>) {
+    let json = manifest_with("ui.render");
+    let mut call = call_with(&json, &Buffer::from_text("abc"));
+    for index in 0..count {
+        let input = format!(
+            r#"{{"point":"panel","id":"example.upper.p{index}","title":"T","styles":["text"]}}"#
+        );
+        assert!(ask(&mut call, request::REGISTER, input.as_bytes()).is_ok());
+    }
+    let handles = call.surfaces.iter().map(|surface| surface.handle).collect();
+    (call, handles)
+}
+
+/// `tree` for the surface with `handle`.
+fn on_surface(mut tree: Vec<u8>, handle: u64) -> Vec<u8> {
+    tree[16..24].copy_from_slice(&handle.to_le_bytes());
+    tree
+}
+
+#[test]
+fn trees_cost_fuel_for_each_node_and_each_surface_that_is_searched() {
+    let (mut call, handles) = with_panels(3);
+    let two = record_tree(&[(1, u32::MAX, 0, 0, ""), (3, 0, 0, 0, "a")]);
+    let trees = batch(&[
+        on_surface(two, handles[0]),
+        on_surface(word("b"), handles[1]),
+    ]);
+    call.set_fuel(1_000);
+    assert!(ask(&mut call, request::SURFACE_UPDATE, &trees).is_ok());
+    assert_eq!(call.fuel(), Some(1_000 - 3 * 20 - 2 * 3));
+}
+
+#[test]
+fn the_trees_of_a_plugin_may_fill_their_room() {
+    let (call, handles) = with_panels(1);
+    let mut call = call.with_message_limit(1_000);
+    let tree = on_surface(word("abcd"), handles[0]);
+    let size = tree_size(1, 4);
+    let room = 16 * 1_000;
+    call.trees_size = room - size + 1;
+    let over = ask(&mut call, request::SURFACE_UPDATE, &tree);
+    assert_eq!(over, Err(Status::LimitExceeded));
+    call.trees_size = room - size;
+    assert!(ask(&mut call, request::SURFACE_UPDATE, &tree).is_ok());
+    assert_eq!(call.trees_size, room);
+}
+
+#[test]
+fn a_selection_may_be_a_caret() {
+    let mut call = call("abc").asked_for();
+    let input = br#"{"document":"0000000000000003","revision":1,"start":1,"end":1}"#;
+    let selected = ask(&mut call, request::DOCUMENT_SELECT, input);
+    assert_eq!(selected, Ok(b"{}".to_vec()));
+    let showing = call.finish().0.showing;
+    assert!(matches!(showing, Some(Showing::Range(range)) if range == (1..1)));
+}
+
+#[test]
+fn values_over_the_message_limit_are_not_read_to_the_end() {
+    let call = call("abc").with_message_limit(10);
+    let key = "a".to_owned();
+    let values = std::iter::once((&key, "\"0123456789\""))
+        .chain(std::iter::from_fn(|| panic!("a value after the limit")));
+    let answer = call.values_of("the input", b"{}", values);
+    assert_eq!(status(answer), Some(Status::LimitExceeded));
+}
+
+#[test]
+fn a_storage_costs_fuel_for_its_keys_the_staged_ones_and_its_bytes() {
+    let text = r#"{"a":1,"bb":"0123456789012345"}"#;
+    let kept = StoredValues::parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let mut call = call("abc");
+    call.storages = Storages::new(move |_| Stored::Values(kept.clone()));
+    let mut staged = Staged::default();
+    let added = staged.add(r#"{"c":1,"d":2,"e":3}"#);
+    assert_eq!(status(added), None);
+    call.transaction.stored.insert(0, Arc::new(staged));
+    call.set_fuel(1_000);
+    assert_eq!(status(call.storage_get(b"{}")), None);
+    let needed = (2 + 3) * 20 + text.len() as u64 / 8;
+    assert_eq!(call.fuel(), Some(1_000 - needed));
+}
+
+#[test]
+fn what_a_call_changes_costs_fuel_for_each_item() {
+    let used = |change: &dyn Fn(&mut Call) -> super::Answer<Vec<u8>>| {
+        let mut call = call("abc");
+        call.set_fuel(1_000);
+        assert_eq!(status(change(&mut call)), None);
+        1_000 - call.fuel().unwrap_or(0)
+    };
+    let one = used(&|call| call.storage_set(br#"{"values":{"a":1}}"#));
+    let three = used(&|call| call.storage_set(br#"{"values":{"a":1,"b":2,"c":3}}"#));
+    assert_eq!(three - one, 2 * 20);
+    let texts = [(0, 0, "x"), (1, 1, "x"), (2, 2, "x")];
+    let one = used(&|call| call.edit(&edit(1, &texts[..1])));
+    let three = used(&|call| call.edit(&edit(1, &texts)));
+    assert_eq!(three - one, 2 * 20);
+}
+
+#[test]
+fn a_subscription_costs_fuel_for_each_one_before_it() {
+    let mut call = call("abc");
+    call.subscribed = vec!["a.b".to_owned(); 2];
+    call.transaction.subscriptions = times("a.c".to_owned(), 3);
+    call.set_fuel(100);
+    let answer = call.event_subscribe(br#"{"event":"a.d"}"#);
+    assert_eq!(status(answer), None);
+    assert_eq!(call.fuel(), Some(100 - 5));
+}
+
+#[test]
+fn an_output_may_be_as_long_as_the_host_can_wrap() {
+    let output = br#"{"a":"b"}"#;
+    // What the host puts around it takes 4,096 bytes at most.
+    let checked = |room: usize| status(check_wrapped(output, 4_096 + room));
+    assert_eq!(checked(output.len()), None);
+    for room in [output.len() - 1, output.len() - 2] {
+        assert_eq!(checked(room), Some(Status::LimitExceeded));
+    }
+}
+
+#[test]
+fn values_may_fill_the_message_limit() {
+    let answer = |limit| {
+        let call = call("abc").with_message_limit(limit);
+        let key = "a".to_owned();
+        status(call.values_of("the input", b"{}", std::iter::once((&key, "1"))))
+    };
+    let length = r#"{"values":{"a":1}}"#.len();
+    assert_eq!(answer(length), None);
+    assert_eq!(answer(length - 1), Some(Status::LimitExceeded));
 }

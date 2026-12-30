@@ -335,6 +335,54 @@ fn damaged_files_do_not_panic() {
     }
 }
 
+#[test]
+fn what_a_command_counts_is_the_bytes_of_its_texts() {
+    let command = super::Command {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        shortcut: Some("s".repeat(11)),
+    };
+    assert_eq!(command.size(), 5 + 7 + 11);
+}
+
+#[test]
+fn what_a_file_type_counts_is_its_texts_and_its_lists() {
+    let file_type = super::FileType {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        language: "l".repeat(11),
+        extensions: vec!["e".repeat(13)],
+        names: vec!["n".repeat(17)],
+    };
+    let lists = 2 * size_of::<String>() + 13 + 17;
+    assert_eq!(file_type.size(), 5 + 7 + 11 + lists);
+}
+
+#[test]
+fn what_a_renderer_counts_is_its_texts_and_its_lists() {
+    let renderer = super::Renderer {
+        id: "i".repeat(5),
+        title: "t".repeat(7),
+        languages: vec!["l".repeat(11)],
+        modes: Vec::new(),
+        styles: vec!["s".repeat(13)],
+    };
+    let lists = 2 * size_of::<String>() + 11 + 13;
+    assert_eq!(renderer.size(), 5 + 7 + lists);
+}
+
+#[test]
+fn a_name_in_capitals_is_no_identifier() {
+    assert!(super::is_identifier("example.upper"));
+    assert!(!super::is_identifier("Example.upper"));
+}
+
+#[test]
+fn a_section_as_long_as_a_header_is_read_as_one() {
+    let file = with_section(b"\0asm\x01\0\0\0".to_vec(), &[0; 16]);
+    assert_eq!(file_status(&file), Some(Status::BadMagic));
+}
+
 /// AC-044: a manifest with several damages is refused or keeps the rules.
 #[test]
 fn a_manifest_with_seeded_damage_is_refused_or_keeps_the_rules() {
@@ -371,4 +419,18 @@ fn a_manifest_with_seeded_damage_is_refused_or_keeps_the_rules() {
         }
     }
     assert!(taken > 100, "{taken} taken");
+}
+
+#[test]
+fn a_section_length_over_32_bits_is_refused() {
+    let file = with_section(MODULE.to_vec(), &blob(GOLDEN));
+    // The lowest 32 bits of the length are 0, so the section would be empty.
+    let longer = [
+        MODULE,
+        &[1, 0x80, 0x80, 0x80, 0x80, 0x10],
+        &file[MODULE.len()..],
+    ]
+    .concat();
+    assert_eq!(file_status(&file), None);
+    assert_eq!(file_status(&longer), Some(Status::BadLength));
 }

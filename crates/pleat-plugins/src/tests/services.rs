@@ -395,6 +395,20 @@ fn a_caller_sees_the_edit_of_its_provider() {
     assert_eq!((buffer.text().as_str(), buffer.revision()), ("xbc", 1));
 }
 
+/// `example.upper`, whose command says why the service did not answer.
+fn telling() -> Vec<u8> {
+    let mut asks = Code::default();
+    asks.command = asks.use_service(ECHO);
+    let tell = "(then (drop (call $error_get (local.get $call) (i32.const 8000)
+          (i32.const 4000) (i32.const 1000)))
+        (drop (call $error_set (local.get $call) (i32.const 8000)
+          (i32.load (i32.const 1000)))) (return (i32.const 1)))";
+    asks.command = asks
+        .command
+        .replace("(then (return (global.get $status)))", tell);
+    asks.build(UPPER)
+}
+
 #[test]
 fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
     let say = "(drop (call $error_set (local.get $call) (i32.const 2) (i32.const 5)))";
@@ -404,6 +418,11 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
             format!("{say} (return (i32.const -19))"),
             Some("point"),
             Some(failure),
+        ),
+        (
+            "(return (i32.const -19))".to_owned(),
+            Some("the plugin returned error -19"),
+            Some(failed(Status::Internal, "")),
         ),
         ("unreachable".to_owned(), None, None),
         // No output, and one that is no object.
@@ -466,16 +485,7 @@ fn a_provider_that_fails_leaves_the_effects_of_its_caller() {
         assert_eq!(service, ECHO);
         assert!(error.is_none_or(|error| *got == error), "{got:?}");
 
-        let mut asks = Code::default();
-        asks.command = asks.use_service(ECHO);
-        let tell = "(then (drop (call $error_get (local.get $call) (i32.const 8000)
-              (i32.const 4000) (i32.const 1000)))
-            (drop (call $error_set (local.get $call) (i32.const 8000)
-              (i32.load (i32.const 1000)))) (return (i32.const 1)))";
-        asks.command = asks
-            .command
-            .replace("(then (return (global.get $status)))", tell);
-        let mut host = started(&[asks.build(UPPER), {
+        let mut host = started(&[telling(), {
             let mut code = providing(A);
             code.service.clone_from(&end);
             code.build(A)
@@ -666,6 +676,9 @@ fn a_provider_that_does_not_start_fails_the_call() {
     assert_eq!(host.run_command(RUN, &mut abc()), error);
     let start = Problem::Start(failed(Status::Internal, ""));
     assert_eq!(problems(&host), [(A, &start)]);
+    let mut host = lazy(&[telling(), waiting(A, "(return (i32.const -19))", "1.2.0")]);
+    let got = said(host.run_command(RUN, &mut abc()));
+    assert_eq!(got, "the plugin returned error -19");
     // It starts, but with another version than its manifest says.
     let mut host = lazy(&[caller(""), waiting(A, "", "3.0.0")]);
     assert_eq!(host.run_command(RUN, &mut abc()), error);
@@ -1011,4 +1024,50 @@ fn the_handle_of_a_provider_in_quarantine_is_stale() {
     host.start(&mut abc());
     assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
     assert!(quarantine.contains(A));
+}
+
+#[test]
+fn a_service_search_counts_the_services_of_plugins_that_have_not_started() {
+    assert_eq!(lazy(&[super::sample()]).service_count(), 0);
+    let files = [waiting(A, "", "1.2.0"), waiting(B, "", "1.2.0")];
+    assert_eq!(lazy(&files).service_count(), 2);
+}
+
+/// Its manifest names the service, but no trigger that would start it.
+#[test]
+fn a_service_of_a_plugin_that_cannot_start_for_it_is_not_found() {
+    let mut finds = Code::default();
+    finds.command = finds.find(ECHO, "^1");
+    let silent = Code {
+        contributes: format!(r#", "services": [{{"id": "{ECHO}", "version": "1.2.0"}}]"#),
+        ..Code::default()
+    };
+    let mut host = lazy(&[finds.build(UPPER), silent.build(A)]);
+    let found = host.run_command(RUN, &mut abc());
+    assert_eq!(found, Err(failed(Status::NotFound, "")));
+}
+
+#[test]
+fn a_plugin_that_stops_leaves_the_handles_of_other_services() {
+    let mut code = Code::default();
+    let find = code.find(ECHO, "*");
+    let call = code.call("run", "{}");
+    code.command = format!(
+        "(if (i64.eqz (i64.load (i32.const 7000))) (then {find} (return (i32.const 0)))) {call}"
+    );
+    let other = waiting(B, "", "1.2.0");
+    let mut host = lazy(&[code.build(UPPER), waiting(A, "", "1.2.0"), other]);
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+    host.disable(B, &mut abc());
+    assert_eq!(host.run_command(RUN, &mut abc()), Ok(()));
+}
+
+/// The budget is for providers; what the user asked for does not count.
+#[test]
+fn a_start_for_the_user_costs_the_providers_nothing() {
+    let mut host = lazy(&[super::sample()]);
+    let failed = host.start_for_any(&[Trigger::Command(RUN)]);
+    assert_eq!(failed, []);
+    assert_eq!(host.stores_created(), 1);
+    assert_eq!(host.provider_fuel, 0);
 }

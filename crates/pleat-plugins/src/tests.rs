@@ -408,6 +408,8 @@ fn host_functions_report_lengths_and_statuses() {
         returned(&format!("{fail} (drop {get}) (i32.load (i32.const 1000))")),
         Some(24)
     );
+    let exact = get.replace("(i32.const 3)", "(i32.const 24)");
+    assert_eq!(returned(&format!("{fail} {exact}")), Some(0));
     // Nothing of it is there.
     assert_eq!(
         returned(&format!("{fail} (drop {get}) (i32.load (i32.const 2000))")),
@@ -630,6 +632,7 @@ fn an_unknown_command_is_rejected() {
 
 mod capabilities;
 mod damage;
+mod errors;
 pub mod events;
 mod file_types;
 pub mod folders;
