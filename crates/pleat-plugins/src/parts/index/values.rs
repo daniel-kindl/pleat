@@ -198,12 +198,16 @@ impl Values {
         if old.is_none() && self.before(name).is_some() {
             return;
         }
+        let was_old = old.is_some();
         let Some(own) = old.or(before) else {
             // A name that is new has a value at once.
             self.version += 1;
             return;
         };
-        if self.first(name).as_ref() != Some(&own) {
+        // The definitions before many went would else count for the name, also if they have none.
+        let is_hidden =
+            was_old && self.old_all.is_some() && self.before(name).as_ref() != Some(&own);
+        if is_hidden || self.first(name).as_ref() != Some(&own) {
             if !self.has_old() {
                 self.kept = self.size;
             }

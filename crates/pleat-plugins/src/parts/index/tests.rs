@@ -795,7 +795,8 @@ fn random_answers_of_another_instance_keep_the_values() {
         parts.doubt();
         let old = values(&parts);
         // Some names come and go.
-        let names = 100 + below(100);
+        // With few of them, a definition often comes back with the value that it had.
+        let names = [4, 20, 100, 200][below(4)];
         while let Some(start) = parts.right_until() {
             let limit = [10, 600, 3_000][below(3)];
             let covered = (1 + below(limit)).min(count - start);
@@ -806,7 +807,10 @@ fn random_answers_of_another_instance_keep_the_values() {
                 let length = length.min(covered - at);
                 at += length;
                 next += 1;
-                let defines = (0..4).map(|_| (format!("name {}", below(names)), next.to_string()));
+                let mut value = |next: usize| [next, below(3), below(3)][next % 3].to_string();
+                let values: Vec<_> = (0..4).map(|number| value(next + number)).collect();
+                let defines = values.into_iter();
+                let defines = defines.map(|value| (format!("name {}", below(names)), value));
                 new.push(Part {
                     length,
                     seen: length,
@@ -845,4 +849,53 @@ fn random_answers_of_another_instance_keep_the_values() {
         assert_eq!(parts.values.size(), sizes.sum::<usize>());
     }
     assert!(most > 10_000, "{most}");
+}
+
+/// The first definition of a name goes and comes back, and many others go between.
+#[test]
+fn an_old_value_stays_when_its_definition_comes_back() {
+    let define = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let part = |length: usize, defines: Vec<(String, String)>| Part {
+        length,
+        seen: length,
+        state: None,
+        defines,
+        uses: Vec::new(),
+    };
+    let others = || (0..5_000).map(|number| define(&format!("name {number}"), "a"));
+    // With another definition of the name, and without one.
+    for second in [vec![define("x", "B")], Vec::new()] {
+        let mut parts = Parts::new(10_000);
+        let mut new = vec![part(1, vec![define("x", "A")]), part(1, second)];
+        new.extend(others().map(|other| part(1, vec![other])));
+        new.push(part(10_000 - 5_002, Vec::new()));
+        parts.answer(new);
+        let version = parts.values_version();
+        parts.doubt();
+        let mut check = |new: Vec<Part>| {
+            parts.answer(new);
+            assert_eq!(parts.values.get("x").as_deref(), Some("A"));
+            assert_eq!(parts.values_version(), version);
+        };
+        check(vec![part(1, Vec::new())]);
+        let again = |value| {
+            std::iter::once(define("x", value))
+                .chain(others())
+                .collect()
+        };
+        check(vec![part(5_001, again("A"))]);
+        // They go once more, before the renderer has given all parts.
+        let change = |start| TextChange {
+            start,
+            removed: 1,
+            inserted: 1,
+        };
+        parts.change(change(5));
+        parts.answer(vec![part(5_001, again("C"))]);
+        assert_eq!(parts.values.get("x").as_deref(), Some("A"));
+        assert!(parts.right_until().is_some());
+        parts.answer(vec![part(10_000 - 5_002, Vec::new())]);
+        assert_eq!(parts.values.get("x").as_deref(), Some("C"));
+        assert_ne!(parts.values_version(), version);
+    }
 }
