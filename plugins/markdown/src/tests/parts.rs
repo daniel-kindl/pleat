@@ -1549,3 +1549,21 @@ fn a_document_of_100_000_lines_has_short_parts() {
     assert!(parts.iter().all(|part| part.part.length <= BYTES as u64));
     assert_eq!(parts.last().map(|part| part.range().end), Some(text.len()));
 }
+
+/// Nor does it with many quotes and items in each other, which have no cuts.
+#[test]
+fn blocks_deep_in_each_other_take_a_short_look() {
+    let quotes = "> ".repeat(4_000);
+    for text in [
+        "- ".repeat(8_000) + "x\n",
+        "1. ".repeat(5_000) + "x\n",
+        "- ".repeat(8_000) + &" ".repeat(8_000) + "\n",
+        format!("{quotes}a\n{quotes}{}b\n", "- ".repeat(4_000)),
+        format!("{quotes}a\n>\n{}", format!("{quotes}b\n").repeat(4)),
+    ] {
+        outline::VISITS.set(0);
+        outline(&text, (BYTES, LINES), Vec::new());
+        let visits = outline::VISITS.get();
+        assert!(visits < 100 * text.len(), "{visits}: {:?}", &text[..10]);
+    }
+}

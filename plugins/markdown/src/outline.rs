@@ -662,6 +662,12 @@ fn after_blank(bytes: &[u8], at: usize, column: usize) -> Option<usize> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many open blocks the looks at a line went through.
+    pub static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const fn is_blank(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
@@ -700,10 +706,21 @@ impl<'a> Reader<'a> {
         &self.text[self.lines[line]..end.unwrap_or(self.text.len())]
     }
 
+    /// Whether so much is open that nothing is cut here. To look at all of it for each block
+    /// takes a time that grows with the square of it. An item has a list around it.
+    const fn is_deep(&self) -> bool {
+        self.open.len() > 2 * MOST_LEVELS + 1
+    }
+
     /// What goes on inside of all that is open, unless that cannot be written.
     fn levels(&self) -> Option<Vec<Level>> {
+        if self.is_deep() {
+            return None;
+        }
         let mut levels = Vec::new();
         for open in &self.open {
+            #[cfg(test)]
+            VISITS.set(VISITS.get() + 1);
             match open {
                 Open::Quote { .. } => levels.push(Level::Quote),
                 Open::List { .. } => {}
@@ -727,6 +744,8 @@ impl<'a> Reader<'a> {
         let blank = |at: usize, column: usize| after_blank(bytes, at, column);
         let (mut at, mut column, mut inside) = (start, 0, 0);
         for open in &self.open {
+            #[cfg(test)]
+            VISITS.set(VISITS.get() + 1);
             match open {
                 Open::Quote { .. } => {
                     while let Some(next) = blank(at, column) {
@@ -804,11 +823,18 @@ impl<'a> Reader<'a> {
 
     /// The cut before what begins at `start`, if only marks are before it on its line.
     fn cut_before(&mut self, start: usize, leaf: Leaf) {
+        if self.is_deep() {
+            return;
+        }
         let line = self.line(start);
         let begin = self.lines[line];
-        let is_before = |open: &Open| match open {
-            Open::Quote { start, .. } | Open::Item { start, .. } => *start < begin,
-            Open::List { .. } => true,
+        let is_before = |open: &Open| {
+            #[cfg(test)]
+            VISITS.set(VISITS.get() + 1);
+            match open {
+                Open::Quote { start, .. } | Open::Item { start, .. } => *start < begin,
+                Open::List { .. } => true,
+            }
         };
         if self.open.iter().all(is_before)
             && start <= self.indent(begin, begin + self.line_text(line).len()).0
@@ -828,6 +854,9 @@ impl<'a> Reader<'a> {
         };
         if self.open.is_empty() {
             self.blocks.push((range.start, range.end, is_after));
+        }
+        if self.is_deep() {
+            return;
         }
         let line = self.line(range.start);
         // A definition has no event. A later text can make this one its title.
@@ -898,6 +927,12 @@ impl<'a> Reader<'a> {
     /// The character of the mark of the item at `start`, and its width. The lists that it
     /// lies in are open.
     fn mark(&mut self, start: usize) -> (u8, Option<usize>) {
+        if self.is_deep() {
+            let bytes = self.text.as_bytes()[start..].iter();
+            let before = bytes.take_while(|byte| is_blank(**byte) || byte.is_ascii_digit());
+            self.end = self.end.max(start + before.count() + 1);
+            return (b'-', None);
+        }
         let line = self.line(start);
         let text = self.line_text(line).trim_ascii_end();
         let (start, end) = (self.lines[line], self.lines[line] + text.len());
