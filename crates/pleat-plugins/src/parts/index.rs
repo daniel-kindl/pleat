@@ -100,6 +100,7 @@ struct Chunk {
     /// How far from its beginning the right ones of it saw.
     reach: usize,
     has_wrong: bool,
+    has_right: bool,
     has_defines: bool,
 }
 
@@ -115,7 +116,7 @@ impl Chunk {
 
     fn count(&mut self) {
         (self.bytes, self.size, self.reach) = (0, 0, 0);
-        (self.has_wrong, self.has_defines) = (false, false);
+        (self.has_wrong, self.has_right, self.has_defines) = (false, false, false);
         for entry in &self.entries {
             if entry.is_right {
                 self.reach = self.reach.max(self.bytes.saturating_add(entry.seen));
@@ -123,6 +124,7 @@ impl Chunk {
             self.bytes += entry.length;
             self.size += entry.size();
             self.has_wrong |= !entry.is_right;
+            self.has_right |= entry.is_right;
             self.has_defines |= !entry.defines().is_empty();
         }
     }
@@ -179,6 +181,9 @@ pub struct Parts {
     full_from: Option<u64>,
     max_count: usize,
     max_size: usize,
+    /// How many parts and chunks the questions looked at.
+    #[cfg(test)]
+    visits: std::cell::Cell<usize>,
 }
 
 impl Parts {
@@ -199,6 +204,8 @@ impl Parts {
             full_from: None,
             max_count,
             max_size,
+            #[cfg(test)]
+            visits: std::cell::Cell::default(),
         }
     }
 
@@ -248,8 +255,13 @@ impl Parts {
                 ..index
             });
         }
-        (index.chunk + 1 < self.chunks.len()).then_some(PartIndex {
-            chunk: index.chunk + 1,
+        self.first_of(index.chunk + 1, start)
+    }
+
+    /// The first part of a chunk that begins at `start`, if there is this chunk.
+    fn first_of(&self, chunk: usize, start: usize) -> Option<PartIndex> {
+        (chunk < self.chunks.len()).then_some(PartIndex {
+            chunk,
             entry: 0,
             start,
         })
@@ -485,6 +497,14 @@ impl Parts {
         let mut ends = Vec::new();
         let mut next = self.after(first);
         while let Some(index) = next.filter(|_| ends.len() < MAX_PARTS) {
+            #[cfg(test)]
+            self.visits.set(self.visits.get() + 1);
+            let chunk = &self.chunks[index.chunk];
+            if index.entry == 0 && !chunk.has_right {
+                // After another instance came, this is most of the document.
+                next = self.first_of(index.chunk + 1, index.start + chunk.bytes);
+                continue;
+            }
             if self.entry(index).is_right {
                 ends.push(PartPlace {
                     offset: index.start,

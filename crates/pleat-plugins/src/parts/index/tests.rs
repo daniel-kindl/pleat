@@ -389,3 +389,30 @@ fn another_instance_gives_the_parts_anew() {
     assert_eq!(settle(&mut parts, &text, 4), count);
     check(&mut parts, &text, &mut HashMap::new());
 }
+
+/// Each answer brings the next question, so none may look at all of a long document.
+#[test]
+fn a_question_does_not_look_at_each_wrong_part() {
+    let count = 100_000;
+    let mut parts = Parts::new(count);
+    let part = |start: usize| Part {
+        length: 1,
+        seen: 1 + usize::from(start + 1 == count),
+        state: None,
+        defines: Vec::new(),
+        uses: Vec::new(),
+    };
+    for start in (0..count).step_by(1_000) {
+        parts.answer((start..start + 1_000).map(part).collect());
+    }
+    assert_eq!(parts.right_until(), None);
+    parts.doubt();
+    parts.visits.set(0);
+    for start in 0..1_000 {
+        let asked = parts.question(24, 4);
+        assert_eq!(asked.map(|asked| asked.start.offset), Some(start));
+        parts.answer(vec![part(start)]);
+    }
+    let most = 1_000 * (2 * super::CHUNK + parts.chunks.len());
+    assert!(parts.visits.get() <= most, "{}", parts.visits.get());
+}
