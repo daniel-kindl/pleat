@@ -91,6 +91,8 @@ const KEPT: &[(&str, &str)] = &[
     ("pleat-os/src/windows.rs", r"\\.\pipe\{name}"),
     ("pleat-os/src/windows.rs", "D:P(A;;FA;;;OW)(A;;FA;;;SY)"),
     ("pleat-os/src/windows.rs", "O:{user}D:P(A;;GA;;;{user})"),
+    // The mark that begins a block of HTML in Markdown.
+    ("../plugins/markdown/src/state.rs", "<![CDATA["),
     // The lines of the release manifest, a TOML file that Pleat also reads.
     ("pleat-plugins/src/release.rs", r"format = {FORMAT}\n"),
     ("pleat-plugins/src/release.rs", "version = {}"),

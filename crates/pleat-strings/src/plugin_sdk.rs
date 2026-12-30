@@ -9,6 +9,7 @@ texts! {
     HIGHLIGHTERS = "highlighters";
     TRANSFORMS = "transforms";
     PANELS = "panels";
+    PARTS = "parts of a document";
     BUTTONS = "buttons";
     SERVICES = "services";
     EVENTS = "events";

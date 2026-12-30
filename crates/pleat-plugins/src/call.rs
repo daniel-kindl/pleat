@@ -9,6 +9,7 @@ mod document;
 mod folders;
 mod marks;
 mod messages;
+mod parts;
 mod reading;
 mod register;
 mod settings;
@@ -234,6 +235,8 @@ impl Call {
                 highlighting: None,
                 found: Highlights::default(),
                 rendering: None,
+                outline: None,
+                answer: None,
                 question: None,
                 workspaces: None,
                 showing: None,
@@ -527,6 +530,7 @@ impl Call {
             invoke::TRANSFORM => self.edit_output(&output)?,
             invoke::HIGHLIGHT => self.highlight_output(&output)?,
             invoke::RENDER => self.render_output(&output)?,
+            invoke::OUTLINE => self.outline_output(&output)?,
             invoke::WORKSPACE => self.workspace_output(&output)?,
             _ => return Ok(output),
         }

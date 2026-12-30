@@ -11,8 +11,8 @@ You can write either kind in Rust, with the SDK, or in C11, with two headers.
 Other languages work too if they follow the binary contract,
 [abi/v1.md](abi/v1.md).
 
-The plugin API is 0.3 and can still change. A plugin for 0.3 runs only in a
-Pleat with 0.3: [plugin-compatibility.md](plugin-compatibility.md).
+The plugin API is 0.4 and can still change. A plugin for 0.4 runs only in a
+Pleat with 0.4: [plugin-compatibility.md](plugin-compatibility.md).
 
 ## Get the tools
 

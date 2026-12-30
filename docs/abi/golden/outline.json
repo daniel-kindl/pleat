@@ -1,0 +1,6 @@
+{
+  "parts": [
+    { "length": 3, "seen": 4, "state": "block", "defines": { "home": "https://example.org" }, "uses": [] },
+    { "length": 2, "seen": 2, "state": "block", "defines": {}, "uses": ["home", "héllo"] }
+  ]
+}

@@ -11,7 +11,7 @@ use pleat_kernel::Buffer;
 use pleat_plugins::{JobCall, Mark, Opening, PluginError, PluginHost, RenderReason, Root, ViewId};
 
 use super::colors::Offer;
-use super::panel::Clicked;
+use super::panel::{Ask, Clicked};
 use super::panels::Panels;
 use super::profile::{self, Profile};
 use super::quarantine;
@@ -193,6 +193,29 @@ impl WindowTools {
             host.cancel_render(id);
         }
         let call = host.start_view(id, reason, size, buffer)?;
+        Self::run(call, cx);
+        Ok(())
+    }
+
+    /// Asks the renderer of the view `id`, which draws the document in parts, in the
+    /// same way.
+    pub(super) fn start_part(
+        &mut self,
+        id: ViewId,
+        ask: &Ask,
+        size: (u32, u32),
+        is_running: bool,
+        buffer: &Buffer,
+        cx: &mut Context<Self>,
+    ) -> Result<(), PluginError> {
+        let host = self.plugins.as_mut().ok_or(PluginError::Busy)?;
+        if is_running {
+            host.cancel_render(id);
+        }
+        let call = match ask {
+            Ask::Outline(outline) => host.start_outline(id, outline, buffer)?,
+            Ask::Part(part) => host.start_part(id, RenderReason::Update, size, part, buffer)?,
+        };
         Self::run(call, cx);
         Ok(())
     }

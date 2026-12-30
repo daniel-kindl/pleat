@@ -6,7 +6,7 @@ use std::fmt;
 use pleat_kernel::Buffer;
 
 use crate::call::{Document, Transaction};
-use crate::jobs::{AskedTree, JobCall, RenderTarget};
+use crate::jobs::{AskedTree, Asks, JobCall, RenderTarget};
 use crate::surfaces::Rendering;
 use crate::{Plugin, PluginError, PluginHost, Problem, RenderReason, Renderer, Tree, Trigger};
 
@@ -59,6 +59,9 @@ pub struct View {
     pub language: String,
     /// The theme tokens of its styles; a node has the index of one.
     pub styles: Vec<String>,
+    /// Whether the renderer draws the document in parts. Then the view has no tree
+    /// of its own: see [`PluginHost::start_outline`].
+    pub in_parts: bool,
     /// What it shows; none before the first tree, and after its plugin
     /// stopped.
     pub tree: Option<Tree>,
@@ -67,6 +70,8 @@ pub struct View {
     /// The handle that the plugin's instance has; none before the first
     /// render in it.
     pub(crate) handle: Option<u64>,
+    /// Whether that instance was asked for a tree of it.
+    pub(crate) has_opened: bool,
 }
 
 impl View {
@@ -217,7 +222,9 @@ impl PluginHost {
             target: RenderTarget::View(id),
             revision: buffer.revision(),
             document_bound: true,
+            asks: Asks::Tree,
             is_new,
+            is_first: false,
         };
         self.hand_over_render(index, asked, input, transaction)
     }
@@ -231,29 +238,11 @@ impl PluginHost {
         (width, height): (u32, u32),
         buffer: &Buffer,
     ) -> Result<(usize, Vec<u8>, Transaction, bool), PluginError> {
+        let (index, shown, surface, is_new) = self.view_handles(id)?;
         let place = self.place(id)?;
         let view = &mut self.views[place];
-        let index = view.plugin;
-        let active = self.plugins[index].active_mut();
-        let has = |renderer: &&Renderer| {
-            renderer.id == view.renderer && renderer.shows(&view.language, view.mode)
-        };
-        let Some((active, styles)) = active.and_then(|active| {
-            // A new instance may have registered it with other styles.
-            let styles = active.renderers.iter().find(has)?.styles.clone();
-            Some((active, styles))
-        }) else {
-            return Err(PluginError::NoRenderer {
-                language: view.language.clone(),
-                mode: view.mode,
-            });
-        };
-        view.styles = styles;
-        let handles = &self.handles;
-        let shown = *active.document.get_or_insert_with(|| handles.next());
-        let is_new = view.handle.is_none();
+        view.has_opened = true;
         let reason = if is_new { RenderReason::Open } else { reason };
-        let surface = *view.handle.get_or_insert_with(|| handles.next());
         let document = Document::new(shown, buffer);
         // Identifiers need no escapes in JSON.
         let input = format!(
@@ -267,8 +256,42 @@ impl PluginHost {
         let transaction = Transaction::on(document).rendering(Rendering {
             surface,
             document_bound: true,
+            is_part: false,
         });
         Ok((index, input.into_bytes(), transaction, is_new))
+    }
+
+    /// The index of the plugin of a view, its handles of the document and of the
+    /// view, and whether it has not seen the last one before.
+    pub(crate) fn view_handles(
+        &mut self,
+        id: ViewId,
+    ) -> Result<(usize, u64, u64, bool), PluginError> {
+        let place = self.place(id)?;
+        let view = &mut self.views[place];
+        let index = view.plugin;
+        let active = self.plugins[index].active_mut();
+        let has = |renderer: &&Renderer| {
+            renderer.id == view.renderer && renderer.shows(&view.language, view.mode)
+        };
+        let Some((active, styles, in_parts)) = active.and_then(|active| {
+            // A new instance may have registered it with other styles.
+            let renderer = active.renderers.iter().find(has)?;
+            let (styles, in_parts) = (renderer.styles.clone(), renderer.parts);
+            Some((active, styles, in_parts))
+        }) else {
+            return Err(PluginError::NoRenderer {
+                language: view.language.clone(),
+                mode: view.mode,
+            });
+        };
+        view.styles = styles;
+        view.in_parts = in_parts;
+        let handles = &self.handles;
+        let shown = *active.document.get_or_insert_with(|| handles.next());
+        let is_new = view.handle.is_none();
+        let surface = *view.handle.get_or_insert_with(|| handles.next());
+        Ok((index, shown, surface, is_new))
     }
 
     /// Whether the renderer of a view is still there: its plugin runs, and a
@@ -281,15 +304,21 @@ impl PluginHost {
         })
     }
 
-    /// The render of a view did not run, so the plugin has not seen its handle.
-    pub(crate) fn forget_handle(&mut self, id: ViewId) {
+    /// A call for a view did not run, so the plugin has not seen its handle if it
+    /// `was_new`, and was not asked for a tree yet if that `was_first`.
+    pub(crate) fn not_seen(&mut self, id: ViewId, was_new: bool, was_first: bool) {
         for view in self.views.iter_mut().filter(|view| view.id == id) {
-            view.handle = None;
+            if was_new {
+                view.handle = None;
+            }
+            if was_new || was_first {
+                view.has_opened = false;
+            }
         }
     }
 
     /// Where the view `id` is.
-    fn place(&self, id: ViewId) -> Result<usize, PluginError> {
+    pub(crate) fn place(&self, id: ViewId) -> Result<usize, PluginError> {
         let place = self.views.iter().position(|view| view.id == id);
         place.ok_or(PluginError::ViewClosed)
     }
@@ -327,9 +356,11 @@ impl PluginHost {
             mode,
             language: language.to_owned(),
             styles: used.styles.clone(),
+            in_parts: used.parts,
             tree: None,
             plugin,
             handle: None,
+            has_opened: false,
         };
         let conflicts: Vec<_> = found
             .map(|(index, other)| {
@@ -353,6 +384,7 @@ impl PluginHost {
     pub(crate) fn leave_views(&mut self, index: usize) {
         for view in self.views.iter_mut().filter(|view| view.plugin == index) {
             view.handle = None;
+            view.has_opened = false;
             view.tree = None;
         }
     }

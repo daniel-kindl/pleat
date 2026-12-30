@@ -204,6 +204,18 @@ fn repeated(data: &str, work: &str, rounds: u32) -> Result<(), PluginError> {
     host(&[wasm(&text)]).run_command(RUN, &mut abc())
 }
 
+/// A plugin has a stack of its own, so the one of the thread stays small. Only an
+/// optimized build can fail here: `cargo test --release -p pleat-plugins limits`.
+#[test]
+fn many_indirect_calls_need_no_stack_of_the_host() {
+    let one = "(table funcref (elem $one)) (func $one (result i32) (i32.const 1))";
+    let call = "(drop (call_indirect (result i32) (i32.const 0)))";
+    assert_eq!(repeated(one, call, 200_000), Ok(()));
+    let branch = "(block $b (result i32 i32)
+        (br_table $b $b $b (i32.const 1) (i32.const 2) (local.get $i))) (drop) (drop)";
+    assert_eq!(repeated("", branch, 200_000), Ok(()));
+}
+
 /// Otherwise a plugin could keep the host busy, or fill its memory with
 /// staged edits, within a budget that counts only its own instructions.
 #[test]

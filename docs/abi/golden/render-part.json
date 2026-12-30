@@ -1,0 +1,17 @@
+{
+  "surface": "0000000300000001",
+  "reason": "document",
+  "width": 640,
+  "height": 800,
+  "document": "0000000100000002",
+  "revision": 7,
+  "renderer": "example.md.view",
+  "mode": "split",
+  "language": "markdown",
+  "part": {
+    "start": 11,
+    "length": 2,
+    "state": "block",
+    "names": { "home": "https://example.org" }
+  }
+}

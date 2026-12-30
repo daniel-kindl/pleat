@@ -525,6 +525,43 @@ fn the_first_change_is_known_once() {
     assert_eq!(buffer.take_first_change(), Some(1));
 }
 
+/// The changes applied to the lengths of the pieces give the same text.
+#[test]
+fn each_change_is_known_once() {
+    let change = |start, removed, inserted| crate::TextChange {
+        start,
+        removed,
+        inserted,
+    };
+    let mut buffer = Buffer::from_text("abcdef");
+    ok(buffer.replace(0..1, "A"));
+    // Nobody had asked before.
+    assert_eq!(buffer.take_changes(), None);
+    assert_eq!(buffer.take_changes(), Some(Vec::new()));
+    ok(buffer.replace(4..5, "xy"));
+    ok(buffer.replace(1..2, "b"));
+    let typed = [change(4, 1, 2)];
+    assert_eq!(buffer.take_changes().as_deref(), Some(&typed[..]));
+    ok(buffer.replace_all([(5..6, String::new()), (2..3, "cc".to_owned())]));
+    let both = [change(5, 1, 0), change(2, 1, 2)];
+    assert_eq!(buffer.take_changes().as_deref(), Some(&both[..]));
+    assert!(buffer.undo());
+    let back = [change(2, 2, 1), change(5, 0, 1)];
+    assert_eq!(buffer.take_changes().as_deref(), Some(&back[..]));
+    assert!(buffer.redo());
+    assert_eq!(buffer.take_changes().as_deref(), Some(&both[..]));
+
+    for _ in 0..crate::MAX_CHANGES {
+        ok(buffer.replace(0..0, "a"));
+    }
+    let kept = buffer.take_changes().map(|changes| changes.len());
+    assert_eq!(kept, Some(crate::MAX_CHANGES));
+    for _ in 0..=crate::MAX_CHANGES {
+        ok(buffer.replace(0..0, "a"));
+    }
+    assert_eq!(buffer.take_changes(), None);
+}
+
 /// A rope that refuses a line past the last one, as the contract of
 /// [`TextStorage::line_to_byte`] allows a backend to do.
 #[derive(Clone, Debug, Default)]

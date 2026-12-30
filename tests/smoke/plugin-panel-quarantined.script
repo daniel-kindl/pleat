@@ -1,6 +1,6 @@
 # A plugin that failed three times to fill its panel is disabled, and its panel
 # goes (plan increments 10c, 11c2 and 12m). scripts/smoke.sh opens a text that
-# takes too much fuel to count. Only the user asks again.
+# takes more fuel to count than its settings give. Only the user asks again.
 
 key f4
 wait-for-status fuel

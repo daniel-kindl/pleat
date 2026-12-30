@@ -1,0 +1,13 @@
+# The heading after 2,000 definitions of links, which show nothing, is there (plan
+# increment 13f, AC-035). scripts/smoke.sh writes the file.
+
+key alt-v
+wait-for-view split The end
+# What comes before them is there too.
+type x
+key enter
+key enter
+wait-for-view split x | The end
+key ctrl-s
+expect-status Saved
+close

@@ -82,6 +82,7 @@ impl Plugin for Pictures {
             languages: &["pictures"],
             modes: &[Mode::Preview, Mode::Split],
             styles: &["text", "example.pictures.end"],
+            parts: false,
         };
         host.register_renderer("example.pictures.view", &renderer)?;
         let other_file = FileType {

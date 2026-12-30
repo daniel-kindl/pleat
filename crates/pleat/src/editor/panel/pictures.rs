@@ -35,7 +35,7 @@ impl Default for Decoder {
 }
 
 /// The folder that the path of an image begins at, and the path.
-type Name = (ImageFolder, String);
+pub type Name = (ImageFolder, String);
 
 /// Where the images of a tree are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,20 +81,24 @@ impl Pictures {
 
     /// Begins to load the images of `nodes`, in the order they have there.
     /// The ones of the tree before stay until they are loaded anew, so a view
-    /// does not flicker with each edit. The rest of them go.
-    pub fn follow(
+    /// does not flicker with each edit. The rest of them go. Those that `keeps`
+    /// names are not loaded anew if they are there.
+    pub fn follow<'a>(
         &mut self,
-        nodes: &[Node],
+        nodes: impl IntoIterator<Item = &'a Node>,
         folders: &Folders,
         space: Space,
+        keeps: impl Fn(&Name) -> bool,
         cx: &mut Context<Panel>,
     ) {
-        let (mut shown, wanted) = begin(nodes, folders);
-        for (name, _) in &wanted {
-            if let Some(Shown::Picture(..)) = self.shown.get(name) {
+        let (mut shown, mut wanted) = begin(nodes, folders);
+        wanted.retain(|(name, _)| {
+            let is_there = matches!(self.shown.get(name), Some(Shown::Picture(..)));
+            if is_there {
                 shown.extend(self.shown.remove_entry(name));
             }
-        }
+            !(is_there && keeps(name))
+        });
         self.release(cx);
         let loading = (!wanted.is_empty()).then(|| {
             cx.spawn(async move |panel, cx| {
@@ -120,6 +124,11 @@ impl Pictures {
             })
         });
         *self = Self { shown, loading };
+    }
+
+    /// Whether these are the images that it shows.
+    pub fn are(&self, names: &[Name]) -> bool {
+        names.len() == self.shown.len() && names.iter().all(|name| self.shown.contains_key(name))
     }
 
     /// Shows none of them any more. GPUI keeps the pixels of what a window
@@ -187,7 +196,10 @@ fn put(
 
 /// What to show for the images of `nodes` until they are there, and the ones to
 /// load, each with its folder.
-fn begin(nodes: &[Node], folders: &Folders) -> (HashMap<Name, Shown>, Vec<(Name, PathBuf)>) {
+fn begin<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    folders: &Folders,
+) -> (HashMap<Name, Shown>, Vec<(Name, PathBuf)>) {
     let mut shown = HashMap::new();
     let mut wanted = Vec::new();
     for name in names(nodes) {
@@ -209,7 +221,7 @@ fn begin(nodes: &[Node], folders: &Folders) -> (HashMap<Name, Shown>, Vec<(Name,
 }
 
 /// The images that the nodes name, each once.
-fn names(nodes: &[Node]) -> Vec<Name> {
+pub fn names<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Vec<Name> {
     let mut names: Vec<Name> = Vec::new();
     for node in nodes {
         if let NodeKind::Image(folder) = node.kind {

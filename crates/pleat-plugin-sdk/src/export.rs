@@ -9,9 +9,10 @@ use pleat_plugin_api::{
     write_batch,
 };
 
+use crate::message::write_parts;
 use crate::strings;
 use crate::{
-    Action, Error, Event, FinishedJob, Host, Job, Plugin, Render, ServiceCall, Status,
+    Action, Error, Event, FinishedJob, Host, Job, Outline, Plugin, Render, ServiceCall, Status,
     WorkspaceCall,
 };
 
@@ -119,6 +120,10 @@ impl<P: Plugin> Slot<P> {
                     let render = Render::read(&input)?;
                     let root = plugin.render(host, &render)?;
                     host.output(&root.write(render.surface, render.document))
+                }
+                invoke::OUTLINE => {
+                    let parts = plugin.outline(host, &Outline::read(&input)?)?;
+                    host.output(write_parts(&parts).as_bytes())
                 }
                 invoke::WORKSPACE => {
                     let answer = plugin.workspace(host, &WorkspaceCall::read(&input)?)?;
@@ -272,7 +277,7 @@ mod tests {
     use pleat_plugin_api::HighlightSpan;
 
     use super::*;
-    use crate::{ActionKind, Reason, WorkspaceAction};
+    use crate::{ActionKind, PartPlace, Reason, WorkspaceAction};
 
     /// Panics when it is dropped.
     struct Bomb;
@@ -420,6 +425,20 @@ mod tests {
             name: some(),
             params: some(),
         };
+        let outline = Outline {
+            surface: 1,
+            document: 1,
+            revision: 1,
+            renderer: some(),
+            language: some(),
+            start: PartPlace {
+                offset: 0,
+                state: None,
+            },
+            bytes: 1,
+            lines: 1,
+            ends: Vec::new(),
+        };
         let workspaces = WorkspaceCall {
             provider: some(),
             action: WorkspaceAction::List,
@@ -437,6 +456,10 @@ mod tests {
             ("highlighters", Bare.highlight(host, &request(1)).map(drop)),
             ("transforms", Bare.transform(host, &text).map(drop)),
             ("panels", Bare.render(host, &render).map(drop)),
+            (
+                "parts of a document",
+                Bare.outline(host, &outline).map(drop),
+            ),
             ("services", Bare.service(host, &call).map(drop)),
             ("events", Bare.event(host, &event)),
             ("jobs", Bare.job(host, &job).map(drop)),

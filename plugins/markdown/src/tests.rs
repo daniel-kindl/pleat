@@ -1,7 +1,17 @@
+mod parts;
+
+use std::collections::HashMap;
+
 use pleat_fixtures::Damage;
 use pleat_plugin_sdk::{ImageFolder, Node, TextStyle};
 
+use crate::state::State;
 use crate::{links, tree};
+
+/// The tree of a whole text as one part.
+fn whole(source: &str) -> Option<Node> {
+    tree::draw(source, &State::default(), &HashMap::new(), || false)
+}
 
 /// The examples of a specification: a text and the HTML that it gives, between
 /// two lines of 32 backticks. An arrow stands for a tab.
@@ -54,7 +64,7 @@ fn check(source: &str, blocks: Vec<Node>) {
         }
         spaced.push(block);
     }
-    let tree = tree::draw(source, true, || false);
+    let tree = whole(source);
     assert_eq!(tree, Some(Node::column(spaced)), "{source}");
 }
 
@@ -143,6 +153,26 @@ fn each_part_of_a_text_has_its_look() {
             ),
             item("\u{2611}", vec![paragraph("d")]),
             item("\u{2610}", vec![paragraph("e")]),
+        ])],
+    );
+    // What comes after the text of an item without a space.
+    let title = Node::styled(
+        "b",
+        TextStyle::PLAIN
+            .and(TextStyle::BOLD)
+            .and(TextStyle::heading(1)),
+    );
+    check(
+        "- a\n  # b\n- c\n  ***",
+        vec![Node::column(vec![
+            item(
+                "\u{2022}",
+                vec![paragraph("a"), Node::paragraph(vec![title])],
+            ),
+            item(
+                "\u{2022}",
+                vec![paragraph("c"), Node::border(1, Vec::new())],
+            ),
         ])],
     );
     let cell = |text| Node::column(vec![Node::paragraph(vec![text])]);
@@ -271,7 +301,7 @@ fn a_long_text_ends_within_the_limits_of_a_view() {
         "```\n".to_owned() + &"a\n".repeat(32_000),
         "\u{e9}![a](b.png)".repeat(5_000),
     ] {
-        let tree = tree::draw(&source, true, || false);
+        let tree = whole(&source);
         let (levels, nodes, text) = size(&tree.unwrap_or_else(|| Node::text("")));
         let start: String = source.chars().take(20).collect();
         assert!(levels <= 64, "{start}: {levels} levels");
@@ -281,18 +311,19 @@ fn a_long_text_ends_within_the_limits_of_a_view() {
 }
 
 #[test]
-fn a_view_says_that_the_text_goes_on() {
-    let end = Node::text("The document goes on. This view shows only its beginning.").style(3);
-    let expected = Node::column(vec![paragraph("a"), words(" "), end]);
-    assert_eq!(tree::draw("a\n", false, || false), Some(expected));
-    assert_eq!(tree::draw("a\n", true, || true), None);
+fn a_cancelled_call_draws_nothing() {
+    let (state, names) = (State::default(), HashMap::new());
+    assert_eq!(tree::draw("a\n", &state, &names, || true), None);
 }
 
 #[test]
 fn a_view_says_that_it_has_no_place_for_more_addresses() {
-    let tree = tree::draw(&"a@b.c ".repeat(3_000), true, || false);
+    let tree = whole(&"a@b.c ".repeat(3_000));
     let last = tree.as_ref().and_then(|tree| tree.children().last());
-    assert!(last.is_some_and(|last| last.content().starts_with("The document goes on.")));
+    assert!(last.is_some_and(|last| {
+        last.content()
+            .starts_with("This part of the document goes on.")
+    }));
 }
 
 /// Each of these took a time that grows with the square of its length, which is
@@ -308,12 +339,8 @@ fn a_long_text_of_almost_addresses_takes_a_short_time() {
 
 #[test]
 fn a_line_that_is_longer_than_a_view_shows_its_beginning() {
-    assert_eq!(crate::beginning("a\nb"), "a\n");
-    for text in ["b".repeat(65_536), "a\n".to_owned() + &"b".repeat(5_000)] {
-        assert_eq!(crate::beginning(&text), text);
-    }
     let source = "\u{e9}".repeat(32_768);
-    let tree = tree::draw(&source, false, || false);
+    let tree = whole(&source);
     let (_, _, text) = size(&tree.unwrap_or_else(|| Node::text("")));
     assert!((59_000..=60_100).contains(&text), "{text} bytes");
 }
@@ -361,7 +388,7 @@ fn damaged_texts_have_a_view_within_its_limits() {
         let source = damage.text(&(part.repeat(depth) + &source));
         // Nor one that is longer than a view.
         let source = source.repeat(1 + damage.below(40) / 39 * 1_000);
-        let tree = tree::draw(&source, true, || false);
+        let tree = whole(&source);
         let (levels, nodes, text) = size(&tree.unwrap_or_else(|| panic!("seed {seed}: no view")));
         assert!(levels <= 64, "seed {seed}: {levels} levels");
         assert!(nodes <= 4_096, "seed {seed}: {nodes} nodes");

@@ -192,6 +192,11 @@ impl Call {
         let languages = strings("languages", fields.required("languages")?)?;
         let modes = strings("modes", fields.required("modes")?)?;
         let styles = strings("styles", fields.required("styles")?)?;
+        let parts = match fields.optional("parts") {
+            None => false,
+            Some(json::Value::Bool(parts)) => parts,
+            Some(_) => return Err(bad(strings::reason::PARTS_NO_BOOLEAN.to_owned())),
+        };
         fields.end()?;
         if languages.len() > MAX_RENDERER_LANGUAGES {
             return Err(Refusal::new(
@@ -218,6 +223,7 @@ impl Call {
             languages,
             modes: modes.collect::<Answer<_>>()?,
             styles,
+            parts,
         };
         self.check_new(&renderer.id)?;
         self.own_size = self.kept(renderer.size())?;

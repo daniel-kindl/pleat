@@ -1,5 +1,5 @@
 //! AC-016: a plugin of the SDK registers a contribution at each extension
-//! point of plugin API 0.3, and what the host sends and receives there is
+//! point of plugin API 0.4, and what the host sends and receives there is
 //! what the plugin and the host meant. Its peers are plugins in WAT.
 
 use std::collections::BTreeMap;
@@ -13,11 +13,11 @@ use crate::tests::folders::Place;
 use crate::tests::services::{REFLECT, SAY, UPPER, failed, providing};
 use crate::tests::{RUN, abc, named_files, trusted};
 use crate::{
-    Appearance, Color, Did, FileType, Highlighter, Highlights, ImageFolder, JobState, Mark, Mode,
-    NodeKind, PluginError, PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason,
-    Renderer, Settings, Showing, Side, Status, Storages, Stored, StoredValues, SurfaceKind,
-    TextPlace, TextStyle, Theme, Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent,
-    WorkspaceProvider,
+    Appearance, Color, Did, FileType, Highlighter, Highlights, ImageFolder, JobCall, JobState,
+    Mark, Mode, NodeKind, Outline, Part, PartAnswer, PartPlace, PartRender, PluginError,
+    PluginFile, PluginHost, Policy, Problem, Quarantine, RenderReason, Renderer, Settings, Showing,
+    Side, Status, Storages, Stored, StoredValues, SurfaceKind, TextPlace, TextStyle, Theme,
+    Transform, Trigger, Values, ViewMode, Workspace, WorkspaceContent, WorkspaceProvider,
 };
 
 const A: &str = "example.aaaaa";
@@ -68,6 +68,7 @@ fn a_plugin_of_the_sdk_uses_each_extension_point() {
         transforms(&mut host(file.clone(), &[]), kind);
         renders(&mut host(file.clone(), &[]), kind);
         shows_a_view(&mut host(file.clone(), &[]), kind);
+        shows_a_part(&mut host(file.clone(), &[]), kind);
         hears_of_a_button(&mut host(file.clone(), &[]), kind);
         keeps_a_workspace(&mut host(file.clone(), &[]), kind);
         provides_a_service(file.clone(), kind);
@@ -115,8 +116,15 @@ fn registers(host: &mut PluginHost, kind: &str) {
         languages: vec!["points".to_owned(), "rust".to_owned()],
         modes: vec![ViewMode::Preview, ViewMode::Split],
         styles: vec!["text".to_owned(), "code".to_owned()],
+        parts: false,
     };
-    assert_eq!(host.renderers(), [&renderer], "{kind}");
+    let in_parts = Renderer {
+        id: "example.points.pieces".to_owned(),
+        languages: vec!["pieces".to_owned()],
+        parts: true,
+        ..renderer.clone()
+    };
+    assert_eq!(host.renderers(), [&renderer, &in_parts], "{kind}");
     let color = |[red, green, blue, alpha]: [u8; 4]| Color {
         red,
         green,
@@ -399,8 +407,83 @@ fn shows_a_view(host: &mut PluginHost, kind: &str) {
     let tree = host.views()[0].tree.as_ref();
     let shown = tree.map(|tree| (tree.revision, tree.nodes[1].text.as_str()));
     let text = "Open 320x200 RenderView { renderer: \"example.points.view\", mode: Split, \
-                language: \"rust\" }";
+                language: \"rust\", part: None }";
     assert_eq!(shown, Some((Some(0), text)), "{kind}");
+}
+
+/// The plugin sees each value of both questions, and the host each one of an answer.
+fn shows_a_part(host: &mut PluginHost, kind: &str) {
+    let mut buffer = Buffer::from_text("abcdef");
+    let id = host.open_view("pieces", ViewMode::Split, &mut buffer);
+    let id = id.unwrap_or_else(|error| panic!("{kind}: {error}"));
+    let place = |offset, state: Option<&str>| PartPlace {
+        offset,
+        state: state.map(str::to_owned),
+    };
+    let outline = Outline {
+        start: place(1, Some("a \"b\"")),
+        bytes: 9,
+        lines: 3,
+        ends: vec![place(3, None), place(4, Some("\u{e9}"))],
+    };
+    let call = host.start_outline(id, &outline, &buffer);
+    let parts = match answered(host, call, &mut buffer, kind) {
+        PartAnswer::Outline(parts) => parts,
+        other @ PartAnswer::Tree(_) => panic!("{kind}: {other:?}"),
+    };
+    let known = |length| Part {
+        length,
+        seen: length,
+        state: Some("\"other\"".to_owned()),
+        defines: vec![("a \"b\"".to_owned(), "\u{e9}".to_owned())],
+        uses: vec!["c".to_owned(), "d".to_owned()],
+    };
+    assert_eq!(parts[..2], [known(2), known(1)], "{kind}");
+    let last = (parts[2].length, parts[2].seen, &parts[2].state);
+    assert_eq!((parts.len(), last), (3, (1, 9, &None)), "{kind}");
+    let question = &parts[2].uses[0];
+    for said in [
+        "revision: 1, renderer: \"example.points.pieces\", language: \"pieces\"",
+        "start: PartPlace { offset: 1, state: Some(\"a \\\"b\\\"\") }, bytes: 9, lines: 3",
+        "ends: [PartPlace { offset: 3, state: None }, PartPlace { offset: 4, state: Some(\"\u{e9}\") }]",
+    ] {
+        assert!(question.contains(said), "{kind}: {question}");
+    }
+
+    let part = PartRender {
+        start: place(1, None),
+        length: 2,
+        names: vec![("a".to_owned(), "\"b\"".to_owned())],
+    };
+    let call = host.start_part(id, RenderReason::Update, (320, 200), &part, &buffer);
+    let tree = match answered(host, call, &mut buffer, kind) {
+        PartAnswer::Tree(tree) => tree,
+        other @ PartAnswer::Outline(_) => panic!("{kind}: {other:?}"),
+    };
+    let text = "Open 320x200 RenderView { renderer: \"example.points.pieces\", mode: Split, \
+                language: \"pieces\", part: Some(RenderPart { start: 1, length: 2, state: None, \
+                names: [(\"a\", \"\\\"b\\\"\")] }) }";
+    assert_eq!(
+        (tree.revision, &*tree.nodes[1].text),
+        (Some(0), text),
+        "{kind}"
+    );
+}
+
+/// The answer to a question about parts.
+fn answered(
+    host: &mut PluginHost,
+    call: Result<JobCall, PluginError>,
+    buffer: &mut Buffer,
+    kind: &str,
+) -> PartAnswer {
+    call.unwrap_or_else(|error| panic!("{kind}: {error}")).run();
+    host.finish_jobs(buffer);
+    let result = host.take_answered().pop().and_then(|answer| answer.result);
+    match result {
+        Some(Ok(answer)) => answer,
+        other => panic!("{kind}: {other:?}"),
+    }
 }
 
 /// It gets back what it was given, and the plugin sees each part of a call.
