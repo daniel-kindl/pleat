@@ -912,7 +912,7 @@ Decided here (the reasons are in `docs/abi/api-0.4.md`):
 5. Wasmi runs with `portable-dispatch`. In an optimized build, `auto-dispatch` leaves a frame on the stack of the thread for each `call_indirect` and for some `br_table`, so a plugin could end Pleat with about 14,400 of them, and the parser of Markdown did. The fuel of a call stays the same, but a plugin takes about twice as long for it.
 
 Not in 13f: a scroll bar, a preview that scrolls with the text, and the parts of a view for the reader of a screen.
-Limits: `End` shows the end once the plugin has found all parts before it. In a document that is one long list, table or block of code, the parser has to read all of it for that. A view keeps 64 trees and 1,000,000 parts. A few blocks of more than 32 KiB without a place to cut them show in another way; `docs/abi/api-0.4.md` names them.
+Limits: `End` shows the end once the plugin has found all parts before it. In a document that is one long list, table or block of code, the parser has to read all of it for that. A view keeps 64 trees, more only if more are visible, and 1,000,000 parts. More than 1,024 parts in a row that show nothing but use a name can hide what follows. A few blocks of more than 32 KiB without a place to cut them show in another way; `docs/abi/api-0.4.md` names them.
 Needs OK: point 5, as it takes speed from every plugin. The owner approved the goal on 2026-12-29 and point 5 on 2026-12-30.
 
 ### 14. Diagnostics and accessibility (R-039a, R-040)

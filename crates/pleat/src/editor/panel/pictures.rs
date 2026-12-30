@@ -2,7 +2,7 @@
 //! them, and a second process decodes each one, so neither the window nor the
 //! text waits for them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -223,12 +223,13 @@ fn begin<'a>(
 /// The images that the nodes name, each once.
 pub fn names<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Vec<Name> {
     let mut names: Vec<Name> = Vec::new();
+    // The trees of a view in parts can have more than 100,000.
+    let mut known = HashSet::new();
     for node in nodes {
-        if let NodeKind::Image(folder) = node.kind {
-            let name = (folder, node.text.clone());
-            if !names.contains(&name) {
-                names.push(name);
-            }
+        if let NodeKind::Image(folder) = node.kind
+            && known.insert((folder, node.text.as_str()))
+        {
+            names.push((folder, node.text.clone()));
         }
     }
     names
@@ -261,6 +262,21 @@ mod tests {
     use pleat_plugins::{ImageFolder, Node, NodeKind, TextStyle};
 
     use super::{Folders, MOST_BYTES, MOST_PICTURES, Name, Shown, begin, failure, names, put};
+
+    /// A plugin can fill a window with small parts that have 4,095 images each.
+    #[test]
+    fn many_images_are_found_at_once() {
+        let node = |number: usize| Node {
+            kind: NodeKind::Image(ImageFolder::Plugin),
+            parent: Some(0),
+            style: 0,
+            text: format!("{number}.png"),
+        };
+        let nodes: Vec<_> = (0..130_000).map(node).collect();
+        let begin = std::time::Instant::now();
+        assert_eq!(names(nodes.iter().chain(&nodes)).len(), nodes.len());
+        assert!(begin.elapsed().as_secs() < 5, "{:?}", begin.elapsed());
+    }
 
     #[test]
     fn each_image_is_loaded_once() {
