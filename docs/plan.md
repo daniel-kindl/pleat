@@ -1,9 +1,9 @@
 # Plan: Pleat first release
 
 Issue: none
-Specification: [spec.md](spec.md) 0.3.5, APPROVED (requirement text @ 03540cb).
+Specification: [spec.md](spec.md) 0.3.6, APPROVED (requirement text @ 85206a5).
 Repository state: increments 1 to 11 are merged. Open: 12 to 15.
-Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21. A plan does not authorize implementation; each increment starts on the owner's instruction.
+Status: reviewed by Astra, Neon and Claude for spec 0.3.3; spec 0.3.3 approved by the owner 2026-12-15; spec 0.3.4 (D-017, the R-048 gate disposition) and 0.3.5 (D-018, Unicode 18 grapheme test data for AC-008) approved by the owner 2026-12-21; the decision of spec 0.3.6 (D-019, the keystroke ceiling follows the refresh rate) was given to the agent by the owner 2026-12-30. A plan does not authorize implementation; each increment starts on the owner's instruction.
 
 ## Goal
 
@@ -1089,7 +1089,7 @@ Depends on: 8, 13, 14
 
 The size gate comes after what makes the archive larger, since a larger archive then needs an exception with the OK of the owner.
 
-15g holds the wall-clock regression runs on the reference machine, the platform matrix with Windows 11 on the notebook of the owner, the audits there with Process Monitor (what Pleat writes, AC-001, and that no diagnostics case uses the network, AC-040), and the release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
+15g holds the wall-clock regression runs on the reference machine, the keystroke run on the notebook at 60 Hz with real keys (D-019), the platform matrix with Windows 11 on the notebook of the owner, the audits there with Process Monitor (what Pleat writes, AC-001, and that no diagnostics case uses the network, AC-040), and the release-gate check from 8f (AC-047): on Windows, a second local account can neither open the endpoint of a running Pleat nor, holding its name first, get a byte from a launch, which says so and ends.
 
 Needs OK: the owner creates the Ed25519 release key; the owner runs the reference-machine measurements, the Windows manual E2E and AC-001 portability run (dual boot), and the Windows 11 notebook smoke run; release itself is owner-only.
 

@@ -121,8 +121,10 @@ pub fn parse_kscreen(json: &str) -> Option<String> {
         .get("outputs")?
         .as_array()?
         .iter()
-        .filter(|output| output.get("enabled").and_then(serde_json::Value::as_bool) == Some(true))
-        .filter_map(|output| {
+        // An output that is not clearly on or off makes all modes unknown.
+        .filter(|output| output.get("enabled").and_then(serde_json::Value::as_bool) != Some(false))
+        .map(|output| {
+            output.get("enabled")?.as_bool()?;
             let current = output.get("currentModeId")?;
             let mode = output
                 .get("modes")?
@@ -135,8 +137,43 @@ pub fn parse_kscreen(json: &str) -> Option<String> {
                 mode.get("name")?.as_str()?
             ))
         })
-        .collect();
+        .collect::<Option<_>>()?;
     (!modes.is_empty()).then(|| modes.join("; "))
+}
+
+/// The highest refresh rate in a `display_mode` of the manifest, in hertz. `None` if one
+/// display has no believable rate: Windows says 0 or 1 for "the default of the hardware".
+#[must_use]
+pub fn refresh_rate(display_mode: &str) -> Option<f64> {
+    display_mode
+        .split(';')
+        .map(|mode| {
+            let (size, rate) = mode.split_once('@')?;
+            is_output_and_size(size).then_some(())?;
+            let rate: f64 = rate.trim().parse().ok()?;
+            (rate.is_finite() && rate >= 20.0).then_some(rate)
+        })
+        .try_fold(0.0, |highest: f64, rate| Some(highest.max(rate?)))
+}
+
+/// Whether `text` is one size, such as `1920x1080`, alone or after the name of one output.
+fn is_output_and_size(text: &str) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let is_size = |word: &str| {
+        word.split_once('x')
+            .is_some_and(|(width, height)| is_number(width) && is_number(height))
+    };
+    let is_name = |word: &str| {
+        word.starts_with(|first: char| first.is_ascii_alphabetic())
+            && word
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    match text.split_whitespace().collect::<Vec<_>>()[..] {
+        [size] => is_size(size),
+        [name, size] => is_name(name) && is_size(size),
+        _ => false,
+    }
 }
 
 /// Parses `key=value` lines, joining repeated keys with `; `.
@@ -262,6 +299,56 @@ mod tests {
             {"enabled":false,"name":"HDMI-A-1","currentModeId":"1","modes":[{"id":"1","name":"1366x768@60"}]}]}"#;
         assert_eq!(parse_kscreen(json).as_deref(), Some("DP-1 1920x1080@144"));
         assert_eq!(parse_kscreen("not json"), None);
+    }
+
+    #[test]
+    fn kscreen_with_an_unclear_display_gives_no_mode() {
+        let known = r#"{"enabled":true,"name":"HDMI-1","currentModeId":"1",
+            "modes":[{"id":"1","name":"1920x1080@60"}]}"#;
+        let unclear = r#"{"enabled":true,"name":"DP-1","currentModeId":"9",
+            "modes":[{"id":"1","name":"1920x1080@144"}]}"#;
+        let off = r#"{"enabled":false,"name":"DP-2"}"#;
+        let parse =
+            |outputs: &[&str]| parse_kscreen(&format!(r#"{{"outputs":[{}]}}"#, outputs.join(",")));
+        assert_eq!(parse(&[known, off]).as_deref(), Some("HDMI-1 1920x1080@60"));
+        assert_eq!(parse(&[known, unclear]), None);
+        for enabled in [r#""enabled":"true","#, ""] {
+            let odd = format!(
+                r#"{{{enabled}"name":"DP-1","currentModeId":"1",
+                    "modes":[{{"id":"1","name":"1920x1080@144"}}]}}"#
+            );
+            assert_eq!(parse(&[known, &odd]), None, "{enabled}");
+        }
+    }
+
+    #[test]
+    fn refresh_rate_is_the_highest_of_all_displays() {
+        assert_eq!(refresh_rate("1920x1080@60"), Some(60.0));
+        assert_eq!(refresh_rate("DP-1 1920x1080@59.94"), Some(59.94));
+        assert_eq!(
+            refresh_rate("DP-1 1920x1080@144; HDMI-1 1920x1080@60"),
+            Some(144.0)
+        );
+        assert_eq!(refresh_rate("1920x1080@144;1920x1080@60"), Some(144.0));
+        for unknown in [
+            "",
+            "unavailable",
+            "1920x1080",
+            "1920x1080@",
+            "1920x1080@1",
+            "1920x1080@NaN",
+            "1920x1080@inf",
+            "1920x1080@60; HDMI-1 1920x1080",
+            "1920x1080@144, 1920x1080@60",
+            "1920x1080@60;",
+            "@60",
+            "DP-1 @60",
+            "1920x1080, 2560x1440@60",
+            "1920x1080 2560x1440@60",
+            "DP-1 1920x1080 HDMI-1 1920x1080@60",
+        ] {
+            assert_eq!(refresh_rate(unknown), None, "{unknown:?}");
+        }
     }
 
     #[test]

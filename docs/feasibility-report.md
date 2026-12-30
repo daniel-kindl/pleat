@@ -160,11 +160,18 @@ An earlier run of 203e78b without cache eviction is superseded by these.
     two refreshes with it (median 30.7 ms) and one without (13.9 ms).
   - A frame waited for the next vsync tick after the input: 0 to 17 ms.
     Drawing right after input removed that wait.
-- **What is left:** at 60 Hz, the frame still waits for DWM to compose it at
-  the next refresh, and one refresh is 16.7 ms. Whether a p95 under 16 ms is
-  reachable on this display is not established; no measured change got there.
-  The reference machine's Windows display runs at 144 Hz, where one refresh is
-  6.9 ms. That is not measured.
+- **What is left:** at 60 Hz, a frame still waits for the next refresh, and a
+  key comes at any time between two. That wait alone has a p95 of 15.8 ms.
+  Runs on 2026-12-30 (Pleat e0813ce, 1,280 keys at random times, posted to
+  the window) put the way from the window procedure to `Present` at 1.7 ms
+  (median) and 2.3 ms (p95). The way of the message to the window procedure
+  took 0.3 ms (median) and 0.4 ms (p95) more, measured apart. A waitable swap chain, the flip-discard model and both
+  together were not faster, and Windows did not use tearing when allowed.
+  The whole latency of these runs, p95 37 ms, does not stand for normal use:
+  an open dialog of Windows Security covered the screen, and DWM showed each
+  frame one refresh later. So D-019 (spec 0.3.6) ties the limit to the
+  refresh rate. The reference machine's Windows display runs at 144 Hz, where
+  one refresh is 6.9 ms. That is not measured.
 
 The GPUI fork changes are described in [gpui-fork.md](gpui-fork.md#later-patches-increment-5).
 
@@ -196,7 +203,9 @@ These move to the release gates; nothing here blocks later increments.
    on the reference machine's Windows. Item 4 needs a Japanese input method
    (Mozc or Anthy on Bazzite, the Microsoft IME on Windows).
 3. **Windows keystroke latency:** optimize; the notebook is at 20.2 ms
-   against 16 ms at 60 Hz.
+   against 16 ms at 60 Hz. Closed on 2026-12-30 by D-019 (spec 0.3.6): the limit
+   is one refresh and 6 ms, so 22.7 ms at 60 Hz. The number for
+   the release comes from a new run (AC-041).
 4. **Emoji:** Bazzite shows the emoji of `unicode.txt` as an empty gap
    (Noto Color Emoji, COLRv1); the notebook draws it. Done on 2026-12-30: a patch of
    the GPUI fork draws it ([gpui-fork.md](gpui-fork.md)). The checklist does not

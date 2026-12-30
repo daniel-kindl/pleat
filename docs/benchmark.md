@@ -96,7 +96,8 @@ opens the fixture at startup.
 - `keystrokes` with `--input program` (the default) types `x` in the
   process: it dispatches the key to the window and takes the input time just
   before. The OS and compositor input path is not in the latency, so a report
-  from it is not gate evidence.
+  from it is not gate evidence. On Windows it also skips the drawing right after
+  an input message, so its latency there is higher than that of a real key.
 - `keystrokes` with `--input os`: the launcher types X through the OS
   (uinput on Linux, `SendInput` on Windows), one key after the previous one
   is presented, and takes the input time right before it hands the key to the
@@ -183,11 +184,17 @@ and does not affect gate evidence.
 | `core_binary_size` | size of the program file | ≤ 20 MB |
 | `distribution_size` | total bytes under `--distribution` | ≤ 50 MB |
 | `distribution_archive_size` | size of `--archive` | reported |
-| `keystroke_to_display_p95` | `keystroke` events of 1,000 keystrokes into the 10,000-line fixture | ≤ 16 ms |
-| `keystroke_during_render_p95` | the same in `render` mode | ≤ 16 ms |
+| `keystroke_to_display_p95` | `keystroke` events of 1,000 keystrokes into the 10,000-line fixture | ≤ one refresh + 6 ms, at least 16 ms |
+| `keystroke_during_render_p95` | the same in `render` mode | the same |
 | `scroll_frame_time_p95` | differences of `frame` times over 30 s of scrolling through the 100,000-line fixture | ≤ 16.7 ms |
 | `open_100mb_p95` | `open` viewport time of 20 cold opens of the 100 MB fixture | ≤ 1000 ms |
 | `open_100mb_full_load_p95` | `open` full-load time of the same runs | reported |
+
+The limit of a keystroke comes from `display_mode` in the manifest, to 0.1 ms: 22.7 ms
+at 60 Hz, and 16 ms at 100 Hz and more (spec D-019). With several displays the fastest
+counts. If the rate of one is unknown, the limit is 16 ms. On Windows the
+harness reads one mode for each graphics adapter, so connect only the display
+that you measure.
 
 MB is 1,000,000 bytes. p95 uses the nearest-rank method: the value at index
 `ceil(0.95 × n) − 1` of the sorted samples, the 19th of 20 runs.

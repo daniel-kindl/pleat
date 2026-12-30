@@ -241,6 +241,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
     let mut runner = Runner {
         options,
         launches: 0,
+        keystroke_limit: keystroke_limit(&manifest.display_mode),
     };
     let mut metrics = Vec::new();
     for group in Group::ALL {
@@ -315,6 +316,18 @@ struct IdleRun {
 struct Runner<'a> {
     options: &'a Options,
     launches: u64,
+    /// Milliseconds, for the p95 of a keystroke.
+    keystroke_limit: f64,
+}
+
+/// The maximum of the keystroke p95 in milliseconds (spec D-019): one refresh and 6 ms, to
+/// 0.1 ms, and at least 16 ms. A key waits for up to one refresh, whatever the program does.
+/// The fastest display counts, and an unknown one gets the lowest limit, so that a doubt
+/// never makes the gate easier.
+fn keystroke_limit(display_mode: &str) -> f64 {
+    environment::refresh_rate(display_mode)
+        .map_or(16.0, |rate| ((1000.0 / rate + 6.0) * 10.0).round() / 10.0)
+        .max(16.0)
 }
 
 /// A measured value and its sample count, or why the measurement failed.
@@ -732,7 +745,12 @@ impl Runner<'_> {
                 ))
             }
         });
-        metric(name, "ms", Limit::Maximum(16.0), percentiles_ms(&result).0)
+        metric(
+            name,
+            "ms",
+            Limit::Maximum(self.keystroke_limit),
+            percentiles_ms(&result).0,
+        )
     }
 
     /// Types `expected` keys through the OS into the program, each after the
@@ -1060,6 +1078,21 @@ mod tests {
             child_env: Vec::new(),
             session_check: SessionCheck::Detect,
             input: Input::Program,
+        }
+    }
+
+    #[test]
+    fn keystroke_limit_follows_the_refresh_rate() {
+        for (display_mode, limit) in [
+            ("1920x1080@60", 22.7),
+            ("1920x1080@75", 19.3),
+            ("1920x1080@100", 16.0),
+            ("DP-1 1920x1080@144", 16.0),
+            ("DP-1 1920x1080@144; HDMI-1 1920x1080@60", 16.0),
+            ("unavailable", 16.0),
+        ] {
+            let found = keystroke_limit(display_mode);
+            assert!((found - limit).abs() < 1e-9, "{display_mode}: {found}");
         }
     }
 
