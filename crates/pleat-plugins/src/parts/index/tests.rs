@@ -439,3 +439,31 @@ fn the_values_are_found_anew_once_for_all_answers() {
     assert_eq!(parts.refreshes.get(), 1);
     check(&mut parts, &text, &mut HashMap::new());
 }
+
+/// The renderer gives new names after each edit, and never comes to the end.
+#[test]
+fn names_whose_definitions_are_gone_do_not_pile_up() {
+    let mut parts = Parts::with_limits(1_000, usize::MAX, 64_000);
+    let mut most = 0;
+    for step in 0..2_000 {
+        let part = |defines| Part {
+            length: 10,
+            seen: 10,
+            state: None,
+            defines,
+            uses: Vec::new(),
+        };
+        // The second one stays.
+        let kept = vec![("kept".to_owned(), "a".to_owned())];
+        let new = vec![(format!("name {step}"), "b".to_owned())];
+        parts.answer(vec![part(new), part(kept)]);
+        most = most.max(parts.values.len());
+        assert!(parts.values.contains_key("kept"));
+        parts.change(TextChange {
+            start: 5,
+            removed: 1,
+            inserted: 1,
+        });
+    }
+    assert!(most < 20, "{most}");
+}

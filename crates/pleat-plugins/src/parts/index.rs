@@ -24,6 +24,11 @@ const MAX_SIZE: usize = 64_000_000;
 /// What a part counts at least.
 const PART_SIZE: usize = 64;
 
+/// What the value of a name counts.
+const fn size_of_value(name: &str, value: &str) -> usize {
+    name.len() + value.len() + 2 * PART_SIZE
+}
+
 /// The names of a part. Most parts have none.
 #[derive(Debug, Default)]
 struct Names {
@@ -82,7 +87,7 @@ impl Entry {
 
     fn size(&self) -> usize {
         let defines = self.defines().iter();
-        let defines = defines.map(|(name, value)| name.len() + value.len() + 2 * PART_SIZE);
+        let defines = defines.map(|(name, value)| size_of_value(name, value));
         let uses = self.uses().iter().map(|name| name.len() + PART_SIZE / 2);
         let state = self.state.as_ref().map_or(0, |state| state.len());
         // What stands for these numbers: a part itself and the room that a list and
@@ -214,6 +219,9 @@ pub struct Parts {
     next_id: u64,
     /// The value of each name that counts: that of the first part that defines it.
     values: HashMap<Rc<str>, Rc<str>>,
+    /// What they count, and what they counted when they were found anew last.
+    values_size: usize,
+    values_kept: usize,
     /// A part that defined something changed.
     has_old_values: bool,
     /// Counts the changes of `values`.
@@ -243,6 +251,8 @@ impl Parts {
             length,
             next_id: 1,
             values: HashMap::new(),
+            values_size: 0,
+            values_kept: 0,
             has_old_values: false,
             values_version: 0,
             full_from: None,
@@ -710,6 +720,7 @@ impl Parts {
         });
         self.next_id = next_id;
         self.cut();
+        self.refresh_values();
         pairs
     }
 
@@ -730,6 +741,7 @@ impl Parts {
                 self.values
                     .insert(name.as_str().into(), value.as_str().into());
                 self.values_version += 1;
+                self.values_size += size_of_value(name, value);
             }
         }
     }
@@ -737,10 +749,13 @@ impl Parts {
     /// Finds the value of each name anew if a part that defined one changed. That takes a
     /// look at all definitions, so it waits until the renderer has given all parts.
     fn refresh_values(&mut self) {
-        if !self.has_old_values || self.wanted().is_some() {
+        // Names whose definitions are gone stay until then, but not without a limit: at most
+        // as many as there were, so that such a look is rare.
+        let is_full = self.values_size > 2 * self.values_kept + self.max_size / 64;
+        if !self.has_old_values || !is_full && self.wanted().is_some() {
             return;
         }
-        self.has_old_values = false;
+        self.has_old_values = self.wanted().is_some();
         #[cfg(test)]
         self.refreshes.set(self.refreshes.get() + 1);
         let mut values = HashMap::new();
@@ -750,6 +765,11 @@ impl Parts {
                 .entry(Rc::clone(name))
                 .or_insert_with(|| Rc::clone(value));
         }
+        let sizes = values
+            .iter()
+            .map(|(name, value)| size_of_value(name, value));
+        self.values_size = sizes.sum();
+        self.values_kept = self.values_size;
         if values != self.values {
             self.values = values;
             self.values_version += 1;
