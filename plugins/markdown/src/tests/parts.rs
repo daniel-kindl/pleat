@@ -175,8 +175,8 @@ fn join_all(before: &Node, after: &Node) -> Vec<Node> {
 }
 
 /// The tree of two parts that stand below each other, the second with this state, whose
-/// levels are those that are left. If it `is_loose`, a paragraph that is cut is one again, and
-/// what a cut takes the spaces of has [`loose`] text.
+/// levels are those that are left. If the second `is_loose`, a paragraph or code that is cut has
+/// [`loose`] text.
 fn join(before: &Node, after: &Node, levels: &[Level], state: &State, is_loose: bool) -> Node {
     let leaf = state.leaf;
     let inner = |before: &Node, after: &Node| join(before, after, &levels[1..], state, is_loose);
@@ -186,9 +186,7 @@ fn join(before: &Node, after: &Node, levels: &[Level], state: &State, is_loose: 
         } else {
             ""
         };
-        let is_edge = leaf == Leaf::Code
-            && (state.within == Within::Line || after.content().trim_ascii().is_empty());
-        let text = if is_loose && is_edge {
+        let text = if is_loose && leaf == Leaf::Code {
             loose(&[before, after])
         } else {
             format!("{}{line}{}", before.content(), after.content())
@@ -285,16 +283,35 @@ fn settled(shown: &Node, whole: &Node) -> Node {
     )
 }
 
+/// Whether indented code loses spaces at a place: inside a line, or beside an empty one.
+fn is_edge(text: &str, place: usize, state: &State) -> bool {
+    let is_empty = |line: Option<&str>| {
+        line.is_some_and(|line| line.trim_matches([' ', '\t', '\r', '>']).is_empty())
+    };
+    let before = text[..place].strip_suffix('\n').unwrap_or_default();
+    state.within == Within::Line
+        || is_empty(text[place..].split('\n').next())
+        || is_empty(before.rsplit('\n').next())
+}
+
 /// Whether more than spaces of a paragraph is behind a place in it, where `state` goes on.
 fn goes_on(text: &str, place: usize, state: &State) -> bool {
-    let is_quote = |level: &&Level| matches!(level, Level::Quote);
-    let quotes = state.levels.iter().filter(is_quote).count();
+    let widths = state.levels.iter().filter_map(|level| match level {
+        Level::Quote => None,
+        Level::Item { width, .. } => Some(*width),
+    });
+    let quotes = state.levels.len() - widths.clone().count();
+    // With more spaces before it, a mark is a text.
+    let most = 3 + widths.sum::<usize>();
     let is_begin = place == 0 || text[..place].ends_with('\n');
     let has_words = |(number, line): (usize, &str)| {
         let mut own = line;
         // A quote has its marks at the beginning of a line.
         for _ in (0..quotes).filter(|_| number > 0 || is_begin) {
-            own = own.trim_start().strip_prefix('>').unwrap_or(own);
+            let rest = own.trim_start();
+            if own.len() - rest.len() <= most {
+                own = rest.strip_prefix('>').unwrap_or(own);
+            }
         }
         !own.trim().is_empty()
     };
@@ -321,6 +338,7 @@ fn joined_with(text: &str, parts: &[Known], is_loose: bool) -> Node {
             // The next block is the first one in it.
             state.leaf = Leaf::Closed { is_after: true };
         }
+        let is_loose = is_loose && (state.leaf != Leaf::Code || is_edge(text, part.start, &state));
         whole = if part.start == 0 {
             tree
         } else {
@@ -452,7 +470,11 @@ fn paragraphs_alone(text: &str, words_limit: usize) -> Vec<Range<usize>> {
         }
         let is_item = matches!(event, Event::Start(Tag::Item) | Event::TaskListMarker(_));
         if is_item {
-            words = Some(range.start..range.start);
+            // Behind a tab, it has the end of the line before in its range.
+            let ends = text[range.clone()].bytes();
+            let ends = ends.take_while(|byte| matches!(byte, b'\r' | b'\n'));
+            let start = range.start + ends.count();
+            words = Some(start..start);
         } else if !is_block && !is_literal {
             let words = words.get_or_insert(range.clone());
             words.end = words.end.max(range.end);
@@ -990,7 +1012,10 @@ fn blocks_with_limits(text: &str, limits: Limits) -> Vec<Range<usize>> {
             Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) => {
                 let mark = text[own.start..].chars().next();
                 let marks = line.chars().take_while(|letter| Some(*letter) == mark);
-                marks.count() >= limits.part
+                // Also with what is before it on the line that ends it, and two ends of a line.
+                let last = text[own.clone()].trim_end().rsplit('\n').next();
+                let before = last.and_then(|last| last.find(mark?)).unwrap_or(0);
+                before + marks.count() + 4 > limits.part
             }
             Event::Start(Tag::Heading { .. }) => own.len() > limits.words,
             // Cut behind a quotation mark, it is the title of a definition before it.
@@ -1111,7 +1136,18 @@ fn is_limit(
     let is_in_level = levels.any(|level| level.start < start && start < level.end);
     let is_closed = matches!(state.leaf, Leaf::Closed { .. }) && state.levels.is_empty();
     if is_closed && is_in_level {
-        return line.trim_matches([' ', '\t', '\r', '>']).is_empty();
+        // Nor has a definition, whose length counts too.
+        let parser = pulldown_cmark::Parser::new_ext(text, tree::extensions());
+        let blank = |own: &char| own.is_whitespace() || *own == '>';
+        let before = text[..start].chars().rev().take_while(blank).count();
+        let after = text[start..].chars().take_while(blank).count();
+        let mut definitions = parser.reference_definitions().iter();
+        let own = definitions.find(|(_, link)| link.span.start == start + after);
+        let is_long = own.is_some_and(|(_, link)| {
+            let rest = text[link.span.end..].chars().take_while(blank).count();
+            before + after + link.span.len() + rest >= limits.part - limits.words
+        });
+        return is_long || line.trim_matches([' ', '\t', '\r', '>']).is_empty();
     }
     let blanks = text[..start].chars().rev().take_while(|own| is_mark(*own));
     let blanks = blanks.chain(text[start..].chars().take_while(|own| is_mark(*own)));
@@ -1136,6 +1172,7 @@ fn compare_parts(text: &str, parts: &[Known], sizes: Sizes) -> Found {
             return Found::Limit;
         }
         let line = text[part.start..].split('\n').next().unwrap_or_default();
+        is_same &= state.leaf != Leaf::Code || !is_edge(text, part.start, &state);
         if !matches!(state.leaf, Leaf::Words { .. }) {
             continue;
         }
@@ -1619,6 +1656,26 @@ fn a_block_after_a_cut_paragraph_has_its_space() {
         assert!(!is_exact(&parts), "{:?}", &text[..5]);
         let sizes = (BYTES, LINES).into();
         assert_eq!(compare(&text, sizes), Found::SameText, "{:?}", &text[..5]);
+    }
+}
+
+/// Code goes on behind empty lines that are longer than a part, and is no block of its own.
+#[test]
+fn indented_code_goes_on_after_a_long_empty_line() {
+    let spaces = " ".repeat(20_000);
+    for text in [
+        format!("    a\n{spaces}\n{spaces}\n    b\n"),
+        format!("x\n\n    a\n{spaces}\n{spaces}\n    b\n\n# c\n"),
+        format!("> x\n>\n>     a\n>{spaces}\n>{spaces}\n>     b\n"),
+    ] {
+        let found = compare(&text, (BYTES, LINES).into());
+        assert_eq!(found, Found::SameText, "{:?}", &text[..5]);
+    }
+    // Code outside of the quote is another block.
+    for text in ["> \ta b c d e f g h i j k l m\n\n\tb", ">\ta\n\n>\tb"] {
+        for sizes in tiny() {
+            assert!(!matches!(compare(text, sizes), Found::Wrong(_)), "{text:?}");
+        }
     }
 }
 

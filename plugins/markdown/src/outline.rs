@@ -631,6 +631,8 @@ struct Reader<'a> {
     lines: &'a [usize],
     /// The levels that the lines before the piece open.
     opening: VecDeque<Level>,
+    /// How many these are.
+    depth: usize,
     leaf: Leaf,
     open: Vec<Open>,
     /// A block of the document itself is before this place.
@@ -681,6 +683,7 @@ impl<'a> Reader<'a> {
             is_end: scan.is_end,
             lines: &scan.lines,
             opening: state.levels.iter().cloned().collect(),
+            depth: state.levels.len(),
             leaf: state.leaf,
             open: Vec::new(),
             is_after,
@@ -1147,6 +1150,24 @@ impl<'a> Reader<'a> {
 
     fn code(&mut self, is_fenced: bool, range: &Range<usize>) {
         if !is_fenced {
+            let line = self.line(range.start);
+            let rest = self.text.get(self.begin..self.lines[line]);
+            let is_empty = |rest: &str| rest.bytes().all(|byte| is_blank(byte) || byte == b'>');
+            // The quotes and items that were open at the beginning, and no others.
+            let open = self.open.iter().filter(|open| match open {
+                Open::Quote { start, .. } | Open::Item { start, .. } => *start < self.begin,
+                Open::List { .. } => false,
+            });
+            let is_inside = open.count() == self.depth
+                && self
+                    .levels()
+                    .is_some_and(|levels| levels.len() == self.depth);
+            if self.leaf == Leaf::Code && is_inside && rest.is_some_and(is_empty) {
+                // Only empty lines are before it, so the code goes on.
+                if let Some(cut) = self.cuts.last_mut().filter(|cut| cut.line == line) {
+                    cut.state.leaf = Leaf::Code;
+                }
+            }
             return self.literal(range, Leaf::Code);
         }
         let bytes = self.text.as_bytes();
