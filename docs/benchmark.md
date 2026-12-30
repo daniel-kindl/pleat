@@ -192,8 +192,9 @@ and does not affect gate evidence.
 
 The limit of a keystroke comes from `display_mode` in the manifest, to 0.1 ms: 22.7 ms
 at 60 Hz, and 16 ms at 100 Hz and more (spec D-019). With several displays the fastest
-counts. If the rate of one is unknown, the limit is 16 ms. Windows names only
-one display for each graphics adapter, so connect only the one that you measure.
+counts. If the rate of one is unknown, the limit is 16 ms. On Windows the
+harness reads one mode for each graphics adapter, so connect only the display
+that you measure.
 
 MB is 1,000,000 bytes. p95 uses the nearest-rank method: the value at index
 `ceil(0.95 × n) − 1` of the sorted samples, the 19th of 20 runs.
