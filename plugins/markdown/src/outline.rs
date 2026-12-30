@@ -674,7 +674,17 @@ impl<'a> Reader<'a> {
                     // One space belongs to its mark.
                     inside = column + usize::from(blank(at, column).is_some());
                 }
-                Open::Item { width, .. } => inside += width.unwrap_or_default(),
+                Open::Item {
+                    start: own, width, ..
+                } => {
+                    inside += width.unwrap_or_default();
+                    if *own >= start {
+                        // It begins on this line, so its mark is before its text.
+                        while at < end && column < inside {
+                            (at, column) = (at + 1, blank(at, column).unwrap_or(column + 1));
+                        }
+                    }
+                }
                 Open::List { .. } => {}
             }
         }
@@ -684,7 +694,8 @@ impl<'a> Reader<'a> {
         (at, column.saturating_sub(inside))
     }
 
-    /// How far a fence at `offset` is from what it lies in, if a tab is before it.
+    /// How far a fence at `offset` is from what it lies in, if a tab is before it or what
+    /// it lies in begins on its line.
     fn indent(&self, line: usize, offset: usize) -> usize {
         let (at, column) = self.content(line, offset);
         let spaces = self.text.as_bytes()[at..offset].iter();
@@ -965,19 +976,9 @@ impl<'a> Reader<'a> {
         };
         let count = bytes[range.start..].iter().take_while(|b| **b == mark);
         let line = self.lines[self.line(range.start)];
-        let indent = match (self.inside(line), self.open.last()) {
-            (Some(begin), _) => range.start.saturating_sub(begin),
-            // Its mark took the spaces.
-            (None, Some(Open::Item { start, .. })) if *start >= line => 0,
-            // A quote that begins on this line. One space belongs to its mark.
-            (None, Some(Open::Quote { start, .. })) if *start >= line => {
-                let spaces = &bytes[start + 1..range.start.max(start + 1)];
-                if spaces.iter().any(|byte| *byte != b' ') {
-                    return;
-                }
-                spaces.len().saturating_sub(1)
-            }
-            _ => self.indent(line, range.start),
+        let indent = match self.inside(line) {
+            Some(begin) => range.start.saturating_sub(begin),
+            None => self.indent(line, range.start),
         };
         let leaf = Leaf::Fence {
             mark,

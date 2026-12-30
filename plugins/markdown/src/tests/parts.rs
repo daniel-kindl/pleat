@@ -585,6 +585,9 @@ fn a_long_line_with_spaces_goes_on() {
         texts.push(format!("- c\n\n  ```\n\t{line}\n  ```\n\n- # b\n"));
         texts.push(format!("- c\n\n\t```\n\t{line}\n\t```\n\n- # b\n"));
         texts.push(format!("- > ```\n  > {line}\n  > ```\n\n- # b\n"));
+        texts.push(format!(">\t```\n> {line}\n> ```\n> # b\n"));
+        texts.push(format!("- >\t ```\n  > {line}\n  > ```\n\n- # b\n"));
+        texts.push(format!("> - ```\n>   {line}\n>   ```\n>\n> - # b\n"));
     }
     // Lines without the spaces of their item, and ones with only a space.
     texts.push(format!("- ```\n  c\n{}  ```\n- # b\n", "\n".repeat(40_000)));
