@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::iter::Peekable;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -114,6 +115,10 @@ type Definition = (Arc<str>, Option<Arc<Place>>, usize);
 struct Definitions(BTreeMap<Definition, Arc<str>>);
 
 impl Definitions {
+    fn names(&self) -> impl Iterator<Item = &Arc<str>> {
+        self.0.keys().map(|(name, ..)| name)
+    }
+
     /// The value that the first definition of a name has.
     fn first(&self, name: &Arc<str>) -> Option<Arc<str>> {
         let mut from = self.0.range((Arc::clone(name), None, 0)..);
@@ -122,11 +127,18 @@ impl Definitions {
     }
 }
 
+/// Whether `names` has a name. They are in their order, and so are the questions.
+fn has_name<'a>(names: &mut Peekable<impl Iterator<Item = &'a Arc<str>>>, name: &Arc<str>) -> bool {
+    while names.next_if(|own| *own < name).is_some() {}
+    names.peek() == Some(&name)
+}
+
 #[derive(Debug, Default)]
 pub struct Values {
     /// The first definition of a name is the one that counts.
     all: Definitions,
-    /// What they count, and what they counted when the first of the old values came.
+    /// What they count, and what they counted when the first of the old values came, or what
+    /// the old values counted when many came at once.
     size: usize,
     kept: usize,
     /// The names that have another value now, or none, with the one that still counts.
@@ -172,6 +184,26 @@ impl Values {
     /// Removes all definitions whose chunk is [`GONE`]. The values stay for now.
     pub fn remove_gone(&mut self) {
         let is_kept = |place: &Option<Arc<Place>>| place.as_ref().is_some_and(|own| !own.is_gone());
+        if let Some(before) = &self.old_all {
+            // The names that are new since then keep their values too. All are in the order of
+            // the names, so one walk finds them.
+            let mut known = (before.names().peekable(), self.old.keys().peekable());
+            let mut new = Vec::new();
+            let mut last = None;
+            for ((name, place, _), value) in &self.all.0 {
+                let is_first = last != Some(name);
+                last = Some(name);
+                if is_first
+                    && !is_kept(place)
+                    && !has_name(&mut known.0, name)
+                    && !has_name(&mut known.1, name)
+                {
+                    self.old_size += size_of_value(name, value);
+                    new.push((Arc::clone(name), Arc::clone(value)));
+                }
+            }
+            self.old.append(&mut new.into_iter().collect());
+        }
         let mut size = 0;
         let kept = self
             .all
@@ -185,16 +217,16 @@ impl Values {
         let kept = Definitions(kept.collect());
         let all = std::mem::replace(&mut self.all, kept);
         if self.old_all.is_some() {
-            // Only names that are new since then lose their value at once.
-            self.version += 1;
             free(all.0.len(), all);
         } else {
             if self.old.is_empty() {
-                self.kept = self.size;
+                self.kept = 0;
             }
             self.old_size += self.size;
             self.old_all = Some(all);
         }
+        // These have room, and what comes after them has as much as after the first old value.
+        self.kept = self.kept.max(self.old_size);
         self.size = size;
     }
 

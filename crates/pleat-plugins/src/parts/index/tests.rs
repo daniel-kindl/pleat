@@ -793,10 +793,11 @@ fn random_answers_of_another_instance_keep_the_values() {
     let (mut next, mut most) = (0, 0);
     for _ in 0..25 {
         parts.doubt();
-        let old = values(&parts);
+        let mut shown = values(&parts);
+        let mut restarts = below(3);
         // Some names come and go.
         // With few of them, a definition often comes back with the value that it had.
-        let names = [4, 20, 100, 200][below(4)];
+        let mut names = [4, 20, 100, 200][below(4)];
         while let Some(start) = parts.right_until() {
             let limit = [10, 600, 3_000][below(3)];
             let covered = (1 + below(limit)).min(count - start);
@@ -822,9 +823,18 @@ fn random_answers_of_another_instance_keep_the_values() {
             most = most.max(parts.values.count());
             parts.answer(new);
             if parts.right_until().is_some() {
-                for (old, new) in old.iter().zip(values(&parts)) {
-                    assert!(old.is_none() || *old == new, "{old:?} {new:?}");
+                let new = values(&parts);
+                for (old, new) in shown.iter().zip(&new) {
+                    assert!(old.is_none() || old == new, "{old:?} {new:?}");
                 }
+                // A name that is new has a value at once, and that one stays too.
+                shown = new;
+            }
+            if restarts > 0 && parts.right_until().is_some_and(|until| until > 2_000) {
+                // One more instance comes before all parts are known.
+                restarts -= 1;
+                names = [4, 20, 100, 200][below(4)];
+                parts.doubt();
             }
         }
         let mut known: HashMap<String, String> = HashMap::new();
@@ -966,5 +976,64 @@ fn a_worker_that_is_held_lets_little_wait() {
     drop(release);
     for _ in 0..super::values::MOST_WAITING {
         assert_eq!(places.recv(), Ok(other));
+    }
+}
+
+/// Two new instances come in a row, and many definitions go each time. A name that only the
+/// first of them had keeps its value until all parts are known.
+#[test]
+fn a_value_stays_when_many_definitions_go_twice() {
+    let part = |length: usize, names: Vec<(String, String)>, uses: &[&str]| Part {
+        length,
+        seen: length,
+        state: None,
+        defines: names,
+        uses: uses.iter().map(ToString::to_string).collect(),
+    };
+    let define = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let others = |own: usize| -> Vec<_> {
+        let names = own * 250..own * 250 + 250;
+        names
+            .map(|name| define(&format!("name {name}"), "a"))
+            .collect()
+    };
+    // Another definition of the name in a later part, or none. It comes back, or it does not.
+    for (is_twice, again) in [
+        (true, None),
+        (false, None),
+        (true, Some("A")),
+        (false, Some("C")),
+    ] {
+        let mut parts = Parts::new(200);
+        let all = |parts: &mut Parts, first: Vec<_>, later: Vec<_>| {
+            let mut new: Vec<_> = (0..17).map(|own| part(1, others(own), &[])).collect();
+            new[3].defines.extend(first);
+            new.push(part(1, later, &[]));
+            parts.answer(new);
+        };
+        all(&mut parts, Vec::new(), Vec::new());
+        parts.doubt();
+        let later = is_twice.then(|| define("x", "B")).into_iter().collect();
+        all(&mut parts, vec![define("x", "A")], later);
+        let shown = |parts: &Parts| parts.values.get("x").map(|value| value.to_string());
+        assert_eq!(shown(&parts).as_deref(), Some("A"));
+        let version = parts.values_version();
+        parts.doubt();
+        parts.answer(vec![part(17, Vec::new(), &["x"])]);
+        assert_eq!(shown(&parts).as_deref(), Some("A"));
+        assert_eq!(parts.render(parts.at(0)).names, [define("x", "A")]);
+        assert_eq!(parts.values.get("name 7").as_deref(), Some("a"));
+        // A part of the rest is known, and the end is not.
+        let names = again.map(|value| define("x", value)).into_iter().collect();
+        parts.answer(vec![part(1, names, &[])]);
+        assert!(parts.right_until().is_some());
+        assert_eq!(shown(&parts).as_deref(), Some("A"));
+        assert_eq!(parts.values_version(), version);
+        parts.answer(vec![part(182, Vec::new(), &[])]);
+        assert_eq!(parts.right_until(), None);
+        assert_ne!(parts.values_version(), version);
+        assert_eq!(shown(&parts).as_deref(), again);
+        assert_eq!(parts.values.get("name 7"), None);
+        assert!(!parts.values.has_old());
     }
 }
