@@ -8,7 +8,7 @@ Pleat: portable desktop text editor. Rust, GPUI, WASM and native plugins.
   @ 03540cb). Implementation follows that exact text. A change to it needs a new
   review and owner approval.
 - Approval does not authorize implementation. Feature work starts only on the
-  owner's instruction, planned first with dk-plan. The first increment is the
+  owner's instruction, planned first. The first increment is the
   feasibility prototype (R-048); shell features wait for its report.
 - Terms: [CONTEXT.md](CONTEXT.md). Evidence per acceptance criterion:
   [docs/evidence.md](docs/evidence.md). Dependency rationale:
